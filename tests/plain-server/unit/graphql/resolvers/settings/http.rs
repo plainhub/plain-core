@@ -424,3 +424,35 @@ async fn recent_selected_directories_require_file_access_and_stay_on_the_target(
         json!(["/storage/photos"])
     );
 }
+
+#[tokio::test]
+async fn desktop_download_folders_are_local_even_in_developer_mode() {
+    let (_directory, device, headers) = device(false);
+    let state = device.runtime_state();
+    state.prefs.set("developer_mode", true).unwrap();
+    let local = device.native_graphql().unwrap();
+    let folder = std::env::temp_dir().join("fixture-downloads");
+    let write = plain_graphql::Request::new(
+        r#"mutation($value:JSON!){setPref(key:"desktop_download_dirs",value:$value)}"#,
+    ).variables(plain_graphql::Variables::from_json(json!({"value":[folder]})));
+    let result = local.execute(write).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let too_many = plain_graphql::Request::new(
+        r#"mutation($value:JSON!){setPref(key:"desktop_download_dirs",value:$value)}"#,
+    ).variables(plain_graphql::Variables::from_json(json!({"value":vec![&folder; 9]})));
+    assert!(!local.execute(too_many).await.errors.is_empty());
+    let read = r#"{prefs(keys:["desktop_download_dirs"])}"#;
+    let result = local.execute(plain_graphql::Request::new(read)).await;
+    assert_eq!(result.data.into_json().unwrap()["prefs"]["desktop_download_dirs"], json!([folder]));
+    for operation in [
+        read,
+        r#"mutation{setPref(key:"desktop_download_dirs",value:[])}"#,
+        r#"mutation{removePref(key:"desktop_download_dirs")}"#,
+    ] {
+        let (_, result) = call(state.clone(), &headers, operation).await;
+        assert!(result.get("errors").is_some(), "{result}");
+    }
+    let (_, all) = call(state, &headers, "{prefs}").await;
+    assert!(all["data"]["prefs"].is_object());
+    assert!(all["data"]["prefs"].get("desktop_download_dirs").is_none());
+}

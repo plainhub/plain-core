@@ -5,7 +5,7 @@ use plain_graphql::Json;
 use super::authorize;
 use plain_graphql::Object;
 use plain_libs::serde_json::Value;
-use plain_rs::features::prefs::pref_keys::{PrefAccess, RECENT_SELECTED_DIRS, access};
+use plain_rs::features::prefs::pref_keys::{DESKTOP_DOWNLOAD_DIRS, PrefAccess, RECENT_SELECTED_DIRS, access};
 
 #[derive(Default)]
 pub struct PrefsMutation;
@@ -27,7 +27,7 @@ impl PrefsMutation {
         if access(&key) == Some(PrefAccess::RustOnly) {
             return Err(plain_graphql::Error::new("Preference is not accessible"));
         }
-        if key == RECENT_SELECTED_DIRS {
+        if matches!(key.as_str(), RECENT_SELECTED_DIRS | DESKTOP_DOWNLOAD_DIRS) {
             authorize(ctx, &key).await?;
         }
         super::state::remove_pref(ctx, &key).await?;

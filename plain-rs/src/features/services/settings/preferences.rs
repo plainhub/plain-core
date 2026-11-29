@@ -2,7 +2,7 @@ use crate::features::prefs::error::PreferenceErrorCode;
 use crate::features::enums::DataType;
 use crate::features::prefs::Prefs;
 use crate::features::prefs::pref_keys::{
-    AI_IMAGE_SEARCH_MODEL, MEDIA_EXCLUDED_DIRS, RECENT_SELECTED_DIRS,
+    AI_IMAGE_SEARCH_MODEL, DESKTOP_DOWNLOAD_DIRS, MEDIA_EXCLUDED_DIRS, RECENT_SELECTED_DIRS,
 };
 use crate::infrastructure::events::WsEvent;
 use plain_libs::serde_json::Value;
@@ -45,12 +45,15 @@ impl<'a> Preferences<'a> {
         if key == MEDIA_EXCLUDED_DIRS {
             crate::features::media::visibility::validate(&value)?;
         }
-        if key == RECENT_SELECTED_DIRS {
+        if matches!(key, DESKTOP_DOWNLOAD_DIRS | RECENT_SELECTED_DIRS) {
             let dirs: Vec<String> = plain_libs::serde_json::from_value(value.clone())?;
             plain_libs::anyhow::ensure!(
                 dirs.len() <= 8 && dirs.iter().all(|dir| {
-                    !dir.contains('\0') && (dir.starts_with('/') ||
-                        matches!(dir.as_bytes(), [drive, b':', b'/', ..] if drive.is_ascii_alphabetic()))
+                    !dir.contains('\0') && if key == DESKTOP_DOWNLOAD_DIRS {
+                        std::path::Path::new(dir).is_absolute()
+                    } else {
+                        dir.starts_with('/') || matches!(dir.as_bytes(), [drive, b':', b'/', ..] if drive.is_ascii_alphabetic())
+                    }
                 }),
                 "Expected at most 8 absolute directories"
             );

@@ -53,6 +53,7 @@ pref_keys! {
         SCREEN_MIRROR_QUALITY = "screen_mirror_quality",
     }
     LocalOnly {
+        DESKTOP_DOWNLOAD_DIRS = "desktop_download_dirs",
         CLIPBOARD_DIRECTIONS = "clipboard_directions",
         HTTP_PORT = "http_port",
         HTTPS_PORT = "https_port",
