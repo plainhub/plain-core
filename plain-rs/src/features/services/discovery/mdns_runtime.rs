@@ -124,6 +124,7 @@ impl Session {
     }
 }
 pub struct Runtime {
+    requires_discovery_opt_in: bool,
     id: String,
     session: Mutex<Option<Session>>,
     operation: tokio::sync::Mutex<()>,
@@ -136,6 +137,7 @@ pub struct Runtime {
 impl Default for Runtime {
     fn default() -> Self {
         Self {
+            requires_discovery_opt_in: cfg!(target_os = "ios"),
             id: plain_libs::utils::uuid::Uuid::new_v4().into_string(),
             session: Mutex::new(None),
             operation: tokio::sync::Mutex::new(()),
@@ -436,6 +438,18 @@ impl Runtime {
                 | Request::Unpublish {}
                 | Request::DebugStop { .. }
         ) {
+            if self.requires_discovery_opt_in {
+                let enabled = state.prefs
+                    .get::<bool>(crate::features::prefs::pref_keys::LAN_DISCOVERY_ENABLED)?
+                    .unwrap_or(false);
+                if !enabled {
+                    ensure!(matches!(request, Request::Receiver {}), "Local network discovery requires permission");
+                    return Ok(self.snapshot());
+                }
+                let access = state.host.call("bonjourAccess", json!({})).await
+                    .map_err(plain_libs::anyhow::Error::msg)?;
+                ensure!(access == true, "Bonjour access unavailable");
+            }
             self.initialize(state).await?;
         }
         let service = if matches!(request, Request::Publish {} | Request::Update {}) {
@@ -588,6 +602,18 @@ impl Runtime {
             }
         });
     }
+    pub async fn local_network_permission(&self, state: &CoreRuntime, granted: bool) -> Result<()> {
+        if granted {
+            if self.requires_discovery_opt_in {
+                state.prefs.set(crate::features::prefs::pref_keys::LAN_DISCOVERY_ENABLED, true)?;
+            }
+            state.mdns.permissions_changed(state.clone());
+        } else {
+            self.close(&state.host).await;
+        }
+        Ok(())
+    }
+
     pub fn permissions_changed(self: &Arc<Self>, state: CoreRuntime) {
         if self.session.lock().unwrap().is_some() {
             return;

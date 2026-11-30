@@ -524,3 +524,85 @@ async fn concurrent_permission_grants_keep_the_winning_owner_and_release_only_th
     state.host.disconnect(generation);
     core.stop_core().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn first_launch_and_network_changes_wait_for_local_discovery_consent() {
+    let _guard = TEST_LOCK.lock().await;
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let prefs = Arc::new(
+        crate::features::prefs::Prefs::load(&directory.path().join("prefs.json")).unwrap(),
+    );
+    prefs
+        .set("client_id", "706c6169-89ad-886b-9a4d-ac76b25c31f1")
+        .unwrap();
+    prefs
+        .set("mdns_hostname", "fixture-first-launch.local")
+        .unwrap();
+    let core = crate::test_runtime::Core::start(
+        directory.path(),
+        &plain_libs::utils::base64::base64_encode(&[8; 32]),
+        prefs,
+    )
+    .unwrap();
+    let mut state = core.runtime_state();
+    state.mdns = Arc::new(Runtime {
+        requires_discovery_opt_in: true,
+        ..Runtime::default()
+    });
+    let (generation, mut requests) = crate::test_support::HostRequests::connect(&state.host);
+    let mut startup = Box::pin(Runtime::host_connected(state.clone(), generation));
+    use futures_util::FutureExt;
+    assert!(
+        startup.as_mut().now_or_never().is_some(),
+        "first launch requested multicast access"
+    );
+    state.mdns.network_changed(state.clone());
+    state.mdns.permissions_changed(state.clone());
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+    assert!(requests.try_recv().is_err());
+    assert_eq!(state.mdns.snapshot()["receiver"], false);
+    assert!(state.mdns.execute(&state, Request::Start {}).await.is_err());
+    assert!(requests.try_recv().is_err());
+    let key = crate::features::prefs::pref_keys::LAN_DISCOVERY_ENABLED;
+    assert_eq!(state.prefs.get::<bool>(key).unwrap(), None);
+    state
+        .mdns
+        .local_network_permission(&state, false)
+        .await
+        .unwrap();
+    assert_eq!(state.prefs.get::<bool>(key).unwrap(), None);
+    state
+        .mdns
+        .local_network_permission(&state, true)
+        .await
+        .unwrap();
+    assert_eq!(state.prefs.get::<bool>(key).unwrap(), Some(true));
+    assert!(!crate::features::prefs::pref_keys::readable(key, true, &[]));
+    assert!(!crate::features::prefs::pref_keys::writable(key, true, &[]));
+    let host = state.host.clone();
+    let replies = tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            assert!(matches!(
+                request["method"].as_str(),
+                Some("bonjourAccess" | "mdnsMulticast")
+            ));
+            host.reply(generation, json!({"id": request["id"], "result": true}))
+                .unwrap();
+        }
+    });
+    Runtime::host_connected(state.clone(), generation).await;
+    assert_eq!(state.mdns.snapshot()["receiver"], true);
+    state.mdns.execute(&state, Request::Start {}).await.unwrap();
+    state.mdns.execute(&state, Request::Stop {}).await.unwrap();
+    assert_eq!(state.mdns.snapshot()["receiver"], true);
+    state
+        .mdns
+        .local_network_permission(&state, false)
+        .await
+        .unwrap();
+    assert_eq!(state.mdns.snapshot()["receiver"], false);
+    replies.abort();
+    core.shutdown().await;
+}

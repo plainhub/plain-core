@@ -368,6 +368,18 @@ impl HostEvents {
             return Err("host disconnected".into());
         }
 
+        #[cfg(target_os = "ios")]
+        {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct LocalNetworkPermission {
+                local_network: bool,
+            }
+            if let Ok(permission) = plain_libs::serde_json::from_str::<LocalNetworkPermission>(&payload) {
+                return self.state.mdns.local_network_permission(&self.state.core, permission.local_network)
+                    .await.map_err(|error| error.to_string());
+            }
+        }
         self.state.mdns.permissions_changed(self.state.core.clone());
         if let Err(error) = self
             .state

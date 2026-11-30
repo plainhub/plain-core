@@ -18,7 +18,7 @@ fn every_registered_key_has_the_expected_read_and_write_policy() {
         (PrefAccess::LocalOrHttpServer, "mdns_hostname"),
         (PrefAccess::LocalOrFiles, "recent_selected_dirs"),
         (PrefAccess::RemoteReadOnly, "app_home_features"),
-        (PrefAccess::RustOnly, "opaque_server_setup opaque_password_record client_id adb_token master_secret signature_private_key encryption_private_key"),
+        (PrefAccess::RustOnly, "lan_discovery_enabled opaque_server_setup opaque_password_record client_id adb_token master_secret signature_private_key encryption_private_key"),
     ];
     let expected: Vec<_> = groups
         .iter()
@@ -111,6 +111,7 @@ fn exported_constants_match_the_registered_keys() {
         MDNS_HOSTNAME,
         RECENT_SELECTED_DIRS,
         APP_HOME_FEATURES,
+        LAN_DISCOVERY_ENABLED,
         OPAQUE_SERVER_SETUP,
         OPAQUE_PASSWORD_RECORD,
         CLIENT_ID,
