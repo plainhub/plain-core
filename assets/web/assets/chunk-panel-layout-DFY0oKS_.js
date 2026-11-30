@@ -1,0 +1,1 @@
+import{E as e}from"./chunk-_plugin-vue_export-helper-VlZWXiHw.js";function t(){return e(`compactLayout`)}export{t};
