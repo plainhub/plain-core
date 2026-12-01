@@ -22,13 +22,13 @@ pub(super) struct MediaPaths {
     volumes_changed: AtomicBool,
 }
 
-const VISIBLE: &str =
-    "kind IN ('IMAGE','VIDEO','AUDIO','DOC') AND missing=0 AND trashed_at IS NULL";
+// Session-scoped media links resolve the payload even when the catalog lists it in Trash.
+const RESOLVABLE: &str = "kind IN ('IMAGE','VIDEO','AUDIO','DOC') AND missing=0";
 
-// Project visibility after the primary-key seek so SQLite cannot select the broad kind index.
+// Check availability after the primary-key seek so SQLite cannot select the broad kind index.
 static CHANGED_LOCATIONS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
-        "SELECT d.id,CASE WHEN {VISIBLE} THEN f.volume_id END,f.path FROM temp.media_path_changes d LEFT JOIN files f ON f.id=d.id"
+        "SELECT d.id,CASE WHEN {RESOLVABLE} THEN f.volume_id END,f.path FROM temp.media_path_changes d LEFT JOIN files f ON f.id=d.id"
     )
 });
 
@@ -44,7 +44,7 @@ impl MediaPaths {
             ("INSERT", "", ""),
             (
                 "UPDATE",
-                "WHEN (OLD.id,OLD.rowid,OLD.volume_id,OLD.path,OLD.kind,OLD.missing,OLD.trashed_at) IS NOT (NEW.id,NEW.rowid,NEW.volume_id,NEW.path,NEW.kind,NEW.missing,NEW.trashed_at)",
+                "WHEN (OLD.id,OLD.rowid,OLD.volume_id,OLD.path,OLD.kind,OLD.missing) IS NOT (NEW.id,NEW.rowid,NEW.volume_id,NEW.path,NEW.kind,NEW.missing)",
                 "INSERT OR IGNORE INTO media_path_changes SELECT OLD.id WHERE OLD.kind IN ('IMAGE','VIDEO','AUDIO','DOC');",
             ),
         ] {
@@ -52,14 +52,14 @@ impl MediaPaths {
             conn.execute_batch(&format!("CREATE TEMP TRIGGER media_path_{event} BEFORE {event} ON main.files {changed} BEGIN
                 {old}
                 INSERT OR IGNORE INTO media_path_changes SELECT NEW.id WHERE NEW.kind IN ('IMAGE','VIDEO','AUDIO','DOC');
-                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE rowid=NEW.rowid AND {VISIBLE};
-                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE id=NEW.id AND {VISIBLE};
-                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE NEW.missing=0 AND volume_id=NEW.volume_id AND path=NEW.path AND missing=0 AND {VISIBLE};
+                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE rowid=NEW.rowid AND {RESOLVABLE};
+                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE id=NEW.id AND {RESOLVABLE};
+                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE NEW.missing=0 AND volume_id=NEW.volume_id AND path=NEW.path AND missing=0 AND {RESOLVABLE};
                 END;"))?;
         }
         let files = conn
             .prepare(&format!(
-                "SELECT id,volume_id,path FROM files WHERE {VISIBLE}"
+                "SELECT id,volume_id,path FROM files WHERE {RESOLVABLE}"
             ))?
             .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
             .collect::<Result<_>>()?;

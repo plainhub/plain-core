@@ -1834,3 +1834,68 @@ async fn other_video_containers_serve_ranges_from_the_original_with_their_own_mi
         assert_eq!(body_bytes(response).await, original[7..16]);
     }
 }
+
+#[tokio::test]
+async fn fs_streams_a_native_video_after_moving_it_to_trash() {
+    use plain_rs::features::files::resource_link::{self, Resource, ResourceType, Scope};
+
+    let (_root, core, state, key) = test_state();
+    let storage = plain_libs::temporary::tempdir().unwrap();
+    let storage_path = storage.path().canonicalize().unwrap();
+    let active_rel = "test.mp4";
+    let trashed_rel = ".plain-trash/synthetic/test.mp4";
+    let payload = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plain-rs/testdata/video-h264-high.mp4"
+    ));
+    std::fs::write(storage_path.join(active_rel), payload).unwrap();
+    state.db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO volumes(id,identity,path,is_available) VALUES('test-volume','test-volume',?1,1)",
+            [storage_path.to_str().unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files(id,volume_id,path,file_name,kind,size_bytes,updated_at) VALUES('native-video','test-volume',?1,?1,'VIDEO',?2,'2026-01-01T00:00:00Z')",
+            plain_libs::rusqlite::params![active_rel, payload.len() as i64],
+        )
+        .unwrap();
+    });
+    let id = resource_link::seal(
+        &Scope::Session(state.native_client_id().unwrap()),
+        &key,
+        &Resource { r#type: ResourceType::Media, id: "native-video".into() },
+    )
+    .unwrap();
+    let query = format!("id={id}&action=PREVIEW");
+    let before = call_fs(&state, &query, &[range_header("bytes=2-4")]).await;
+    assert_eq!(before.status(), StatusCode::PARTIAL_CONTENT);
+    let content_range = before.headers()[header::CONTENT_RANGE].to_owned();
+    let before_bytes = body_bytes(before).await;
+    assert_eq!(before_bytes.len(), 3);
+
+    let trashed_path = storage_path.join(trashed_rel);
+    std::fs::create_dir_all(trashed_path.parent().unwrap()).unwrap();
+    std::fs::rename(storage_path.join(active_rel), &trashed_path).unwrap();
+    state.db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE files SET original_path=path,path=?1,trashed_at='2026-01-02T00:00:00Z' WHERE id='native-video'",
+            [trashed_rel],
+        )
+        .unwrap();
+    });
+
+    let after = call_fs(&state, &query, &[range_header("bytes=2-4")]).await;
+    let status = after.status();
+    let headers = after.headers().clone();
+    let bytes = body_bytes(after).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT, "{}", String::from_utf8_lossy(&bytes));
+    assert_eq!(headers[header::CONTENT_TYPE], "video/mp4");
+    assert_eq!(headers[header::CONTENT_RANGE], content_range);
+    assert_eq!(bytes, before_bytes);
+
+    state.db.with_conn(|conn| conn.execute("DELETE FROM files WHERE id='native-video'", []).unwrap());
+    let removed = call_fs(&state, &query, &[]).await;
+    assert_eq!(removed.status(), StatusCode::FORBIDDEN);
+    core.stop_core().await;
+}
