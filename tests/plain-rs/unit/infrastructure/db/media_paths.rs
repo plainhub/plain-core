@@ -54,7 +54,7 @@ fn recording_ordinary_scan_files_does_not_scan_existing_media_rows() {
         let rows: i64 = conn.query_row("SELECT count(*) FROM files WHERE last_seen_scan_id='generated-scan'", [], |row| row.get(0)).unwrap();
         assert_eq!(rows, 2);
     });
-    assert!(db.media_resource_path("seed-0").is_ok());
+    assert!(db.media_resource_location("seed-0").is_ok());
 }
 
 #[test]
@@ -66,15 +66,15 @@ fn replacement_conflicts_remove_old_media_paths_and_retain_new_media_paths() {
     ] {
         let db = super::super::Db::open(Path::new(":memory:")).unwrap();
         db.with_conn(|conn| conn.execute_batch("INSERT INTO volumes(id,identity,path,is_available) VALUES('fixture','fixture','/fixture',1); INSERT INTO files(rowid,id,volume_id,path,file_name,kind,updated_at) VALUES(41,'original','fixture','original.jpg','original.jpg','IMAGE','2026-01-01T00:00:00Z');")).unwrap();
-        assert_eq!(db.media_resource_path("original").unwrap(), "/fixture/original.jpg");
+        assert_eq!(db.media_resource_location("original").unwrap().0, "/fixture/original.jpg");
         db.with_conn(|conn| conn.execute(&format!("INSERT OR REPLACE INTO files({columns}) VALUES({values})"), [])).unwrap();
-        assert!(db.media_resource_path("original").is_err());
+        assert!(db.media_resource_location("original").is_err());
         if replacement_is_media {
-            assert_eq!(db.media_resource_path("replacement").unwrap(), "/fixture/original.jpg");
+            assert_eq!(db.media_resource_location("replacement").unwrap().0, "/fixture/original.jpg");
             db.with_conn(|conn| conn.execute("UPDATE files SET path='moved.jpg' WHERE id='replacement'", [])).unwrap();
-            assert_eq!(db.media_resource_path("replacement").unwrap(), "/fixture/moved.jpg");
+            assert_eq!(db.media_resource_location("replacement").unwrap().0, "/fixture/moved.jpg");
             db.with_conn(|conn| conn.execute("DELETE FROM files WHERE id='replacement'", [])).unwrap();
-            assert!(db.media_resource_path("replacement").is_err());
+            assert!(db.media_resource_location("replacement").is_err());
         }
     }
 }

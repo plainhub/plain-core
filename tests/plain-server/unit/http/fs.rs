@@ -1836,6 +1836,45 @@ async fn other_video_containers_serve_ranges_from_the_original_with_their_own_mi
 }
 
 #[tokio::test]
+async fn fs_previews_a_photokit_heic_by_its_catalog_filename() {
+    use plain_libs::serde_json::json;
+    use plain_rs::features::files::resource_link::{self, Resource, ResourceType, Scope};
+
+    let (_root, core, state, key) = test_state();
+    state.db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES('photos','photos','ph://',1);
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+         VALUES('photos:fixture/L0/001','photos','fixture/L0/001','Fixture.HEIC','IMAGE','2026-01-01T00:00:00Z');",
+    )).unwrap();
+    let id = resource_link::seal(
+        &Scope::Session(state.native_client_id().unwrap()),
+        &key,
+        &Resource { r#type: ResourceType::Media, id: "photos:fixture/L0/001".into() },
+    ).unwrap();
+    let (generation, mut requests) = state.host.connect();
+    let mut preview = {
+        let state = state.clone();
+        tokio::spawn(async move { call_fs(&state, &format!("id={id}&action=PREVIEW&size=LG"), &[]).await })
+    };
+    let request = tokio::select! {
+        request = requests.recv() => request.expect("PhotoKit request"),
+        response = &mut preview => panic!("preview returned without PhotoKit thumbnail: {}", response.unwrap().status()),
+        () = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("PhotoKit request timed out"),
+    };
+    assert_eq!(request["method"], "thumbnailDecode", "HEIC preview must not return the original file");
+    assert_eq!(request["params"]["path"], "ph://fixture/L0/001");
+    assert_eq!(request["params"]["width"], 1024);
+    let png = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../plain-rs/testdata/extracted-codecs/colors.png"));
+    state.thumbnails.submit(request["params"]["outputToken"].as_str().unwrap(), png.to_vec()).unwrap();
+    state.host.reply(generation, json!({"id":request["id"],"result":true})).unwrap();
+    let response = preview.await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(body_bytes(response).await, png);
+    core.stop_core().await;
+}
+
+#[tokio::test]
 async fn fs_streams_a_native_video_after_moving_it_to_trash() {
     use plain_rs::features::files::resource_link::{self, Resource, ResourceType, Scope};
 

@@ -148,12 +148,15 @@ impl FilePlatform {
                 media_id: id.into(),
             });
         }
-        let path = self.db.media_resource_path(id)?;
-        let name = Path::new(&path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| anyhow!("Media filename unavailable"))?
-            .to_owned();
+        let (path, photo_name) = self.db.media_resource_location(id)?;
+        let name = match photo_name {
+            Some(name) => name,
+            None => Path::new(&path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| anyhow!("Media filename unavailable"))?
+                .to_owned(),
+        };
         Ok(super::links::File {
             path,
             name,

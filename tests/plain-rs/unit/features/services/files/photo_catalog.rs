@@ -27,7 +27,7 @@ fn photo_snapshot_populates_shared_image_queries_and_preserves_identity() {
     let buckets = media_catalog::buckets(&db, &crate::features::prefs::Prefs::in_memory(), DataType::Image).unwrap();
     assert_eq!(buckets[0].name, "photos");
     let id = rows[0].id.clone();
-    assert_eq!(db.media_resource_path(&id).unwrap(), rows[0].path);
+    assert_eq!(db.media_resource_location(&id).unwrap(), (rows[0].path.clone(), Some("photo.jpg".into())));
     let snapshot = crate::infrastructure::db::image_catalog::snapshot(&db).unwrap();
     assert_eq!(
         crate::infrastructure::db::image_catalog::page(&db, &snapshot.revision, "", 10)
@@ -61,6 +61,7 @@ fn photo_snapshot_populates_shared_image_queries_and_preserves_identity() {
     let rows = media_catalog::rows(&db, &crate::features::prefs::Prefs::in_memory(), DataType::Image, "", MediaSortBy::NameAsc, 10, 0).unwrap();
     assert_eq!(rows[0].id, id);
     assert_eq!(rows[0].title, "edited.jpg");
+    assert_eq!(db.media_resource_location(&id).unwrap().1.as_deref(), Some("edited.jpg"));
     assert!(rows[0].favorited);
     assert!(
         rows[0]
@@ -173,7 +174,7 @@ fn photo_snapshot_stores_videos_in_the_shared_catalog_without_copying() {
     assert_eq!(videos[0].width, 1920);
     assert_eq!(media_catalog::count(&db, &crate::features::prefs::Prefs::in_memory(), DataType::Image, "").unwrap(), 1);
     assert_eq!(
-        db.media_resource_path(&videos[0].id).unwrap(),
+        db.media_resource_location(&videos[0].id).unwrap().0,
         videos[0].path
     );
     replace(&db, &assets[..1]).unwrap();

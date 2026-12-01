@@ -7,7 +7,23 @@ use std::{
     },
 };
 
-type Locations = HashMap<String, (String, String)>;
+struct Location {
+    volume: String,
+    path: String,
+    photo_name: Option<Box<str>>,
+}
+
+impl Location {
+    fn read(row: &plain_libs::rusqlite::Row<'_>, volume: String) -> Result<Self> {
+        Ok(Self {
+            volume,
+            path: row.get(2)?,
+            photo_name: row.get::<_, Option<String>>(3)?.map(String::into_boxed_str),
+        })
+    }
+}
+
+type Locations = HashMap<String, Location>;
 type Volumes = HashMap<String, String>;
 
 struct Snapshot {
@@ -28,7 +44,7 @@ const RESOLVABLE: &str = "kind IN ('IMAGE','VIDEO','AUDIO','DOC') AND missing=0"
 // Check availability after the primary-key seek so SQLite cannot select the broad kind index.
 static CHANGED_LOCATIONS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
-        "SELECT d.id,CASE WHEN {RESOLVABLE} THEN f.volume_id END,f.path FROM temp.media_path_changes d LEFT JOIN files f ON f.id=d.id"
+        "SELECT d.id,CASE WHEN {RESOLVABLE} THEN f.volume_id END,f.path,CASE WHEN f.volume_id='photos' THEN f.file_name END FROM temp.media_path_changes d LEFT JOIN files f ON f.id=d.id"
     )
 });
 
@@ -44,7 +60,7 @@ impl MediaPaths {
             ("INSERT", "", ""),
             (
                 "UPDATE",
-                "WHEN (OLD.id,OLD.rowid,OLD.volume_id,OLD.path,OLD.kind,OLD.missing) IS NOT (NEW.id,NEW.rowid,NEW.volume_id,NEW.path,NEW.kind,NEW.missing)",
+                "WHEN (OLD.id,OLD.rowid,OLD.volume_id,OLD.path,OLD.kind,OLD.missing) IS NOT (NEW.id,NEW.rowid,NEW.volume_id,NEW.path,NEW.kind,NEW.missing) OR (NEW.volume_id='photos' AND OLD.file_name IS NOT NEW.file_name)",
                 "INSERT OR IGNORE INTO media_path_changes SELECT OLD.id WHERE OLD.kind IN ('IMAGE','VIDEO','AUDIO','DOC');",
             ),
         ] {
@@ -59,9 +75,9 @@ impl MediaPaths {
         }
         let files = conn
             .prepare(&format!(
-                "SELECT id,volume_id,path FROM files WHERE {RESOLVABLE}"
+                "SELECT id,volume_id,path,CASE WHEN volume_id='photos' THEN file_name END FROM files WHERE {RESOLVABLE}"
             ))?
-            .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
+            .query_map([], |row| Ok((row.get(0)?, Location::read(row, row.get(1)?)?)))?
             .collect::<Result<_>>()?;
         Ok(Self {
             snapshot: RwLock::new(Snapshot {
@@ -104,7 +120,7 @@ impl MediaPaths {
                     let volume: Option<String> = row.get(1)?;
                     delta.push((
                         row.get::<_, String>(0)?,
-                        volume.map(|v| row.get(2).map(|p| (v, p))).transpose()?,
+                        volume.map(|volume| Location::read(row, volume)).transpose()?,
                     ));
                 }
                 drop(rows);
@@ -135,12 +151,12 @@ impl MediaPaths {
         }
     }
 
-    fn resolve(&self, id: &str) -> plain_libs::anyhow::Result<String> {
+    fn resolve(&self, id: &str) -> plain_libs::anyhow::Result<(String, Option<String>)> {
         let view = self.snapshot.read().unwrap();
         if let Some(error) = &view.error {
             plain_libs::anyhow::bail!("{error}");
         }
-        let (volume, path) = view
+        let Location { volume, path, photo_name } = view
             .files
             .get(id)
             .ok_or_else(|| plain_libs::anyhow::anyhow!("Media unavailable"))?;
@@ -148,16 +164,17 @@ impl MediaPaths {
             .volumes
             .get(volume)
             .ok_or_else(|| plain_libs::anyhow::anyhow!("Media unavailable"))?;
-        Ok(if root.ends_with('/') {
+        let path = if root.ends_with('/') {
             format!("{root}{path}")
         } else {
             format!("{root}/{path}")
-        })
+        };
+        Ok((path, photo_name.as_deref().map(str::to_owned)))
     }
 }
 
 impl super::Db {
-    pub(crate) fn media_resource_path(&self, id: &str) -> plain_libs::anyhow::Result<String> {
+    pub(crate) fn media_resource_location(&self, id: &str) -> plain_libs::anyhow::Result<(String, Option<String>)> {
         self.1.media_paths.resolve(id)
     }
 }
