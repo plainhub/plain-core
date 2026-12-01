@@ -1,6 +1,6 @@
+use super::archives::{ArchiveReader, photo_path};
 use crate::features::capability::Capability;
 use crate::features::enums::DataType;
-use crate::features::services::files::archives::ArchiveReader;
 use crate::runtime::Runtime as CoreRuntime;
 use plain_libs::serde_json::{Value, json};
 use serde::Deserialize;
@@ -162,10 +162,15 @@ async fn build_download(
         crate::features::services::files::links::authorize_path(state, &path.to_string_lossy())
             .map_err(|error| Error::Denied(error.to_string()))?;
     }
-    let _staging = staging;
     let reader = state
         .archives
-        .build(items, permit, state.stop.clone())
+        .build_with_inputs(
+            items,
+            permit,
+            state.stop.clone(),
+            staging,
+            Some(state.clone()),
+        )
         .await
         .map_err(Error::Invalid)?;
     Ok(Download {
@@ -323,16 +328,30 @@ async fn media_entries(
     )
     .await
     .map_err(plain_libs::anyhow::Error::msg)?;
-    Ok(rows
-        .iter()
-        .filter_map(|row| Some((PathBuf::from(row["path"].as_str()?), String::new())))
-        .collect())
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(path) = row["path"].as_str() else {
+            continue;
+        };
+        if path.starts_with("ph://") {
+            let id = row["id"]
+                .as_str()
+                .ok_or_else(|| plain_libs::anyhow::anyhow!("PhotoKit media ID is missing"))?;
+            let file = state.file_platform.resource_media_file(id).await?;
+            plain_libs::anyhow::ensure!(file.path == path, "PhotoKit selection changed");
+            plain_libs::anyhow::ensure!(!file.name.is_empty(), "PhotoKit filename is missing");
+            items.push((PathBuf::from(file.path), file.name));
+        } else {
+            items.push((PathBuf::from(path), String::new()));
+        }
+    }
+    Ok(items)
 }
 
 /// Media archives are flat. Reserve original names up front so a generated
 /// suffix cannot take the name of a later photo.
 fn assign_media_entry_names(items: &mut [(PathBuf, String)]) -> plain_libs::anyhow::Result<()> {
-    for (path, name) in items.iter_mut() {
+    for (path, name) in items.iter_mut().filter(|(_, name)| name.is_empty()) {
         *name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -425,7 +444,10 @@ async fn zip_items(
         DataType::File => Ok(temp_file_entries(state, &request.id)),
         _ => plain_libs::anyhow::bail!("unsupported archive type"),
     }?;
-    items.retain(|(path, _)| path.is_file());
+    items.retain(|(path, _)| match photo_path(path) {
+        Some(_) => is_media,
+        None => path.is_file(),
+    });
     if is_media {
         assign_media_entry_names(&mut items)?;
     }

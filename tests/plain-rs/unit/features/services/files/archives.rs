@@ -69,6 +69,7 @@ fn malformed_names_fail_before_sources_are_read_or_staging_is_created() {
                 (missing.clone(), "valid.txt".into()),
                 (missing, name.into()),
             ],
+            None,
         )
         .err()
         .unwrap();

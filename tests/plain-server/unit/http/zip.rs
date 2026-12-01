@@ -118,6 +118,87 @@ async fn encrypted_media_download_preserves_all_selected_bytes_and_disambiguates
     core.stop_core().await;
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test]
+async fn encrypted_media_download_includes_photokit_originals() {
+    check_photo_archive(false).await;
+    check_photo_archive(true).await;
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn check_photo_archive(mixed: bool) {
+    use plain_rs::features::files::resource_link::{self, ResourcePurpose, Scope};
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::server::ContentServer::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    state.db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES('photos','photos','ph://',1);
+         INSERT INTO files(id,volume_id,path,file_name,kind,title,updated_at)
+         VALUES('photos:fixture/L0/001','photos','fixture/L0/001','Actual.HEIC','IMAGE','Actual.HEIC','2026-01-01T00:00:00Z');",
+    )).unwrap();
+    let query = if mixed {
+        let path = directory.path().join("neighbor.jpg");
+        std::fs::write(&path, b"ordinary image").unwrap();
+        state.db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO volumes(id,identity,path,is_available) VALUES('fixture','fixture',?1,1)",
+                [directory.path().to_str().unwrap()],
+            ).unwrap();
+            conn.execute_batch(
+                "INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+                 VALUES('ordinary','fixture','neighbor.jpg','neighbor.jpg','IMAGE','2026-01-01T00:00:00Z');",
+            )
+        }).unwrap();
+        "ids:photos:fixture/L0/001,ordinary"
+    } else {
+        "ids:photos:fixture/L0/001"
+    };
+    let scope = Scope::Session(state.native_client_id().unwrap());
+    let key = plain_rs::features::sessions::token_key(&state.native_url_token().unwrap()).unwrap();
+    let payload = json!({"type":"IMAGE","query":query,"name":"selected.zip"}).to_string();
+    let id = resource_link::encrypt(&scope, ResourcePurpose::ZipFiles, &key, payload.as_bytes()).unwrap();
+    let (generation, mut requests) = state.host.connect();
+    let mut task = {
+        let state = state.clone();
+        tokio::spawn(async move {
+            files(State(state), Query(Params { id }), Request::new(Body::empty())).await
+        })
+    };
+    let request = tokio::select! {
+        response = &mut task => panic!("archive returned before reading the selected photo: {}", response.unwrap().status()),
+        request = requests.recv() => request.expect("photo resource stream"),
+        () = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("photo resource request timed out"),
+    };
+    assert_eq!(request["method"], "fileResourceStream");
+    let stream = state.resources.attach_native(request["params"]["id"].as_str().unwrap(), generation).unwrap();
+    state.host.reply(generation, json!({"id":request["id"],"result":null})).unwrap();
+    let metadata: plain_libs::serde_json::Value =
+        plain_libs::serde_json::from_str(&stream.next_request().await.unwrap().unwrap()).unwrap();
+    assert_eq!(metadata, json!({"path":"ph://fixture/L0/001","file":true}));
+    let original = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../plain-rs/testdata/still-images/rgb.heic"));
+    let mut file = plain_libs::temporary::tempfile().unwrap();
+    std::io::Write::write_all(&mut file, b"prefix").unwrap();
+    std::io::Write::write_all(&mut file, original).unwrap();
+    std::io::Write::write_all(&mut file, b"suffix").unwrap();
+    stream.file(plain_rs::infrastructure::host::resource_stream::NativeResourceFile::new(
+        file, 6, original.len() as i64,
+    ).unwrap()).await.unwrap();
+    let response = task.await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = plain_libs::axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let mut archive = plain_libs::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(archive.len(), if mixed { 2 } else { 1 });
+    let mut bytes = Vec::new();
+    archive.by_name("Actual.HEIC").unwrap().read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, original);
+    if mixed {
+        bytes.clear();
+        archive.by_name("neighbor.jpg").unwrap().read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"ordinary image");
+    }
+    core.stop_core().await;
+}
+
 #[tokio::test]
 async fn shared_directory_download_preserves_empty_directories_and_excludes_outside_links() {
     for with_file in [false, true] {

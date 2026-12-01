@@ -1,3 +1,4 @@
+use crate::runtime::Runtime as CoreRuntime;
 use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -63,22 +64,29 @@ impl Archives {
         permit: OwnedSemaphorePermit,
         stop: watch::Receiver<bool>,
     ) -> Result<ArchiveReader, String> {
-        self.build_with_inputs(items, permit, stop, ()).await
+        self.build_with_inputs(items, permit, stop, (), None)
+            .await
     }
 
-    pub async fn build_with_inputs<Inputs: Send + 'static>(
+    pub(super) async fn build_with_inputs<Inputs: Send + 'static>(
         &self,
         items: Vec<(PathBuf, String)>,
         permit: OwnedSemaphorePermit,
         stop: watch::Receiver<bool>,
         input_guard: Inputs,
+        photos: Option<CoreRuntime>,
     ) -> Result<ArchiveReader, String> {
         ensure_running(&stop)?;
         let directory = self.cache.root().join("archives");
+        let runtime = tokio::runtime::Handle::current();
         let (file, staging, size, permit) = tokio::task::spawn_blocking(move || {
             let _input_guard = input_guard;
             let _permit = permit;
-            let (file, staging) = build_archive(&directory, items)?;
+            let (file, staging) = build_archive(
+                &directory,
+                items,
+                photos.as_ref().map(|photos| (&runtime, photos)),
+            )?;
             let size = file.metadata()?.len();
             Ok::<_, plain_libs::anyhow::Error>((file, staging, size, _permit))
         })
@@ -149,9 +157,14 @@ fn ensure_running(stop: &watch::Receiver<bool>) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn photo_path(path: &Path) -> Option<&str> {
+    path.to_str().filter(|path| path.starts_with("ph://"))
+}
+
 fn build_archive(
     directory: &Path,
     items: Vec<(PathBuf, String)>,
+    photos: Option<(&tokio::runtime::Handle, &CoreRuntime)>,
 ) -> plain_libs::anyhow::Result<(std::fs::File, StagedFile)> {
     plain_libs::anyhow::ensure!(!items.is_empty(), "nothing to zip");
     let items = items
@@ -191,6 +204,22 @@ fn build_archive(
         .compression_method(plain_libs::zip::CompressionMethod::Deflated);
     let mut buffer = vec![0; 64 * 1024];
     for (source, entry_name) in items {
+        if let Some(path) = photo_path(&source) {
+            let (runtime, state) = photos
+                .ok_or_else(|| plain_libs::anyhow::anyhow!("PhotoKit archive input is unavailable"))?;
+            let mut reader = runtime
+                .block_on(super::photo_catalog::open_resource(
+                    &state.db,
+                    &state.resources,
+                    path,
+                    state.stop.clone(),
+                ))
+                .and_then(|file| file.into_reader())
+                .map_err(plain_libs::anyhow::Error::msg)?;
+            writer.start_file(entry_name, options)?;
+            std::io::copy(&mut reader, &mut writer)?;
+            continue;
+        }
         if source.is_dir() {
             writer.add_directory(format!("{}/", entry_name.trim_end_matches('/')), options)?;
             continue;
