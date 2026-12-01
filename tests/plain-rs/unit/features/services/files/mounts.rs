@@ -69,3 +69,30 @@ fn linux_mount_conversion_retains_partition_identity_and_nullable_metadata() {
     assert!(facts["mountPoint"].is_null());
     assert!(facts["usedBytes"].is_null());
 }
+
+#[test]
+fn windows_mounts_expose_the_index_root_and_round_trip_in_directory_queries() {
+    for (native, root) in [
+        (r"C:\", "C:/"),
+        (r"D:\Mounted Volumes\Data\", "D:/Mounted Volumes/Data/"),
+    ] {
+        let disk = plain_libs::system_metrics::Disk {
+            mount_point: native.into(),
+            name: "Fixture".into(),
+            file_system: "NTFS".into(),
+            total_bytes: 100,
+            available_bytes: 40,
+            removable: false,
+        };
+        let mount = disk_mount(&disk, '\\');
+        assert_eq!(mount.mount_point, root);
+        assert_eq!(mount.path, root);
+        assert_eq!(mount.id, native);
+        assert_eq!(mount.disk_id, native);
+        let query = format!(r#"parent:"{}" type:INTERNAL_STORAGE"#, mount.mount_point);
+        assert_eq!(
+            plain_libs::utils::search_dsl::field_value(&query, "parent").as_deref(),
+            Some(root)
+        );
+    }
+}

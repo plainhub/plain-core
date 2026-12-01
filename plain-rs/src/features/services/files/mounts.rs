@@ -22,32 +22,35 @@ pub fn list() -> Vec<MountFacts> {
     disks
         .iter()
         .filter(|disk| should_include_mount(disk.mount_point.to_string_lossy().as_ref()))
-        .map(|disk| {
-            let mount_point = disk.mount_point.to_string_lossy().into_owned();
-            let total_bytes = disk.total_bytes.min(i64::MAX as u64) as i64;
-            let free_bytes = disk.available_bytes.min(i64::MAX as u64) as i64;
-            let fs_type = disk.file_system.to_string_lossy().into_owned();
-            let remote = is_remote_filesystem(&fs_type);
-            MountFacts {
-                id: mount_point.clone(),
-                name: disk.name.to_string_lossy().into_owned(),
-                path: mount_point.clone(),
-                mount_point: mount_point.clone(),
-                fs_type,
-                total_bytes,
-                used_bytes: total_bytes.saturating_sub(free_bytes),
-                free_bytes,
-                remote,
-                drive_type: if mount_point.starts_with("/Volumes/") {
-                    "USB_STORAGE"
-                } else {
-                    "INTERNAL_STORAGE"
-                }
-                .into(),
-                disk_id: mount_point,
-            }
-        })
+        .map(|disk| disk_mount(disk, std::path::MAIN_SEPARATOR))
         .collect()
+}
+
+fn disk_mount(disk: &plain_libs::system_metrics::Disk, separator: char) -> MountFacts {
+    let native_path = disk.mount_point.to_string_lossy();
+    let mount_point = native_path.replace(separator, "/");
+    let total_bytes = disk.total_bytes.min(i64::MAX as u64) as i64;
+    let free_bytes = disk.available_bytes.min(i64::MAX as u64) as i64;
+    let fs_type = disk.file_system.to_string_lossy().into_owned();
+    let remote = is_remote_filesystem(&fs_type);
+    MountFacts {
+        id: native_path.to_string(),
+        name: disk.name.to_string_lossy().into_owned(),
+        path: mount_point.clone(),
+        mount_point,
+        fs_type,
+        total_bytes,
+        used_bytes: total_bytes.saturating_sub(free_bytes),
+        free_bytes,
+        remote,
+        drive_type: if native_path.starts_with("/Volumes/") {
+            "USB_STORAGE"
+        } else {
+            "INTERNAL_STORAGE"
+        }
+        .into(),
+        disk_id: native_path.into_owned(),
+    }
 }
 
 pub fn native_facts() -> Result<plain_libs::serde_json::Value, String> {
