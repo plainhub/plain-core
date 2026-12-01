@@ -84,24 +84,27 @@ impl ImagesQuery {
         sort_by: plain_rs::features::prefs::settings::ImageSortBy,
     ) -> plain_graphql::Result<Vec<Image>> {
         public_gate::require(ctx, prefs(ctx), &[FEATURE])?;
-        let items = Value::Array(
-            plain_rs::features::services::images::search::rows(
-                &crate::graphql::resolvers::media::query::catalog(
-                    ctx,
-                    plain_rs::features::enums::DataType::Image,
-                )
-                .await?,
-                ctx.data_unchecked::<Arc<plain_rs::features::services::images::models::Runtime>>(),
-                &text_field(&query),
-                &query,
-                offset,
-                limit,
-                sort_by.as_str(),
+        let items = plain_rs::features::services::images::search::rows(
+            &crate::graphql::resolvers::media::query::catalog(
+                ctx,
+                plain_rs::features::enums::DataType::Image,
             )
-            .await
-            .map_err(plain_graphql::Error::new)?,
-        );
-        Ok(rows(&items, image))
+            .await?,
+            ctx.data_unchecked::<Arc<plain_rs::features::services::images::models::Runtime>>(),
+            &text_field(&query),
+            &query,
+            offset,
+            limit,
+            sort_by.as_str(),
+        )
+        .await
+        .map_err(plain_graphql::Error::new)?;
+        #[cfg(any(target_os = "ios", test))]
+        {
+            let state = ctx.data_unchecked::<plain_rs::runtime::Runtime>();
+            state.file_platform.photos.schedule_sizes(state, &items);
+        }
+        Ok(rows(&Value::Array(items), image))
     }
 }
 

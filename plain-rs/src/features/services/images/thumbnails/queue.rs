@@ -19,6 +19,7 @@ pub(crate) struct Generation {
 
 pub(super) enum Job {
     Thumbnail(Generation),
+    Photo { key: String, request: Request },
     #[cfg(feature = "runtime-media")]
     ThumbHash {
         path: String,
@@ -31,6 +32,7 @@ impl Job {
     fn key(&self) -> &str {
         match self {
             Self::Thumbnail(request) => &request.key,
+            Self::Photo { key, .. } => key,
             #[cfg(feature = "runtime-media")]
             Self::ThumbHash { path, .. } => path,
         }
@@ -170,6 +172,8 @@ impl Queue {
     async fn complete(state: &CoreRuntime, job: Job) {
         let result = match &job {
             Job::Thumbnail(request) => Thumbnails::generate(state, request).await,
+            Job::Photo { request, .. } => super::decode_sdk(state, request, false)
+                .await.map(|bytes| bytes.map(bytes::Bytes::from)),
             #[cfg(feature = "runtime-media")]
             Job::ThumbHash { path, video, size } => {
                 plain_libs::media::thumbnails::render_thumb_hash(path, *video, *size)

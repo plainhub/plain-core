@@ -136,3 +136,93 @@ fn photo_snapshot_stores_videos_in_the_shared_catalog_without_copying() {
     replace(&db, &assets[..1]).unwrap();
     assert_eq!(media_catalog::count(&db, &crate::features::prefs::Prefs::in_memory(), DataType::Video, "").unwrap(), 0);
 }
+
+#[tokio::test]
+async fn reading_a_photo_original_records_exact_bytes_until_it_is_edited() {
+    use crate::infrastructure::host::{
+        resource_stream::NativeResourceFile,
+        resources::NativeResources,
+    };
+    use std::{io::Read, sync::Arc};
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let db = Arc::new(Db::open(&directory.path().join("db")).unwrap());
+    let mut asset: Asset = plain_libs::serde_json::from_value(json!({
+        "id":"photo/L0/001","name":"photo.jpg","mediaType":1,"durationMs":0,"width":800,
+        "height":600,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
+        "favorite":false
+    })).unwrap();
+    replace(&db, std::slice::from_ref(&asset)).unwrap();
+    let size = || media_catalog::rows(&db, &crate::features::prefs::Prefs::in_memory(),
+        DataType::Image, "", MediaSortBy::NameAsc, 10, 0).unwrap()[0].size_bytes;
+    assert_eq!(size(), 0);
+
+    let host = Arc::new(Host::default());
+    let (generation, mut requests) = host.connect();
+    let resources = Arc::new(NativeResources::new(host.clone()));
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let path = "ph://photo/L0/001";
+    let opened = {
+        let (resources, db) = (resources.clone(), db.clone());
+        tokio::spawn(async move { open_resource(&db, &resources, path, stopped).await.unwrap() })
+    };
+    let request = requests.recv().await.unwrap();
+    assert_eq!(request["method"], "fileResourceStream");
+    let stream = resources.attach_native(request["params"]["id"].as_str().unwrap(), generation).unwrap();
+    host.reply(generation, json!({"id":request["id"],"result":null})).unwrap();
+    let native: plain_libs::serde_json::Value =
+        plain_libs::serde_json::from_str(&stream.next_request().await.unwrap().unwrap()).unwrap();
+    assert_eq!(native, json!({"path":path,"file":true}));
+    let bytes = b"complete photo resource";
+    let file = directory.path().join("synthetic-photo");
+    std::fs::write(&file, bytes).unwrap();
+    stream.file(NativeResourceFile::new(std::fs::File::open(file).unwrap(),0,bytes.len() as i64).unwrap()).await.unwrap();
+    let mut original = Vec::new();
+    opened.await.unwrap().into_reader().unwrap().read_to_end(&mut original).unwrap();
+    assert_eq!(original, bytes);
+    assert_eq!(size(), bytes.len() as i64);
+    replace(&db, std::slice::from_ref(&asset)).unwrap();
+    assert_eq!(size(), bytes.len() as i64);
+    asset.updated_at = "2026-01-02T00:00:00Z".into();
+    replace(&db, &[asset]).unwrap();
+    assert_eq!(size(), 0);
+}
+
+#[tokio::test]
+async fn photo_list_measures_exact_sizes_in_background_and_discards_old_results() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::test_runtime::Core::open(directory.path()).unwrap();
+    let state = core.runtime_state();
+    let (generation, mut requests) = state.host.connect();
+    let mut events = state.events.subscribe();
+    let mut asset: Asset = plain_libs::serde_json::from_value(json!({
+        "id":"photo/L0/001","name":"photo.jpg","mediaType":1,"durationMs":0,"width":800,
+        "height":600,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z",
+        "favorite":false
+    })).unwrap();
+    replace(&state.db, std::slice::from_ref(&asset)).unwrap();
+    let read_rows = || media_catalog::rows(&state.db, &state.prefs, DataType::Image, "", MediaSortBy::NameAsc, 10, 0).unwrap();
+    let rows = |asset: &Asset| [json!({"path":"ph://photo/L0/001","updatedAt":asset.updated_at,"size":0})];
+    let catalog = &state.file_platform.photos;
+    let wait = std::time::Duration::from_secs(1);
+
+    catalog.schedule_sizes(&state, &rows(&asset));
+    let first = tokio::time::timeout(wait, requests.recv()).await.expect("background size request").unwrap();
+    assert_eq!(first["method"], "systemFileResource");
+    assert_eq!(first["params"]["operation"], "size");
+    assert_eq!(first["params"]["path"], "ph://photo/L0/001");
+    assert_eq!(read_rows()[0].size_bytes, 0);
+    catalog.schedule_sizes(&state, &rows(&asset));
+
+    asset.updated_at = "2026-01-02T00:00:00Z".into();
+    replace(&state.db, std::slice::from_ref(&asset)).unwrap();
+    catalog.schedule_sizes(&state, &rows(&asset));
+    state.host.reply(generation, json!({"id":first["id"],"result":1234})).unwrap();
+
+    let second = tokio::time::timeout(wait, requests.recv()).await.expect("updated size request").unwrap();
+    assert_eq!(read_rows()[0].size_bytes, 0);
+    state.host.reply(generation, json!({"id":second["id"],"result":5678})).unwrap();
+    let event = tokio::time::timeout(wait, events.recv()).await.unwrap().unwrap();
+    assert_eq!(event.event_type, crate::infrastructure::events::MEDIA_UPDATED);
+    assert_eq!(read_rows()[0].size_bytes, 5678);
+    core.stop_core().await;
+}

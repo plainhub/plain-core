@@ -164,7 +164,7 @@ async fn serve(state: ServerState, parameters: Parameters, mut headers: HeaderMa
                 #[cfg(feature = "http_transport")]
                 {
                     match file_response::resource::respond(
-                        &state.resources,
+                        &state,
                         &path,
                         state.stop.clone(),
                         &headers,

@@ -222,6 +222,48 @@ async fn images_carry_their_row_and_their_tags() {
 }
 
 #[tokio::test]
+async fn images_returns_without_waiting_and_reports_measured_photo_size_on_refresh() {
+    let (measured, mut counts) = tokio::sync::mpsc::unbounded_channel();
+    let (_dir, schema, db) = fixture_seeded(
+        GRANTED,
+        true,
+        |db| {
+            db.with_conn(|conn| conn.execute_batch(
+                "INSERT INTO volumes(id,identity,path,is_available) VALUES('photos','photos','ph://',1);
+                 INSERT INTO files(id,volume_id,path,file_name,kind,size_bytes,created_at,updated_at,title,indexed)
+                 VALUES('photos:fixture/L0/001','photos','fixture/L0/001','photo.jpg','IMAGE',0,
+                 '2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z','photo.jpg',1);",
+            )).unwrap();
+        },
+        move |method, params| {
+            assert_eq!(method, "systemFileResource");
+            assert_eq!(params["operation"], "size");
+            measured.send(params["path"].clone()).unwrap();
+            json!(4576)
+        },
+    );
+    let query = r#"{ images(query:"",offset:0,limit:1,sortBy:NAME_ASC) { path size } }"#;
+    let first = schema.execute(query).await;
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert_eq!(first.data.into_json().unwrap()["images"], json!([{"path":"ph://fixture/L0/001","size":0}]));
+    let path = tokio::time::timeout(std::time::Duration::from_secs(1), counts.recv())
+        .await.expect("images query schedules an exact size measurement").unwrap();
+    assert_eq!(path, "ph://fixture/L0/001");
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        loop {
+            let rows = db.media_file_list(DataType::Image, 1, 0).unwrap();
+            if rows[0].size_bytes == 4576 { break; }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+
+    let refreshed = schema.execute(query).await;
+    assert!(refreshed.errors.is_empty(), "{:?}", refreshed.errors);
+    assert_eq!(refreshed.data.into_json().unwrap()["images"][0]["size"], 4576);
+    assert!(counts.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn filename_search_receives_the_complete_query_without_loaded_models() {
     let (_dir, schema, _) = fixture_seeded(
         GRANTED,

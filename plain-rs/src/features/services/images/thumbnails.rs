@@ -298,6 +298,28 @@ impl Thumbnails {
         self.get_exact(state, request).await
     }
 
+    pub(crate) async fn photo(
+        &self,
+        path: String,
+        edge: u32,
+        access_order: u64,
+    ) -> Result<Option<Bytes>, Error> {
+        // PhotoKit owns access control and caching for Photos assets. Reuse
+        // the work queue without persisting a second cache of private photos.
+        let key = format!("photo:{edge}:{path}");
+        let request = Request {
+            path,
+            width: edge,
+            height: edge,
+            center_crop: false,
+            short_edge: None,
+            file_id: String::new(),
+            file_name: String::new(),
+            access_order: None,
+        };
+        self.queue.submit(Job::Photo { key, request }, access_order).await.map_err(Error)
+    }
+
     pub(crate) async fn get_exact(
         &self,
         state: &CoreRuntime,

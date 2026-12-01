@@ -16,6 +16,14 @@ pub enum Size {
 }
 
 impl Size {
+    fn edge(self) -> u32 {
+        match self {
+            Self::ExtraSmall => 128,
+            Self::Small => crate::features::services::images::thumbnails::THUMBNAIL_SIZE,
+            Self::Large => 1024,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ExtraSmall => "XS",
@@ -148,6 +156,22 @@ pub async fn read(
         });
     }
     if path.starts_with("content://") || path.starts_with("ph://") {
+        if preview
+            && path.starts_with("ph://")
+            && let Some(size) = options.size
+            && (size != Size::Large || {
+                let mime = plain_libs::utils::mime::mime_from_ext(filename);
+                mime.starts_with("image/") && mime != "image/gif"
+            })
+        {
+            return Ok(Content::Thumbnail {
+                bytes: state
+                    .thumbnails
+                    .photo(path.clone(), size.edge(), options.access_order)
+                    .await,
+                name: filename.to_owned(),
+            });
+        }
         if options.action == Action::Probe {
             return read_codec(state, &path).await;
         }
@@ -269,11 +293,7 @@ pub async fn read(
         };
         if !animated {
             if let Some(size) = options.size {
-                let short_edge = match size {
-                    Size::ExtraSmall => 128,
-                    Size::Small => crate::features::services::images::thumbnails::THUMBNAIL_SIZE,
-                    Size::Large => 1024,
-                };
+                let short_edge = size.edge();
                 let bytes = state
                     .thumbnails
                     .get_exact(

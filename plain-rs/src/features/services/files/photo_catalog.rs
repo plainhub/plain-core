@@ -2,6 +2,8 @@ use crate::infrastructure::{db::Db, host::bridge::Host};
 use serde::Deserialize;
 use plain_libs::serde_json::json;
 
+mod sizes;
+
 const ID_PREFIX: &str = "photos:";
 
 pub(super) fn system_id(id: &str) -> Option<&str> {
@@ -18,7 +20,10 @@ pub(super) async fn delete_assets(host: &Host, ids: &[String]) -> Result<bool, S
 }
 
 #[derive(Default)]
-pub struct PhotoCatalog(tokio::sync::Mutex<Option<(u64, String, usize)>>);
+pub struct PhotoCatalog {
+    snapshot: tokio::sync::Mutex<Option<(u64, String, usize)>>,
+    sizes: sizes::Sizes,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -41,8 +46,12 @@ struct Snapshot {
 }
 
 impl PhotoCatalog {
+    pub fn schedule_sizes(&self, state: &crate::runtime::Runtime, rows: &[plain_libs::serde_json::Value]) {
+        self.sizes.schedule(state, rows);
+    }
+
     pub async fn sync(&self, db: &Db, host: &Host) -> Result<(), String> {
-        let mut current = self.0.lock().await;
+        let mut current = self.snapshot.lock().await;
         let generation = host.generation().ok_or("host disconnected")?;
         let snapshot: Snapshot =
             plain_libs::serde_json::from_value(host.call("photoCatalogSnapshot", json!({})).await?)
@@ -78,6 +87,48 @@ impl PhotoCatalog {
     }
 }
 
+/// Record the exact length only if the resource still belongs to the same
+/// catalog revision and hasn't been removed or replaced in the meantime.
+pub async fn open_resource(
+    db: &Db,
+    resources: &crate::infrastructure::host::resources::NativeResources,
+    path: &str,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> Result<crate::infrastructure::host::resource_stream::NativeResourceFile, String> {
+    let path_id = path.strip_prefix("ph://").ok_or("Photo resource URI required")?;
+    let revision = pending_revision(db, path_id);
+    let file = resources.read_file(path, stop).await?;
+    if let Some(revision) = revision.filter(|_| file.length > 0) {
+        save_size(db, path_id, &revision, file.length);
+    }
+    Ok(file)
+}
+
+fn pending_revision(db: &Db, path_id: &str) -> Option<String> {
+    use plain_libs::rusqlite::OptionalExtension;
+    db.with_conn(|conn| {
+        conn.query_row(
+            "SELECT updated_at FROM files WHERE volume_id='photos' AND path=?1 AND missing=0 AND size_bytes=0",
+            [path_id],
+            |row| row.get::<_, String>(0),
+        ).optional()
+    }).unwrap_or_else(|error| {
+        log::warn!("Could not read photo revision for byte length: {error}");
+        None
+    })
+}
+
+fn save_size(db: &Db, path_id: &str, revision: &str, length: i64) -> bool {
+    use plain_libs::rusqlite::params;
+    db.with_conn(|conn| conn.execute(
+        "UPDATE files SET size_bytes=?1 WHERE volume_id='photos' AND path=?2 AND updated_at=?3 AND missing=0 AND size_bytes=0",
+        params![length, path_id, revision],
+    )).map(|updated| updated > 0).unwrap_or_else(|error| {
+        log::warn!("Could not store photo byte length: {error}");
+        false
+    })
+}
+
 fn replace(db: &Db, assets: &[Asset]) -> plain_libs::rusqlite::Result<()> {
     use plain_libs::rusqlite::params;
     for asset in assets {
@@ -105,7 +156,7 @@ fn replace(db: &Db, assets: &[Asset]) -> plain_libs::rusqlite::Result<()> {
             let id = format!("{ID_PREFIX}{}", asset.id);
             let kind = if asset.media_type == 1 { "IMAGE" } else { "VIDEO" };
             let mime = plain_libs::utils::mime::mime_from_ext(&asset.name);
-            let changed = tx.execute("UPDATE files SET file_name=?3,created_at=?4,taken_at=?4,updated_at=?5,width=?6,height=?7,title=?3,favorited=?8,kind=?9,duration_ms=?10,mime_type=?11,missing=0,indexed=1 WHERE id=?1 AND volume_id='photos' AND path=?2", params![id, asset.id, asset.name, created, updated, asset.width, asset.height, asset.favorite, kind, asset.duration_ms, mime])?;
+            let changed = tx.execute("UPDATE files SET file_name=?3,created_at=?4,taken_at=?4,size_bytes=CASE WHEN updated_at=?5 THEN size_bytes ELSE 0 END,updated_at=?5,width=?6,height=?7,title=?3,favorited=?8,kind=?9,duration_ms=?10,mime_type=?11,missing=0,indexed=1 WHERE id=?1 AND volume_id='photos' AND path=?2", params![id, asset.id, asset.name, created, updated, asset.width, asset.height, asset.favorite, kind, asset.duration_ms, mime])?;
             if changed == 0 {
                 tx.execute("INSERT INTO files(id,volume_id,path,file_name,kind,size_bytes,created_at,updated_at,width,height,taken_at,title,favorited,duration_ms,mime_type) VALUES(?1,'photos',?2,?3,?9,0,?4,?5,?6,?7,?4,?3,?8,?10,?11)", params![id, asset.id, asset.name, created, updated, asset.width, asset.height, asset.favorite, kind, asset.duration_ms, mime])?;
             }
