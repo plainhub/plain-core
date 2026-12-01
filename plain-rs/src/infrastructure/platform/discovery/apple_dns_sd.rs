@@ -18,6 +18,12 @@ const MORE_COMING: u32 = 1;
 const IPV4: u32 = 1;
 const SERVICE_TYPE: &str = "_plainapp._tcp";
 
+#[cfg(target_os = "ios")]
+#[path = "apple_host_alias.rs"]
+mod host_alias;
+#[cfg(target_os = "ios")]
+pub(crate) use host_alias::update_host_alias;
+
 type BrowseReply = unsafe extern "C" fn(
     DnsRef,
     u32,

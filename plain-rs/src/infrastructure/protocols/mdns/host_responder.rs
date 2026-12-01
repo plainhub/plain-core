@@ -118,6 +118,8 @@ pub fn stop() {
     let _guard = LIFECYCLE.lock().unwrap();
     GENERATION.fetch_add(1, Ordering::SeqCst);
     clear_service_inner();
+    #[cfg(target_os = "ios")]
+    crate::infrastructure::platform::discovery::apple_dns_sd::update_host_alias("", &[]);
     INNER.running.store(false, Ordering::SeqCst);
     IPV6_RUNNING.store(false, Ordering::SeqCst);
     INNER.socket.write().unwrap().take();
@@ -251,6 +253,8 @@ fn restart_socket_inner() -> bool {
 
     let candidates = candidate_interfaces();
     if candidates.is_empty() {
+        #[cfg(target_os = "ios")]
+        crate::infrastructure::platform::discovery::apple_dns_sd::update_host_alias("", &[]);
         log::error!("mDNS: no candidate interfaces found");
         return false;
     }
@@ -430,30 +434,33 @@ fn broadcast_service() {
         return;
     };
     let candidates = candidate_interfaces();
+    let service = INNER.service_info.read().unwrap().clone();
+    let hostname = INNER.hostname.read().unwrap().clone();
+    #[cfg(target_os = "ios")]
+    crate::infrastructure::platform::discovery::apple_dns_sd::update_host_alias(&hostname, &candidates);
     if candidates.is_empty() {
         return;
     }
-    let service = INNER.service_info.read().unwrap().clone();
-    let hostname = INNER.hostname.read().unwrap().clone();
 
     let target = SocketAddrV4::new(MDNS_GROUP, MDNS_PORT);
     for iface in &candidates {
         let ip = iface.ip.to_string();
         let bytes: Option<Vec<u8>> = match service.clone() {
             Some(mut s) => {
-                s.ips = vec![ip];
+                set_service_addresses(&mut s, &[ip]);
                 service_response_builder::build_response_if_match(
                     &packet_codec::build_ptr_query(PLAINAPP_SERVICE_TYPE),
                     &s,
                 )
                 .map(|r| r.bytes)
             }
-            None => packet_codec::build_response_if_match(
+            None if custom_responder_owns_hostname() => packet_codec::build_response_if_match(
                 &packet_codec::build_query(&hostname, TYPE_A, false),
                 &hostname,
                 &[ip],
             )
             .map(|r| r.bytes),
+            None => None,
         };
         let Some(bytes) = bytes else {
             continue;
@@ -921,7 +928,7 @@ impl Worker {
 fn build_response(query: &[u8], ips: &[String]) -> Option<MdnsResponse> {
     let service = INNER.service_info.read().unwrap().clone();
     if let Some(mut service) = service {
-        service.ips = ips.to_vec();
+        set_service_addresses(&mut service, ips);
         let service_response = service_response_builder::build_response_if_match(query, &service)?;
         let matched_questions = packet_codec::read_questions(query)?;
         return Some(MdnsResponse {
@@ -929,8 +936,24 @@ fn build_response(query: &[u8], ips: &[String]) -> Option<MdnsResponse> {
             matched_questions,
         });
     }
+    if !custom_responder_owns_hostname() {
+        return None;
+    }
     let hostname = INNER.hostname.read().unwrap().clone();
     packet_codec::build_response_if_match(query, &hostname, ips)
+}
+
+fn custom_responder_owns_hostname() -> bool {
+    // iOS Bonjour probes and owns the exact IPv4 alias so it can answer
+    // missing IPv6 records without another responder claiming that name.
+    !cfg!(target_os = "ios")
+}
+
+fn set_service_addresses(service: &mut MdnsServiceInfo, ips: &[String]) {
+    service.ips.clear();
+    if custom_responder_owns_hostname() {
+        service.ips.extend_from_slice(ips);
+    }
 }
 
 pub fn normalize_hostname(value: &str) -> String {

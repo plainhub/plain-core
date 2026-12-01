@@ -63,3 +63,24 @@ fn live_records_parse_with_the_configured_ttl() {
         assert_eq!(record.ttl, TTL_SECONDS);
     }
 }
+
+#[test]
+fn service_discovery_can_leave_hostname_records_to_bonjour() {
+    let mut info = service(8443);
+    info.ips.clear();
+    let query = packet_codec::build_ptr_query(SERVICE_TYPE);
+    let response = build_response_if_match(&query, &info).expect("service records");
+    let parsed = packet_codec::parse_response(&response.bytes).expect("valid DNS");
+    assert_eq!(
+        parsed.answers.iter().map(|r| r.record_type).collect::<Vec<_>>(),
+        [TYPE_PTR]
+    );
+    assert_eq!(
+        parsed.additional.iter().map(|r| r.record_type).collect::<Vec<_>>(),
+        [TYPE_SRV, TYPE_TXT]
+    );
+    for qtype in [TYPE_A, packet_codec::TYPE_AAAA, TYPE_ANY] {
+        let query = packet_codec::build_query(&info.target_hostname, qtype, false);
+        assert!(build_response_if_match(&query, &info).is_none());
+    }
+}

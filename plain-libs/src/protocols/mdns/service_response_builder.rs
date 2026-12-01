@@ -25,9 +25,6 @@ pub fn build_response_if_match(
     query: &[u8],
     service: &MdnsServiceInfo,
 ) -> Option<MdnsServiceResponse> {
-    if service.ips.is_empty() {
-        return None;
-    }
     let questions: Vec<MdnsQuestion> = packet_codec::read_questions(query)?;
     let instance_fqdn = service.instance_fqdn();
 
