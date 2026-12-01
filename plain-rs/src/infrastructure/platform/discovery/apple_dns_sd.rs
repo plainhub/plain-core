@@ -18,7 +18,7 @@ const MORE_COMING: u32 = 1;
 const IPV4: u32 = 1;
 const SERVICE_TYPE: &str = "_plainapp._tcp";
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", test))]
 #[path = "apple_host_alias.rs"]
 mod host_alias;
 #[cfg(target_os = "ios")]

@@ -178,3 +178,7 @@ unsafe extern "C" fn registered(_: DnsRef, _: DnsRef, _: u32, error: i32, _: *mu
         log::warn!("Bonjour could not claim HTTP hostname: {error}");
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../../../../../tests/plain-rs/unit/infrastructure/platform/discovery/apple_host_alias.rs"]
+mod tests;
