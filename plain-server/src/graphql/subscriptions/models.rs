@@ -5,6 +5,12 @@ use plain_rs::infrastructure::types::{Instant, Long};
 use serde::Deserialize;
 
 #[derive(SimpleObject, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionCompletion {
+    pub confirmation_id: String,
+    pub success: bool,
+}
+#[derive(SimpleObject, Deserialize)]
 pub struct MirrorState {
     pub running: bool,
 }

@@ -19,6 +19,7 @@ pub struct MediaActions {
     scans: Arc<crate::features::services::files::media_scans::MediaScans>,
     platform: Arc<crate::features::services::files::platform::FilePlatform>,
     duration_cache: Arc<crate::features::media::duration_cache::DurationCache>,
+    photo_delete: Arc<tokio::sync::Mutex<()>>,
     db: Arc<Db>,
     host: Arc<Host>,
     audio: Arc<Audio>,
@@ -26,6 +27,17 @@ pub struct MediaActions {
     prefs: Arc<Prefs>,
     events: tokio::sync::broadcast::Sender<crate::infrastructure::events::WsEvent>,
 }
+#[derive(Debug)]
+pub struct MediaActionReceipt {
+    pub affected_count: i32,
+    pub confirmation_id: Option<String>,
+}
+impl MediaActionReceipt {
+    pub(super) fn completed(affected_count: i32) -> Self {
+        Self { affected_count, confirmation_id: None }
+    }
+}
+
 pub struct Completed {
     pub affected_count: i32,
     pub failed_ids: Vec<String>,
@@ -47,6 +59,7 @@ impl MediaActions {
         Self {
             #[cfg(feature = "runtime-media")]
             scans,
+            photo_delete: Arc::new(tokio::sync::Mutex::new(())),
             platform,
             duration_cache,
             db,
@@ -86,22 +99,75 @@ impl MediaActions {
     }
 
     pub(super) async fn run_query(
-        &self,
+        self: &Arc<Self>,
         kind: DataType,
         action: Action,
         query: &str,
         dest_dir: &str,
         local: bool,
-    ) -> Result<i32> {
+        browser: Option<String>,
+    ) -> Result<MediaActionReceipt> {
         let (ids, from_trash) = self.select_query(kind, action, query).await?;
-        if action == Action::Delete {
-            if !local && ids.iter().any(|id| super::photo_catalog::system_id(id).is_some()) {
-                plain_libs::anyhow::bail!("System photos must be deleted on the iPhone");
+        if action == Action::Delete && ids.iter().any(|id| super::photo_catalog::system_id(id).is_some()) {
+            let permit = self.photo_delete.clone().try_lock_owned()
+                .map_err(|_| plain_libs::anyhow::anyhow!("A system photo deletion is already waiting for confirmation"))?;
+            if !local {
+                let client = browser.ok_or("System photo deletion requires a signed-in browser")
+                    .map_err(plain_libs::anyhow::Error::msg)?;
+                let confirmation_id = crate::features::record_id::generate();
+                let event_id = confirmation_id.clone();
+                let service = self.clone();
+                tokio::spawn(async move {
+                    let result = service.delete_from_browser(kind, ids, &client).await;
+                    drop(permit);
+                    if let Err(error) = &result {
+                        log::warn!("System photo deletion did not complete: {error}");
+                    }
+                    let payload = plain_libs::serde_json::json!({
+                        "confirmationId": event_id,
+                        "success": result.is_ok_and(|count| count > 0),
+                    });
+                    let _ = service.events.send(crate::infrastructure::events::WsEvent::targeted(
+                        crate::infrastructure::events::ACTION_FINISHED, payload.to_string(), &client,
+                    ));
+                });
+                return Ok(MediaActionReceipt { affected_count: 0, confirmation_id: Some(confirmation_id) });
             }
-            if !super::photo_catalog::delete_assets(&self.host, &ids).await
-                .map_err(plain_libs::anyhow::Error::msg)? {
-                return Ok(0);
-            }
+            return self.finish_query(kind, action, ids, from_trash, dest_dir)
+                .await.map(MediaActionReceipt::completed);
+        }
+        self.finish_query(kind, action, ids, from_trash, dest_dir)
+            .await.map(MediaActionReceipt::completed)
+    }
+
+    async fn delete_from_browser(&self, kind: DataType, ids: Vec<String>, client: &str) -> Result<i32> {
+        plain_libs::anyhow::ensure!(
+            self.db.session_get(client)?.is_some_and(|session| session.r#type == crate::features::sessions::SessionType::Login),
+            "Browser session unavailable"
+        );
+        let feature = match kind {
+            DataType::Image => crate::features::access::AccessFeature::Images,
+            DataType::Video => crate::features::access::AccessFeature::Videos,
+            _ => plain_libs::anyhow::bail!("Unsupported system photo deletion"),
+        };
+        plain_libs::anyhow::ensure!(
+            crate::features::services::device::access::is_enabled(&self.prefs, &[feature]),
+            "Browser media access unavailable"
+        );
+        self.finish_query(kind, Action::Delete, ids, true, "").await
+    }
+
+    async fn finish_query(
+        &self,
+        kind: DataType,
+        action: Action,
+        ids: Vec<String>,
+        from_trash: bool,
+        dest_dir: &str,
+    ) -> Result<i32> {
+        if action == Action::Delete && !super::photo_catalog::delete_assets(&self.host, &ids).await
+            .map_err(plain_libs::anyhow::Error::msg)? {
+            return Ok(0);
         }
         let result = self
             .run_batches(kind, action, ids, from_trash, dest_dir.to_owned())

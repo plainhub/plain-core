@@ -246,6 +246,12 @@ impl FileOpsMutation {
     }
 }
 
+#[derive(plain_graphql::SimpleObject)]
+pub struct DeleteReceipt {
+    affected_count: i32,
+    confirmation_id: Option<String>,
+}
+
 #[derive(Default)]
 pub struct MediaItemsMutation;
 
@@ -260,12 +266,13 @@ impl MediaItemsMutation {
         ctx: &Context<'_>,
         r#type: MediaDataType,
         query: String,
-    ) -> plain_graphql::Result<ActionResult> {
+    ) -> plain_graphql::Result<DeleteReceipt> {
         require_explicit_query(&query)?;
         require_narrowing_media(ctx, r#type, &query).await?;
-        let affected = media_action(ctx, "delete", r#type, &query, Value::Null).await?;
-        Ok(ActionResult {
-            affected_count: affected,
+        let receipt = media_action(ctx, "delete", r#type, &query, Value::Null).await?;
+        Ok(DeleteReceipt {
+            affected_count: receipt.affected_count,
+            confirmation_id: receipt.confirmation_id,
         })
     }
 
@@ -279,7 +286,7 @@ impl MediaItemsMutation {
         require_narrowing_media(ctx, r#type, &query).await?;
         let affected = media_action(ctx, "trash", r#type, &query, Value::Null).await?;
         Ok(ActionResult {
-            affected_count: affected,
+            affected_count: affected.affected_count,
         })
     }
 
@@ -293,7 +300,7 @@ impl MediaItemsMutation {
         require_narrowing_media(ctx, r#type, &query).await?;
         let affected = media_action(ctx, "restore", r#type, &query, Value::Null).await?;
         Ok(ActionResult {
-            affected_count: affected,
+            affected_count: affected.affected_count,
         })
     }
 
@@ -309,7 +316,7 @@ impl MediaItemsMutation {
         require_narrowing_media(ctx, r#type, &query).await?;
         let affected = media_action(ctx, "move", r#type, &query, json!(dest_dir)).await?;
         Ok(ActionResult {
-            affected_count: affected,
+            affected_count: affected.affected_count,
         })
     }
 }
@@ -347,7 +354,7 @@ async fn media_action(
     r#type: MediaDataType,
     query: &str,
     dest: Value,
-) -> plain_graphql::Result<i32> {
+) -> plain_graphql::Result<plain_rs::features::services::files::media_actions::MediaActionReceipt> {
     public_gate::require(
         ctx,
         prefs(ctx),
@@ -371,13 +378,23 @@ async fn media_action(
     };
     #[cfg(target_os = "ios")]
     crate::graphql::resolvers::media::query::catalog(ctx, data_type).await?;
+    let local = public_gate::is_local(ctx);
+    let browser = if !local && action == Action::Delete
+        && let Some(client) = ctx.data_opt::<crate::graphql::executor::RequestClient>() {
+        ctx.data::<Arc<Db>>()?.session_get(client.client_id())?
+            .filter(|session| session.r#type == plain_rs::features::sessions::SessionType::Login)
+            .map(|session| session.client_id)
+    } else {
+        None
+    };
     ctx.data::<Arc<plain_rs::features::services::files::file_tasks::FileTasks>>()?
         .run_media_query(
             data_type,
             action,
             query,
             dest.as_str().unwrap_or_default(),
-            public_gate::is_local(ctx),
+            local,
+            browser,
         )
         .await
         .map_err(Into::into)

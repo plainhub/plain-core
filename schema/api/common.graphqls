@@ -1,3 +1,8 @@
+type ActionCompletion {
+	confirmationId: String!
+	success: Boolean!
+}
+
 type ActionResult {
 	affectedCount: Int!
 }
@@ -238,6 +243,7 @@ type Subscription {
 	messagesCreated: [ChatItem!]!
 	messagesUpdated: [ChatItem!]!
 	messagesDeleted: String!
+	actionFinished: ActionCompletion!
 	mediaUpdated: MediaChange!
 	fileIndexScanProgressUpdated: FileIndexScanProgress!
 	bookmarksUpdated: [Bookmark!]!

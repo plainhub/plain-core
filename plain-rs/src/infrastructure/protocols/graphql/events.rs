@@ -155,6 +155,15 @@ pub const EVENTS: &[EventSpec] = &[
         capability: None,
     },
     EventSpec {
+        field: "actionFinished",
+        event: crate::infrastructure::events::ACTION_FINISHED,
+        aliases: &[],
+        invalidation: false,
+        selection: "{ confirmationId success }",
+        access: &[],
+        capability: None,
+    },
+    EventSpec {
         field: "mediaUpdated",
         event: "MEDIA_UPDATED",
         aliases: &[],

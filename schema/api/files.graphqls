@@ -13,6 +13,11 @@ type AudioFileInfo {
 	location: Location
 }
 
+type DeleteReceipt {
+	affectedCount: Int!
+	confirmationId: String
+}
+
 enum DriveType {
 	INTERNAL_STORAGE
 	SDCARD
@@ -193,7 +198,7 @@ extend type Mutation {
 	not something a client should be able to aim at everything by
 	accident — it is refused before the platform is asked.
 	"""
-	deleteMediaItems(type: MediaDataType!, query: String!): ActionResult!
+	deleteMediaItems(type: MediaDataType!, query: String!): DeleteReceipt!
 	deleteTrashedFiles(paths: [String!]!): ActionResult!
 	extractZipArchive(path: String!, target: String!): String!
 	mergeAppFileChunks(fileId: String!, totalChunks: Int!, fileName: String!, totalSize: Long!): MergeTask!

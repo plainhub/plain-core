@@ -2,6 +2,7 @@ use crate::features::enums::DataType;
 use crate::features::files::trash::Trash;
 use crate::features::media::actions::Action;
 use crate::features::services::files::file_tasks::*;
+use crate::features::services::files::media_actions::MediaActionReceipt;
 use plain_libs::rusqlite::OptionalExtension;
 
 impl FileTasks {
@@ -12,7 +13,8 @@ impl FileTasks {
         query: &str,
         destination: &str,
         local: bool,
-    ) -> Result<i32> {
+        browser: Option<String>,
+    ) -> Result<MediaActionReceipt> {
         let platform = &self.hooks.platform;
         let host = &platform.host;
         if !host.uses_system_media_catalog()
@@ -21,7 +23,7 @@ impl FileTasks {
         {
             return self
                 .media_actions
-                .run_query(kind, action, query, destination, local)
+                .run_query(kind, action, query, destination, local, browser)
                 .await;
         }
 
@@ -60,7 +62,7 @@ impl FileTasks {
         if count != 0 {
             crate::features::services::files::catalog_events::publish(&self.events, [kind.kind()]);
         }
-        Ok(count.try_into()?)
+        Ok(MediaActionReceipt::completed(count.try_into()?))
     }
 
     pub async fn trash_paths(&self, paths: Vec<String>) -> Result<usize> {

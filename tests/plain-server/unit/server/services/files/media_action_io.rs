@@ -197,14 +197,34 @@ async fn system_photo_trash_restores_the_same_asset_without_moving_it() {
             };
             assert_eq!(execute(&delete).await["deleteMediaItems"]["affectedCount"], 0);
             assert_eq!(execute(&mutation).await["trashMediaItems"]["affectedCount"], 1);
-            let refused = browser_graphql(&state, &browser, delete.clone()).await;
-            assert_eq!(refused["errors"][0]["message"], "System photos must be deleted on the iPhone");
-            assert_eq!(delete_requests.load(Ordering::SeqCst), 0);
-            assert_eq!(execute(&delete).await["deleteMediaItems"]["affectedCount"], 0);
             let count = r#"{imageCount(query:"trash:true")}"#;
-            assert_eq!(execute(count).await["imageCount"], 1);
-            assert_eq!(execute(&delete).await["deleteMediaItems"]["affectedCount"], 1);
-            assert_eq!(execute(count).await["imageCount"], 0);
+            let mut api_client = browser_session(&state.core);
+            api_client.r#type = plain_rs::features::sessions::SessionType::ApiToken;
+            state.db.session_save(&api_client).unwrap();
+            let denied = browser_graphql(&state, &api_client, delete.clone()).await;
+            assert!(!denied["errors"].is_null(), "{denied}");
+            assert_eq!(delete_requests.load(Ordering::SeqCst), 0);
+
+            let mut events = state.events.subscribe();
+            let delete = delete.replace("affectedCount", "affectedCount confirmationId");
+            for success in [false, true] {
+                let reply = browser_graphql(&state, &browser, delete.clone()).await;
+                let receipt = &reply["data"]["deleteMediaItems"];
+                assert_eq!(receipt["affectedCount"], 0, "{reply}");
+                let id = receipt["confirmationId"].as_str().expect("confirmation ID");
+                let result = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                    loop {
+                        let event = events.recv().await.unwrap();
+                        if event.event_type == "ACTION_FINISHED" {
+                            break event;
+                        }
+                    }
+                }).await.unwrap();
+                assert_eq!(result.target_cid.as_deref(), Some(browser.client_id.as_str()));
+                assert_eq!(plain_libs::serde_json::from_str::<Value>(&result.payload).unwrap(),
+                    json!({"confirmationId":id,"success":success}));
+                assert_eq!(execute(count).await["imageCount"], if success { 0 } else { 1 });
+            }
             assert_eq!(delete_requests.load(Ordering::SeqCst), 2);
         }
     }

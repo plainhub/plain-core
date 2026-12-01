@@ -1,5 +1,5 @@
 use super::events;
-use super::models::{FeedSyncChange, MediaChange, UploadMergeResult};
+use super::models::{ActionCompletion, FeedSyncChange, MediaChange, UploadMergeResult};
 use crate::graphql::resolvers::bookmarks::bookmark_types::Bookmark;
 use crate::graphql::resolvers::media::types::FileIndexScanProgress;
 use futures_util::stream::BoxStream;
@@ -9,6 +9,12 @@ use plain_graphql::{Context, Result, Subscription};
 pub struct LibrarySubscriptions;
 #[Subscription]
 impl LibrarySubscriptions {
+    async fn action_finished(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<BoxStream<'static, Result<ActionCompletion>>> {
+        events::stream(ctx, plain_rs::infrastructure::events::ACTION_FINISHED).await
+    }
     async fn media_updated(
         &self,
         ctx: &Context<'_>,
