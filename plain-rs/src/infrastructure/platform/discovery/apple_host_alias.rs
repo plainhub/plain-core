@@ -4,13 +4,16 @@
 
 use super::{DNSServiceProcessResult, DNSServiceRefSockFD, DnsRef, ServiceRef};
 use crate::infrastructure::protocols::mdns::host_responder::MdnsIface;
+use block2::RcBlock;
+use objc2::{class, msg_send, runtime::AnyObject};
+use objc2_foundation::NSString;
 use plain_libs::protocols::mdns::packet_codec::{DNS_CLASS_IN, TTL_SECONDS, TYPE_A};
 use std::ffi::{CString, c_char, c_void};
 use std::net::Ipv4Addr;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::ptr;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 use std::thread::JoinHandle;
 
 const UNIQUE: u32 = 0x20;
@@ -35,7 +38,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Alias {
     name: CString,
     addresses: Vec<(u32, Ipv4Addr)>,
@@ -48,6 +51,53 @@ struct Worker {
 }
 
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
+
+#[cfg(target_os = "ios")]
+#[link(name = "UIKit", kind = "framework")]
+unsafe extern "C" {
+    static UIApplicationWillEnterForegroundNotification: &'static NSString;
+}
+
+fn foreground_notification() -> &'static NSString {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        UIApplicationWillEnterForegroundNotification
+    }
+    #[cfg(target_os = "macos")]
+    objc2_foundation::ns_string!("PlainAppTestWillEnterForeground")
+}
+
+fn observe_foreground() {
+    static OBSERVER: Once = Once::new();
+    OBSERVER.call_once(|| {
+        objc2::rc::autoreleasepool(|_| unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let callback = RcBlock::new(|_: *mut AnyObject| {
+                // A suspended app can retain its client thread after Bonjour loses the record.
+                // Reconnect away from the UIKit thread; closing the old connection joins it.
+                if let Err(error) = std::thread::Builder::new()
+                    .name("plain-bonjour-resume".into())
+                    .spawn(|| {
+                        let mut current = WORKER.lock().unwrap();
+                        if let Some(alias) = current.as_ref().map(|worker| worker.alias.clone()) {
+                            replace_worker(&mut current, Some(alias));
+                        }
+                    })
+                {
+                    log::warn!("Could not refresh Bonjour HTTP hostname: {error}");
+                }
+            });
+            // NotificationCenter retains the observer for the life of the process.
+            let _: *mut AnyObject = msg_send![
+                center,
+                addObserverForName: foreground_notification(),
+                object: ptr::null::<AnyObject>(),
+                queue: ptr::null::<AnyObject>(),
+                usingBlock: &*callback,
+            ];
+        });
+    });
+}
 
 pub(crate) fn update_host_alias(hostname: &str, interfaces: &[MdnsIface]) {
     let mut addresses: Vec<_> = interfaces
@@ -68,6 +118,9 @@ pub(crate) fn update_host_alias(hostname: &str, interfaces: &[MdnsIface]) {
             .ok()
             .map(|name| Alias { name, addresses })
     };
+    if desired.is_some() {
+        observe_foreground();
+    }
     let mut current = WORKER.lock().unwrap();
     if current
         .as_ref()
@@ -75,6 +128,10 @@ pub(crate) fn update_host_alias(hostname: &str, interfaces: &[MdnsIface]) {
     {
         return;
     }
+    replace_worker(&mut current, desired);
+}
+
+fn replace_worker(current: &mut Option<Worker>, desired: Option<Alias>) {
     if let Some(worker) = current.take() {
         drop(worker.stop);
         let _ = worker.task.join();
