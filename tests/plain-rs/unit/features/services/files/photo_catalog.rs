@@ -112,6 +112,49 @@ async fn photo_queries_use_raw_pages_once_per_revision_and_remove_hidden_assets(
     worker.await.unwrap();
 }
 
+#[tokio::test]
+async fn refresh_restarts_after_photos_change_during_a_page_or_final_check() {
+    use std::sync::Arc;
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let db = Db::open(&directory.path().join("db")).unwrap();
+    let host = Arc::new(Host::default());
+    let (generation, mut requests) = host.connect();
+    let replies = host.clone();
+    let old = json!({"id":"old/L0/001","name":"deleted.jpg","mediaType":1,"durationMs":0,"width":800,"height":600,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","favorite":false});
+    let current = json!({"id":"new/L0/001","name":"retained.jpg","mediaType":1,"durationMs":0,"width":800,"height":600,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","favorite":false});
+    let worker = tokio::spawn(async move {
+        for (method, revision, value) in [
+            ("photoCatalogSnapshot", None, json!({"revision":"1","total":1})),
+            ("photoCatalogPage", Some("1"), json!([old.clone()])),
+            ("photoCatalogVerify", Some("1"), json!(true)),
+            ("photoCatalogSnapshot", None, json!({"revision":"2","total":1})),
+            ("photoCatalogPage", Some("2"), json!(null)),
+            ("photoCatalogSnapshot", None, json!({"revision":"3","total":1})),
+            ("photoCatalogPage", Some("3"), json!([old])),
+            ("photoCatalogVerify", Some("3"), json!(false)),
+            ("photoCatalogSnapshot", None, json!({"revision":"4","total":1})),
+            ("photoCatalogPage", Some("4"), json!([current])),
+            ("photoCatalogVerify", Some("4"), json!(true)),
+        ] {
+            let request = requests.recv().await.unwrap();
+            assert_eq!(request["method"], method);
+            assert_eq!(request["params"]["revision"].as_str(), revision);
+            replies
+                .reply(generation, json!({"id":request["id"],"result":value}))
+                .unwrap();
+        }
+    });
+    let catalog = PhotoCatalog::default();
+    let titles = || media_catalog::rows(&db, &crate::features::prefs::Prefs::in_memory(),
+        DataType::Image, "", MediaSortBy::NameAsc, 10, 0).unwrap()
+        .into_iter().map(|row| row.title).collect::<Vec<_>>();
+    catalog.sync(&db, &host).await.unwrap();
+    assert_eq!(titles(), ["deleted.jpg"]);
+    catalog.sync(&db, &host).await.unwrap();
+    assert_eq!(titles(), ["retained.jpg"]);
+    worker.await.unwrap();
+}
+
 #[test]
 fn photo_snapshot_stores_videos_in_the_shared_catalog_without_copying() {
     let directory = plain_libs::temporary::tempdir().unwrap();

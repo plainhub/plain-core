@@ -50,40 +50,51 @@ impl PhotoCatalog {
         self.sizes.schedule(state, rows);
     }
 
-    pub async fn sync(&self, db: &Db, host: &Host) -> Result<(), String> {
+    pub async fn sync(&self, db: &Db, host: &Host) -> Result<bool, String> {
         let mut current = self.snapshot.lock().await;
         let generation = host.generation().ok_or("host disconnected")?;
-        let snapshot: Snapshot =
-            plain_libs::serde_json::from_value(host.call("photoCatalogSnapshot", json!({})).await?)
-                .map_err(|error| error.to_string())?;
-        if current.as_ref() == Some(&(generation, snapshot.revision.clone(), snapshot.total)) {
-            return Ok(());
-        }
-        let mut assets = Vec::new();
-        for offset in (0..snapshot.total).step_by(128) {
-            let page: Vec<Asset> = plain_libs::serde_json::from_value(
-                host.call(
-                    "photoCatalogPage",
-                    json!({
-                        "revision": snapshot.revision, "offset": offset, "limit": 128
-                    }),
-                )
-                .await?,
-            )
-            .map_err(|error| error.to_string())?;
-            if page.len() != 128.min(snapshot.total - offset) {
-                return Err("Photo catalog changed during enumeration".into());
+        'refresh: for _ in 0..3 {
+            let snapshot: Snapshot =
+                plain_libs::serde_json::from_value(host.call("photoCatalogSnapshot", json!({})).await?)
+                    .map_err(|error| error.to_string())?;
+            if current.as_ref() == Some(&(generation, snapshot.revision.clone(), snapshot.total)) {
+                return Ok(true);
             }
-            assets.extend(page);
+            let mut assets = Vec::new();
+            for offset in (0..snapshot.total).step_by(128) {
+                let page: Option<Vec<Asset>> = plain_libs::serde_json::from_value(
+                    host.call(
+                        "photoCatalogPage",
+                        json!({
+                            "revision": snapshot.revision, "offset": offset, "limit": 128
+                        }),
+                    )
+                    .await?,
+                )
+                .map_err(|error| error.to_string())?;
+                let Some(page) = page else {
+                    continue 'refresh;
+                };
+                if page.len() != 128.min(snapshot.total - offset) {
+                    return Err("Unexpected photo catalog page length".into());
+                }
+                assets.extend(page);
+            }
+            let verified = host.call("photoCatalogVerify", json!({"revision": snapshot.revision}))
+                .await?
+                .as_bool()
+                .ok_or("Invalid photo catalog verification reply")?;
+            if !verified {
+                continue;
+            }
+            if !host.is_current(generation) {
+                return Err("host disconnected".into());
+            }
+            replace(db, &assets).map_err(|error| error.to_string())?;
+            *current = Some((generation, snapshot.revision, snapshot.total));
+            return Ok(true);
         }
-        host.call("photoCatalogVerify", json!({"revision": snapshot.revision}))
-            .await?;
-        if !host.is_current(generation) {
-            return Err("host disconnected".into());
-        }
-        replace(db, &assets).map_err(|error| error.to_string())?;
-        *current = Some((generation, snapshot.revision, snapshot.total));
-        Ok(())
+        Ok(false)
     }
 }
 
