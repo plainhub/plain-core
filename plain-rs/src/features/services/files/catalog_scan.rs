@@ -39,7 +39,9 @@ async fn configure_sources(
     }
     #[cfg(feature = "runtime-media")]
     {
-        let volumes = crate::features::services::files::indexing::discover(&state).await?;
+        let volumes = crate::features::services::files::indexing::discover(&state)
+            .await?
+            .volumes;
         let policy = state.media_scans.policy()?;
         if policy
             .scope
@@ -346,7 +348,9 @@ impl NativeMediaCatalog {
         let volumes = if matches!(event.kind, EventKind::Other)
             || event.paths.iter().any(|path| path.is_dir())
         {
-            crate::features::services::files::indexing::discover(&self.state).await?
+            crate::features::services::files::indexing::discover(&self.state)
+                .await?
+                .volumes
         } else {
             self.state.db.volumes().map_err(|error| error.to_string())?
         };

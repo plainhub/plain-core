@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 #[test]
 fn aliases_persist_in_the_volume_row_and_a_fresh_database_has_no_alias() {

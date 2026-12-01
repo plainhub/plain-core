@@ -1,6 +1,15 @@
 mod aliases;
 pub use aliases::{apply_aliases, mount_id, set_alias};
 
+pub(super) fn mounted_path(mount: &plain_libs::serde_json::Value) -> Option<&std::path::Path> {
+    mount
+        .get("mountPoint")
+        .unwrap_or(&mount["path"])
+        .as_str()
+        .map(std::path::Path::new)
+        .filter(|path| path.is_absolute())
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MountFacts {

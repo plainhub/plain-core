@@ -321,6 +321,86 @@ async fn native_media_controls_share_the_main_contract_and_remote_permissions() 
 
 #[cfg(feature = "media")]
 #[tokio::test]
+async fn index_volumes_link_current_sidebar_mounts_without_matching_directory_paths() {
+    use plain_libs::serde_json::json;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let source_a = root.join("photos");
+    let source_b = root.join("documents");
+    std::fs::create_dir(&source_a).unwrap();
+    std::fs::create_dir(&source_b).unwrap();
+    let core =
+        crate::server::ContentServer::open_with_cache(&root.join("private"), &root.join("cache"))
+            .unwrap();
+    let state = core.runtime_state();
+    state.file_platform.use_sdk_for_test();
+
+    let host = state.host.clone();
+    let (generation, mut requests) = host.connect();
+    let include_photos = Arc::new(AtomicBool::new(true));
+    let provider_photos = include_photos.clone();
+    let provider = tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            let result = match request["method"].as_str().unwrap() {
+                "systemCapabilities" => json!(["MEDIA_SCAN"]),
+                "systemAccessFacts" => json!({"granted":{"FILES":true}}),
+                "systemMountFacts" => {
+                    let mut mounts = vec![
+                        json!({"path":source_b,"name":"Documents","driveType":"INTERNAL_STORAGE"}),
+                        json!({"id":"app-data","path":root.join("private"),"driveType":"APP"}),
+                    ];
+                    if provider_photos.load(Ordering::Relaxed) {
+                        mounts.push(json!({"id":"granted-photos","path":source_a,"name":"Photos","driveType":"INTERNAL_STORAGE"}));
+                    }
+                    json!(mounts)
+                }
+                method => panic!("unexpected {method}"),
+            };
+            host.reply(generation, json!({"id":request["id"],"result":result}))
+                .unwrap();
+        }
+    });
+
+    let native = core.native_graphql().unwrap();
+    let mut volume_id = None;
+    for visible in [true, false] {
+        include_photos.store(visible, Ordering::Relaxed);
+        let response = native.execute(Request::new(
+            "{ mounts { id mountPoint driveType } fileIndexVolumes { id mountIds path isAvailable } }",
+        )).await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        let data = response.data.into_json().unwrap();
+        let ids = data["mounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|mount| mount["driveType"] != "APP")
+            .map(|mount| mount["id"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(ids.len(), if visible { 2 } else { 1 });
+        let volumes = data["fileIndexVolumes"].as_array().unwrap();
+        assert_eq!(volumes.len(), 1);
+        let volume = &volumes[0];
+        assert_eq!(volume["isAvailable"], true);
+        assert_eq!(volume["mountIds"], json!(ids));
+        for mount in data["mounts"].as_array().unwrap() {
+            assert_ne!(volume["path"], mount["mountPoint"]);
+        }
+        if let Some(id) = volume_id.replace(volume["id"].clone()) {
+            assert_eq!(volume["id"], id);
+        }
+    }
+    core.stop_core().await;
+    provider.abort();
+}
+
+#[cfg(feature = "media")]
+#[tokio::test]
 async fn public_scans_require_opt_in_and_grants_then_read_the_same_core() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let core = crate::server::ContentServer::open(directory.path()).unwrap();

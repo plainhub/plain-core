@@ -1,6 +1,6 @@
+use super::mounted_path;
 use crate::infrastructure::db::Db;
 use plain_libs::serde_json::Value;
-use std::path::Path;
 
 pub fn mount_id(mount: &Value) -> String {
     mount
@@ -9,15 +9,6 @@ pub fn mount_id(mount: &Value) -> String {
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| format!("path:{}", mount["path"].as_str().unwrap_or_default()))
-}
-
-fn mounted_path(mount: &Value) -> Option<&Path> {
-    mount
-        .get("mountPoint")
-        .unwrap_or(&mount["path"])
-        .as_str()
-        .map(Path::new)
-        .filter(|path| path.is_absolute())
 }
 
 pub fn apply_aliases(db: &Db, mut facts: Value) -> Result<Value, String> {

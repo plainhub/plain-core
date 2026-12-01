@@ -35,6 +35,8 @@ mod tests;
 #[derive(SimpleObject)]
 pub struct FileIndexVolume {
     pub id: ID,
+    /// IDs of current storage mounts that share this index volume.
+    pub mount_ids: Vec<ID>,
     pub path: String,
     pub is_available: bool,
     pub index_mode: FileIndexMode,

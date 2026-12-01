@@ -54,8 +54,9 @@ impl FileIndexScanQuery {
     }
     async fn file_index_volumes(&self, ctx: &Context<'_>) -> Result<Vec<FileIndexVolume>> {
         let state = index_state(ctx).await?;
-        let volumes = plain_rs::features::services::files::indexing::discover(state).await?;
-        volumes
+        let mut discovered = plain_rs::features::services::files::indexing::discover(state).await?;
+        discovered
+            .volumes
             .into_iter()
             .filter(|volume| !volume.path.contains("://"))
             .map(|volume| -> Result<FileIndexVolume> {
@@ -79,6 +80,13 @@ impl FileIndexScanQuery {
                                 dir,
                             )
                         })
+                        .collect(),
+                    mount_ids: discovered
+                        .mount_ids
+                        .remove(&volume.id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(ID::from)
                         .collect(),
                     id: volume.id.into(),
                     path: volume.path,

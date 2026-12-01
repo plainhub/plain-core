@@ -1,58 +1,40 @@
-use crate::infrastructure::db::{Db, VolumeRow};
+use crate::features::services::files::mounts::{mount_id, mounted_path};
+use crate::infrastructure::db::VolumeRow;
 use crate::runtime::Runtime;
-use std::path::Path;
+use std::collections::HashMap;
 
-pub async fn discover(state: &Runtime) -> Result<Vec<VolumeRow>, String> {
+pub struct DiscoveredVolumes {
+    pub volumes: Vec<VolumeRow>,
+    pub mount_ids: HashMap<String, Vec<String>>,
+}
+
+pub async fn discover(state: &Runtime) -> Result<DiscoveredVolumes, String> {
     state.native_client_id()?;
-    let state = state.clone();
-    if !state.file_platform.uses_sdk() {
-        return tokio::task::spawn_blocking(move || discover_native(&state))
-            .await
-            .map_err(|error| error.to_string())?;
-    }
     let facts = state
         .file_platform
-        .mounts()
+        .mount_facts()
         .await
         .map_err(|error| error.to_string())?;
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Mount {
-        path: String,
-        drive_type: String,
-    }
-    let mounts: Vec<Mount> = plain_libs::serde_json::from_value(facts).map_err(|error| error.to_string())?;
+    let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
-        let paths = mounts
-            .into_iter()
-            .filter(|mount| mount.drive_type != "APP")
-            .map(|mount| mount.path);
-        register_mounts(&state.db, paths)
+        let mounts = facts.as_array().ok_or("Invalid storage volume facts")?;
+        let mut mount_ids = HashMap::<String, Vec<String>>::new();
+        for mount in mounts.iter().filter(|mount| mount["driveType"] != "APP") {
+            let Some(path) = mounted_path(mount) else {
+                continue;
+            };
+            if let Some(id) = db
+                .register_volume(path)
+                .map_err(|error| error.to_string())?
+            {
+                mount_ids.entry(id).or_default().push(mount_id(mount));
+            }
+        }
+        db.refresh_volume_availability()
+            .map_err(|error| error.to_string())?;
+        let volumes = db.volumes().map_err(|error| error.to_string())?;
+        Ok(DiscoveredVolumes { volumes, mount_ids })
     })
     .await
     .map_err(|error| error.to_string())?
-}
-
-pub fn discover_native(state: &Runtime) -> Result<Vec<VolumeRow>, String> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Mount {
-        mount_point: Option<String>,
-    }
-    let facts = crate::features::services::files::mounts::native_facts()?;
-    let mounts: Vec<Mount> = plain_libs::serde_json::from_value(facts).map_err(|error| error.to_string())?;
-    register_mounts(
-        &state.db,
-        mounts.into_iter().filter_map(|mount| mount.mount_point),
-    )
-}
-
-fn register_mounts(db: &Db, paths: impl IntoIterator<Item = String>) -> Result<Vec<VolumeRow>, String> {
-    for path in paths.into_iter().filter(|path| !path.is_empty()) {
-        db.register_volume(Path::new(&path))
-            .map_err(|error| error.to_string())?;
-    }
-    db.refresh_volume_availability()
-        .map_err(|error| error.to_string())?;
-    db.volumes().map_err(|error| error.to_string())
 }

@@ -1,7 +1,7 @@
 mod directories;
 mod discovery;
 pub use directories::set_directories;
-pub use discovery::{discover, discover_native};
+pub use discovery::discover;
 
 use crate::features::files::index_scope;
 use crate::infrastructure::db::FileIndexMode;

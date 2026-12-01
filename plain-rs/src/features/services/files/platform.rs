@@ -172,7 +172,7 @@ impl FilePlatform {
         }
     }
 
-    async fn mount_facts(&self) -> Result<plain_libs::serde_json::Value> {
+    pub(super) async fn mount_facts(&self) -> Result<plain_libs::serde_json::Value> {
         if self.uses_sdk() {
             return self
                 .host

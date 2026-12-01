@@ -76,7 +76,8 @@ pub async fn execute(state: &CoreRuntime, command: Command) -> Result<()> {
         if matches!(&command, Command::Rebuild(_)) {
             let volumes = crate::features::services::files::indexing::discover(state)
                 .await
-                .map_err(plain_libs::anyhow::Error::msg)?;
+                .map_err(plain_libs::anyhow::Error::msg)?
+                .volumes;
             let policy = state
                 .media_scans
                 .policy()
