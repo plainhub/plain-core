@@ -1,1 +1,0 @@
-import{q as e}from"./chunk-gql-client-Bv9wB9Pb.js";import{_ as t}from"./chunk-reactivity.esm-bundler-3y4L_MAR.js";function n(n,r){let i=t(``);function a(t){t===e.NoPermission&&(n.value=[],r&&(r.value=0)),i.value=n.value.length?``:t}return{listError:i,setListError:a}}export{n as t};
