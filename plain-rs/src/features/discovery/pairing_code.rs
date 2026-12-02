@@ -1,7 +1,7 @@
 use super::nearby_devices::{Device, DiscoveryMethod};
 use crate::features::peers::pairing::{
     protocol::{PairingRequest, PairingRequestPayload},
-    timestamp_ok,
+    now_ms, timestamp_ok,
 };
 use plain_libs::anyhow::{Result, ensure};
 use plain_libs::utils::query::{percent_decode, url_encode};
@@ -9,6 +9,17 @@ use serde::{Deserialize, Serialize};
 
 const PREFIX: &str = "plainapp://pair?request=";
 const MAX_QR_LEN: usize = 2048;
+
+#[derive(Debug)]
+pub struct Expired;
+
+impl std::fmt::Display for Expired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pairing QR expired")
+    }
+}
+
+impl std::error::Error for Expired {}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,14 +72,19 @@ pub fn parse(code: &str) -> Result<Payload> {
                 .all(|ip| ip.parse::<std::net::IpAddr>().is_ok())
             && plain_libs::utils::base64::base64_decode(&body.ecdh_public_key).len() == 65
             && plain_libs::utils::base64::base64_decode(&body.encryption_public_key).len() == 32
-            && timestamp_ok(body.timestamp)
             && plain_libs::crypto::ed25519_verify(
                 &body.signature_public_key,
                 request.signature_data().as_bytes(),
                 &body.signature
             ),
-        "Invalid or expired pairing QR"
+        "Invalid pairing QR"
     );
+    if !timestamp_ok(body.timestamp) {
+        if body.timestamp < now_ms() {
+            return Err(Expired.into());
+        }
+        plain_libs::anyhow::bail!("Invalid pairing QR timestamp");
+    }
     Ok(Payload {
         from_id: request.from_id,
         request: request.payload,

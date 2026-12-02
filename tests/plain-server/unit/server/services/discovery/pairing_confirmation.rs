@@ -134,3 +134,52 @@ async fn scanner_sends_only_the_response_and_both_tls_peers_save_the_same_key() 
     local_server.shutdown().await;
     remote_server.shutdown().await;
 }
+
+#[tokio::test]
+async fn scanner_reports_expired_pairing_code_but_ignores_an_ordinary_qr() {
+    use plain_rs::features::{
+        discovery::pairing_code,
+        peers::pairing::now_ms,
+        prefs::security::signing_keypair,
+        services::discovery::pairing_qr,
+    };
+
+    let id = "706c6169-f9bd-8908-9bd5-f02ea4f40dea";
+    let (_directory, server) = fixture(id);
+    let state = server.runtime_state().core;
+    let mut advertised = device();
+    advertised.ips.push("192.0.2.10".into());
+    let fresh = pairing_qr::create_display(&state, id.into(), advertised).unwrap();
+    let mut yesterday = pairing_code::parse(&fresh.payload).unwrap().into_request();
+    yesterday.payload.timestamp = now_ms() - 24 * 60 * 60 * 1000;
+    let key = signing_keypair(&state.prefs).unwrap();
+    yesterday.payload.signature =
+        plain_libs::crypto::ed25519_sign(&key, yesterday.signature_data().as_bytes());
+    let old_code = pairing_code::format(&yesterday).unwrap();
+    let native = server.native_graphql().unwrap();
+    let scan = |code: &str| {
+        plain_graphql::Request::new("query($code: String!) { parsePairingQrCode(code: $code) { id } }")
+            .variables(plain_graphql::Variables::from_json(plain_libs::serde_json::json!({"code": code})))
+    };
+
+    let old = native.execute(scan(&old_code)).await;
+    assert_eq!(old.errors.len(), 1, "An expired pairing QR cannot be treated as ordinary text");
+    assert_eq!(
+        old.errors[0].extensions.as_ref().and_then(|extensions| extensions.get("code")),
+        Some(&plain_graphql::Value::from("TIMEOUT"))
+    );
+    assert!(state.pairing_runtime.qr.pending(id).unwrap().is_none());
+
+    yesterday.payload.signature.clear();
+    let invalid = pairing_code::format(&yesterday).unwrap();
+    for value in ["https://example.test", invalid.as_str()] {
+        let ordinary = native.execute(scan(value)).await;
+        assert!(ordinary.errors.is_empty());
+        assert!(ordinary.data.into_json().unwrap()["parsePairingQrCode"].is_null());
+    }
+
+    let fresh = native.execute(scan(&fresh.payload)).await;
+    assert!(fresh.errors.is_empty());
+    assert_eq!(fresh.data.into_json().unwrap()["parsePairingQrCode"]["id"], id);
+    server.shutdown().await;
+}
