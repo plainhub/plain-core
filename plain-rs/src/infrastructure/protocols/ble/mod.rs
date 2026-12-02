@@ -10,31 +10,56 @@ pub const HTTP_CHAR_UUID: &str = "d8d5c4a0-8f0a-4e7d-b9e1-706c70616913";
 /// not Plain-owned; duplicated in the platform layer that writes it).
 pub const CCC_DESCRIPTOR_UUID: &str = "00002902-0000-1000-8000-00805f9b34fb";
 
-pub const HEADER: usize = 10;
+const VERSION: u8 = 1;
+const START: u8 = 1;
+const END: u8 = 2;
+const MIN_HEADER: usize = 3;
+pub const MIN_FRAME_LIMIT: usize = 8;
 pub const MAX_BODY: usize = 4 * 1024 * 1024;
-pub const MAX_MESSAGE: usize = 8 + 65536 + MAX_BODY;
+const MAX_METADATA: usize = 64 * 1024;
+const MAX_LENGTH_PREFIX: usize = 3 + 4;
+pub const MAX_MESSAGE: usize = MAX_LENGTH_PREFIX + MAX_METADATA + MAX_BODY;
 
 pub fn message(metadata: &[u8], body: &[u8]) -> Result<Vec<u8>> {
     ensure!(
-        metadata.len() <= 65536 && body.len() <= MAX_BODY,
+        metadata.len() <= MAX_METADATA && body.len() <= MAX_BODY,
         "BLE message exceeds limit"
     );
-    let mut out = Vec::with_capacity(8 + metadata.len() + body.len());
-    out.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    let mut out = Vec::with_capacity(MAX_LENGTH_PREFIX + metadata.len() + body.len());
+    write_uleb128(&mut out, metadata.len() as u32);
+    write_uleb128(&mut out, body.len() as u32);
     out.extend_from_slice(metadata);
     out.extend_from_slice(body);
     Ok(out)
 }
-pub fn parts(data: &[u8]) -> Result<(&[u8], &[u8])> {
-    ensure!(data.len() >= 8, "Missing BLE message prefix");
-    let m = u32::from_le_bytes(data[..4].try_into()?) as usize;
-    let b = u32::from_le_bytes(data[4..8].try_into()?) as usize;
+fn message_lengths(data: &[u8]) -> Result<Option<(usize, usize, usize)>> {
+    let Some((metadata, metadata_width)) = read_uleb128(data)? else {
+        return Ok(None);
+    };
     ensure!(
-        m <= 65536 && b <= MAX_BODY && data.len() == 8 + m + b,
+        metadata as usize <= MAX_METADATA,
+        "Invalid BLE metadata length"
+    );
+    let Some((body, body_width)) = read_uleb128(&data[metadata_width..])? else {
+        return Ok(None);
+    };
+    ensure!(body as usize <= MAX_BODY, "Invalid BLE body length");
+    Ok(Some((
+        metadata_width + body_width,
+        metadata as usize,
+        body as usize,
+    )))
+}
+
+pub fn parts(data: &[u8]) -> Result<(&[u8], &[u8])> {
+    let Some((prefix, metadata, body)) = message_lengths(data)? else {
+        bail!("Missing BLE message prefix");
+    };
+    ensure!(
+        data.len() == prefix + metadata + body,
         "Invalid BLE message length"
     );
-    Ok((&data[8..8 + m], &data[8 + m..]))
+    Ok(data[prefix..].split_at(metadata))
 }
 pub fn nearby_body(data: &[u8]) -> Result<&[u8]> {
     let (metadata, body) = parts(data)?;
@@ -160,38 +185,57 @@ pub fn decode_response(data: &[u8]) -> Result<(u16, &[u8])> {
     ensure!((100..600).contains(&status), "Invalid BLE HTTP status");
     Ok((status, b))
 }
-pub fn frame(
-    data: &[u8],
-    id: u32,
-    response: bool,
-    sequence: u32,
-    limit: usize,
-) -> Result<Option<Vec<u8>>> {
+pub fn frame(data: &[u8], id: u32, sequence: u32, limit: usize) -> Result<Option<Vec<u8>>> {
     parts(data)?;
+    let id = u8::try_from(id)?;
     ensure!(
-        id != 0 && limit > HEADER && limit <= 512,
+        id != 0 && (MIN_FRAME_LIMIT..=512).contains(&limit),
         "Invalid BLE frame parameters"
     );
-    let size = limit - HEADER;
-    let start = (sequence as usize)
-        .checked_mul(size)
-        .ok_or_else(|| plain_libs::anyhow::anyhow!("BLE sequence overflow"))?;
-    if start >= data.len() {
+    let sequence_number = u64::from(sequence);
+    // Each previous frame beyond a power of 128 spent one more byte on its sequence.
+    let overhead: u64 = [7, 14, 21, 28]
+        .into_iter()
+        .map(|bits| sequence_number.saturating_sub(1 << bits))
+        .sum();
+    let start = sequence_number * (limit - MIN_HEADER) as u64 - overhead;
+    if start >= data.len() as u64 {
         return Ok(None);
     }
-    let end = start.saturating_add(size).min(data.len());
-    let mut out = Vec::with_capacity(HEADER + end - start);
-    out.push(1);
-    out.push(u8::from(start == 0) | (u8::from(end == data.len()) << 1) | (u8::from(response) << 2));
-    out.extend_from_slice(&id.to_le_bytes());
-    out.extend_from_slice(&sequence.to_le_bytes());
+    let start = start as usize;
+    let mut out = Vec::with_capacity(limit.min(data.len() - start + 7));
+    out.extend_from_slice(&[VERSION << 4, id]);
+    write_uleb128(&mut out, sequence);
+    let end = (start + limit - out.len()).min(data.len());
+    out[0] |= if sequence == 0 { START } else { 0 } | if end == data.len() { END } else { 0 };
     out.extend_from_slice(&data[start..end]);
     Ok(Some(out))
 }
+
+fn write_uleb128(out: &mut Vec<u8>, mut value: u32) {
+    while value >= 128 {
+        out.push((value as u8 & 0x7f) | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+fn read_uleb128(encoded: &[u8]) -> Result<Option<(u32, usize)>> {
+    let mut value = 0;
+    for (index, &byte) in encoded.iter().take(5).enumerate() {
+        ensure!(index != 4 || byte <= 0x0f, "BLE ULEB128 overflow");
+        value |= u32::from(byte & 0x7f) << (index * 7);
+        if byte & 0x80 == 0 {
+            ensure!(index == 0 || byte != 0, "Non-canonical BLE ULEB128");
+            return Ok(Some((value, index + 1)));
+        }
+    }
+    Ok(None)
+}
+
 #[derive(Default)]
 pub struct Assembler {
-    id: u32,
-    response: bool,
+    id: u8,
     next: u32,
     data: Vec<u8>,
     last: Option<Instant>,
@@ -199,7 +243,7 @@ pub struct Assembler {
 }
 impl Assembler {
     pub fn info(&self) -> u64 {
-        self.id as u64 | ((self.response as u64) << 32)
+        u64::from(self.id)
     }
     pub fn push(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>> {
         let result = self.push_inner(frame);
@@ -213,14 +257,20 @@ impl Assembler {
     }
     fn push_inner(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>> {
         ensure!(
-            frame.len() >= HEADER && frame.len() <= 512 && frame[0] == 1 && frame[1] & !7 == 0,
+            (MIN_HEADER + 1..=512).contains(&frame.len())
+                && frame[0] >> 4 == VERSION
+                && frame[0] & 0x0c == 0,
             "Invalid BLE frame"
         );
-        let id = u32::from_le_bytes(frame[2..6].try_into()?);
-        let sequence = u32::from_le_bytes(frame[6..10].try_into()?);
-        let response = frame[1] & 4 != 0;
+        let flags = frame[0];
+        let id = frame[1];
+        let Some((sequence, width)) = read_uleb128(&frame[2..])? else {
+            bail!("Truncated BLE sequence");
+        };
+        let payload = &frame[2 + width..];
+        ensure!(!payload.is_empty(), "Empty BLE fragment");
         ensure!(
-            id != 0 && (frame[1] & 1 != 0) == (sequence == 0),
+            id != 0 && (flags & START != 0) == (sequence == 0),
             "Invalid BLE START"
         );
         if let Some(last) = self.last {
@@ -234,29 +284,24 @@ impl Assembler {
                 "BLE assembly timed out"
             );
             ensure!(
-                sequence == self.next && id == self.id && response == self.response,
+                sequence == self.next && id == self.id,
                 "Unexpected BLE fragment"
             );
         } else {
             ensure!(sequence == 0, "Missing BLE START");
             self.id = id;
-            self.response = response;
             self.first = Some(Instant::now());
         }
         ensure!(
-            self.data.len() + frame.len() - HEADER <= MAX_MESSAGE,
+            self.data.len() + payload.len() <= MAX_MESSAGE,
             "BLE assembly exceeds limit"
         );
-        self.data.extend_from_slice(&frame[HEADER..]);
-        if self.data.len() >= 8 {
-            let m = u32::from_le_bytes(self.data[..4].try_into()?) as usize;
-            let b = u32::from_le_bytes(self.data[4..8].try_into()?) as usize;
+        self.data.extend_from_slice(payload);
+        if let Some((prefix, metadata, body)) = message_lengths(&self.data)? {
+            let total = prefix + metadata + body;
+            ensure!(self.data.len() <= total, "Invalid BLE declared length");
             ensure!(
-                m <= 65536 && b <= MAX_BODY && self.data.len() <= 8 + m + b,
-                "Invalid BLE declared length"
-            );
-            ensure!(
-                frame[1] & 2 != 0 || self.data.len() < 8 + m + b,
+                flags & END != 0 || self.data.len() < total,
                 "Missing BLE END"
             );
         }
@@ -264,7 +309,7 @@ impl Assembler {
             .checked_add(1)
             .ok_or_else(|| plain_libs::anyhow::anyhow!("BLE sequence overflow"))?;
         self.last = Some(Instant::now());
-        if frame[1] & 2 == 0 {
+        if flags & END == 0 {
             return Ok(None);
         }
         parts(&self.data)?;

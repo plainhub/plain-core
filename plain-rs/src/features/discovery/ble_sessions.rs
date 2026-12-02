@@ -72,9 +72,7 @@ impl Sessions {
         match result {
             Ok(Some(body)) => {
                 let request_id = session.assembler.info() as u32;
-                let response = session.assembler.info() >> 32 != 0;
                 table.remove(&key);
-                ensure!(!response, "Unexpected BLE request direction");
                 Ok(Outcome::Complete { request_id, body })
             }
             Ok(None) => Ok(Outcome::Pending),
@@ -137,20 +135,12 @@ mod tests {
 
     /// Splits `message` into the frames a peer would write at `LIMIT` bytes.
     fn frames(message: &[u8], id: u32) -> Vec<Vec<u8>> {
-        let size = LIMIT - ble::HEADER;
         let mut out = Vec::new();
-        let mut sequence = 0u32;
-        loop {
-            let start = (sequence as usize) * size;
-            if start >= message.len() {
+        for sequence in 0.. {
+            let Some(frame) = ble::frame(message, id, sequence, LIMIT).unwrap() else {
                 break;
-            }
-            out.push(
-                ble::frame(message, id, false, sequence, LIMIT)
-                    .unwrap()
-                    .unwrap(),
-            );
-            sequence += 1;
+            };
+            out.push(frame);
         }
         out
     }
@@ -158,7 +148,7 @@ mod tests {
     #[test]
     fn reassembles_a_multi_frame_message() {
         let sessions = Sessions::default();
-        let message = ble::message(&[], b"hello").unwrap();
+        let message = ble::message(&[], &[b'x'; 40]).unwrap();
         let parts = frames(&message, 7);
         assert!(parts.len() > 1, "fixture must span several frames");
         for part in &parts[..parts.len() - 1] {
@@ -178,7 +168,7 @@ mod tests {
     #[test]
     fn rejects_a_skipped_fragment() {
         let sessions = Sessions::default();
-        let message = ble::message(&[], b"hello world hello world").unwrap();
+        let message = ble::message(&[], &[b'x'; 40]).unwrap();
         let parts = frames(&message, 7);
         sessions.write("mac", "c", &parts[0]).unwrap();
         // Jump straight to the last frame, skipping the middle.

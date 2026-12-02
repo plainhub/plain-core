@@ -12,7 +12,6 @@ static HANDLES: LazyLock<Mutex<HashMap<u64, Assembler>>> =
 struct Encoder {
     data: Vec<u8>,
     id: u32,
-    response: bool,
     sequence: u32,
     limit: usize,
 }
@@ -30,8 +29,8 @@ pub extern "C" fn plain_ble_free(id: u64) {
     HANDLES.lock().unwrap().remove(&id);
     ENCODERS.lock().unwrap().remove(&id);
 }
-fn encoder(id: u32, response: bool, limit: u32, data: &[u8]) -> Result<u64, String> {
-    ble_wire::frame(data, id, response, 0, limit as usize).map_err(|e| e.to_string())?;
+fn encoder(id: u32, limit: u32, data: &[u8]) -> Result<u64, String> {
+    ble_wire::frame(data, id, 0, limit as usize).map_err(|e| e.to_string())?;
     let mut encoders = ENCODERS.lock().unwrap();
     if encoders.len() >= 32 {
         return Err("BLE encoder capacity exceeded".into());
@@ -42,7 +41,6 @@ fn encoder(id: u32, response: bool, limit: u32, data: &[u8]) -> Result<u64, Stri
         Encoder {
             data: data.to_vec(),
             id,
-            response,
             sequence: 0,
             limit: limit as usize,
         },
@@ -54,7 +52,6 @@ fn encoder(id: u32, response: bool, limit: u32, data: &[u8]) -> Result<u64, Stri
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plain_ble_encoder(
     id: u32,
-    response: bool,
     limit: u32,
     data: *const u8,
     len: usize,
@@ -62,7 +59,7 @@ pub unsafe extern "C" fn plain_ble_encoder(
     if data.is_null() || len > ble_wire::MAX_MESSAGE {
         return 0;
     }
-    encoder(id, response, limit, unsafe {
+    encoder(id, limit, unsafe {
         std::slice::from_raw_parts(data, len)
     })
     .unwrap_or(0)
@@ -82,13 +79,12 @@ fn call(
     id: u32,
     sequence: u32,
     limit: u32,
-    response: bool,
     data: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
     let result = match action {
         0 => ble_wire::message(&[], data).map(Some),
         1 => ble_wire::nearby_body(data).map(|b| Some(b.to_vec())),
-        2 => ble_wire::frame(data, id, response, sequence, limit as usize),
+        2 => ble_wire::frame(data, id, sequence, limit as usize),
         3 => {
             return HANDLES
                 .lock()
@@ -103,8 +99,8 @@ fn call(
             let e = encoders
                 .get_mut(&handle)
                 .ok_or("BLE encoder released".to_string())?;
-            let frame = ble_wire::frame(&e.data, e.id, e.response, e.sequence, e.limit)
-                .map_err(|e| e.to_string())?;
+            let frame =
+                ble_wire::frame(&e.data, e.id, e.sequence, e.limit).map_err(|e| e.to_string())?;
             if frame.is_some() {
                 e.sequence = e.sequence.checked_add(1).ok_or("BLE sequence overflow")?;
             }
@@ -141,7 +137,6 @@ pub unsafe extern "C" fn plain_ble_call(
     id: u32,
     sequence: u32,
     limit: u32,
-    response: bool,
     data: *const u8,
     len: usize,
 ) -> Buffer {
@@ -154,7 +149,6 @@ pub unsafe extern "C" fn plain_ble_call(
             id,
             sequence,
             limit,
-            response,
             if len == 0 {
                 &[]
             } else {
@@ -202,7 +196,6 @@ mod android {
         _: Object,
         data: Object,
         id: i32,
-        response: u8,
         limit: i32,
     ) -> i64 {
         unsafe {
@@ -210,7 +203,7 @@ mod android {
                 let Some(bytes) = env.read(data) else {
                     return 0;
                 };
-                match encoder(id as u32, response != 0, limit as u32, &bytes) {
+                match encoder(id as u32, limit as u32, &bytes) {
                     Ok(handle) => handle as i64,
                     Err(error) => {
                         env.illegal_state(&error);
@@ -256,7 +249,6 @@ mod android {
         id: i32,
         sequence: i32,
         limit: i32,
-        response: u8,
         data: Object,
     ) -> Object {
         unsafe {
@@ -270,7 +262,6 @@ mod android {
                     id as u32,
                     sequence as u32,
                     limit as u32,
-                    response != 0,
                     &data,
                 ) {
                     Ok(Some(bytes)) => env.write(&bytes),

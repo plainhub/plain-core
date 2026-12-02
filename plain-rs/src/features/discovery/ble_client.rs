@@ -2,8 +2,7 @@
 //!
 //! A peer request is: allocate a request id, chunk the message to the GATT
 //! write limit, write the frames, then read notifications until the response
-//! assembles. That sequencing, its deadlines, and its invariants (response
-//! direction, matching request id) are protocol logic and live here. The
+//! assembles. That sequencing, its deadlines, and its invariants (matching request id) are protocol logic and live here. The
 //! platform layer supplies only the two I/O primitives, so Android
 //! (BluetoothGatt), iOS (CoreBluetooth), and a future Linux BlueZ host share
 //! one driver.
@@ -25,16 +24,15 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// Time budget for one notification while assembling a response.
 pub const NOTIFICATION_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Monotonic request-id source. Starts at 1 so the first id is non-zero.
+/// Request IDs cycle through the nonzero byte values.
 #[derive(Default)]
-struct RequestIds(Mutex<u32>);
+struct RequestIds(Mutex<u8>);
 
 impl RequestIds {
-    fn next(&self) -> Result<u32> {
+    fn next(&self) -> u32 {
         let mut id = self.0.lock().unwrap();
-        *id = id.wrapping_add(1);
-        ensure!(*id != 0 && *id != u32::MAX, "BLE request IDs exhausted");
-        Ok(*id)
+        *id = *id % u8::MAX + 1;
+        u32::from(*id)
     }
 }
 
@@ -66,13 +64,16 @@ impl Client {
         N: FnMut(Duration) -> NF,
         NF: std::future::Future<Output = Result<Option<Vec<u8>>>>,
     {
-        let request_id = self.ids.next()?;
+        let request_id = self.ids.next();
         let deadline = Instant::now() + REQUEST_TIMEOUT;
-        ensure!(write_limit > ble::HEADER, "Invalid BLE write limit");
+        ensure!(
+            write_limit >= ble::MIN_FRAME_LIMIT,
+            "Invalid BLE write limit"
+        );
 
         let mut sequence = 0u32;
         loop {
-            match ble::frame(message, request_id, false, sequence, write_limit)? {
+            match ble::frame(message, request_id, sequence, write_limit)? {
                 Some(frame) => {
                     ensure!(write(write_limit, frame).await?, "BLE request write failed");
                     sequence = sequence
@@ -92,7 +93,6 @@ impl Client {
                 .ok_or_else(|| plain_libs::anyhow::anyhow!("BLE notification timed out"))?;
             if let Some(result) = assembly.push(&frame)? {
                 let info = assembly.info();
-                ensure!(info >> 32 & 1 == 1, "Unexpected BLE response direction");
                 ensure!(info as u32 == request_id, "Unexpected BLE response");
                 return Ok(result);
             }
@@ -123,20 +123,12 @@ mod tests {
 
     /// Builds the response frames a peer would notify back for `request_id`.
     fn response_frames(message: &[u8], request_id: u32, limit: usize) -> Vec<Vec<u8>> {
-        let size = limit - ble::HEADER;
         let mut out = Vec::new();
-        let mut sequence = 0u32;
-        loop {
-            let start = (sequence as usize) * size;
-            if start >= message.len() {
+        for sequence in 0.. {
+            let Some(frame) = ble::frame(message, request_id, sequence, limit).unwrap() else {
                 break;
-            }
-            out.push(
-                ble::frame(message, request_id, true, sequence, limit)
-                    .unwrap()
-                    .unwrap(),
-            );
-            sequence += 1;
+            };
+            out.push(frame);
         }
         out
     }
