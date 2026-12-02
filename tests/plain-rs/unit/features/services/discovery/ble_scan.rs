@@ -159,3 +159,45 @@ async fn scheduled_read_supplies_canonical_request_and_checks_reply_identity() {
         core.stop_core().await;
     }
 }
+
+#[tokio::test]
+async fn repeated_ble_advertisement_refreshes_the_visible_device_without_another_read() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::test_runtime::Core::open(directory.path()).unwrap();
+    let state = core.runtime_state();
+    let (owner, mut requests) = crate::test_support::HostRequests::connect(&state.host);
+    state.ble_scans.set_owner(owner);
+    let client_id = "706c6169-2d74-8e53-9a16-f08b62c591d3";
+    let scan = pending(&state, owner, client_id);
+    let id = scan.scan.clone();
+    let read = tokio::spawn(run(state.clone(), scan));
+    let request = tokio::time::timeout(std::time::Duration::from_secs(3), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(request["method"], "bleScanRead");
+    let payload = json!({
+        "id": client_id,
+        "name": "BLE fixture",
+        "port": 0,
+        "deviceType": "COMPUTER",
+        "version": "1",
+        "signaturePublicKey": "test-public-key",
+        "remoteAccess": false,
+        "platform": "test",
+    });
+    state
+        .host
+        .reply(owner, json!({"id":request["id"],"result":{"payload":payload.to_string()}}))
+        .unwrap();
+    read.await.unwrap();
+    let before = state.nearby_devices.snapshot();
+    assert_eq!(before.devices.len(), 1);
+    tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
+    assert!(matches!(seen(&state, &id, client_id).await.unwrap(), Step::Emit { .. }));
+    let after = state.nearby_devices.snapshot();
+    assert!(after.devices[0].last_seen_at > before.devices[0].last_seen_at);
+    assert_eq!(after.devices[0].discovery_methods, vec![DiscoveryMethod::Ble]);
+    assert!(requests.try_recv().is_err());
+    core.stop_core().await;
+}

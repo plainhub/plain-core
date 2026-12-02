@@ -24,6 +24,7 @@
 use crate::features::discovery::nearby_devices::Device;
 use crate::features::discovery::nearby_devices::DiscoveryMethod;
 use crate::features::discovery::nearby_scan::Step;
+use crate::features::discovery::nearby_wire::DiscoverReply;
 use crate::features::services::discovery::nearby_devices::Context;
 use crate::infrastructure::db::now_iso;
 use crate::runtime::Runtime as CoreRuntime;
@@ -72,12 +73,14 @@ impl Runtime {
 /// longer performs the read itself.
 pub async fn seen(state: &CoreRuntime, id: &str, client_id: &str) -> plain_libs::anyhow::Result<Step> {
     let step = state.ble_scans.seen(id, client_id)?;
-    if let Step::Read { generation } = &step {
-        state.ble_scan.schedule(Pending {
+    match &step {
+        Step::Read { generation } => state.ble_scan.schedule(Pending {
             scan: id.to_string(),
             client_id: client_id.to_string(),
             generation: generation.clone(),
-        });
+        }),
+        Step::Emit { reply } => publish(state, reply.clone()),
+        Step::Wait => {}
     }
     Ok(step)
 }
@@ -117,6 +120,10 @@ async fn run(state: CoreRuntime, pending: Pending) {
             return;
         }
     };
+    publish(&state, reply);
+}
+
+fn publish(state: &CoreRuntime, reply: DiscoverReply) {
     let device = Device {
         id: reply.id,
         name: reply.name,
@@ -130,8 +137,8 @@ async fn run(state: CoreRuntime, pending: Pending) {
         signature_public_key: reply.signature_public_key,
         discovery_methods: vec![DiscoveryMethod::Ble],
     };
-    if let Err(error) = Context::from(&state).seen(device, true, false) {
-        log::debug!("ble publish {} failed: {error}", pending.client_id);
+    if let Err(error) = Context::from(state).seen(device, true, false) {
+        log::debug!("Publishing Bluetooth discovery failed: {error}");
     }
 }
 
