@@ -207,6 +207,7 @@ async fn system_photo_trash_restores_the_same_asset_without_moving_it() {
 
             let mut events = state.events.subscribe();
             let delete = delete.replace("affectedCount", "affectedCount confirmationId");
+            let mut completions = Vec::new();
             for success in [false, true] {
                 let reply = browser_graphql(&state, &browser, delete.clone()).await;
                 let receipt = &reply["data"]["deleteMediaItems"];
@@ -223,7 +224,22 @@ async fn system_photo_trash_restores_the_same_asset_without_moving_it() {
                 assert_eq!(result.target_cid.as_deref(), Some(browser.client_id.as_str()));
                 assert_eq!(plain_libs::serde_json::from_str::<Value>(&result.payload).unwrap(),
                     json!({"confirmationId":id,"success":success}));
+                completions.push(json!({"confirmationId":id,"success":success}));
                 assert_eq!(execute(count).await["imageCount"], if success { 0 } else { 1 });
+            }
+            assert!(state.media_actions.subscribe_delete_results(&api_client.client_id).1.is_empty());
+            // A browser can attach after PhotoKit finished, including after a reconnect.
+            use crate::graphql::executor::{subscription_stream, RequestContext};
+            use futures_util::StreamExt;
+            let mut replay = subscription_stream(
+                state.clone(), Request::new("subscription { actionFinished { confirmationId success } }"),
+                RequestContext::authenticated_remote(state.clone(), browser.client_id.clone()),
+            );
+            for expected in completions {
+                let reply = tokio::time::timeout(std::time::Duration::from_secs(2), replay.next())
+                    .await.expect("missed deletion result").unwrap();
+                assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+                assert_eq!(reply.data.into_json().unwrap()["actionFinished"], expected);
             }
             assert_eq!(delete_requests.load(Ordering::SeqCst), 2);
         }

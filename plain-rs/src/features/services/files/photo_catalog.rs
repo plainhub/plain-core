@@ -50,7 +50,7 @@ impl PhotoCatalog {
         self.sizes.schedule(state, rows);
     }
 
-    pub async fn sync(&self, db: &Db, host: &Host) -> Result<bool, String> {
+    pub async fn sync(&self, db: &Db, host: &Host) -> Result<(), String> {
         let mut current = self.snapshot.lock().await;
         let generation = host.generation().ok_or("host disconnected")?;
         'refresh: for _ in 0..3 {
@@ -58,7 +58,7 @@ impl PhotoCatalog {
                 plain_libs::serde_json::from_value(host.call("photoCatalogSnapshot", json!({})).await?)
                     .map_err(|error| error.to_string())?;
             if current.as_ref() == Some(&(generation, snapshot.revision.clone(), snapshot.total)) {
-                return Ok(true);
+                return Ok(());
             }
             let mut assets = Vec::new();
             for offset in (0..snapshot.total).step_by(128) {
@@ -92,9 +92,9 @@ impl PhotoCatalog {
             }
             replace(db, &assets).map_err(|error| error.to_string())?;
             *current = Some((generation, snapshot.revision, snapshot.total));
-            return Ok(true);
+            return Ok(());
         }
-        Ok(false)
+        Err("Photo library changed while loading. Please try again.".into())
     }
 }
 

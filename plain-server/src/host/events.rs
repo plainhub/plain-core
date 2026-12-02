@@ -403,18 +403,14 @@ impl HostEvents {
 
     #[cfg(target_os = "ios")]
     async fn refresh_photos(&self) {
-        match self.state
+        if let Err(error) = self.state
             .file_platform
             .photos
             .sync(&self.state.db, &self.state.host)
             .await
         {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(error) => {
-                log::error!("iOS photo catalog refresh failed: {error}");
-                return;
-            }
+            log::error!("iOS photo catalog refresh failed: {error}");
+            return;
         }
         plain_rs::features::services::files::catalog_events::publish(
             &self.state.events,

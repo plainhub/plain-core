@@ -11,15 +11,22 @@ use crate::features::services::capabilities;
 use crate::features::services::files::media_action_io;
 use crate::features::services::images::index::ImageIndex;
 use crate::infrastructure::db::Db;
+use crate::infrastructure::events::{ACTION_FINISHED, WsEvent};
 use crate::infrastructure::host::bridge::Host;
 use plain_libs::anyhow::Result;
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use tokio::sync::broadcast;
+
+const RECENT_DELETE_RESULTS: usize = 256;
+
 pub struct MediaActions {
     #[cfg(feature = "runtime-media")]
     scans: Arc<crate::features::services::files::media_scans::MediaScans>,
     platform: Arc<crate::features::services::files::platform::FilePlatform>,
     duration_cache: Arc<crate::features::media::duration_cache::DurationCache>,
     photo_delete: Arc<tokio::sync::Mutex<()>>,
+    delete_results: Mutex<VecDeque<WsEvent>>,
     db: Arc<Db>,
     host: Arc<Host>,
     audio: Arc<Audio>,
@@ -60,6 +67,7 @@ impl MediaActions {
             #[cfg(feature = "runtime-media")]
             scans,
             photo_delete: Arc::new(tokio::sync::Mutex::new(())),
+            delete_results: Mutex::default(),
             platform,
             duration_cache,
             db,
@@ -70,6 +78,34 @@ impl MediaActions {
             events,
         }
     }
+
+    pub fn subscribe_delete_results(
+        &self,
+        client: &str,
+    ) -> (broadcast::Receiver<WsEvent>, VecDeque<String>) {
+        let results = self.delete_results.lock().unwrap();
+        let receiver = self.events.subscribe();
+        let history = results
+            .iter()
+            .filter(|event| event.target_cid.as_deref() == Some(client))
+            .map(|event| event.payload.clone())
+            .collect();
+        (receiver, history)
+    }
+
+    fn publish_delete_result(&self, client: &str, confirmation_id: String, success: bool) {
+        let payload = plain_libs::serde_json::json!({
+            "confirmationId": confirmation_id, "success": success,
+        });
+        let event = WsEvent::targeted(ACTION_FINISHED, payload.to_string(), client);
+        let mut results = self.delete_results.lock().unwrap();
+        if results.len() == RECENT_DELETE_RESULTS {
+            results.pop_front();
+        }
+        results.push_back(event.clone());
+        let _ = self.events.send(event);
+    }
+
     pub(super) async fn select_query(
         &self,
         kind: DataType,
@@ -123,13 +159,7 @@ impl MediaActions {
                     if let Err(error) = &result {
                         log::warn!("System photo deletion did not complete: {error}");
                     }
-                    let payload = plain_libs::serde_json::json!({
-                        "confirmationId": event_id,
-                        "success": result.is_ok_and(|count| count > 0),
-                    });
-                    let _ = service.events.send(crate::infrastructure::events::WsEvent::targeted(
-                        crate::infrastructure::events::ACTION_FINISHED, payload.to_string(), &client,
-                    ));
+                    service.publish_delete_result(&client, event_id, result.is_ok_and(|count| count > 0));
                 });
                 return Ok(MediaActionReceipt { affected_count: 0, confirmation_id: Some(confirmation_id) });
             }

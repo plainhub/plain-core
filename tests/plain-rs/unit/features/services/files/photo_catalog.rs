@@ -114,6 +114,32 @@ async fn photo_queries_use_raw_pages_once_per_revision_and_remove_hidden_assets(
 }
 
 #[tokio::test]
+async fn first_photo_sync_reports_unstable_catalog_then_accepts_verified_empty_library() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let db = Db::open(&directory.path().join("db")).unwrap();
+    let host = std::sync::Arc::new(Host::default());
+    let (generation, mut requests) = host.connect();
+    let replies = host.clone();
+    let worker = tokio::spawn(async move {
+        for revision in 1..=4 {
+            for (method, value) in [
+                ("photoCatalogSnapshot", json!({"revision": revision.to_string(), "total": usize::from(revision < 4)})),
+                if revision < 4 { ("photoCatalogPage", json!(null)) } else { ("photoCatalogVerify", json!(true)) },
+            ] {
+                let request = requests.recv().await.unwrap();
+                assert_eq!(request["method"], method);
+                replies.reply(generation, json!({"id":request["id"],"result":value})).unwrap();
+            }
+        }
+    });
+    let catalog = PhotoCatalog::default();
+    assert!(catalog.sync(&db, &host).await.is_err());
+    catalog.sync(&db, &host).await.unwrap();
+    assert_eq!(media_catalog::count(&db, &crate::features::prefs::Prefs::in_memory(), DataType::Image, "").unwrap(), 0);
+    worker.await.unwrap();
+}
+
+#[tokio::test]
 async fn refresh_restarts_after_photos_change_during_a_page_or_final_check() {
     use std::sync::Arc;
     let directory = plain_libs::temporary::tempdir().unwrap();

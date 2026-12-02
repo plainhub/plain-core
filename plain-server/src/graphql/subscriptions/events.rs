@@ -85,14 +85,19 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
         .iter()
         .find(|spec| spec.field == ctx.field().name())
         .ok_or("unknown_subscription")?;
-    let receiver = state.events.subscribe();
+    let (receiver, mut initial) = if name == plain_rs::infrastructure::events::ACTION_FINISHED {
+        state.media_actions.subscribe_delete_results(&client)
+    } else {
+        (state.events.subscribe(), Default::default())
+    };
     authorize(&state, origin, spec).await?;
     if spec.field == "smsSendResult" {
         state.sms_sends.replay().map_err(|error| plain_graphql::Error::from(error))?;
         state.mms.replay().map_err(|error| plain_graphql::Error::from(error))?;
     }
-    let initial = snapshot(&state, name).await?;
-    let has_snapshot = initial.is_some();
+    let snapshot_value = snapshot(&state, name).await?;
+    let has_snapshot = snapshot_value.is_some();
+    initial.extend(snapshot_value);
     if let Some(ready) = ctx.data_opt::<super::session::SubscriptionReady>() {
         ready.0.send_replace(true);
     }
@@ -100,19 +105,19 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
     Ok(stream::unfold((receiver, state, client, stop, initial, false), move |(mut receiver, state, client, mut stop, mut initial, ended)| async move {
         if ended { return None; }
         loop {
-            let payload = if let Some(value) = initial.take() { value } else {
+            let payload = if let Some(value) = initial.pop_front() { value } else {
                 let event = tokio::select! {
                     biased;
                     _ = async { let _ = stop.wait_for(|stopped| *stopped).await; } => return None,
                     event = receiver.recv() => match event {
                         Ok(event) => event,
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => return Some((Err(SubscriptionErrorCode::ResyncRequired.into()), (receiver, state, client, stop, None, true))),
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => return Some((Err(SubscriptionErrorCode::ResyncRequired.into()), (receiver, state, client, stop, initial, true))),
                         Err(_) => return None,
                     },
                 };
                 if matches!(event.event_type, "PREFS_UPDATED" | "ACCESS_UPDATED") {
                     if let Err(error) = authorize(&state, origin, spec).await {
-                        return Some((Err(error), (receiver, state, client, stop, None, true)));
+                        return Some((Err(error), (receiver, state, client, stop, initial, true)));
                     }
                 }
                 if !spec.matches(event.event_type) || event.target_cid.as_ref().is_some_and(|target| target != &client) { continue; }
@@ -126,7 +131,7 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
                     match snapshot(&state, name).await {
                         Ok(Some(snapshot)) => snapshot,
                         Ok(None) => unreachable!("subscription snapshot kind changed"),
-                        Err(error) => return Some((Err(error), (receiver, state, client, stop, None, true))),
+                        Err(error) => return Some((Err(error), (receiver, state, client, stop, initial, true))),
                     }
                 } else { event.payload }
             };
@@ -136,7 +141,7 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
                 plain_libs::serde_json::from_str(payload).map_err(|e| plain_graphql::Error::new(format!("Invalid {name} event: {e}")))
             });
             let terminal = result.is_err();
-            return Some((result, (receiver, state, client, stop, None, terminal)));
+            return Some((result, (receiver, state, client, stop, initial, terminal)));
         }
     }).boxed())
 }
