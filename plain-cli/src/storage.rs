@@ -34,7 +34,9 @@ pub(crate) fn event_sink(
                 .load(std::sync::atomic::Ordering::SeqCst)
             {
                 let result = (|| -> Result<(), String> {
-                    plain_rs::features::services::files::indexing::discover_native(&state)?;
+                    tokio::runtime::Handle::current().block_on(
+                        plain_rs::features::services::files::indexing::discover(&state),
+                    )?;
                     catalog.configure_policy((*state.media_scans.policy()?).clone())?;
                     catalog.watch_source_directories()?;
                     Ok(())

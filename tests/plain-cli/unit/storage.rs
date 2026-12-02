@@ -1,5 +1,46 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn mount_change_refreshes_the_active_index_scope() {
+    use plain_rs::infrastructure::platform::linux::mounts::automount::MountEvent;
+
+    let root = plain_libs::temporary::tempdir().unwrap();
+    let core = plain_server::server::ContentServer::open_with_cache(
+        &root.path().join("data"),
+        &root.path().join("cache"),
+    )
+    .unwrap();
+    let source = root.path().join("documents");
+    std::fs::create_dir(&source).unwrap();
+    let db = &core.runtime().db;
+    configure_index(db, std::slice::from_ref(&source)).unwrap();
+    db.with_conn(|conn| conn.execute("UPDATE volumes SET is_available=0", []))
+        .unwrap();
+    core.native_media_catalog()
+        .unwrap()
+        .configure_scan_directories(None)
+        .unwrap();
+    let sink = event_sink(&core, None).unwrap();
+    core.runtime()
+        .peer_status
+        .public_active
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    tokio::task::spawn_blocking(move || sink(MountEvent::Changed))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let policy = core.runtime().media_scans.policy().unwrap();
+    assert_eq!(
+        policy.scope.as_ref().unwrap().directories,
+        vec![plain_rs::features::files::index_scope::normalized(
+            &source.canonicalize().unwrap()
+        )]
+    );
+}
+
 #[test]
 fn explicit_directories_are_persisted_on_the_containing_volume() {
     let directory = plain_libs::temporary::tempdir().unwrap();
