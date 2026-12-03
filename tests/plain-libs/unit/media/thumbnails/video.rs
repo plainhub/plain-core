@@ -71,6 +71,64 @@ fn full_rgb(frame: &DecodedFrame) -> Bitmap {
     }
 }
 
+fn patterned_avc(width: usize, height: usize) -> YuvFrame {
+    let mut frame = YuvFrame::black(width, height);
+    for (i, sample) in frame
+        .y
+        .iter_mut()
+        .chain(&mut frame.u)
+        .chain(&mut frame.v)
+        .enumerate()
+    {
+        *sample = (i * 73 + i / 31) as u8;
+    }
+    frame
+}
+
+#[test]
+fn avc_crops_match_scalar_colors_at_every_chroma_boundary() {
+    let frame = patterned_avc(130, 8);
+    for y in 0..frame.height {
+        for left in 0..frame.width {
+            for width in 1..=frame.width - left {
+                let mut actual = vec![0; width * 3];
+                avc_rgb_row(&frame, y, left, &mut actual);
+                for (x, rgb) in (left..left + width).zip(actual.chunks_exact(3)) {
+                    let index = y / 2 * frame.chroma_width() + x / 2;
+                    let c = i32::from(frame.y[y * frame.width + x]) - 16;
+                    let d = i32::from(frame.u[index]) - 128;
+                    let e = i32::from(frame.v[index]) - 128;
+                    let expected = [
+                        298 * c + 409 * e,
+                        298 * c - 100 * d - 208 * e,
+                        298 * c + 516 * d,
+                    ]
+                    .map(|v| ((v + 128) >> 8).clamp(0, 255) as u8);
+                    assert_eq!(rgb, expected, "row {y}, crop {left}+{width}, x={x}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn avc_1080p_thumbnail_post_decode_benchmark() {
+    let frame = DecodedFrame::Avc(patterned_avc(1920, 1080));
+    for crop in [false, true] {
+        let render = || render_frame(&frame, (256, 256), crop, None).unwrap();
+        std::hint::black_box(render());
+        let mut times = [0.0; 15];
+        for time in &mut times {
+            let start = std::time::Instant::now();
+            std::hint::black_box(render());
+            *time = start.elapsed().as_secs_f64() * 1000.;
+        }
+        times.sort_by(f64::total_cmp);
+        println!("AVC 1080p crop={crop} median_ms={:.3}", times[7]);
+    }
+}
+
 #[test]
 fn yuv_to_rgb_known_colors() {
     // Limited-range BT.601 anchors (see yuv420_to_rgb). 4×2 frame: left

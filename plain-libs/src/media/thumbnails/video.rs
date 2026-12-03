@@ -331,23 +331,40 @@ fn compute_video_timepoint(duration_secs: u32) -> f64 {
 }
 
 fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8]) {
-    let row_y = y * frame.width;
-    let row_c = (y >> 1) * frame.chroma_width();
-    for (x, pixel) in rgb.chunks_exact_mut(3).enumerate() {
-        let x = left + x;
-        let c = i32::from(frame.y[row_y + x]) - 16;
-        let d = i32::from(frame.u[row_c + (x >> 1)]) - 128;
-        let e = i32::from(frame.v[row_c + (x >> 1)]) - 128;
-        pixel.copy_from_slice(&[
-            clamp_byte((298 * c + 409 * e + 128) >> 8),
-            clamp_byte((298 * c - 100 * d - 208 * e + 128) >> 8),
-            clamp_byte((298 * c + 516 * d + 128) >> 8),
-        ]);
-    }
-}
+    let (pixels, _) = rgb.as_chunks_mut::<3>();
+    let start = y * frame.width + left;
+    let luma = &frame.y[start..start + pixels.len()];
+    let chroma = (y / 2) * frame.chroma_width() + left / 2;
+    let u = &frame.u[chroma..];
+    let v = &frame.v[chroma..];
+    let pixel = |y: u8, u: u8, v: u8| {
+        let c = 298 * (i32::from(y) - 16) + 128;
+        let d = i32::from(u) - 128;
+        let e = i32::from(v) - 128;
+        [c + 409 * e, c - 100 * d - 208 * e, c + 516 * d].map(|n| (n >> 8).clamp(0, 255) as u8)
+    };
 
-fn clamp_byte(v: i32) -> u8 {
-    v.clamp(0, 255) as u8
+    let odd = left % 2;
+    if odd != 0 {
+        pixels[0] = pixel(luma[0], u[0], v[0]);
+    }
+
+    // Fixed-size slices let the compiler vectorize conversion without per-pixel bounds checks.
+    const BLOCK: usize = 32;
+    let (blocks, tail) = luma[odd..].as_chunks::<BLOCK>();
+    let (out, last) = pixels[odd..].as_chunks_mut::<BLOCK>();
+    let mut pos = odd;
+    for (dst, ys) in out.iter_mut().zip(blocks) {
+        let us = &u[pos..pos + BLOCK / 2];
+        let vs = &v[pos..pos + BLOCK / 2];
+        for i in 0..BLOCK {
+            dst[i] = pixel(ys[i], us[i / 2], vs[i / 2]);
+        }
+        pos += BLOCK / 2;
+    }
+    for (i, dst) in last.iter_mut().enumerate() {
+        *dst = pixel(tail[i], u[pos + i / 2], v[pos + i / 2]);
+    }
 }
 
 #[cfg(test)]
