@@ -248,8 +248,17 @@ async fn authenticated_developer_apis_follow_mode_changes_without_relogin() {
             if enabled {
                 assert!(result.get("errors").is_none(), "{document}: {result}");
                 if document == "{prefs}" {
-                    let expected = Value::Object(state.prefs.entries().into_iter().collect());
-                    assert!(result["data"]["prefs"] == expected, "Stored preferences differ");
+                    let mut expected: plain_libs::serde_json::Map<String, Value> =
+                        state.prefs.entries().into_iter().collect();
+                    for key in [
+                        "dev_token",
+                        "master_secret",
+                        "signature_private_key",
+                        "encryption_private_key",
+                    ] {
+                        *expected.get_mut(key).unwrap() = json!("*****");
+                    }
+                    assert_eq!(result["data"]["prefs"], Value::Object(expected));
                 }
             } else {
                 assert_eq!(
@@ -293,6 +302,8 @@ async fn debug_build_allows_database_and_prefs_without_developer_mode() {
     assert_eq!(result["data"]["app"]["debug"], true);
     assert_eq!(result["data"]["app"]["developerMode"], false);
     assert_eq!(result["data"]["prefs"]["developer_mode"], false);
+    assert_eq!(result["data"]["prefs"]["signature_private_key"], "*****");
+    assert_eq!(result["data"]["prefs"]["encryption_private_key"], "*****");
     assert!(
         result["data"]["dbTables"]
             .as_array()

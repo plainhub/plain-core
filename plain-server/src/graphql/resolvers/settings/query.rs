@@ -6,7 +6,7 @@ use super::{files_preference_allowed, is_local, preference_capabilities, prefs};
 use plain_graphql::Object;
 use plain_libs::serde_json::Value;
 use plain_rs::features::prefs::pref_keys::{
-    APP_HOME_FEATURES, DESKTOP_DOWNLOAD_DIRS, PrefAccess, RECENT_SELECTED_DIRS, access,
+    self, APP_HOME_FEATURES, DESKTOP_DOWNLOAD_DIRS, PrefAccess, RECENT_SELECTED_DIRS, access,
 };
 
 #[derive(Default)]
@@ -29,6 +29,20 @@ impl PrefsQuery {
                     .into_iter()
                     .filter(|(key, _)| key != DESKTOP_DOWNLOAD_DIRS || is_local(ctx))
                     .filter(|(key, _)| key != RECENT_SELECTED_DIRS || can_read_recent_dirs)
+                    .map(|(key, value)| {
+                        let value = match key.as_str() {
+                            pref_keys::PASSWORD
+                            | pref_keys::DEV_TOKEN
+                            | pref_keys::ADB_TOKEN
+                            | pref_keys::MASTER_SECRET
+                            | pref_keys::SIGNATURE_PRIVATE_KEY
+                            | pref_keys::ENCRYPTION_PRIVATE_KEY
+                            | pref_keys::OPAQUE_SERVER_SETUP
+                            | pref_keys::OPAQUE_PASSWORD_RECORD => Value::String("*****".into()),
+                            _ => value,
+                        };
+                        (key, value)
+                    })
                     .collect(),
             )));
         };

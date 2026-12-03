@@ -315,14 +315,25 @@ async fn file_index_configuration_is_not_stored_in_preferences() {
 }
 
 #[tokio::test]
-async fn full_preferences_return_raw_values_only_in_developer_mode() {
+async fn full_preferences_mask_secrets_only_in_developer_mode_output() {
     let (_directory, schema) = fixture(|method, _| panic!("Unexpected host call: {method}"));
     let prefs = schema.data::<Arc<Prefs>>().unwrap();
-    prefs.set("master_secret", "generated-test-secret").unwrap();
+    let secret_keys = [
+        "password",
+        "dev_token",
+        "adb_token",
+        "master_secret",
+        "signature_private_key",
+        "encryption_private_key",
+        "opaque_server_setup",
+        "opaque_password_record",
+    ];
+    for key in secret_keys {
+        prefs.set(key, format!("synthetic {key}")).unwrap();
+    }
     prefs.set("http_port", 8080).unwrap();
     prefs.set("dark_theme", 99).unwrap();
-    prefs.set("signature_private_key", "synthetic signing seed").unwrap();
-    prefs.set("encryption_private_key", "synthetic encryption seed").unwrap();
+    prefs.set("lan_discovery_enabled", true).unwrap();
     for enabled in [false, true, false] {
         prefs.set("developer_mode", enabled).unwrap();
         for origin in [
@@ -336,11 +347,14 @@ async fn full_preferences_return_raw_values_only_in_developer_mode() {
                 if enabled {
                     assert!(response.errors.is_empty(), "{:?}", response.errors);
                     let values = response.data.into_json().unwrap();
-                    for key in ["signature_private_key", "encryption_private_key", "master_secret"] {
-                        assert!(values["prefs"].get(key).is_some(), "{document}: missing {key}");
+                    let mut expected: plain_libs::serde_json::Map<String, Value> =
+                        prefs.entries().into_iter().collect();
+                    for key in secret_keys {
+                        assert_eq!(values["prefs"][key], "*****", "{document}: {key}");
+                        assert_eq!(expected[key], format!("synthetic {key}"));
+                        expected.insert(key.into(), json!("*****"));
                     }
-                    let expected = Value::Object(prefs.entries().into_iter().collect());
-                    assert!(values["prefs"] == expected, "{document}: stored values differ");
+                    assert_eq!(values["prefs"], Value::Object(expected));
                 } else {
                     assert_eq!(response.errors.len(), 1);
                     assert_eq!(
@@ -363,6 +377,18 @@ async fn full_preferences_return_raw_values_only_in_developer_mode() {
     let response = schema.execute("{prefs(keys:[])}").await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(response.data.into_json().unwrap()["prefs"], json!({}));
+
+    let response = schema
+        .execute(
+            plain_graphql::Request::new(r#"{prefs(keys:["dev_token"])}"#)
+                .data(crate::graphql::executor::RequestOrigin::Local),
+        )
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["prefs"]["dev_token"],
+        "synthetic dev_token"
+    );
 }
 
 #[tokio::test]
