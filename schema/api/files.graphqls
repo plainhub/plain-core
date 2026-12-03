@@ -151,13 +151,11 @@ type Mount {
 	fsType: String!
 	totalBytes: Long!
 	usedBytes: Long!
-	freeBytes: Long!
 	remote: Boolean!
 	alias: String!
 	driveType: DriveType!
 	diskId: String!
 	label: String!
-	diskModel: String!
 }
 
 type UploadedChunk {

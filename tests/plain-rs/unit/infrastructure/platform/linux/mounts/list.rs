@@ -2,9 +2,9 @@ use super::*;
 
 #[test]
 fn block_usage_preserves_available_blocks_and_rejects_unrepresentable_sizes() {
-    assert_eq!(block_usage(100, 30, 4096), Some((409600, 286720, 122880)));
-    assert_eq!(block_usage(0, 0, 4096), Some((0, 0, 0)));
-    assert_eq!(block_usage(10, 20, 1), Some((10, -10, 20)));
+    assert_eq!(block_usage(100, 30, 4096), Some((409600, 286720)));
+    assert_eq!(block_usage(0, 0, 4096), Some((0, 0)));
+    assert_eq!(block_usage(10, 20, 1), Some((10, -10)));
     assert_eq!(block_usage(u64::MAX, 0, 1), None);
     assert_eq!(block_usage(0, u64::MAX, 1), None);
     assert_eq!(block_usage(i64::MAX as u64, 0, 2), None);
@@ -122,7 +122,6 @@ fn detected_usb_partition_is_listed_before_mounting() {
     assert_eq!(mount.total_bytes, 64000000000);
     assert!(mount.mount_point.is_none());
     assert!(mount.used_bytes.is_none());
-    assert!(mount.free_bytes.is_none());
 }
 
 #[test]
@@ -172,7 +171,7 @@ fn system_partitions_and_virtual_disks_are_not_presented_as_usb_data() {
 #[test]
 fn mounted_usb_disks_and_their_partitions_use_the_transport_not_the_removable_flag() {
     let devices: Vec<LsblkDevice> = plain_libs::serde_json::from_value(plain_libs::serde_json::json!([
-        {"name":"sdfixture", "path":"/dev/sdfixture", "type":"disk", "tran":"usb", "rm":false, "model":"Example Drive",
+        {"name":"sdfixture", "path":"/dev/sdfixture", "type":"disk", "tran":"usb", "rm":false,
          "children":[{"name":"sdfixture1", "path":"/dev/sdfixture1", "pkname":"sdfixture", "type":"part", "tran":null}]},
         {"name":"sdexample", "path":"/dev/sdexample", "type":"disk", "tran":"sata"}
     ])).unwrap();
@@ -181,7 +180,7 @@ fn mounted_usb_disks_and_their_partitions_use_the_transport_not_the_removable_fl
         let mut mount = Mount::default();
         apply_volume_block_meta(&mut mount, path, &metadata);
         assert_eq!(mount.drive_type.as_deref(), Some("USB_STORAGE"), "{path}");
-        assert_eq!(mount.disk_model.as_deref(), Some("Example Drive"), "{path}");
+        assert!(mount.disk_id.as_deref().is_some_and(|id| !id.is_empty()), "{path}");
     }
     let mut internal = Mount::default();
     apply_volume_block_meta(&mut internal, "/dev/sdexample", &metadata);
@@ -218,7 +217,6 @@ fn browsable_mounts_keep_filesystem_capacity_once_and_do_not_enumerate_partition
         id: "fsuuid:usb-volume".into(),
         mount_point: Some("/".into()),
         total_bytes: 62_230_941_696,
-        free_bytes: Some(56_115_666_944),
         ..Mount::default()
     }];
     let partition_reads = std::cell::Cell::new(0);
@@ -229,7 +227,6 @@ fn browsable_mounts_keep_filesystem_capacity_once_and_do_not_enumerate_partition
     let browsable = mounts_for(MountUsage::Browse, mounted(), partitions);
     assert_eq!(browsable.len(), 1);
     assert_eq!(browsable[0].mount_point.as_deref(), Some("/"));
-    assert_eq!(browsable[0].free_bytes, Some(56_115_666_944));
     assert_eq!(partition_reads.get(), 0);
     let audit = mounts_for(MountUsage::DiskAudit, mounted(), partitions);
     assert_eq!(audit.len(), 2);

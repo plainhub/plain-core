@@ -20,7 +20,6 @@ pub struct MountFacts {
     pub fs_type: String,
     pub total_bytes: i64,
     pub used_bytes: i64,
-    pub free_bytes: i64,
     pub remote: bool,
     pub drive_type: String,
     pub disk_id: String,
@@ -39,7 +38,7 @@ fn disk_mount(disk: &plain_libs::system_metrics::Disk, separator: char) -> Mount
     let native_path = disk.mount_point.to_string_lossy();
     let mount_point = native_path.replace(separator, "/");
     let total_bytes = disk.total_bytes.min(i64::MAX as u64) as i64;
-    let free_bytes = disk.available_bytes.min(i64::MAX as u64) as i64;
+    let available_bytes = disk.available_bytes.min(i64::MAX as u64) as i64;
     let fs_type = disk.file_system.to_string_lossy().into_owned();
     let remote = is_remote_filesystem(&fs_type);
     MountFacts {
@@ -49,8 +48,7 @@ fn disk_mount(disk: &plain_libs::system_metrics::Disk, separator: char) -> Mount
         mount_point,
         fs_type,
         total_bytes,
-        used_bytes: total_bytes.saturating_sub(free_bytes),
-        free_bytes,
+        used_bytes: total_bytes.saturating_sub(available_bytes),
         remote,
         drive_type: if native_path.starts_with("/Volumes/") {
             "USB_STORAGE"
@@ -86,8 +84,8 @@ fn linux_facts(
     plain_libs::serde_json::json!({
         "id":mount.id,"name":mount.name,"path":mount.path,"mountPoint":mount.mount_point,
         "fsType":mount.fs_type,"totalBytes":mount.total_bytes,"usedBytes":mount.used_bytes,
-        "freeBytes":mount.free_bytes,"remote":mount.remote,"driveType":mount.drive_type,
-        "diskId":mount.disk_id,"diskModel":mount.disk_model,"partitionNum":mount.partition_num,"label":mount.label,"uuid":mount.uuid,
+        "remote":mount.remote,"driveType":mount.drive_type,
+        "diskId":mount.disk_id,"partitionNum":mount.partition_num,"label":mount.label,"uuid":mount.uuid,
     })
 }
 

@@ -37,8 +37,6 @@ pub struct Mount {
     pub total_bytes: Long,
     #[graphql(name = "usedBytes")]
     pub used_bytes: Long,
-    #[graphql(name = "freeBytes")]
-    pub free_bytes: Long,
     pub remote: bool,
     pub alias: String,
     #[graphql(name = "driveType")]
@@ -46,7 +44,6 @@ pub struct Mount {
     #[graphql(name = "diskId")]
     pub disk_id: String,
     pub label: String,
-    pub disk_model: String,
 }
 
 #[derive(SimpleObject)]

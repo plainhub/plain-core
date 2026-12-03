@@ -428,7 +428,7 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
     let (_dir, schema) = fixture_with(GRANTED, |method, _| match method {
         "systemMountFacts" => json!([
             {"id":"path:/storage","name":"Internal","path":"/storage","mountPoint":"/storage",
-             "fsType":"ext4","totalBytes":100,"usedBytes":40,"freeBytes":60,"remote":false,
+             "fsType":"ext4","totalBytes":100,"freeBytes":60,"remote":false,
              "alias":"","driveType":"INTERNAL_STORAGE","diskId":""},
             {"id":"path:/storage/1234-5678","name":"","path":"/storage/1234-5678",
              "mountPoint":"/storage/1234-5678","fsType":"vfat","totalBytes":10,"usedBytes":4,
@@ -442,7 +442,7 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
         .use_sdk_for_test();
     let response = schema
         .execute(
-            r#"query { mounts { id name mountPoint fsType totalBytes usedBytes freeBytes
+            r#"query { mounts { id name mountPoint fsType totalBytes usedBytes
                                 remote alias driveType diskId } }"#,
         )
         .await;
@@ -451,6 +451,8 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
     let mounts = mounts["mounts"].as_array().unwrap();
     assert_eq!(mounts[0]["driveType"], "INTERNAL_STORAGE");
     assert_eq!(mounts[0]["totalBytes"], 100);
+    assert_eq!(mounts[0]["usedBytes"], 40);
+    assert_eq!(mounts[1]["usedBytes"], 4);
     assert_eq!(mounts[1]["driveType"], "USB_STORAGE");
     assert_eq!(mounts[1]["alias"], "", "host metadata cannot override the volume alias store");
 }
@@ -979,7 +981,7 @@ async fn native_mounts_do_not_request_a_host_or_storage_permission() {
         json!([])
     });
     let response = schema
-        .execute(plain_graphql::Request::new("{ mounts { id path mountPoint totalBytes freeBytes } }")
+        .execute(plain_graphql::Request::new("{ mounts { id path mountPoint totalBytes usedBytes } }")
             .data(crate::graphql::executor::RequestOrigin::Local))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -1086,13 +1088,13 @@ async fn audio_duration_selection_preserves_permission_and_probe_errors() {
 }
 
 #[tokio::test]
-async fn mount_labels_and_disk_models_are_available_in_the_main_schema() {
+async fn mount_labels_and_disk_ids_are_available_in_the_main_schema() {
     struct Volumes;
     #[plain_graphql::Object]
     impl Volumes {
         async fn mounts(&self) -> Vec<Mount> {
             vec![mount(
-                &json!({"name":"usb1","label":"Photos","diskModel":"Example Drive"}),
+                &json!({"name":"usb1","label":"Photos","diskId":"disk:example"}),
             )]
         }
     }
@@ -1101,12 +1103,29 @@ async fn mount_labels_and_disk_models_are_available_in_the_main_schema() {
         plain_graphql::EmptyMutation,
         plain_graphql::EmptySubscription,
     );
-    let response = schema.execute("{mounts{name label diskModel}}").await;
+    let response = schema.execute("{mounts{name label diskId}}").await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
         response.data.into_json().unwrap(),
-        json!({"mounts":[{"name":"usb1","label":"Photos","diskModel":"Example Drive"}]})
+        json!({"mounts":[{"name":"usb1","label":"Photos","diskId":"disk:example"}]})
     );
+}
+
+#[tokio::test]
+async fn mount_schema_exposes_used_capacity_and_disk_reference() {
+    let (_directory, schema) = fixture(GRANTED);
+    let response = schema
+        .execute("{mount:__type(name:\"Mount\"){fields{name}} disk:__type(name:\"Disk\"){fields{name}}}")
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    let mount = data["mount"]["fields"].as_array().unwrap();
+    let disk = data["disk"]["fields"].as_array().unwrap();
+    assert!(mount.iter().any(|field| field["name"] == "diskId"));
+    assert!(mount.iter().any(|field| field["name"] == "usedBytes"));
+    assert!(mount.iter().all(|field| field["name"] != "diskModel"));
+    assert!(mount.iter().all(|field| field["name"] != "freeBytes"));
+    assert!(disk.iter().any(|field| field["name"] == "model"));
 }
 
 #[tokio::test]
