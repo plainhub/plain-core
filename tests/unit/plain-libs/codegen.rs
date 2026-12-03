@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 pub fn compile_consumer(fixture: &str, sources: &[&str]) -> String {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let input = directory.path().join("consumer.rs");
@@ -13,12 +15,15 @@ pub fn compile_consumer(fixture: &str, sources: &[&str]) -> String {
         .unwrap()
         .rsplit_once('-')
         .unwrap();
-    let fingerprints = dependencies.parent().unwrap().join(".fingerprint");
+    let unit = dependencies.parent().unwrap();
+    let fingerprint = if dependencies.ends_with("out") {
+        unit.join("fingerprint")
+    } else {
+        unit.join(".fingerprint")
+            .join(format!("plain-libs-{test_hash}"))
+    };
     let test: plain_libs::serde_json::Value = plain_libs::serde_json::from_slice(
-        &std::fs::read(fingerprints.join(format!(
-            "plain-libs-{test_hash}/test-integration-test-{target}.json"
-        )))
-        .unwrap(),
+        &std::fs::read(fingerprint.join(format!("test-integration-test-{target}.json"))).unwrap(),
     )
     .unwrap();
     let expected = test["deps"]
@@ -29,7 +34,7 @@ pub fn compile_consumer(fixture: &str, sources: &[&str]) -> String {
         .unwrap()[3]
         .as_u64()
         .unwrap();
-    let libraries = linked_libraries(dependencies, &fingerprints, expected);
+    let libraries = linked_libraries(dependencies, expected);
     assert_eq!(libraries.len(), 1, "the exact Cargo library is required");
     let library = &libraries[0];
     let changed = sources
@@ -59,8 +64,11 @@ pub fn compile_consumer(fixture: &str, sources: &[&str]) -> String {
             "--extern",
         ])
         .arg(format!("plain_libs={}", library.display()))
-        .arg("-L")
-        .arg(format!("dependency={}", dependencies.display()))
+        .args(
+            dependency_dirs(dependencies)
+                .iter()
+                .map(|dir| format!("-Ldependency={}", dir.display())),
+        )
         .arg(&input)
         .arg("-o")
         .arg(&output)
@@ -74,17 +82,48 @@ pub fn compile_consumer(fixture: &str, sources: &[&str]) -> String {
     std::fs::read_to_string(output).unwrap()
 }
 
-fn linked_libraries(
-    dependencies: &std::path::Path,
-    fingerprints: &std::path::Path,
-    expected: u64,
-) -> Vec<std::path::PathBuf> {
+fn subdirs(root: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+}
+
+// Cargo 1.100 separates each unit's output and fingerprint from its siblings.
+fn dependency_dirs(dependencies: &Path) -> Vec<PathBuf> {
+    if !dependencies.ends_with("out") {
+        return vec![dependencies.to_owned()];
+    }
+    let build = dependencies.ancestors().nth(3).unwrap();
+    subdirs(build)
+        .flat_map(|package| subdirs(&package))
+        .map(|unit| unit.join("out"))
+        .filter(|out| out.is_dir())
+        .collect()
+}
+
+fn linked_libraries(dependencies: &Path, expected: u64) -> Vec<PathBuf> {
     let expected = expected
         .to_le_bytes()
         .map(|byte| format!("{byte:02x}"))
         .join("");
-    // Cargo fingerprints identify the exact library linked into this test.
-    let libraries: Vec<_> = std::fs::read_dir(dependencies)
+    let parent = dependencies.parent().unwrap();
+    if dependencies.ends_with("out") {
+        return subdirs(parent.parent().unwrap())
+            .filter_map(|unit| {
+                let hash = unit.file_name().unwrap().to_str().unwrap();
+                let library = unit.join("out").join(format!("libplain_libs-{hash}.rlib"));
+                if !library.is_file() {
+                    return None;
+                }
+                let fingerprint =
+                    std::fs::read_to_string(unit.join("fingerprint/lib-plain_libs")).unwrap();
+                (fingerprint == expected).then_some(library)
+            })
+            .collect();
+    }
+    let fingerprints = parent.join(".fingerprint");
+    std::fs::read_dir(dependencies)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| {
@@ -101,8 +140,7 @@ fn linked_libraries(
             .unwrap();
             fingerprint == expected
         })
-        .collect();
-    libraries
+        .collect()
 }
 
 #[test]
@@ -122,7 +160,37 @@ fn library_selection_ignores_incomplete_unrelated_cargo_fingerprints() {
         std::fs::write(entry.join("lib-plain_libs"), fingerprint).unwrap();
     }
     assert_eq!(
-        linked_libraries(&dependencies, &fingerprints, 0x0102030405060708),
+        linked_libraries(&dependencies, 0x0102030405060708),
         vec![dependencies.join("libplain_libs-2222222222222222.rlib")]
     );
+}
+
+#[test]
+fn separate_unit_outputs_select_only_the_linked_library_and_find_transitive_crates() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let build = directory.path().join("build");
+    let test = build.join("plain-libs/test/out");
+    let transitive = build.join("rav1d/codec/out");
+    for dir in [&test, &transitive] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (hash, fingerprint) in [
+        ("first", "0000000000000000"),
+        ("second", "0807060504030201"),
+    ] {
+        let unit = build.join("plain-libs").join(hash);
+        std::fs::create_dir_all(unit.join("out")).unwrap();
+        std::fs::create_dir_all(unit.join("fingerprint")).unwrap();
+        std::fs::write(
+            unit.join("out").join(format!("libplain_libs-{hash}.rlib")),
+            [],
+        )
+        .unwrap();
+        std::fs::write(unit.join("fingerprint/lib-plain_libs"), fingerprint).unwrap();
+    }
+    assert_eq!(
+        linked_libraries(&test, 0x0102030405060708),
+        vec![build.join("plain-libs/second/out/libplain_libs-second.rlib")]
+    );
+    assert!(dependency_dirs(&test).contains(&transitive));
 }
