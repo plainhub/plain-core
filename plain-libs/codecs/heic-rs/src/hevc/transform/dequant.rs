@@ -21,17 +21,27 @@ pub const COEFF_MAX: i64 = 32767;
 ///
 /// `levels` is left untouched when it is shorter than `n * n`, when `n` is
 /// zero, or when `factors` is present but shorter than `n * n`.
-pub fn scale(levels: &mut [i32], n: usize, qp: i32, bit_depth: u8, factors: Option<&[u8]>) {
+/// Returns bounds for the inverse transform since scaling cannot make a zero non-zero.
+pub fn scale(
+    levels: &mut [i32],
+    n: usize,
+    qp: i32,
+    bit_depth: u8,
+    factors: Option<&[u8]>,
+) -> (usize, usize) {
+    #[cfg(test)]
+    super::tests::BLOCKS.set(super::tests::BLOCKS.get() + 1);
     let log2n = n.trailing_zeros() as i32;
     let bd_shift = bit_depth as i32 + log2n - 5;
     if !(1..=40).contains(&bd_shift) {
-        return;
+        return (n, n);
     }
     let count = n * n;
     if n == 0 || levels.len() < count {
-        return;
+        return (n, n);
     }
-    let (rows, cols) = extent(levels, n);
+    let bounds = extent(levels, n);
+    let (rows, cols) = bounds;
     let qp = qp.max(0);
     let ls = LEVEL_SCALE[(qp % 6) as usize];
     let shift = (qp / 6) as u32;
@@ -57,6 +67,7 @@ pub fn scale(levels: &mut [i32], n: usize, qp: i32, bit_depth: u8, factors: Opti
         }
         Some(_) => {}
     }
+    bounds
 }
 
 #[cfg(test)]

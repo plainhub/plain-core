@@ -47,6 +47,8 @@ impl Seg {
     /// `taps` samples on each side of the edge.
     #[inline]
     pub(super) fn new(stride: usize, ver: bool, e: usize, s: usize, taps: usize) -> Seg {
+        #[cfg(test)]
+        tests::SEGMENTS.set(tests::SEGMENTS.get() + 1);
         if ver {
             Seg {
                 first: s * stride + e - taps,
@@ -148,6 +150,9 @@ fn luma_segment(pic: &mut Picture, info: &FilterInfo, ver: bool, e: usize, s: us
         qpl + 2 * (BS - 1) + ((cf.tc_offset_div2 as i32) << 1),
     );
     let tc = TC_TABLE[qtc as usize] * scale;
+    if beta == 0 || tc == 0 {
+        return;
+    }
     let seg = Seg::new(pic.y.stride, ver, e, s, 4);
     let data = &mut pic.y.data;
     let mut sm = [[0i32; 8]; 4];

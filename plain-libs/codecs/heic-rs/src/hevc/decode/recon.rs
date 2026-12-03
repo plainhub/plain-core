@@ -48,12 +48,12 @@ pub fn reconstruct(
                 d.qp_chroma(c_idx)
             };
             let fac = d.factors(log2, c_idx, ts);
-            scale(&mut d.coeffs, n, qp, bd, fac);
+            let bounds = scale(&mut d.coeffs, n, qp, bd, fac);
             if ts {
                 transform_skip(&mut d.coeffs, n, bd, d.sps.transform_skip_rotation);
             } else {
                 let tr_type = u8::from(c_idx == 0 && n == 4);
-                inverse_transform(&mut d.coeffs, n, tr_type, bd);
+                inverse_transform(&mut d.coeffs, n, tr_type, bd, bounds);
             }
         }
     }

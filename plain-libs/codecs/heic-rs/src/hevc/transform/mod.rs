@@ -6,3 +6,7 @@ mod dequant;
 pub use dequant::scale;
 
 mod extent;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/src/hevc/transform/mod.rs"]
+mod tests;

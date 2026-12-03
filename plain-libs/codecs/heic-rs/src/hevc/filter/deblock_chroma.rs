@@ -47,6 +47,9 @@ fn segment(pic: &mut Picture, info: &FilterInfo, ver: bool, e: usize, s: usize) 
             qpc + 2 * (BS - 1) + ((cf.tc_offset_div2 as i32) << 1),
         );
         let tc = TC_TABLE[qtc as usize] * scale;
+        if tc == 0 {
+            continue;
+        }
         let plane: &mut Plane = if comp == 0 { &mut pic.cb } else { &mut pic.cr };
         let seg = Seg::new(plane.stride, ver, e, s, 2);
         let data = &mut plane.data;

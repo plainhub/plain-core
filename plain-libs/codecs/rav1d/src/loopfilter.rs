@@ -103,7 +103,11 @@ fn loop_filter<BD: BitDepth>(
         let dst = dst + (idx * stridea);
         let dst = |stride_index: isize| (dst + (strideb * stride_index)).index_mut::<BD>();
 
-        let get_dst = |stride_index| (*dst(stride_index)).as_::<i32>();
+        let get_dst = |stride_index| {
+            #[cfg(test)]
+            tests::READS.set(tests::READS.get() + 1);
+            (*dst(stride_index)).as_::<i32>()
+        };
         let set_dst = |stride_index, pixel: i32| {
             *dst(stride_index) = pixel.as_::<BD::Pixel>();
         };
@@ -128,28 +132,39 @@ fn loop_filter<BD: BitDepth>(
         let mut flat8out = false;
         let mut flat8in = false;
 
-        let mut fm = (p1 - p0).abs() <= i
-            && (q1 - q0).abs() <= i
-            && (p0 - q0).abs() * 2 + ((p1 - q1).abs() >> 1) <= e;
-
+        if (p1 - p0).abs() > i
+            || (q1 - q0).abs() > i
+            || (p0 - q0).abs() * 2 + ((p1 - q1).abs() >> 1) > e
+        {
+            continue;
+        }
         if wd > 4 {
             p2 = get_dst(-3);
             q2 = get_dst(2);
-
-            fm &= (p2 - p1).abs() <= i && (q2 - q1).abs() <= i;
-
-            if wd > 6 {
-                p3 = get_dst(-4);
-                q3 = get_dst(3);
-
-                fm &= (p3 - p2).abs() <= i && (q3 - q2).abs() <= i;
+            if (p2 - p1).abs() > i || (q2 - q1).abs() > i {
+                continue;
             }
         }
-        if !fm {
-            continue;
+        if wd > 6 {
+            p3 = get_dst(-4);
+            q3 = get_dst(3);
+            if (p3 - p2).abs() > i || (q3 - q2).abs() > i {
+                continue;
+            }
         }
 
-        if wd >= 16 {
+        if wd >= 6 {
+            flat8in = (p2 - p0).abs() <= f
+                && (p1 - p0).abs() <= f
+                && (q1 - q0).abs() <= f
+                && (q2 - q0).abs() <= f;
+        }
+
+        if wd >= 8 {
+            flat8in &= (p3 - p0).abs() <= f && (q3 - q0).abs() <= f;
+        }
+
+        if wd >= 16 && flat8in {
             p6 = get_dst(-7);
             p5 = get_dst(-6);
             p4 = get_dst(-5);
@@ -165,18 +180,7 @@ fn loop_filter<BD: BitDepth>(
                 && (q6 - q0).abs() <= f;
         }
 
-        if wd >= 6 {
-            flat8in = (p2 - p0).abs() <= f
-                && (p1 - p0).abs() <= f
-                && (q1 - q0).abs() <= f
-                && (q2 - q0).abs() <= f;
-        }
-
-        if wd >= 8 {
-            flat8in &= (p3 - p0).abs() <= f && (q3 - q0).abs() <= f;
-        }
-
-        if wd >= 16 && flat8out && flat8in {
+        if flat8out {
             set_dst(
                 -6,
                 p6 + p6 + p6 + p6 + p6 + p6 * 2 + p5 * 2 + p4 * 2 + p3 + p2 + p1 + p0 + q0 + 8 >> 4,
@@ -480,3 +484,7 @@ impl Rav1dLoopFilterDSPContext {
         Self::default::<BD>().init::<BD>(flags)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/src/loopfilter.rs"]
+mod tests;

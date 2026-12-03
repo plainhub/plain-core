@@ -227,3 +227,55 @@ fn horizontal_edge_is_the_transpose_of_the_vertical_one() {
         }
     }
 }
+
+thread_local! {
+    pub(super) static SEGMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn zero_thresholds_skip_sample_access_per_component() {
+    let mut info = mk_info(false);
+    info.chroma_array_type = 3;
+    info.sub_w = 1;
+    info.sub_h = 1;
+    for (qp, beta_offset, tc_offset, cb_offset, expected) in [
+        (15, 0, 0, 0, 0),
+        (16, 0, 0, 0, 12),
+        (16, -1, 0, 0, 8),
+        (16, 0, -1, 0, 0),
+        (15, 0, 0, 1, 4),
+    ] {
+        info.ctb[0].beta_offset_div2 = beta_offset;
+        info.ctb[0].tc_offset_div2 = tc_offset;
+        info.ctb[0].cb_qp_offset = cb_offset;
+        let mut pic = Picture::new(W, H, 1, 1).unwrap();
+        pic.qp_y.fill(qp);
+        for y in (0..H).step_by(8) {
+            pic.mark_edge(8, y, 8, edge::VER);
+        }
+        for plane in [&mut pic.y, &mut pic.cb, &mut pic.cr] {
+            for row in plane.data.chunks_exact_mut(W) {
+                row[..8].fill(100);
+                row[8..].fill(103);
+            }
+        }
+        SEGMENTS.set(0);
+        deblock(&mut pic, &info);
+        assert_eq!(
+            SEGMENTS.get(),
+            expected,
+            "QP {qp}, offsets {beta_offset}/{tc_offset}/{cb_offset}"
+        );
+        if expected == 0 {
+            for plane in [&pic.y, &pic.cb, &pic.cr] {
+                assert!(
+                    plane
+                        .data
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &v)| v == if i % W < 8 { 100 } else { 103 })
+                );
+            }
+        }
+    }
+}

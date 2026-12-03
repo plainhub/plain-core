@@ -13,7 +13,6 @@ use crate::error::{Error, Result};
 use crate::grid::{self, Grid, Mosaic};
 use crate::hevc::{self, Frame};
 use crate::image::{DecodeOptions, Image, check_pixels};
-use crate::parallel;
 use crate::props::ItemProps;
 use crate::props::colr::Nclx;
 use crate::transform;
@@ -47,7 +46,6 @@ pub fn decode_context(
     options: &DecodeOptions,
     decoder: &CodedDecoder<'_>,
 ) -> Result<Image> {
-    let threads = options.threads;
     let id = ctx.meta.primary;
     let p = ctx.props(id)?;
     if options.strict && ctx.meta.props.unknown_essential(id).is_some() {
@@ -63,8 +61,8 @@ pub fn decode_context(
     let (tw, th) = transform::transformed_size(cw, ch, &p.transforms)?;
     check_pixels(tw, th, limit)?;
 
-    let decoded = decode_item(&ctx, id, &p, threads, decoder)?;
-    let alpha = alpha_frame(&ctx, id, options, limit, threads, decoder)?;
+    let decoded = decode_item(ctx, id, &p, decoder)?;
+    let alpha = alpha_frame(ctx, id, options, limit, decoder)?;
     let nclx = p
         .nclx
         .or_else(|| match &decoded {
@@ -75,7 +73,7 @@ pub fn decode_context(
     let (layout, alpha) = (options.layout, alpha.as_ref());
     let image = match &decoded {
         Decoded::Picture(frame) => {
-            color::convert_source(&Source::Frame(frame), alpha, nclx, layout, limit, threads)?
+            color::convert_source(&Source::Frame(frame), alpha, nclx, layout, limit)?
         }
         // The tiles are read in place: a canvas would be allocated, zeroed
         // and filled only for the colour pass to read it straight back.
@@ -87,7 +85,6 @@ pub fn decode_context(
                 nclx,
                 layout,
                 limit,
-                threads,
             )?
         }
     };
@@ -116,25 +113,19 @@ impl Decoded {
     }
 }
 
-/// Decode one item, following a `grid` derivation when there is one.
-///
-/// `p` is the item's own properties, gathered once by the caller; a single
-/// coded picture is decoded straight from them rather than reading its
-/// `iprp` entry a second time. A grid's tiles are independent coded pictures:
-/// nothing in one tile's bitstream refers to another, so they are decoded
-/// together when the caller allows it. The tiles come back in `dimg` order,
-/// which is what [`Mosaic`] and [`grid::compose`] place them by, so the result
-/// does not depend on the order they happened to finish in.
+/// Grid tiles must stay in dimg order for both mosaic reads and alpha composition.
 fn decode_item(
     ctx: &Context<'_>,
     id: u32,
     p: &ItemProps<'_>,
-    threads: Option<usize>,
     decoder: &CodedDecoder<'_>,
 ) -> Result<Decoded> {
     match ctx.grid(id)? {
         Some((g, tiles)) => {
-            let frames = parallel::try_map(&tiles, threads, |t| decoder(ctx, *t, &ctx.props(*t)?))?;
+            let frames = tiles
+                .into_iter()
+                .map(|tile| decoder(ctx, tile, &ctx.props(tile)?))
+                .collect::<Result<Vec<_>>>()?;
             Ok(Decoded::Tiles(g, frames))
         }
         None => decoder(ctx, id, p).map(Decoded::Picture),
@@ -171,7 +162,6 @@ fn alpha_frame(
     id: u32,
     options: &DecodeOptions,
     limit: u64,
-    threads: Option<usize>,
     decoder: &CodedDecoder<'_>,
 ) -> Result<Option<Frame>> {
     if !options.decode_alpha || !options.layout.has_alpha() {
@@ -183,7 +173,7 @@ fn alpha_frame(
     let aux_props = ctx.props(aux)?;
     // The alpha kernel reads one plane, so a tiled alpha item is composed;
     // alpha grids are rare enough that the canvas is not worth avoiding.
-    decode_item(ctx, aux, &aux_props, threads, decoder)?
+    decode_item(ctx, aux, &aux_props, decoder)?
         .into_frame(limit)
         .map(Some)
 }

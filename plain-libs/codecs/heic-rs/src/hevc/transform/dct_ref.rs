@@ -90,6 +90,7 @@ pub(super) fn ref_skip(d: &[i32], n: usize, bit_depth: u8, rotate: bool) -> Vec<
 pub(super) fn check(d: &[i32], n: usize, tr_type: u8, bit_depth: u8, what: &str) {
     let expected = ref_inverse(d, n, tr_type, bit_depth);
     let mut got = d.to_vec();
-    inverse_transform(&mut got, n, tr_type, bit_depth);
+    let bounds = super::super::extent::extent(d, n);
+    inverse_transform(&mut got, n, tr_type, bit_depth, bounds);
     assert_eq!(got, expected, "{what}: n={n} tr={tr_type} bd={bit_depth}");
 }

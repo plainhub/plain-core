@@ -153,22 +153,7 @@ pub struct DecodeOptions {
     /// Refuse files that carry an essential property this crate cannot act on,
     /// rather than ignoring it.
     pub strict: bool,
-    /// How many threads to decode on.
-    ///
-    /// `None`, the default, uses `rayon`'s global pool — or, if the call is
-    /// already inside a `rayon` pool, that pool, which is what you want:
-    /// the work joins the pool you are in rather than competing with it.
-    ///
-    /// `Some(1)` runs the serial code itself, not a one-worker pool, so it is
-    /// exactly what a build without the `parallel` feature does.
-    ///
-    /// `Some(n)` builds a private pool of `n` threads for the call. Inside a
-    /// pool of your own that is a *nested* pool, and the two will
-    /// oversubscribe the machine; pass `None` there, or call
-    /// [`decode`](crate::decode()) from outside your pool.
-    ///
-    /// Without the `parallel` feature every value behaves like `Some(1)`. The
-    /// pixels are identical in every case.
+    /// Retained for API compatibility. This decoder runs on the calling thread.
     pub threads: Option<usize>,
 }
 

@@ -329,16 +329,8 @@ pub fn resize_to(bm: Bitmap, tw: u32, th: u32) -> Bitmap {
     // Choose the largest integer factor that keeps the intermediate at or
     // above the target in both axes (so the final pass still downsamples),
     // capped so one box pass is enough.
-    let f = w
-        .checked_div(tw)
-        .unwrap_or(0)
-        .min(h.checked_div(th).unwrap_or(0))
-        .min(64);
-    let mid = if f >= 2 && (w / f >= tw && h / f >= th) {
-        box_downscale(&bm, f)
-    } else {
-        bm
-    };
+    let f = (w / tw).min(h / th).min(64);
+    let mid = if f >= 2 { box_downscale(&bm, f) } else { bm };
 
     fir_resize(mid, tw, th)
 }

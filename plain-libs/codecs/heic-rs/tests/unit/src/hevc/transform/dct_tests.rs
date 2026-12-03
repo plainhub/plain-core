@@ -120,7 +120,7 @@ fn dc_only_coefficient_gives_a_flat_residual() {
         for &v in &[1i32, -1, 100, -4096, 32767, -32768] {
             let mut b = vec![0i32; n * n];
             b[0] = v;
-            inverse_transform(&mut b, n, 0, 8);
+            inverse_transform(&mut b, n, 0, 8, (1, 1));
             let g = ((64 * v + 64) >> 7).clamp(-32768, 32767);
             let expected = (64 * g + (1 << 11)) >> 12;
             for (i, &s) in b.iter().enumerate() {
@@ -159,7 +159,7 @@ fn invalid_arguments_leave_the_block_untouched() {
         (8, 0, 8, 63),
     ] {
         let mut b = original[..len].to_vec();
-        inverse_transform(&mut b, n, tr, bd);
+        inverse_transform(&mut b, n, tr, bd, (n, n));
         assert_eq!(
             b,
             &original[..len],
@@ -170,5 +170,21 @@ fn invalid_arguments_leave_the_block_untouched() {
         let mut c = original[..len].to_vec();
         transform_skip(&mut c, n, bd, false);
         assert_eq!(c, &original[..len], "skip n={n} bd={bd} len={len}");
+    }
+}
+
+#[test]
+fn bounds_remain_valid_when_scaling_rounds_outer_coefficients_to_zero() {
+    for n in [8, 16, 32] {
+        let mut block = vec![0; n * n];
+        block[0] = 2048;
+        block[n * n - 1] = -1;
+        let factors = vec![1; n * n];
+        let bounds = crate::hevc::transform::scale(&mut block, n, 0, 10, Some(&factors));
+        assert_ne!(block[0], 0);
+        assert_eq!(block[n * n - 1], 0);
+        let expected = ref_inverse(&block, n, 0, 10);
+        inverse_transform(&mut block, n, 0, 10, bounds);
+        assert_eq!(block, expected);
     }
 }

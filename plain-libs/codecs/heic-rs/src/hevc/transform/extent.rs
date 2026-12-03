@@ -21,6 +21,8 @@ const MAX_N: usize = 32;
 /// which keeps the pass a straight vectorisable sweep with no data-dependent
 /// branch inside the inner loop.
 pub(super) fn extent(b: &[i32], n: usize) -> (usize, usize) {
+    #[cfg(test)]
+    super::tests::SCANS.set(super::tests::SCANS.get() + 1);
     if n == 0 || n > MAX_N {
         return (n, n);
     }

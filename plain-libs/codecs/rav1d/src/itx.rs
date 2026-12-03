@@ -61,28 +61,24 @@ use crate::include::common::bitdepth::bpc_fn;
 pub type Itx1dFn = fn(c: &mut [i32], stride: NonZeroUsize, min: i32, max: i32);
 
 #[inline(never)]
-fn inv_txfm_add<BD: BitDepth>(
+fn inv_txfm_add<const W: usize, const H: usize, BD: BitDepth>(
     dst: Rav1dPictureDataComponentOffset,
     coeff: &mut [BD::Coef],
     eob: i32,
-    w: usize,
-    h: usize,
     shift: u8,
     first_1d_fn: Itx1dFn,
     second_1d_fn: Itx1dFn,
     has_dc_only: bool,
     bd: BD,
 ) {
-    let bitdepth_max = bd.bitdepth_max().as_::<i32>();
-
+    let (w, h) = (W, H);
     assert!(w >= 4 && w <= 64);
     assert!(h >= 4 && h <= 64);
     assert!(eob >= 0);
 
-    let is_rect2 = w * 2 == h || h * 2 == w;
-    let rnd = 1 << shift >> 1;
-
     if eob < has_dc_only as i32 {
+        let is_rect2 = w * 2 == h || h * 2 == w;
+        let rnd = 1 << shift >> 1;
         let mut dc = coeff[0].as_::<i32>();
         coeff[0] = 0.as_();
         if is_rect2 {
@@ -101,6 +97,27 @@ fn inv_txfm_add<BD: BitDepth>(
         return;
     }
 
+    let mut block = [[0; W]; H];
+    add_residual(dst, coeff, shift, first_1d_fn, second_1d_fn, &mut block, bd);
+}
+
+#[inline(never)]
+fn add_residual<const W: usize, BD: BitDepth>(
+    dst: Rav1dPictureDataComponentOffset,
+    coeff: &mut [BD::Coef],
+    shift: u8,
+    first_1d_fn: Itx1dFn,
+    second_1d_fn: Itx1dFn,
+    block: &mut [[i32; W]],
+    bd: BD,
+) {
+    let (w, h) = (W, block.len());
+    let tmp = block.as_flattened_mut();
+    #[cfg(test)]
+    tests::SCRATCH.set(tmp.len());
+    let bitdepth_max = bd.bitdepth_max().as_::<i32>();
+    let is_rect2 = w * 2 == h || h * 2 == w;
+    let rnd = 1 << shift >> 1;
     let sh = cmp::min(h, 32);
     let sw = cmp::min(w, 32);
 
@@ -118,7 +135,6 @@ fn inv_txfm_add<BD: BitDepth>(
     let row_clip_max = !row_clip_min;
     let col_clip_max = !col_clip_min;
 
-    let mut tmp = [0; 64 * 64];
     let mut c = &mut tmp[..];
     for y in 0..sh {
         if is_rect2 {
@@ -240,12 +256,10 @@ fn inv_txfm_add_rust<const W: usize, const H: usize, const TYPE: TxfmType, BD: B
     let first_1d_fn = resolve_1d_fn(first, W);
     let second_1d_fn = resolve_1d_fn(second, H);
 
-    inv_txfm_add(
+    inv_txfm_add::<W, H, BD>(
         dst,
         coeff,
         eob,
-        W,
-        H,
         shift,
         first_1d_fn,
         second_1d_fn,
@@ -778,3 +792,7 @@ impl Rav1dInvTxfmDSPContext {
         Self::default::<BD>().init::<BD>(flags, bpc)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/src/itx.rs"]
+mod tests;

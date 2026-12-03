@@ -163,11 +163,10 @@ async fn process_image<T: Send + 'static>(
     } else {
         None
     };
-    let est = estimated_decoded_bytes(s, rw, rh).max(estimated_decoded_bytes(
-        preview.as_ref().map_or(s, |(_, dimensions)| *dimensions),
-        rw,
-        rh,
-    ));
+    let mut est = estimated_decoded_bytes(s, rw, rh);
+    if let Some((_, dimensions)) = &preview {
+        est = est.max(estimated_decoded_bytes(*dimensions, rw, rh));
+    }
     let est = est
         .saturating_mul(2)
         .saturating_add(u64::from(spec.w) * u64::from(spec.h) * 4);
@@ -242,21 +241,6 @@ fn decode_to_target(
         return Ok(bitmap);
     }
     decode::jpeg_full(input.head)
-}
-
-#[allow(dead_code)] // parity with the server: kept for parity tests
-fn downscale_ratio(w: u32, h: u32, tw: u32, th: u32) -> f64 {
-    let rw = if tw > 0 {
-        f64::from(w) / f64::from(tw)
-    } else {
-        1.0
-    };
-    let rh = if th > 0 {
-        f64::from(h) / f64::from(th)
-    } else {
-        1.0
-    };
-    rw.max(rh)
 }
 
 fn dc_input_bytes(s: Sniffed, rw: u32, rh: u32, file_size: i64) -> u64 {

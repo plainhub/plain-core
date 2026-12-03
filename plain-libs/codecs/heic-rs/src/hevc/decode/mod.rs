@@ -20,7 +20,7 @@ pub use sets::ParameterSets;
 use crate::hevc::error::{Error, Result};
 use crate::hevc::filter::{CtbFilter, FilterInfo, deblock, sao};
 use crate::hevc::nal::{NalHeader, Rbsp};
-use crate::hevc::picture::Picture;
+use crate::hevc::picture::{Picture, Plane};
 use crate::hevc::ps::scaling;
 use crate::hevc::slice::{SliceHeader, parse as parse_slice_header};
 use crate::hevc::{ChromaFormat, Frame};
@@ -106,7 +106,9 @@ pub fn decode_limited(sets:&ParameterSets,slices:&[&[u8]],max_pixels:u64)->Resul
     }
     deblock(&mut pic, &fi);
     sao(&mut pic, &fi);
-    Ok(crop(&pic, sps))
+    #[cfg(test)]
+    tests::record_planes(&pic);
+    Ok(crop(pic, sps))
 }
 
 /// Derives the scaling factors in force for the picture, if any.
@@ -126,7 +128,7 @@ fn scaling_factors(
 }
 
 /// Applies the conformance window and packs the planes into a [`Frame`].
-fn crop(pic: &Picture, sps: &crate::hevc::ps::Sps) -> Frame {
+fn crop(pic: Picture, sps: &crate::hevc::ps::Sps) -> Frame {
     let [l, r, t, b] = sps.crop;
     let w = sps.width.saturating_sub(l + r).max(1);
     let h = sps.height.saturating_sub(t + b).max(1);
@@ -140,20 +142,12 @@ fn crop(pic: &Picture, sps: &crate::hevc::ps::Sps) -> Frame {
     } else {
         (w / sw, h / sh)
     };
-    let mut y = Vec::with_capacity(w * h);
-    for j in 0..h {
-        let o = (t + j) * pic.y.stride + l;
-        y.extend_from_slice(&pic.y.data[o..o + w]);
-    }
-    let mut cb = Vec::with_capacity(cw * ch);
-    let mut cr = Vec::with_capacity(cw * ch);
-    for j in 0..ch {
-        let o = (t / sh + j) * pic.cb.stride + l / sw;
-        cb.extend_from_slice(&pic.cb.data[o..o + cw]);
-        cr.extend_from_slice(&pic.cr.data[o..o + cw]);
-    }
+    let y = crop_plane(pic.y, l, t, w, h);
+    let cb = crop_plane(pic.cb, l / sw, t / sh, cw, ch);
+    let cr = crop_plane(pic.cr, l / sw, t / sh, cw, ch);
     Frame {
-        color: None,        width: w as u32,
+        color: None,
+        width: w as u32,
         height: h as u32,
         bit_depth: sps.bit_depth_y,
         chroma: ChromaFormat::from_idc(sps.chroma_array_type).unwrap_or(ChromaFormat::Monochrome),
@@ -164,3 +158,21 @@ fn crop(pic: &Picture, sps: &crate::hevc::ps::Sps) -> Frame {
         c_stride: cw as u32,
     }
 }
+
+fn crop_plane(mut plane: Plane, left: usize, top: usize, width: usize, height: usize) -> Vec<u16> {
+    if left == 0 && top == 0 && width == plane.stride {
+        plane.data.truncate(width * height);
+        plane.data.shrink_to_fit();
+        return plane.data;
+    }
+    let mut out = Vec::with_capacity(width * height);
+    for row in top..top + height {
+        let start = row * plane.stride + left;
+        out.extend_from_slice(&plane.data[start..start + width]);
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/src/hevc/decode/mod.rs"]
+mod tests;

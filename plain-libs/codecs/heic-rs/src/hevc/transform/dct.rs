@@ -14,8 +14,6 @@ mod matrix;
 pub(crate) use matrix::{DCT_MATRIX, DST_MATRIX};
 use matrix::{M4, M8, M16, M32, MDST};
 
-use super::extent::extent;
-
 /// Lower bound `coeffMin` on an intermediate transform coefficient (16 bit).
 const COEFF_MIN: i32 = -32768;
 /// Upper bound `coeffMax` on an intermediate transform coefficient (16 bit).
@@ -94,9 +92,10 @@ fn two_stage<const N: usize, const BOUNDED: bool>(
     block: &mut [i32],
     m: &[[i32; N]; N],
     bd_shift: u32,
+    bounds: (usize, usize),
 ) {
     let b = &mut block[..N * N];
-    let (rows, cols) = if BOUNDED { extent(b, N) } else { (N, N) };
+    let (rows, cols) = if BOUNDED { bounds } else { (N, N) };
     let rnd = 1i32 << (bd_shift - 1);
     if BOUNDED && rows == 1 {
         // Only the first coefficient row is non-zero, so the column stage
@@ -154,17 +153,23 @@ fn two_stage<const N: usize, const BOUNDED: bool>(
 /// `block` is left untouched when `n` is not 4, 8, 16 or 32, when `tr_type` is
 /// 1 and `n` is not 4, when `bit_depth` is outside 8..=16, or when `block` is
 /// shorter than `n * n`.
-pub fn inverse_transform(block: &mut [i32], n: usize, tr_type: u8, bit_depth: u8) {
+pub fn inverse_transform(
+    block: &mut [i32],
+    n: usize,
+    tr_type: u8,
+    bit_depth: u8,
+    bounds: (usize, usize),
+) {
     let bd_shift = match bd_shift_of(bit_depth) {
         Some(s) => s,
         None => return,
     };
     match (tr_type, n) {
-        (1, 4) if block.len() >= 16 => two_stage::<4, false>(block, &MDST, bd_shift),
-        (0, 4) if block.len() >= 16 => two_stage::<4, false>(block, &M4, bd_shift),
-        (0, 8) if block.len() >= 64 => two_stage::<8, true>(block, &M8, bd_shift),
-        (0, 16) if block.len() >= 256 => two_stage::<16, true>(block, &M16, bd_shift),
-        (0, 32) if block.len() >= 1024 => two_stage::<32, true>(block, &M32, bd_shift),
+        (1, 4) if block.len() >= 16 => two_stage::<4, false>(block, &MDST, bd_shift, bounds),
+        (0, 4) if block.len() >= 16 => two_stage::<4, false>(block, &M4, bd_shift, bounds),
+        (0, 8) if block.len() >= 64 => two_stage::<8, true>(block, &M8, bd_shift, bounds),
+        (0, 16) if block.len() >= 256 => two_stage::<16, true>(block, &M16, bd_shift, bounds),
+        (0, 32) if block.len() >= 1024 => two_stage::<32, true>(block, &M32, bd_shift, bounds),
         _ => {}
     }
 }
