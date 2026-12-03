@@ -890,13 +890,11 @@ impl Config {
 #[derive(Clone, Debug)]
 pub struct Builder {
     config: Config,
-    thompson: thompson::Compiler,
 }
 impl Builder {
     pub fn new() -> Builder {
         Builder {
             config: Config::default(),
-            thompson: thompson::Compiler::new(),
         }
     }
     pub fn build_from_nfa(&self, nfa: thompson::NFA) -> Result<DFA, BuildError> {

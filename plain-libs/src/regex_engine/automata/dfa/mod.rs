@@ -8,7 +8,6 @@ pub(crate) mod accel;
 mod automaton;
 pub mod dense;
 mod determinize;
-mod minimize;
 pub mod onepass;
 pub mod regex;
 mod remapper;

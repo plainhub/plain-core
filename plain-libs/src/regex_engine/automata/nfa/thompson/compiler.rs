@@ -118,6 +118,8 @@ pub struct Compiler {
 }
 impl Compiler {
     pub fn new() -> Compiler {
+        #[cfg(test)]
+        COMPILERS_CREATED.set(COMPILERS_CREATED.get() + 1);
         Compiler {
             parser: ParserBuilder::new(),
             config: Config::default(),
@@ -782,3 +784,12 @@ impl Utf8Node {
         }
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    static COMPILERS_CREATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[path = "../../../../../../tests/plain-libs/unit/regex_engine/automata/nfa/thompson/compiler.rs"]
+mod tests;

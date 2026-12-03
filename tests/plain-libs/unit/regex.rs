@@ -17,3 +17,62 @@ fn invalid_patterns_and_oversized_automata_remain_errors() {
     assert!(re.is_match("中文"));
     assert!(!compile(r"^a+$").unwrap().is_match("aaab"));
 }
+
+#[test]
+fn unicode_properties_preserve_boundaries_exclusions_and_case_folding() {
+    for (pattern, accepted, rejected) in [
+        (r"^\p{gc=Other}$", "\u{e000}", "\u{d7fb}"),
+        (r"^\p{Cn}$", "\u{d7ff}", "\u{e000}"),
+        (r"^\p{GCB=LV}$", "가", "각"),
+        (r"^\p{GCB=LVT}$", "힣", "가"),
+        (r"^\p{scx=Hiragana}$", "ー", "A"),
+        (r"^\p{sc=Hiragana}$", "あ", "ー"),
+        (r"^\p{SB=Lower}$", "é", "É"),
+        (r"^\p{WB=ALetter}$", "Ж", "中"),
+        (r"^\p{XID_Start}\p{XID_Continue}+$", "界_9", "_9"),
+        (r"^\w+$", "α_\u{301}漢९", "a b"),
+        (r"(?i)^ksσß$", "Kſςẞ", "Kſςss"),
+        (r"(?i)^𐐀$", "𐐨", "a"),
+    ] {
+        let re = compile(pattern).unwrap();
+        assert!(re.is_match(accepted), "{pattern} {accepted:?}");
+        assert!(!re.is_match(rejected), "{pattern} {rejected:?}");
+    }
+    for pattern in [
+        r"\p{scx=UnknownScript}",
+        r"\p{XID_Bogus}",
+        r"\p{GCB=Invalid}",
+    ] {
+        assert!(compile(pattern).is_err(), "{pattern}");
+    }
+}
+
+#[test]
+#[ignore = "Offline regex compilation and search throughput"]
+fn unicode_regex_throughput() {
+    use std::{hint::black_box, time::Instant};
+    for (name, pattern, input) in [
+        (
+            "identifier",
+            r"\p{XID_Start}\p{XID_Continue}+",
+            "123 _! 界_9 ",
+        ),
+        ("fold", r"(?i)ksσß", "a α Kſςẞ "),
+        ("word", r"\b\w+\b", "文件_abc９ ! "),
+        ("script", r"\p{scx=Hiragana}+", "abc あーい "),
+        ("ascii", r"[a-z]+[0-9]+", "XYZ: test123 "),
+    ] {
+        let text = input.repeat(512);
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(compile(black_box(pattern)).unwrap());
+        }
+        println!("{name} compile {}", start.elapsed().as_nanos());
+        let re = compile(pattern).unwrap();
+        let start = Instant::now();
+        for _ in 0..100 {
+            black_box(re.find_iter(black_box(&text)).count());
+        }
+        println!("{name} find {}", start.elapsed().as_nanos());
+    }
+}

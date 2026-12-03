@@ -1,9 +1,5 @@
 #![forbid(unsafe_code)]
-pub use crate::regex_engine::syntax::{
-    error::Error,
-    parser::ParserBuilder,
-    unicode::UnicodeWordError,
-};
+pub use crate::regex_engine::syntax::{error::Error, parser::ParserBuilder};
 use std::string::String;
 pub mod ast;
 mod debug;
@@ -49,9 +45,7 @@ pub fn is_escapeable_character(c: char) -> bool {
         _ => true,
     }
 }
-pub fn try_is_word_character(c: char) -> core::result::Result<bool, UnicodeWordError> {
-    unicode::is_word_character(c)
-}
+pub(crate) use unicode::is_word_character;
 pub fn is_word_byte(c: u8) -> bool {
     match c {
         b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' => true,

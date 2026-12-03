@@ -14,5 +14,4 @@ pub(crate) mod search;
 pub(crate) mod sparse_set;
 pub mod start;
 pub mod syntax;
-pub(crate) mod unicode_data;
 pub(crate) mod utf8;

@@ -15,11 +15,10 @@ use crate::regex_engine::automata::{
     },
 };
 use crate::regex_engine::automata::{
-    dfa::{accel::Accel, determinize, minimize::Minimizer, remapper::Remapper},
+    dfa::{accel::Accel, determinize, remapper::Remapper},
     nfa::thompson,
     util::{look::LookMatcher, search::MatchKind},
 };
-use crate::regex_engine::int::Usize;
 use core::cmp;
 use core::{fmt, iter, slice};
 use std::{
@@ -31,7 +30,6 @@ use std::{
 pub struct Config {
     accelerate: Option<bool>,
     pre: Option<Option<Prefilter>>,
-    minimize: Option<bool>,
     match_kind: Option<MatchKind>,
     start_kind: Option<StartKind>,
     starts_for_each_pattern: Option<bool>,
@@ -95,9 +93,6 @@ impl Config {
     pub fn get_prefilter(&self) -> Option<&Prefilter> {
         self.pre.as_ref().unwrap_or(&None).as_ref()
     }
-    pub fn get_minimize(&self) -> bool {
-        self.minimize.unwrap_or(false)
-    }
     pub fn get_match_kind(&self) -> MatchKind {
         self.match_kind.unwrap_or(MatchKind::LeftmostFirst)
     }
@@ -126,7 +121,6 @@ impl Config {
         Config {
             accelerate: o.accelerate.or(self.accelerate),
             pre: o.pre.or_else(|| self.pre.clone()),
-            minimize: o.minimize.or(self.minimize),
             match_kind: o.match_kind.or(self.match_kind),
             start_kind: o.start_kind.or(self.start_kind),
             starts_for_each_pattern: o.starts_for_each_pattern.or(self.starts_for_each_pattern),
@@ -142,13 +136,11 @@ impl Config {
 #[derive(Clone, Debug)]
 pub struct Builder {
     config: Config,
-    thompson: thompson::Compiler,
 }
 impl Builder {
     pub fn new() -> Builder {
         Builder {
             config: Config::default(),
-            thompson: thompson::Compiler::new(),
         }
     }
     pub fn build_from_nfa(&self, nfa: &thompson::NFA) -> Result<OwnedDFA, BuildError> {
@@ -183,9 +175,6 @@ impl Builder {
             .dfa_size_limit(self.config.get_dfa_size_limit())
             .determinize_size_limit(self.config.get_determinize_size_limit())
             .run(nfa, &mut dfa)?;
-        if self.config.get_minimize() {
-            dfa.minimize();
-        }
         if self.config.get_accelerate() {
             dfa.accelerate();
         }
@@ -259,9 +248,6 @@ impl<T: AsRef<[u32]>> DFA<T> {
     pub fn byte_classes(&self) -> &ByteClasses {
         &self.tt.classes
     }
-    pub fn alphabet_len(&self) -> usize {
-        self.tt.alphabet_len()
-    }
     pub fn stride2(&self) -> usize {
         self.tt.stride2
     }
@@ -296,15 +282,6 @@ impl OwnedDFA {
         for sid in self.st.table_mut().iter_mut() {
             *sid = map(*sid);
         }
-    }
-    pub(crate) fn remap_state(&mut self, id: StateID, map: impl Fn(StateID) -> StateID) {
-        self.tt.remap(id, map);
-    }
-    pub(crate) fn truncate_states(&mut self, len: usize) {
-        self.tt.truncate(len);
-    }
-    pub(crate) fn minimize(&mut self) {
-        Minimizer::new(self).run();
     }
     pub(crate) fn set_pattern_map(
         &mut self,
@@ -532,9 +509,6 @@ impl<T: AsRef<[u32]>> DFA<T> {
     pub(crate) fn special(&self) -> &Special {
         &self.special
     }
-    pub(crate) fn special_mut(&mut self) -> &mut Special {
-        &mut self.special
-    }
     pub(crate) fn states(&self) -> StateIter<'_, T> {
         self.tt.states()
     }
@@ -547,9 +521,6 @@ impl<T: AsRef<[u32]>> DFA<T> {
     }
     pub(crate) fn pattern_len(&self) -> usize {
         self.ms.pattern_len
-    }
-    pub(crate) fn pattern_map(&self) -> BTreeMap<StateID, Vec<PatternID>> {
-        self.ms.to_map(self)
     }
     pub(crate) fn quit_id(&self) -> StateID {
         self.to_state_id(1)
@@ -775,16 +746,6 @@ impl TransitionTable<Vec<u32>> {
         for b in 0..self.classes.alphabet_len() {
             self.table.swap(id1.as_usize() + b, id2.as_usize() + b);
         }
-    }
-    fn remap(&mut self, id: StateID, map: impl Fn(StateID) -> StateID) {
-        for byte in 0..self.alphabet_len() {
-            let i = id.as_usize() + byte;
-            let next = self.table()[i];
-            self.table_mut()[id.as_usize() + byte] = map(next);
-        }
-    }
-    fn truncate(&mut self, len: usize) {
-        self.table.truncate(len << self.stride2);
     }
 }
 impl<T: AsRef<[u32]>> TransitionTable<T> {
@@ -1231,7 +1192,6 @@ pub struct BuildError {
 }
 #[derive(Clone, Debug)]
 enum BuildErrorKind {
-    NFA(thompson::BuildError),
     Unsupported(&'static str),
     TooManyStates,
     TooManyStartStates,
@@ -1278,18 +1238,10 @@ impl BuildError {
         }
     }
 }
-impl std::error::Error for BuildError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self.kind() {
-            BuildErrorKind::NFA(err) => Some(err),
-            _ => None,
-        }
-    }
-}
+impl std::error::Error for BuildError {}
 impl core::fmt::Display for BuildError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self.kind() {
-            BuildErrorKind::NFA(_) => write!(f, "error building NFA"),
             BuildErrorKind::Unsupported(msg) => {
                 write!(f, "unsupported regex feature for DFAs: {msg}")
             }

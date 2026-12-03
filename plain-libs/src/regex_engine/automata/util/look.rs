@@ -1,4 +1,5 @@
 use crate::regex_engine::automata::util::{escape::DebugByte, utf8};
+use crate::regex_engine::syntax::is_word_character;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Look {
     Start = 1 << 0,
@@ -474,12 +475,12 @@ impl LookMatcher {
         let word_before = at > 0
             && match utf8::decode_last(&haystack[..at]) {
                 None | Some(Err(_)) => return Ok(false),
-                Some(Ok(_)) => is_word_char::rev(haystack, at)?,
+                Some(Ok(ch)) => is_word_character(ch),
             };
         let word_after = at < haystack.len()
             && match utf8::decode(&haystack[at..]) {
                 None | Some(Err(_)) => return Ok(false),
-                Some(Ok(_)) => is_word_char::fwd(haystack, at)?,
+                Some(Ok(ch)) => is_word_character(ch),
             };
         Ok(word_before == word_after)
     }
@@ -534,7 +535,7 @@ impl LookMatcher {
         let word_before = at > 0
             && match utf8::decode_last(&haystack[..at]) {
                 None | Some(Err(_)) => return Ok(false),
-                Some(Ok(_)) => is_word_char::rev(haystack, at)?,
+                Some(Ok(ch)) => is_word_character(ch),
             };
         Ok(!word_before)
     }
@@ -547,7 +548,7 @@ impl LookMatcher {
         let word_after = at < haystack.len()
             && match utf8::decode(&haystack[at..]) {
                 None | Some(Err(_)) => return Ok(false),
-                Some(Ok(_)) => is_word_char::fwd(haystack, at)?,
+                Some(Ok(ch)) => is_word_character(ch),
             };
         Ok(!word_after)
     }
@@ -576,6 +577,7 @@ impl core::fmt::Display for UnicodeWordBoundaryError {
     }
 }
 mod is_word_char {
+    use super::is_word_character;
     use crate::regex_engine::automata::util::utf8;
     pub(super) fn check() -> Result<(), super::UnicodeWordBoundaryError> {
         Ok(())
@@ -593,13 +595,5 @@ mod is_word_char {
             None | Some(Err(_)) => false,
             Some(Ok(ch)) => is_word_character(ch),
         })
-    }
-    #[cfg_attr(all(), inline(always))]
-    fn is_word_character(ch: char) -> bool {
-        crate::regex_engine::syntax::try_is_word_character(ch).expect(
-            "since unicode-word-boundary, syntax and unicode-perl \
-             are all enabled, it is expected that \
-             try_is_word_character succeeds",
-        )
     }
 }

@@ -23,18 +23,6 @@ impl core::fmt::Display for CaseFoldError {
     }
 }
 #[derive(Debug)]
-pub struct UnicodeWordError(());
-impl std::error::Error for UnicodeWordError {}
-impl core::fmt::Display for UnicodeWordError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(
-            f,
-            "Unicode-aware \\w class is not available \
-             (probably because the unicode-perl feature is not enabled)"
-        )
-    }
-}
-#[derive(Debug)]
 pub struct SimpleCaseFolder {
     table: &'static [(char, &'static [char])],
     last: Option<char>,
@@ -242,26 +230,23 @@ pub fn hir_class(ranges: &[(char, char)]) -> hir::ClassUnicode {
         .collect();
     hir::ClassUnicode::new(hir_ranges)
 }
-pub fn is_word_character(c: char) -> Result<bool, UnicodeWordError> {
-    fn imp(c: char) -> Result<bool, UnicodeWordError> {
-        use crate::regex_engine::syntax::{is_word_byte, unicode_tables::perl_word::PERL_WORD};
-        if u8::try_from(c).map_or(false, is_word_byte) {
-            return Ok(true);
-        }
-        Ok(PERL_WORD
-            .binary_search_by(|&(start, end)| {
-                use core::cmp::Ordering;
-                if start <= c && c <= end {
-                    Ordering::Equal
-                } else if start > c {
-                    Ordering::Greater
-                } else {
-                    Ordering::Less
-                }
-            })
-            .is_ok())
+#[inline]
+pub(crate) fn is_word_character(c: char) -> bool {
+    use super::{is_word_byte, unicode_tables::perl_word::PERL_WORD};
+    if c.is_ascii() {
+        return is_word_byte(c as u8);
     }
-    imp(c)
+    PERL_WORD
+        .binary_search_by(|&(start, end)| {
+            if c < start {
+                core::cmp::Ordering::Greater
+            } else if c > end {
+                core::cmp::Ordering::Less
+            } else {
+                core::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
 }
 type PropertyValues = &'static [(&'static str, &'static str)];
 fn canonical_gencat(normalized_value: &str) -> Result<Option<&'static str>, Error> {

@@ -25,6 +25,8 @@ pub(crate) fn is_word_byte(b: u8) -> bool {
 }
 #[cfg_attr(all(), inline(always))]
 pub(crate) fn decode(bytes: &[u8]) -> Option<Result<char, u8>> {
+    #[cfg(test)]
+    DECODE_CALLS.set(DECODE_CALLS.get() + 1);
     if bytes.is_empty() {
         return None;
     }
@@ -77,3 +79,12 @@ pub(crate) fn is_boundary(bytes: &[u8], i: usize) -> bool {
 fn is_leading_or_invalid_byte(b: u8) -> bool {
     (b & 0b1100_0000) != 0b1000_0000
 }
+
+#[cfg(test)]
+thread_local! {
+    static DECODE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/plain-libs/unit/regex_engine/automata/util/utf8.rs"]
+mod tests;
