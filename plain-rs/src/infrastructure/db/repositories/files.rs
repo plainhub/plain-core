@@ -6,9 +6,16 @@ use plain_libs::platform::volumes;
 use plain_libs::platform::volumes::Location;
 use plain_libs::platform::volumes::Volume;
 use plain_libs::rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
 use std::path::{Component, Path};
 
 pub const COLUMNS: &str = "id,volume_id,path,file_name,kind,file_identity,mime_type,size_bytes,created_at,updated_at,missing,favorited,trashed_at,original_path,duration_ms,width,height,rotation,taken_at,title,artist,album,album_artist,indexed";
+
+#[derive(Default)]
+pub(crate) struct VolumeAliases {
+    pub bookmarks: HashMap<String, String>,
+    pub filesystems: HashMap<String, String>,
+}
 
 pub fn name_filter(text: &str) -> (String, Vec<String>) {
     if text.contains('\0') {
@@ -578,11 +585,32 @@ impl Db {
         })
     }
 
-    pub fn set_volume_alias(&self, id: &str, alias: &str) -> plain_libs::rusqlite::Result<bool> {
+    pub(crate) fn volume_aliases(&self) -> plain_libs::rusqlite::Result<VolumeAliases> {
+        self.with_conn(|conn| {
+            let mut statement = conn.prepare("SELECT id,identity,alias,bookmark IS NOT NULL FROM volumes")?;
+            let mut rows = statement.query([])?;
+            let mut aliases = VolumeAliases::default();
+            while let Some(row) = rows.next()? {
+                if row.get::<_, bool>(3)? {
+                    aliases.bookmarks.insert(row.get(0)?, row.get(2)?);
+                } else {
+                    aliases.filesystems.insert(row.get(1)?, row.get(2)?);
+                }
+            }
+            Ok(aliases)
+        })
+    }
+
+    pub fn set_volume_alias(
+        &self,
+        id: &str,
+        alias: &str,
+        bookmarked: bool,
+    ) -> plain_libs::rusqlite::Result<bool> {
         self.with_conn(|conn| {
             Ok(conn.execute(
-                "UPDATE volumes SET alias=?1 WHERE id=?2",
-                params![alias.trim(), id],
+                "UPDATE volumes SET alias=?1 WHERE id=?2 AND (bookmark IS NOT NULL)=?3",
+                params![alias.trim(), id, bookmarked],
             )? == 1)
         })
     }

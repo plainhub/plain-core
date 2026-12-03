@@ -1,7 +1,10 @@
 use super::require_capability;
 use crate::server::ServerState;
 use plain_graphql::{Context, Object, Result};
+use plain_rs::features::access::AccessFeature;
+use plain_rs::features::access_error::AccessErrorCode;
 use plain_rs::features::capability::Capability;
+use plain_rs::infrastructure::events::WsEvent;
 
 #[derive(Default)]
 pub struct PlatformMutation;
@@ -24,11 +27,15 @@ impl PlatformMutation {
         id: plain_graphql::ID,
         alias: String,
     ) -> Result<bool> {
+        if !crate::http::auth::public_gate::require_granted(ctx, &[AccessFeature::Files]).await? {
+            return Err(AccessErrorCode::NoPermission.into());
+        }
         let state = ctx.data::<ServerState>()?;
         state
             .file_platform
             .set_mount_alias(id.to_string(), alias)
             .await?;
+        let _ = state.events.send(WsEvent::mounts_changed());
         Ok(true)
     }
 }

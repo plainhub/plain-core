@@ -38,29 +38,25 @@ async fn volume_bookmark_operations_require_local_owner() {
     .data(db.clone())
     .finish();
     let path = plain_libs::serde_json::to_string(&directory.path().join("Documents")).unwrap();
-    let save = format!(r#"mutation {{ saveVolumeBookmark(path:{path},bookmark:"AAj/") {{ id alias }} }}"#);
-    let list = "query { volumeBookmarks { id path alias bookmark } }";
+    let save = format!(r#"mutation {{ saveVolumeBookmark(path:{path},bookmark:"AAj/") {{ id }} }}"#);
+    let list = "query { volumeBookmarks { id path bookmark } }";
     let response = schema.execute(Request::new(&save).data(RequestOrigin::Local)).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let entries = db.volume_bookmarks().unwrap();
     assert_eq!(entries[0].bookmark, [0, 8, 255]);
     let id = &entries[0].id;
-    let rename = format!("mutation {{ setVolumeBookmarkAlias(id:\"{id}\",alias:\" Archive \") }}");
     let remove = format!("mutation {{ deleteVolumeBookmark(id:\"{id}\") }}");
 
-    for operation in [save.as_str(), list, &rename, &remove] {
+    for operation in [save.as_str(), list, &remove] {
         let result = schema.execute(Request::new(operation).data(RequestOrigin::Remote)).await;
         assert_eq!(result.errors.len(), 1);
         assert_eq!(result.errors[0].message, "NO_PERMISSION");
     }
     assert_eq!(db.volume_bookmarks().unwrap(), entries);
 
-    let result = schema.execute(Request::new(rename).data(RequestOrigin::Local)).await;
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
     let result = schema.execute(Request::new(list).data(RequestOrigin::Local)).await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let json = result.data.into_json().unwrap();
-    assert_eq!(json["volumeBookmarks"][0]["alias"], "Archive");
     assert_eq!(json["volumeBookmarks"][0]["bookmark"], "AAj/");
     let result = schema.execute(Request::new(remove).data(RequestOrigin::Local)).await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);

@@ -2,6 +2,7 @@ pub const ACTION_FINISHED: &str = "ACTION_FINISHED";
 pub const HTTP_SERVER_CHANGED: &str = "HTTP_SERVER_CHANGED";
 pub const MEDIA_UPDATED: &str = "MEDIA_UPDATED";
 pub const MEDIA_SCAN_PROGRESS: &str = "MEDIA_SCAN_PROGRESS";
+pub const MOUNTS_CHANGED: &str = "MOUNTS_CHANGED";
 pub const WS_PAIRING_COMPLETED: &str = "PAIRING_COMPLETED";
 
 #[derive(Clone, Debug)]
@@ -79,6 +80,7 @@ impl WsEvent {
         matches!(
             self.event_type,
             HTTP_SERVER_CHANGED
+                | MOUNTS_CHANGED
                 | "PEER_CONNECTIONS_UPDATED"
                 | "IMAGE_INDEX_UPDATED"
                 | "IMAGE_MODELS_UPDATED"
@@ -117,6 +119,10 @@ impl WsEvent {
             binary_payload: None,
             target_cid: None,
         }
+    }
+
+    pub fn mounts_changed() -> Self {
+        Self::broadcast(MOUNTS_CHANGED, String::new())
     }
 
     pub fn targeted(event_type: &'static str, payload: String, cid: &str) -> Self {

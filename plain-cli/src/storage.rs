@@ -28,6 +28,7 @@ pub(crate) fn event_sink(
                 .record(event, client.clone())
                 .map_err(plain_libs::anyhow::Error::msg)?;
         } else {
+            let _ = state.events.send(plain_rs::infrastructure::events::WsEvent::mounts_changed());
             if state
                 .peer_status
                 .public_active

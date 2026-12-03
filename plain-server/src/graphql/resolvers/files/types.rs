@@ -3,7 +3,7 @@ use plain_graphql::{Enum, ID, SimpleObject};
 use plain_rs::infrastructure::types::Instant;
 use plain_rs::infrastructure::types::Long;
 
-#[derive(Enum, Copy, Clone, Eq, PartialEq, Debug, Default)]
+#[derive(Enum, Copy, Clone, Eq, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum DriveType {
     #[default]
     InternalStorage,
@@ -23,10 +23,11 @@ impl DriveType {
     }
 }
 
-#[derive(SimpleObject, Clone, Debug)]
+#[derive(SimpleObject, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Mount {
     pub id: ID,
     pub name: String,
+    pub display_name: String,
     pub path: String,
     #[graphql(name = "mountPoint")]
     pub mount_point: String,
@@ -52,7 +53,6 @@ pub struct Mount {
 pub struct VolumeBookmark {
     pub id: ID,
     pub path: String,
-    pub alias: String,
     pub bookmark: String,
 }
 
@@ -61,7 +61,6 @@ impl From<plain_rs::infrastructure::db::VolumeBookmark> for VolumeBookmark {
         Self {
             id: ID(record.id),
             path: record.path,
-            alias: record.alias,
             bookmark: plain_libs::utils::base64::base64_encode(&record.bookmark),
         }
     }

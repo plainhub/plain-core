@@ -1,1 +1,0 @@
-import{O as e,d as t,l as n,u as r}from"./chunk-array-zC6HiUMO.js";function i(i){let{items:a,getName:o,openTextFile:s,openBrowserFile:c,viewMedia:l,download:u}=i;function d(d){let f=o(d);r(f)&&s?s(d):n(f)?c(d):e(f)&&i.playAudio?i.playAudio(d):t(f)?l(a.value,d):u(d)}return{openFile:d}}export{i as t};

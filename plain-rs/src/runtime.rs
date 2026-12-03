@@ -295,8 +295,10 @@ impl Runtime {
         let image_updates = crate::features::media::images::editor::Updates::new(events.clone());
         let uploads = Arc::new(crate::features::files::uploads::Runtime::with_completion({
             let platform = file_platform.clone();
+            let events = events.clone();
             move |path| {
                 let platform = platform.clone();
+                let _ = events.send(crate::infrastructure::events::WsEvent::mounts_changed());
                 Box::pin(async move {
                     platform
                         .scan(&[path.to_string_lossy().into_owned()])

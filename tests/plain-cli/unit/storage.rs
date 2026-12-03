@@ -22,6 +22,7 @@ async fn mount_change_refreshes_the_active_index_scope() {
         .configure_scan_directories(None)
         .unwrap();
     let sink = event_sink(&core, None).unwrap();
+    let mut events = core.runtime().events.subscribe();
     core.runtime()
         .peer_status
         .public_active
@@ -31,6 +32,13 @@ async fn mount_change_refreshes_the_active_index_scope() {
         .await
         .unwrap()
         .unwrap();
+
+    assert_eq!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| event.event_type == plain_rs::infrastructure::events::MOUNTS_CHANGED)
+            .count(),
+        1
+    );
 
     let policy = core.runtime().media_scans.policy().unwrap();
     assert_eq!(

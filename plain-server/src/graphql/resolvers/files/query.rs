@@ -10,8 +10,10 @@ use plain_libs::filesystem::SortBy;
 use plain_libs::filesystem::browse::Request;
 use plain_libs::serde_json::{Value, json};
 use plain_rs::features::access::AccessFeature;
+use plain_rs::features::prefs::Prefs;
 use plain_rs::features::prefs::settings::FileSortBy;
 use plain_rs::features::services::files::browse as file_reads;
+use plain_rs::features::services::files::platform::FilePlatform;
 use plain_rs::infrastructure::db::Db;
 use plain_rs::infrastructure::types::{Instant, Long};
 use std::path::Path;
@@ -65,17 +67,7 @@ impl FilesQuery {
     }
 
     async fn mounts(&self, ctx: &Context<'_>) -> plain_graphql::Result<Vec<Mount>> {
-        if !public_gate::is_local(ctx)
-            && !plain_rs::features::services::device::access::is_enabled(prefs(ctx), &[STORAGE])
-        {
-            return Ok(Vec::new());
-        }
-        let facts = ctx
-            .data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?
-            .mounts()
-            .await
-            .map_err(|error| plain_graphql::Error::from(error))?;
-        Ok(rows(&facts, mount))
+        mounts_snapshot(public_gate::is_local(ctx), prefs(ctx), ctx.data::<Arc<FilePlatform>>()?).await
     }
 
     /// Recently-opened files. Reading them is a storage read, so this one
@@ -368,10 +360,22 @@ fn file(item: &Value) -> File {
     }
 }
 
+pub(crate) async fn mounts_snapshot(
+    local: bool,
+    prefs: &Prefs,
+    platform: &FilePlatform,
+) -> plain_graphql::Result<Vec<Mount>> {
+    if !local && !plain_rs::features::services::device::access::is_enabled(prefs, &[STORAGE]) {
+        return Ok(Vec::new());
+    }
+    Ok(rows(&platform.mounts().await?, mount))
+}
+
 fn mount(item: &Value) -> Mount {
     Mount {
         id: plain_graphql::ID(plain_rs::features::services::files::mounts::mount_id(item)),
         name: text(item, "name"),
+        display_name: text(item, "displayName"),
         path: text(item, "path"),
         mount_point: item
             .get("mountPoint")

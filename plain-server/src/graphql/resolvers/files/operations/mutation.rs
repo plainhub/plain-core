@@ -35,17 +35,6 @@ impl FileOpsMutation {
             .into())
     }
 
-    /// Set the display alias for a bookmarked volume.
-    #[graphql(guard = "crate::http::auth::public_gate::LocalOwner")]
-    fn set_volume_bookmark_alias(
-        &self,
-        ctx: &Context<'_>,
-        id: ID,
-        alias: String,
-    ) -> plain_graphql::Result<String> {
-        Ok(ctx.data::<Arc<Db>>()?.set_volume_bookmark_alias(id.as_str(), &alias)?)
-    }
-
     /// Remove a local folder access bookmark.
     #[graphql(guard = "crate::http::auth::public_gate::LocalOwner")]
     fn delete_volume_bookmark(&self, ctx: &Context<'_>, id: ID) -> plain_graphql::Result<bool> {

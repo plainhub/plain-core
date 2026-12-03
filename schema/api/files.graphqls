@@ -145,6 +145,7 @@ enum MergeTaskStatus {
 type Mount {
 	id: ID!
 	name: String!
+	displayName: String!
 	path: String!
 	mountPoint: String!
 	fsType: String!
@@ -186,7 +187,6 @@ type VideoFileInfo {
 type VolumeBookmark {
 	id: ID!
 	path: String!
-	alias: String!
 	bookmark: String!
 }
 
@@ -227,10 +227,6 @@ extend type Mutation {
 	Save a local folder access bookmark or refresh it by volume ID.
 	"""
 	saveVolumeBookmark(id: ID, path: String!, bookmark: String!): VolumeBookmark!
-	"""
-	Set the display alias for a bookmarked volume.
-	"""
-	setVolumeBookmarkAlias(id: ID!, alias: String!): String!
 	trashFiles(paths: [String!]!): ActionResult!
 	trashMediaItems(type: MediaDataType!, query: String!): ActionResult!
 	writeTextFile(path: String!, content: String!, overwrite: Boolean!): File!

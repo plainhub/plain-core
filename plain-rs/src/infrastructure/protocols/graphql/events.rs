@@ -56,6 +56,15 @@ pub const EVENTS: &[EventSpec] = &[
         capability: None,
     },
     EventSpec {
+        field: "mountsChanged",
+        event: crate::infrastructure::events::MOUNTS_CHANGED,
+        aliases: &["ACCESS_UPDATED"],
+        invalidation: false,
+        selection: "{ id name displayName path mountPoint fsType totalBytes usedBytes freeBytes remote alias driveType diskId label diskModel }",
+        access: &[],
+        capability: None,
+    },
+    EventSpec {
         field: "contentChanged",
         event: "CONTENT_CHANGED",
         aliases: &[],

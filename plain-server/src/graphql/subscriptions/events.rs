@@ -95,7 +95,7 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
         state.sms_sends.replay().map_err(|error| plain_graphql::Error::from(error))?;
         state.mms.replay().map_err(|error| plain_graphql::Error::from(error))?;
     }
-    let snapshot_value = snapshot(&state, name).await?;
+    let snapshot_value = snapshot(&state, name, origin).await?;
     let has_snapshot = snapshot_value.is_some();
     initial.extend(snapshot_value);
     if let Some(ready) = ctx.data_opt::<super::session::SubscriptionReady>() {
@@ -128,7 +128,7 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
                     continue;
                 }
                 if has_snapshot {
-                    match snapshot(&state, name).await {
+                    match snapshot(&state, name, origin).await {
                         Ok(Some(snapshot)) => snapshot,
                         Ok(None) => unreachable!("subscription snapshot kind changed"),
                         Err(error) => return Some((Err(error), (receiver, state, client, stop, initial, true))),
@@ -146,7 +146,7 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
     }).boxed())
 }
 
-async fn snapshot(state: &ServerState, name: &str) -> Result<Option<String>> {
+async fn snapshot(state: &ServerState, name: &str, origin: RequestOrigin) -> Result<Option<String>> {
     let value = match name {
         "SCREEN_MIRRORING" | "SCREEN_MIRROR_VIDEO_CODEC" => {
             return mirror_snapshot(state, name).await.map(Some);
@@ -156,6 +156,12 @@ async fn snapshot(state: &ServerState, name: &str) -> Result<Option<String>> {
         plain_rs::infrastructure::events::HTTP_SERVER_CHANGED => {
             plain_libs::serde_json::to_string(&crate::graphql::resolvers::app::http_server::snapshot(state).await?)
                 .map_err(|error| plain_graphql::Error::from(error))?
+        }
+        plain_rs::infrastructure::events::MOUNTS_CHANGED => {
+            let mounts = crate::graphql::resolvers::files::query::mounts_snapshot(
+                origin == RequestOrigin::Local, &state.prefs, &state.file_platform,
+            ).await?;
+            plain_libs::serde_json::to_string(&mounts).map_err(plain_graphql::Error::from)?
         }
         "IMAGE_MODELS_UPDATED" => state.image_models.snapshot().event().payload,
         _ => return Ok(None),

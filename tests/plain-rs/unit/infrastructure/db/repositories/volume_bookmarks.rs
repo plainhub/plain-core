@@ -15,23 +15,18 @@ fn volume_bookmarks_reuse_ids_and_keep_selection_order() {
         .save_volume_bookmark(None, zulu_path, &[0, 8, 255])
         .unwrap();
     let second = db.save_volume_bookmark(None, alpha_path, &[9]).unwrap();
-    assert_eq!(
-        db.set_volume_bookmark_alias(&first.id, "  Archive  ")
-            .unwrap(),
-        "Archive"
-    );
+    assert!(db.set_volume_alias(&first.id, "  Archive  ", true).unwrap());
     let selected_again = db.save_volume_bookmark(None, zulu_path, &[2]).unwrap();
     assert_eq!(selected_again.id, first.id);
-    assert_eq!(selected_again.alias, "Archive");
     let refreshed = db
         .save_volume_bookmark(Some(&first.id), moved_path, &[3, 4])
         .unwrap();
     assert_eq!(refreshed.id, first.id);
-    assert_eq!(refreshed.alias, "Archive");
     drop(db);
 
     let db = Db::open(&path).unwrap();
     assert_eq!(db.volume_bookmarks().unwrap(), vec![refreshed, second]);
+    assert_eq!(db.volume_aliases().unwrap().bookmarks[&first.id], "Archive");
     assert!(db.volumes().unwrap().is_empty());
     db.refresh_volume_availability().unwrap();
     let stored: (bool, String, Vec<u8>) = db
@@ -51,7 +46,7 @@ fn volume_bookmarks_reuse_ids_and_keep_selection_order() {
             .is_err()
     );
     let added_again = db.save_volume_bookmark(None, zulu_path, &[5]).unwrap();
-    assert!(added_again.alias.is_empty());
+    assert!(db.volume_aliases().unwrap().bookmarks[&added_again.id].is_empty());
     assert_eq!(
         db.volume_bookmarks()
             .unwrap()
@@ -75,7 +70,7 @@ fn volume_bookmarks_leave_existing_volumes_and_files_intact() {
         db.save_volume_bookmark(Some("photos"), directory.path().to_str().unwrap(), &[1])
             .is_err()
     );
-    assert!(db.set_volume_bookmark_alias("photos", "Archive").is_err());
+    assert!(!db.set_volume_alias("photos", "Archive", true).unwrap());
     assert!(!db.delete_volume_bookmark("photos").unwrap());
     assert!(db.volume_bookmarks().unwrap().is_empty());
     assert_eq!(db.volumes().unwrap()[0].alias, "Photo library");

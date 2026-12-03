@@ -1,14 +1,13 @@
 use super::files::sql_error;
 use crate::features::record_id;
 use crate::infrastructure::db::Db;
-use plain_libs::rusqlite::{Error, OptionalExtension, Result, Row, params};
+use plain_libs::rusqlite::{OptionalExtension, Result, Row, params};
 use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct VolumeBookmark {
     pub id: String,
     pub path: String,
-    pub alias: String,
     pub bookmark: Vec<u8>,
 }
 
@@ -17,8 +16,7 @@ impl VolumeBookmark {
         Ok(Self {
             id: row.get(0)?,
             path: row.get(1)?,
-            alias: row.get(2)?,
-            bookmark: row.get(3)?,
+            bookmark: row.get(2)?,
         })
     }
 }
@@ -26,7 +24,7 @@ impl VolumeBookmark {
 impl Db {
     pub fn volume_bookmarks(&self) -> Result<Vec<VolumeBookmark>> {
         self.with_conn(|conn| {
-            conn.prepare("SELECT id,path,alias,bookmark FROM volumes WHERE bookmark IS NOT NULL ORDER BY rowid")?
+            conn.prepare("SELECT id,path,bookmark FROM volumes WHERE bookmark IS NOT NULL ORDER BY rowid")?
                 .query_map([], VolumeBookmark::from_row)?
                 .collect()
         })
@@ -58,7 +56,7 @@ impl Db {
             let saved = if let Some(id) = existing {
                 tx.query_row(
                     "UPDATE volumes SET path=?1,bookmark=?2,is_available=1 WHERE id=?3 AND bookmark IS NOT NULL
-                     RETURNING id,path,alias,bookmark",
+                     RETURNING id,path,bookmark",
                     params![path, bookmark, id],
                     VolumeBookmark::from_row,
                 )?
@@ -66,30 +64,13 @@ impl Db {
                 let id = record_id::generate();
                 tx.query_row(
                     "INSERT INTO volumes(id,identity,path,is_available,bookmark) VALUES(?1,?2,?3,1,?4)
-                     RETURNING id,path,alias,bookmark",
+                     RETURNING id,path,bookmark",
                     params![id, format!("bookmark:{id}"), path, bookmark],
                     VolumeBookmark::from_row,
                 )?
             };
             tx.commit()?;
             Ok(saved)
-        })
-    }
-
-    pub fn set_volume_bookmark_alias(&self, id: &str, alias: &str) -> Result<String> {
-        let alias = alias.trim();
-        if alias.is_empty() {
-            return Err(sql_error("Folder alias must not be empty"));
-        }
-        self.with_conn(|conn| {
-            let changed = conn.execute(
-                "UPDATE volumes SET alias=?1 WHERE id=?2 AND bookmark IS NOT NULL",
-                params![alias, id],
-            )?;
-            if changed == 0 {
-                return Err(Error::QueryReturnedNoRows);
-            }
-            Ok(alias.into())
         })
     }
 

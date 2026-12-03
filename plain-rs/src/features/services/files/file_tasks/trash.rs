@@ -151,6 +151,9 @@ impl FileTasks {
                 .map_err(|error| anyhow!(error.to_string()))?;
             count += 1;
         }
+        if count > 0 {
+            let _ = self.events.send(WsEvent::mounts_changed());
+        }
         Ok(count)
     }
 
@@ -233,6 +236,9 @@ impl FileTasks {
                 .events
                 .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
             count += 1;
+        }
+        if count > 0 {
+            let _ = self.events.send(WsEvent::mounts_changed());
         }
         Ok(count)
     }
