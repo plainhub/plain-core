@@ -28,8 +28,7 @@ pub mod discovery;
 pub mod version;
 
 #[cfg(all(feature = "runtime", any(target_os = "macos", target_os = "ios")))]
-#[path = "apple/video.rs"]
-pub mod video;
+pub use plain_libs::platform::apple::video;
 
 #[cfg(all(feature = "runtime", target_os = "windows"))]
 pub use plain_libs::platform::windows::media_foundation as video;

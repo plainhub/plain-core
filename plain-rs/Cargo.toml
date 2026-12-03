@@ -39,7 +39,7 @@ description = "Shared Plain protocol, crypto, persistence and domain primitives"
 "linux-platform" = ["linux-system", "filesystem", "storage-platform", "unix-platform", "tokio/process", "tokio/macros", "tokio/io-util", "plain-libs/linux-platform"]
 
 "image-metadata" = ["library", "plain-libs/image"]
-"runtime" = ["ai-image-search", "plain-libs/websocket", "dep:undoc", "ble", "graphql", "services", "phone", "trash", "feeds", "tls", "linux-system", "dep:parking_lot", "dep:futures-util", "dep:rustls", "plain-libs/zip", "dep:tokio-rustls", "plain-libs/disk-metrics", "plain-libs/system-metrics", "tokio/net", "tokio/rt-multi-thread", "tokio/fs", "tokio/sync", "tokio/time", "tokio/macros", "plain-libs/apk", "plain-libs/dlna", "plain-libs/phone-batch", "plain-libs/watch", "dep:objc2", "dep:objc2-foundation", "dep:objc2-av-foundation", "dep:objc2-core-foundation", "dep:objc2-core-media", "dep:objc2-core-video", "dep:block2", "dep:dispatch2", "plain-libs/windows-video"]
+"runtime" = ["ai-image-search", "plain-libs/websocket", "dep:undoc", "ble", "graphql", "services", "phone", "trash", "feeds", "tls", "linux-system", "dep:parking_lot", "dep:futures-util", "dep:rustls", "plain-libs/zip", "dep:tokio-rustls", "plain-libs/disk-metrics", "plain-libs/system-metrics", "tokio/net", "tokio/rt-multi-thread", "tokio/fs", "tokio/sync", "tokio/time", "tokio/macros", "plain-libs/apk", "plain-libs/dlna", "plain-libs/phone-batch", "plain-libs/watch", "dep:objc2", "dep:objc2-foundation", "dep:block2", "plain-libs/windows-video", "plain-libs/apple-video"]
 "runtime-media" = ["runtime", "media", "plain-libs/native-watch", "tokio/process"]
 
 "ai-image-search" = ["plain-libs/image-search-inference"]
@@ -92,11 +92,5 @@ required-features = ["media"]
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { path = "../vendor/native/objc2", version = "=0.6.5", default-features = false, optional = true, features = ["std"] }
-objc2-foundation = { path = "../vendor/native/objc2-foundation", version = "=0.3.2", default-features = false, optional = true, features = ["std", "NSArray", "NSDictionary", "NSError", "NSObject", "NSString", "NSURL", "NSValue"] }
-objc2-av-foundation = { path = "../vendor/native/objc2-av-foundation", version = "=0.3.2", default-features = false, optional = true, features = ["std", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "block2", "objc2-core-foundation", "objc2-core-media", "objc2-core-video", "dispatch2"] }
-objc2-core-foundation = { path = "../vendor/native/objc2-core-foundation", version = "=0.3.2", default-features = false, optional = true, features = ["std", "CFString"] }
-objc2-core-media = { path = "../vendor/native/objc2-core-media", version = "=0.3.2", default-features = false, optional = true, features = ["std", "CMSampleBuffer", "CMTime", "CMFormatDescription"] }
-objc2-core-video = { path = "../vendor/native/objc2-core-video", version = "=0.3.2", default-features = false, optional = true, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
+objc2-foundation = { path = "../vendor/native/objc2-foundation", version = "=0.3.2", default-features = false, optional = true, features = ["std", "NSString"] }
 block2 = { path = "../vendor/native/block2", version = "=0.6.2", default-features = false, optional = true, features = ["std"] }
-
-dispatch2 = { path = "../vendor/native/dispatch2", version = "=0.3.1", default-features = false, optional = true, features = ["alloc", "objc2"] }

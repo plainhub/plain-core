@@ -1,3 +1,5 @@
+#[cfg(all(feature = "apple-video", any(target_os = "ios", target_os = "macos")))]
+pub mod apple;
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 pub mod apple_device;
 pub mod battery;

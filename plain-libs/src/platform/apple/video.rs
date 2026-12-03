@@ -1,15 +1,11 @@
-use plain_libs::anyhow::{Context, Result, anyhow, ensure};
+use super::bindings::*;
+use crate::anyhow::{Context, Result, anyhow, ensure};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchQueueAttr};
 use objc2::{
     AnyThread,
     rc::{Retained, autoreleasepool},
     runtime::AnyObject,
-};
-use objc2_av_foundation::*;
-use objc2_core_media::{CMSampleBuffer, kCMTimeZero};
-use objc2_core_video::{
-    kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use std::{
@@ -58,17 +54,19 @@ pub fn transcode(source: &Path, destination: &Path, canceled: &AtomicBool) -> Re
         !canceled.load(Ordering::Acquire),
         "Video conversion canceled"
     );
-    let normalized = if plain_libs::media::isobmff::tracks(source)
+    let normalized = if crate::media::isobmff::tracks(source)
         .and_then(|tracks| tracks.first_video_codec)
         .as_deref()
         == Some("hev1")
     {
-        let mut temporary = plain_libs::temporary::Builder::new().suffix(".mp4").tempfile_in(
-            destination
-                .parent()
-                .context("Missing video output directory")?,
-        )?;
-        plain_libs::media::isobmff::canonicalize_hev1(
+        let mut temporary = crate::temporary::Builder::new()
+            .suffix(".mp4")
+            .tempfile_in(
+                destination
+                    .parent()
+                    .context("Missing video output directory")?,
+            )?;
+        crate::media::isobmff::canonicalize_hev1(
             &mut std::fs::File::open(source)?,
             temporary.as_file_mut(),
             canceled,
@@ -115,10 +113,9 @@ fn transcode_file(source: &Path, destination: &Path, canceled: &AtomicBool) -> R
                     && size.height > 0.0,
                 "Invalid video dimensions"
             );
-            let pixel_key = NSString::from_str(&kCVPixelBufferPixelFormatTypeKey.to_string());
             let pixel_format = NSNumber::new_u32(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
             let pixels: [&AnyObject; 1] = [&pixel_format];
-            let decoded = NSDictionary::from_slices(&[&*pixel_key], &pixels);
+            let decoded = NSDictionary::from_slices(&[kCVPixelBufferPixelFormatTypeKey], &pixels);
             let video_output = AVAssetReaderTrackOutput::initWithTrack_outputSettings(
                 AVAssetReaderTrackOutput::alloc(),
                 &video,
@@ -203,10 +200,9 @@ fn transcode_file(source: &Path, destination: &Path, canceled: &AtomicBool) -> R
             );
             for (output, language) in audio_outputs {
                 if let Some(sample) = output.copyNextSampleBuffer() {
-                    let format = sample
-                        .format_description()
+                    let format = CMSampleBufferGetFormatDescription(&sample)
                         .context("Audio format missing")?;
-                    let input = AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings_sourceFormatHint(audio_type, None, Some(&format));
+                    let input = AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings_sourceFormatHint(audio_type, None, Some(format));
                     ensure!(
                         session.writer.canAddInput(&input),
                         "Audio passthrough unavailable for MP4"
@@ -343,5 +339,5 @@ fn transcode_file(source: &Path, destination: &Path, canceled: &AtomicBool) -> R
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/plain-rs/unit/infrastructure/platform/apple/video.rs"]
+#[path = "../../../../tests/plain-libs/unit/platform/apple/video.rs"]
 mod tests;

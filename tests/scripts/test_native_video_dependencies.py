@@ -1,3 +1,4 @@
+import json
 import re
 import subprocess
 import tempfile
@@ -8,14 +9,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ROOT / "vendor/native"
 WINDOWS = ROOT / "plain-libs/src/platform/windows"
+APPLE = ROOT / "plain-libs/src/platform/apple"
 APPLE_PACKAGES = {
     "objc2": "0.6.5",
     "objc2-encode": "4.1.0",
     "block2": "0.6.2",
     "dispatch2": "0.3.1",
     "objc2-foundation": "0.3.2",
-    "objc2-av-foundation": "0.3.2",
+}
+MEDIA_BINDINGS = {
     "objc2-core-foundation": "0.3.2",
+    "objc2-av-foundation": "0.3.2",
     "objc2-core-media": "0.3.2",
     "objc2-core-video": "0.3.2",
 }
@@ -40,18 +44,42 @@ class NativeVideoDependencies(unittest.TestCase):
                         self.assertEqual(dependency, "bitflags")
                 self.assertTrue((package_root / "LICENSE.md").is_file())
 
+    def test_apple_media_bindings_keep_provenance_without_standalone_packages(self):
+        patches = tomllib.loads((ROOT / "Cargo.toml").read_text())["patch"]["crates-io"]
+        packages = {p["name"] for p in tomllib.loads((ROOT / "Cargo.lock").read_text())["package"]}
+        sources = json.loads((APPLE / "SOURCE.json").read_text())
+        self.assertEqual({s["name"]: s["version"] for s in sources}, MEDIA_BINDINGS)
+        self.assertTrue((APPLE / "LICENSE.md").is_file())
+        self.assertNotIn("#[cfg(any())]", (APPLE / "bindings.rs").read_text())
+        for source in sources:
+            name = source["name"]
+            self.assertNotIn(name, patches)
+            self.assertNotIn(name, packages)
+            self.assertFalse((NATIVE / name / "Cargo.toml").exists())
+            self.assertEqual(source["repository"], "https://github.com/madsmtm/objc2")
+            self.assertEqual(source["revision"], "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b")
+            self.assertRegex(source["archive_sha256"], r"^[a-f0-9]{64}$")
+
     def test_platform_adapters_use_local_target_dependencies(self):
         data = tomllib.loads((ROOT / "plain-rs/Cargo.toml").read_text())
-        targets = data["target"]
+        libs = tomllib.loads((ROOT / "plain-libs/Cargo.toml").read_text())
+        targets = libs["target"]
         apple = targets['cfg(any(target_os = "macos", target_os = "ios"))']["dependencies"]
         for name in APPLE_PACKAGES.keys() - {"objc2-encode"}:
+            self.assertIn("dep:" + name, libs["features"]["apple-video"])
             dependency = apple[name]
-            self.assertEqual((ROOT / "plain-rs" / dependency["path"]).resolve(), NATIVE / name)
+            self.assertEqual((ROOT / "plain-libs" / dependency["path"]).resolve(), NATIVE / name)
             self.assertFalse(dependency["default-features"])
             self.assertTrue(dependency["optional"])
 
+        discovery = data["target"]['cfg(any(target_os = "macos", target_os = "ios"))']["dependencies"]
+        for name in ["block2", "objc2", "objc2-foundation"]:
+            self.assertIn("dep:" + name, data["features"]["runtime"])
+            self.assertEqual((ROOT / "plain-rs" / discovery[name]["path"]).resolve(), NATIVE / name)
         self.assertIn("plain-libs/windows-video", data["features"]["runtime"])
+        self.assertIn("plain-libs/apple-video", data["features"]["runtime"])
         adapter = ROOT / "plain-rs/src/infrastructure/platform/mod.rs"
+        self.assertIn("plain_libs::platform::apple::video", adapter.read_text())
         self.assertIn("plain_libs::platform::windows::media_foundation as video", adapter.read_text())
 
     def test_apple_binding_indexes_have_no_permanently_disabled_exports(self):
@@ -76,12 +104,11 @@ class NativeVideoDependencies(unittest.TestCase):
 
     def test_reference_counted_pointer_forwarding_has_one_source(self):
         shared = NATIVE / "objc2/src/rc/retained_forwarding_impls.rs"
-        for package in ["dispatch2", "objc2-core-foundation"]:
-            source = NATIVE / package / "src/retained.rs"
-            match = re.search(r'#\[path = "([^"]+)"\]\s*mod forwarding_impls;', source.read_text())
-            self.assertIsNotNone(match)
-            self.assertEqual((source.parent / match[1]).resolve(), shared)
-            self.assertFalse((source.parent / "retained/forwarding_impls.rs").exists())
+        source = NATIVE / "dispatch2" / "src/retained.rs"
+        match = re.search(r'#\[path = "([^"]+)"\]\s*mod forwarding_impls;', source.read_text())
+        self.assertIsNotNone(match)
+        self.assertEqual((source.parent / match[1]).resolve(), shared)
+        self.assertFalse((source.parent / "retained/forwarding_impls.rs").exists())
 
     def test_android_and_linux_do_not_build_apple_or_windows_packages(self):
         for target in ["aarch64-linux-android", "x86_64-unknown-linux-gnu"]:
@@ -92,7 +119,7 @@ class NativeVideoDependencies(unittest.TestCase):
                     cwd=ROOT, capture_output=True, text=True, check=True,
                 )
                 packages = {line.split()[0] for line in result.stdout.splitlines() if line.strip()}
-                self.assertFalse(packages.intersection(APPLE_PACKAGES.keys() | {"windows"}))
+                self.assertFalse(packages.intersection(APPLE_PACKAGES.keys() | MEDIA_BINDINGS.keys() | {"windows"}))
 
     def test_retained_com_vtables_match_the_pinned_upstream_slots_and_signatures(self):
         source = (WINDOWS / "media_foundation/bindings.rs").read_text()

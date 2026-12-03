@@ -1,9 +1,34 @@
 use super::*;
 use std::fs;
 
-const H264: &[u8] = include_bytes!("../../../../../../plain-rs/testdata/video-h264-baseline.mp4");
-const HEVC: &[u8] = include_bytes!("../../../../../../plain-rs/testdata/video-h265-hvc1.mp4");
-const HEV1: &[u8] = include_bytes!("../../../../../../plain-rs/testdata/video-h265.mp4");
+const H264: &[u8] = include_bytes!("../../../../../plain-rs/testdata/video-h264-baseline.mp4");
+const HEVC: &[u8] = include_bytes!("../../../../../plain-rs/testdata/video-h265-hvc1.mp4");
+const HEV1: &[u8] = include_bytes!("../../../../../plain-rs/testdata/video-h265.mp4");
+
+#[test]
+fn media_time_and_status_match_the_native_abi() {
+    use std::mem::{align_of, offset_of, size_of};
+
+    assert_eq!(size_of::<CGSize>(), 2 * size_of::<usize>());
+    assert_eq!(size_of::<CGAffineTransform>(), 6 * size_of::<usize>());
+    assert_eq!(offset_of!(CGAffineTransform, tx), 4 * size_of::<usize>());
+    assert_eq!(offset_of!(CGAffineTransform, ty), 5 * size_of::<usize>());
+    assert_eq!(size_of::<CMTime>(), 24);
+    assert_eq!(align_of::<CMTime>(), 4);
+    assert_eq!(offset_of!(CMTime, value), 0);
+    assert_eq!(offset_of!(CMTime, timescale), 8);
+    assert_eq!(offset_of!(CMTime, flags), 12);
+    assert_eq!(offset_of!(CMTime, epoch), 16);
+    let zero = unsafe { kCMTimeZero };
+    assert_eq!(
+        (zero.value, zero.timescale, zero.flags.0, zero.epoch),
+        (0, 1, 1, 0)
+    );
+    assert_eq!(size_of::<AVAssetReaderStatus>(), size_of::<isize>());
+    assert_eq!(size_of::<AVAssetWriterStatus>(), size_of::<isize>());
+    assert_eq!(AVAssetReaderStatus::Reading.0, 1);
+    assert_eq!(AVAssetWriterStatus::Writing.0, 1);
+}
 
 #[test]
 fn foundation_collection_copies_keep_their_objects_alive() {
@@ -95,7 +120,7 @@ fn decoded_frames(path: &Path) -> (usize, f64, f64, i64, i32) {
 
 #[test]
 fn native_conversion_preserves_frames_dimensions_duration_and_source() {
-    let directory = plain_libs::temporary::tempdir().unwrap();
+    let directory = crate::temporary::tempdir().unwrap();
     for (name, bytes) in [("h264", H264), ("hevc", HEVC)] {
         let source = directory.path().join(format!("{name}.mp4"));
         let destination = directory.path().join(format!("{name}-output.mp4"));
@@ -120,13 +145,13 @@ fn native_conversion_preserves_frames_dimensions_duration_and_source() {
 
 #[test]
 fn hev1_conversion_uses_validated_hvc1_without_changing_the_original() {
-    let directory = plain_libs::temporary::tempdir().unwrap();
+    let directory = crate::temporary::tempdir().unwrap();
     let source = directory.path().join("source.mp4");
     let destination = directory.path().join("output.mp4");
     fs::write(&source, HEV1).unwrap();
     fs::write(&destination, []).unwrap();
     let original =
-        plain_libs::media::isobmff::VideoTrack::read_hevc(&mut fs::File::open(&source).unwrap())
+        crate::media::isobmff::VideoTrack::read_hevc(&mut fs::File::open(&source).unwrap())
             .unwrap();
     let normalized = NORMALIZED_SOURCES.get();
     assert!(transcode(&source, &destination, &AtomicBool::new(false)).unwrap());
@@ -147,7 +172,7 @@ fn hev1_conversion_uses_validated_hvc1_without_changing_the_original() {
 
 #[test]
 fn invalid_hev1_configuration_leaves_no_intermediate_or_output_changes() {
-    let directory = plain_libs::temporary::tempdir().unwrap();
+    let directory = crate::temporary::tempdir().unwrap();
     let source = directory.path().join("source.mp4");
     let destination = directory.path().join("output.mp4");
     let mut bytes = HEV1.to_vec();
@@ -163,7 +188,7 @@ fn invalid_hev1_configuration_leaves_no_intermediate_or_output_changes() {
 
 #[test]
 fn cancellation_and_invalid_input_preserve_the_reserved_destination() {
-    let directory = plain_libs::temporary::tempdir().unwrap();
+    let directory = crate::temporary::tempdir().unwrap();
     let source = directory.path().join("source.mp4");
     let destination = directory.path().join("output.mp4");
     fs::write(&source, H264).unwrap();
@@ -179,7 +204,7 @@ fn cancellation_and_invalid_input_preserve_the_reserved_destination() {
 #[test]
 #[ignore = "Offline native video throughput benchmark"]
 fn native_video_throughput() {
-    let directory = plain_libs::temporary::tempdir().unwrap();
+    let directory = crate::temporary::tempdir().unwrap();
     let source = match std::env::var_os("PLAIN_VIDEO_BENCH_INPUT") {
         Some(path) => std::path::PathBuf::from(path),
         None => {
@@ -209,4 +234,67 @@ fn native_video_throughput() {
             fs::metadata(destination).unwrap().len()
         );
     }
+}
+
+#[test]
+fn native_conversion_preserves_compressed_audio() {
+    fn audio(path: &Path) -> Vec<u8> {
+        unsafe extern "C" {
+            fn CMSampleBufferGetNumSamples(sample: &CMSampleBuffer) -> isize;
+            fn CMSampleBufferGetDataBuffer(sample: &CMSampleBuffer) -> *const std::ffi::c_void;
+            fn CMBlockBufferGetDataLength(buffer: *const std::ffi::c_void) -> usize;
+            fn CMBlockBufferCopyDataBytes(
+                buffer: *const std::ffi::c_void,
+                offset: usize,
+                length: usize,
+                destination: *mut u8,
+            ) -> i32;
+        }
+        autoreleasepool(|_| unsafe {
+            let asset = AVAsset::assetWithURL(&NSURL::fileURLWithPath(&NSString::from_str(
+                path.to_str().unwrap(),
+            )));
+            let tracks = asset.tracksWithMediaType(AVMediaTypeAudio.unwrap());
+            assert_eq!(tracks.count(), 1);
+            let reader = AVAssetReader::assetReaderWithAsset_error(&asset).unwrap();
+            let output = AVAssetReaderTrackOutput::initWithTrack_outputSettings(
+                AVAssetReaderTrackOutput::alloc(),
+                &tracks.firstObject().unwrap(),
+                None,
+            );
+            reader.addOutput(&output);
+            assert!(reader.startReading());
+            let mut bytes = Vec::new();
+            while let Some(sample) = output.copyNextSampleBuffer() {
+                if CMSampleBufferGetNumSamples(&sample) == 0 {
+                    continue;
+                }
+                let buffer = CMSampleBufferGetDataBuffer(&sample);
+                assert!(!buffer.is_null());
+                let length = CMBlockBufferGetDataLength(buffer);
+                let start = bytes.len();
+                bytes.resize(start + length, 0);
+                assert_eq!(
+                    CMBlockBufferCopyDataBytes(buffer, 0, length, bytes[start..].as_mut_ptr()),
+                    0
+                );
+            }
+            assert_eq!(reader.status(), AVAssetReaderStatus::Completed);
+            bytes
+        })
+    }
+
+    let directory = crate::temporary::tempdir().unwrap();
+    let source = directory.path().join("audio.mp4");
+    let destination = directory.path().join("output.mp4");
+    fs::write(
+        &source,
+        include_bytes!("../../../../../plain-rs/testdata/video-h264-aac.mp4"),
+    )
+    .unwrap();
+    fs::write(&destination, []).unwrap();
+    let before = audio(&source);
+    assert!(!before.is_empty());
+    assert!(transcode(&source, &destination, &AtomicBool::new(false)).unwrap());
+    assert_eq!(audio(&destination), before);
 }

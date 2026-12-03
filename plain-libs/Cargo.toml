@@ -48,6 +48,7 @@ description = "Reusable cryptography, media, file, format and native components"
 
 "system-metrics" = []
 "windows-video" = ["media"]
+"apple-video" = ["media", "dep:objc2", "dep:objc2-foundation", "dep:block2", "dep:dispatch2"]
 
 "image" = ["dep:num-traits", "dep:bitflags", "compression"]
 "zip" = ["compression"]
@@ -122,6 +123,12 @@ zeroize = { version = "1.9", optional = true }
 [target."cfg(any(target_os=\"linux\", target_os=\"android\"))".dependencies]
 "mio" = { "version" = "=1.2.4", "features" = ["os-ext"], "optional" = true }
 
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2 = { path = "../vendor/native/objc2", version = "=0.6.5", default-features = false, optional = true, features = ["std"] }
+objc2-foundation = { path = "../vendor/native/objc2-foundation", version = "=0.3.2", default-features = false, optional = true, features = ["std", "NSArray", "NSDictionary", "NSError", "NSObject", "NSString", "NSURL", "NSValue"] }
+block2 = { path = "../vendor/native/block2", version = "=0.6.2", default-features = false, optional = true, features = ["std"] }
+dispatch2 = { path = "../vendor/native/dispatch2", version = "=0.3.1", default-features = false, optional = true, features = ["alloc", "objc2"] }
 
 [target."cfg(windows)".dependencies]
 "windows-sys" = { "version" = "=0.52.0", "features" = ["Win32_System_Threading", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_WindowsProgramming", "Win32_System_IO"], "optional" = true }
