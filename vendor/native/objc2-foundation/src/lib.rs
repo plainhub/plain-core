@@ -121,95 +121,48 @@ extern crate std;
 
 #[doc(hidden)]
 pub mod __ns_macro_helpers;
-#[cfg(any())]
-#[macro_use]
-mod iter;
 #[cfg(feature = "NSArray")]
 pub mod array;
-#[cfg(any())]
-mod attributed_string;
-#[cfg(any())]
-mod bundle;
-#[cfg(any())]
-mod comparison_result;
 #[cfg(feature = "NSObject")]
 mod copying;
 #[cfg(feature = "NSData")]
 mod data;
-#[cfg(any())]
-mod decimal;
 #[cfg(feature = "NSDictionary")]
 pub mod dictionary;
-#[cfg(any())]
-pub mod enumerator;
 #[cfg(feature = "NSError")]
 mod error;
-#[cfg(any())]
-mod exception;
-#[cfg(any())]
-mod fast_enumeration_state;
 mod generated;
-#[cfg(any())]
-mod geometry;
 mod macros;
 mod ns_consumed;
 #[cfg(feature = "NSValue")]
 mod number;
-#[cfg(any())]
-mod process_info;
 mod range;
-#[cfg(any())]
-pub mod set;
 #[cfg(feature = "NSString")]
 mod string;
 #[cfg(test)]
 #[path = "../../../../tests/native/objc2-foundation/unit/tests/mod.rs"]
 mod tests;
-#[cfg(any())]
-mod thread;
 #[cfg(feature = "NSObject")]
 mod to_owned;
 #[cfg(feature = "NSURL")]
 mod url;
-#[cfg(any())]
-mod user_defaults;
 mod util;
 #[cfg(feature = "NSUUID")]
 mod uuid;
 #[cfg(feature = "NSValue")]
 mod value;
 
-#[cfg(any())]
-pub use self::comparison_result::NSComparisonResult;
 #[cfg(feature = "NSObject")]
 pub use self::copying::{CopyingHelper, MutableCopyingHelper, NSCopying, NSMutableCopying};
-#[cfg(any())]
-pub use self::decimal::NSDecimal;
-#[cfg(any())]
-pub use self::fast_enumeration_state::NSFastEnumerationState;
 #[allow(unused_imports, unreachable_pub)]
 pub use self::generated::*;
-#[cfg(any())]
-pub use self::geometry::NSRectEdge;
-#[cfg(all(any(), any()))]
-pub use self::geometry::{NSPoint, NSRect, NSSize};
-#[cfg(any())]
-pub use self::ns_consumed::NSFreeMapTable;
 pub use self::range::NSRange;
-#[cfg(any())]
-pub use self::thread::*;
 
 // Available under Foundation, so makes sense here as well:
 // https://developer.apple.com/documentation/foundation/numbers_data_and_basic_values?language=objc
 pub use objc2::ffi::{NSInteger, NSUInteger};
 
 // Special types that are stored in `objc2`, but really belong here
-#[doc(inline)]
-#[cfg(any())]
-pub use objc2::runtime::__NSProxy as NSProxy;
-#[doc(inline)]
-#[cfg(any())]
-pub use objc2::runtime::NSZone;
 pub use objc2::runtime::{NSObject, NSObjectProtocol};
 #[deprecated = "Moved to `objc2::MainThreadMarker`"]
 pub use objc2::MainThreadMarker;

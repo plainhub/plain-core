@@ -54,6 +54,16 @@ class NativeVideoDependencies(unittest.TestCase):
         adapter = ROOT / "plain-rs/src/infrastructure/platform/mod.rs"
         self.assertIn("plain_libs::platform::windows::media_foundation as video", adapter.read_text())
 
+    def test_apple_binding_indexes_have_no_permanently_disabled_exports(self):
+        for package in APPLE_PACKAGES:
+            if not package.startswith("objc2-") or package == "objc2-encode":
+                continue
+            index = NATIVE / package / "src/generated/mod.rs"
+            with self.subTest(package=package):
+                conditions = re.findall(r"#\[cfg\(([^\]]*)\)\]", index.read_text())
+                for cfg in conditions:
+                    self.assertNotRegex(cfg, r"^(?:any\(\)$|all\([^()]*\bany\(\))")
+
     def test_unused_windows_sdk_namespaces_are_absent(self):
         self.assertFalse((NATIVE / "windows/Cargo.toml").exists())
         self.assertNotIn("windows", tomllib.loads((ROOT / "Cargo.toml").read_text())["patch"]["crates-io"])

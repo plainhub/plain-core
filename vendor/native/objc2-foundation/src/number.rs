@@ -15,8 +15,6 @@
 //! <https://github.com/nvzqz/fruity/blob/811d7787495eaaee6bc39d372004e5d96ef9f49b/src/foundation/ns_number.rs#L328-L401>
 //!
 //! (Same goes for `NSNull`).
-#[cfg(any())]
-use core::cmp::Ordering;
 use core::fmt;
 use core::hash;
 use core::panic::{RefUnwindSafe, UnwindSafe};
@@ -61,19 +59,6 @@ impl NSNumber {
         (new_f32(f32); numberWithFloat),
         (new_f64(f64); numberWithDouble),
     }
-
-    #[inline]
-    #[cfg(all(any(), any()))]
-    pub fn new_cgfloat(val: objc2_core_foundation::CGFloat) -> Retained<Self> {
-        #[cfg(target_pointer_width = "64")]
-        {
-            Self::new_f64(val)
-        }
-        #[cfg(not(target_pointer_width = "64"))]
-        {
-            Self::new_f32(val)
-        }
-    }
 }
 
 macro_rules! def_get_fn {
@@ -104,19 +89,6 @@ impl NSNumber {
         (as_usize -> usize; unsignedIntegerValue),
         (as_f32 -> f32; floatValue),
         (as_f64 -> f64; doubleValue),
-    }
-
-    #[inline]
-    #[cfg(all(any(), any()))]
-    pub fn as_cgfloat(&self) -> objc2_core_foundation::CGFloat {
-        #[cfg(target_pointer_width = "64")]
-        {
-            self.as_f64()
-        }
-        #[cfg(not(target_pointer_width = "64"))]
-        {
-            self.as_f32()
-        }
     }
 
     /// The Objective-C encoding of this `NSNumber`.
@@ -238,27 +210,6 @@ impl PartialEq for NSNumber {
 // assert_eq!(nan, nan);
 // ```
 impl Eq for NSNumber {}
-
-/// Beware: This uses the Objective-C method "compare:", which has different
-/// floating point NaN semantics than Rust!
-#[cfg(any())]
-impl PartialOrd for NSNumber {
-    #[doc(alias = "compare:")]
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-/// Beware: This uses the Objective-C method "compare:", which has different
-/// floating point NaN semantics than Rust!
-#[cfg(any())]
-impl Ord for NSNumber {
-    #[doc(alias = "compare:")]
-    fn cmp(&self, other: &Self) -> Ordering {
-        // Use Objective-C semantics for comparison
-        self.compare(other).into()
-    }
-}
 
 impl fmt::Display for NSNumber {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -13,8 +13,6 @@ use objc2::runtime::ProtocolObject;
 use objc2::AnyThread;
 use objc2::Message;
 
-#[cfg(any())]
-use crate::iter;
 #[cfg(feature = "NSObject")]
 use crate::{util, CopyingHelper, NSCopying};
 use crate::{NSDictionary, NSMutableDictionary};
@@ -242,41 +240,6 @@ impl<KeyType: Message, ObjectType: Message> NSDictionary<KeyType, ObjectType> {
             )
         }
     }
-
-    /// Iterate over the dictionary's keys without retaining them.
-    ///
-    /// Consider using the [`keys`](Self::keys) method instead, unless you're
-    /// seeing performance issues from the retaining.
-    ///
-    /// # Safety
-    ///
-    /// The dictionary must not be mutated for the lifetime of the iterator,
-    /// or the elements it returns.
-    #[cfg(any())]
-    #[doc(alias = "keyEnumerator")]
-    #[inline]
-    pub unsafe fn keys_unchecked(&self) -> KeysUnchecked<'_, KeyType, ObjectType> {
-        KeysUnchecked(iter::IterUnchecked::new(self))
-    }
-
-    /// Iterate over the dictionary's objects / values without retaining them.
-    ///
-    /// Consider using the [`objects`](Self::objects) method instead, unless
-    /// you're seeing performance issues from the retaining.
-    ///
-    /// # Safety
-    ///
-    /// The dictionary must not be mutated for the lifetime of the iterator,
-    /// or the elements it returns.
-    #[cfg(any())]
-    #[doc(alias = "objectEnumerator")]
-    #[inline]
-    pub unsafe fn objects_unchecked(&self) -> ObjectsUnchecked<'_, KeyType, ObjectType> {
-        // SAFETY: Avoiding mutation is upheld by caller.
-        let enumerator = unsafe { self.objectEnumerator() };
-        // SAFETY: The enumerator came from the dictionary.
-        ObjectsUnchecked(unsafe { iter::IterUncheckedWithBackingEnum::new(self, enumerator) })
-    }
 }
 
 /// Various accessor methods.
@@ -323,39 +286,6 @@ impl<KeyType: Message, ObjectType: Message> NSDictionary<KeyType, ObjectType> {
             objects.into_iter().map(ObjectType::retain).collect(),
         )
     }
-
-    /// Iterate over the dictionary's keys.
-    #[cfg(any())]
-    #[doc(alias = "keyEnumerator")]
-    #[inline]
-    pub fn keys(&self) -> Keys<'_, KeyType, ObjectType> {
-        Keys(iter::Iter::new(self))
-    }
-
-    /// Iterate over the dictionary's objects / values.
-    ///
-    /// # Examples
-    ///
-    #[cfg_attr(feature = "NSString", doc = "```")]
-    #[cfg_attr(not(feature = "NSString"), doc = "```ignore")]
-    /// use objc2_foundation::{ns_string, NSMutableDictionary, NSString};
-    ///
-    /// let dict = NSMutableDictionary::new();
-    /// dict.insert(ns_string!("key1"), ns_string!("value1"));
-    /// dict.insert(ns_string!("key2"), ns_string!("value2"));
-    /// for obj in dict.objects() {
-    ///     assert!(obj.hasPrefix(ns_string!("value")));
-    /// }
-    /// ```
-    #[cfg(any())]
-    #[doc(alias = "objectEnumerator")]
-    #[inline]
-    pub fn objects(&self) -> Objects<'_, KeyType, ObjectType> {
-        // SAFETY: The iterator checks for mutation while enumerating.
-        let enumerator = unsafe { self.objectEnumerator() };
-        // SAFETY: The enumerator came from the dictionary.
-        Objects(unsafe { iter::IterWithBackingEnum::new(self, enumerator) })
-    }
 }
 
 /// Convenience mutation methods.
@@ -385,96 +315,6 @@ impl<KeyType: Message, ObjectType: Message> NSMutableDictionary<KeyType, ObjectT
         // SAFETY: The key is copied, and then has the correct type `KeyType`.
         unsafe { self.setObject_forKey(object, key) };
     }
-}
-
-#[cfg(any())]
-unsafe impl<KeyType: Message, ObjectType: Message> iter::FastEnumerationHelper
-    for NSDictionary<KeyType, ObjectType>
-{
-    // Fast enumeration for dictionaries returns the keys.
-    type Item = KeyType;
-
-    #[inline]
-    fn maybe_len(&self) -> Option<usize> {
-        Some(self.len())
-    }
-}
-
-#[cfg(any())]
-unsafe impl<KeyType: Message, ObjectType: Message> iter::FastEnumerationHelper
-    for NSMutableDictionary<KeyType, ObjectType>
-{
-    // The same goes for mutable dictionaries.
-    type Item = KeyType;
-
-    #[inline]
-    fn maybe_len(&self) -> Option<usize> {
-        Some(self.len())
-    }
-}
-
-/// An iterator over the keys of a dictionary.
-#[derive(Debug)]
-#[cfg(any())]
-pub struct Keys<'a, KeyType: Message, ObjectType: Message>(
-    iter::Iter<'a, NSDictionary<KeyType, ObjectType>>,
-);
-
-#[cfg(any())]
-__impl_iter! {
-    impl<'a, KeyType: Message, ObjectType: Message> Iterator<Item = Retained<KeyType>> for Keys<'a, KeyType, ObjectType> { ... }
-}
-
-/// An iterator over unretained keys of a dictionary.
-///
-/// # Safety
-///
-/// The dictionary must not be mutated while this is alive.
-#[derive(Debug)]
-#[cfg(any())]
-pub struct KeysUnchecked<'a, KeyType: Message, ObjectType: Message>(
-    iter::IterUnchecked<'a, NSDictionary<KeyType, ObjectType>>,
-);
-
-#[cfg(any())]
-__impl_iter! {
-    impl<'a, KeyType: Message, ObjectType: Message> Iterator<Item = &'a KeyType> for KeysUnchecked<'a, KeyType, ObjectType> { ... }
-}
-
-/// An iterator over the objects / values in a dictionary.
-#[derive(Debug)]
-#[cfg(any())]
-pub struct Objects<'a, KeyType: Message, ObjectType: Message>(
-    iter::IterWithBackingEnum<
-        'a,
-        NSDictionary<KeyType, ObjectType>,
-        crate::NSEnumerator<ObjectType>,
-    >,
-);
-
-#[cfg(any())]
-__impl_iter! {
-    impl<'a, KeyType: Message, ObjectType: Message> Iterator<Item = Retained<ObjectType>> for Objects<'a, KeyType, ObjectType> { ... }
-}
-
-/// An iterator over unretained objects / values of a dictionary.
-///
-/// # Safety
-///
-/// The dictionary must not be mutated while this is alive.
-#[derive(Debug)]
-#[cfg(any())]
-pub struct ObjectsUnchecked<'a, KeyType: Message, ObjectType: Message + 'a>(
-    iter::IterUncheckedWithBackingEnum<
-        'a,
-        NSDictionary<KeyType, ObjectType>,
-        crate::NSEnumerator<ObjectType>,
-    >,
-);
-
-#[cfg(any())]
-__impl_iter! {
-    impl<'a, KeyType: Message, ObjectType: Message> Iterator<Item = &'a ObjectType> for ObjectsUnchecked<'a, KeyType, ObjectType> { ... }
 }
 
 impl<KeyType: fmt::Debug + Message, ObjectType: fmt::Debug + Message> fmt::Debug

@@ -22,8 +22,6 @@ pub mod __cf_macro_helpers;
 #[cfg(feature = "CFArray")]
 mod array;
 mod base;
-#[cfg(any())]
-mod bundle;
 mod cf_type;
 #[cfg(feature = "CFData")]
 mod data;
@@ -31,37 +29,21 @@ mod data;
 mod date;
 #[cfg(feature = "CFDictionary")]
 mod dictionary;
-#[cfg(any())]
-mod error;
-#[cfg(any())]
-mod filedescriptor;
 // Allow `default` methods on CFAllocator and CFTimeZone
 #[allow(clippy::should_implement_trait)]
 mod generated;
 #[cfg(feature = "CFCGTypes")]
 mod geometry;
-#[cfg(any())]
-mod number;
 mod opaque;
 mod retained;
 #[cfg(feature = "CFString")]
 mod string;
 mod thread_safety;
-#[cfg(any())]
-mod timezone;
 mod type_traits;
-#[cfg(any())]
-mod url;
-#[cfg(any())]
-mod user_notification;
-#[cfg(any())]
-mod uuid;
 
 #[cfg(feature = "CFArray")]
 pub use self::array::*;
 pub use self::base::*;
-#[cfg(any())]
-pub use self::bundle::CFBundleRefNum;
 #[allow(unused_imports, unreachable_pub)]
 pub use self::generated::*;
 #[cfg(feature = "CFCGTypes")]

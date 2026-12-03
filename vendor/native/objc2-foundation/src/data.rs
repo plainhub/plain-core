@@ -2,15 +2,11 @@ use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::fmt;
 use core::marker::PhantomData;
-#[cfg(any())]
-use core::ops::Range;
 use core::panic::{RefUnwindSafe, UnwindSafe};
 use core::ptr::NonNull;
 use core::slice::{self};
 
 use objc2::rc::Retained;
-#[cfg(any())]
-use objc2::rc::RetainedFromIterator;
 use objc2::{extern_methods, AnyThread};
 
 use crate::{NSData, NSMutableData};
@@ -40,12 +36,6 @@ impl NSData {
         let bytes_ptr = bytes.as_ptr() as *mut c_void;
         unsafe { Self::initWithBytes_length(Self::alloc(), bytes_ptr, bytes.len()) }
     }
-
-    #[cfg(any())]
-    #[cfg(feature = "alloc")]
-    pub fn from_vec(bytes: Vec<u8>) -> Retained<Self> {
-        unsafe { with_vec(Self::alloc(), bytes) }
-    }
 }
 
 impl NSMutableData {
@@ -53,12 +43,6 @@ impl NSMutableData {
         let bytes_ptr = bytes.as_ptr() as *mut c_void;
         // SAFETY: Same as `NSData::with_bytes`
         unsafe { Self::initWithBytes_length(Self::alloc(), bytes_ptr, bytes.len()) }
-    }
-
-    #[cfg(any())]
-    pub fn from_vec(bytes: Vec<u8>) -> Retained<Self> {
-        // SAFETY: Same as `NSData::from_vec`
-        unsafe { with_vec(Self::alloc(), bytes) }
     }
 }
 
@@ -155,21 +139,6 @@ impl NSMutableData {
 
     pub fn push(&self, byte: u8) {
         self.extend_from_slice(&[byte]);
-    }
-
-    #[doc(alias = "replaceBytesInRange:withBytes:length:")]
-    #[cfg(any())]
-    pub fn replace_range(&self, range: Range<usize>, bytes: &[u8]) {
-        // No need to verify the length of the range here,
-        // `replaceBytesInRange:` zero-fills if out of bounds.
-        let ptr = bytes.as_ptr().cast();
-        unsafe { self.replaceBytesInRange_withBytes_length(range.into(), ptr, bytes.len()) }
-    }
-
-    #[cfg(any())]
-    pub fn set_bytes(&self, bytes: &[u8]) {
-        let len = self.len();
-        self.replace_range(0..len, bytes);
     }
 }
 
@@ -302,52 +271,5 @@ impl std::io::Write for &NSMutableData {
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
-    }
-}
-
-#[cfg(any())]
-impl RetainedFromIterator<u8> for NSData {
-    fn retained_from_iter<I: IntoIterator<Item = u8>>(iter: I) -> Retained<Self> {
-        let vec = Vec::from_iter(iter);
-        Self::from_vec(vec)
-    }
-}
-
-#[cfg(any())]
-impl RetainedFromIterator<u8> for NSMutableData {
-    fn retained_from_iter<I: IntoIterator<Item = u8>>(iter: I) -> Retained<Self> {
-        let vec = Vec::from_iter(iter);
-        Self::from_vec(vec)
-    }
-}
-
-#[cfg(any())]
-#[cfg(feature = "alloc")]
-unsafe fn with_vec<T: objc2::Message>(obj: objc2::rc::Allocated<T>, bytes: Vec<u8>) -> Retained<T> {
-    use core::mem::ManuallyDrop;
-
-    use block2::{DynBlock, RcBlock};
-
-    let capacity = bytes.capacity();
-
-    let dealloc = RcBlock::new(move |bytes: *mut c_void, len: usize| {
-        // Recreate the Vec and let it drop
-        let _ = unsafe { <Vec<u8>>::from_raw_parts(bytes.cast(), len, capacity) };
-    });
-    let dealloc: &DynBlock<dyn Fn(*mut c_void, usize) + 'static> = &dealloc;
-
-    let mut bytes = ManuallyDrop::new(bytes);
-    // We intentionally extract the length before we access the
-    // pointer as mutable, to not invalidate that mutable pointer.
-    let len = bytes.len();
-    let bytes_ptr: *mut c_void = bytes.as_mut_ptr().cast();
-
-    unsafe {
-        objc2::msg_send![
-            obj,
-            initWithBytesNoCopy: bytes_ptr,
-            length: len,
-            deallocator: dealloc,
-        ]
     }
 }

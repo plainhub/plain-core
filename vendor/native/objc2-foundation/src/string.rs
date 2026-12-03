@@ -1,5 +1,3 @@
-#[cfg(any())]
-use core::cmp;
 use core::ffi::c_void;
 use core::fmt;
 use core::ops::AddAssign;
@@ -151,53 +149,6 @@ impl PartialEq<NSMutableString> for NSString {
     #[inline]
     fn eq(&self, other: &NSMutableString) -> bool {
         PartialEq::eq(self, &**other)
-    }
-}
-
-#[cfg(any())]
-impl PartialOrd for NSString {
-    #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-#[cfg(any())]
-impl Ord for NSString {
-    fn cmp(&self, other: &Self) -> cmp::Ordering {
-        self.compare(other).into()
-    }
-}
-
-#[cfg(any())]
-impl PartialOrd for NSMutableString {
-    #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-#[cfg(any())]
-impl PartialOrd<NSString> for NSMutableString {
-    #[inline]
-    fn partial_cmp(&self, other: &NSString) -> Option<cmp::Ordering> {
-        PartialOrd::partial_cmp(&**self, other)
-    }
-}
-
-#[cfg(any())]
-impl PartialOrd<NSMutableString> for NSString {
-    #[inline]
-    fn partial_cmp(&self, other: &NSMutableString) -> Option<cmp::Ordering> {
-        PartialOrd::partial_cmp(self, &**other)
-    }
-}
-
-#[cfg(any())]
-impl Ord for NSMutableString {
-    #[inline]
-    fn cmp(&self, other: &Self) -> cmp::Ordering {
-        Ord::cmp(&**self, &**other)
     }
 }
 

@@ -1,15 +1,11 @@
 //! Utilities for the `NSArray` and `NSMutableArray` classes.
 use alloc::vec::Vec;
-#[cfg(any())]
-use core::fmt;
 use core::mem;
 use core::ptr::NonNull;
 
 use objc2::rc::{Retained, RetainedFromIterator};
 use objc2::{msg_send, AnyThread, Message};
 
-#[cfg(any())]
-use crate::iter;
 use crate::{util, NSArray, NSMutableArray, NSRange};
 
 /// Convenience creation methods.
@@ -186,22 +182,6 @@ impl<ObjectType: Message> NSArray<ObjectType> {
         // array isn't mutated.
         unsafe { mem::transmute::<Vec<NonNull<ObjectType>>, Vec<&ObjectType>>(vec) }
     }
-
-    /// Iterate over the array without retaining the elements.
-    ///
-    /// Consider using the [`iter`](Self::iter) method instead, unless you're
-    /// seeing performance issues from the retaining.
-    ///
-    /// # Safety
-    ///
-    /// The array must not be mutated for the lifetime of the iterator or for
-    /// the lifetime of the elements the iterator returns.
-    #[cfg(any())]
-    #[doc(alias = "objectEnumerator")]
-    #[inline]
-    pub unsafe fn iter_unchecked(&self) -> IterUnchecked<'_, ObjectType> {
-        IterUnchecked(iter::IterUnchecked::new(self))
-    }
 }
 
 /// Various accessor methods.
@@ -232,44 +212,6 @@ impl<ObjectType: Message> NSArray<ObjectType> {
         let vec = unsafe { self.to_vec_unchecked() };
         vec.into_iter().map(ObjectType::retain).collect()
     }
-
-    /// Iterate over the array's elements.
-    #[cfg(any())]
-    #[doc(alias = "objectEnumerator")]
-    #[inline]
-    pub fn iter(&self) -> Iter<'_, ObjectType> {
-        Iter(iter::Iter::new(self))
-    }
-
-    /// Returns the objects within the given range.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the range was out of bounds.
-    #[doc(alias = "getObjects:range:")]
-    #[cfg(any())]
-    pub fn objects_in_range(&self, range: core::ops::Range<usize>) -> Vec<Retained<ObjectType>> {
-        let count = self.count();
-
-        // TODO: Replace this check with catching the thrown NSRangeException
-        if range.end > count {
-            panic!(
-                "range end index {} out of range for array of length {}",
-                range.end, count
-            );
-        }
-
-        let range = crate::NSRange::from(range);
-        let mut vec: Vec<NonNull<ObjectType>> = Vec::with_capacity(range.length);
-        let ptr: NonNull<NonNull<ObjectType>> = NonNull::new(vec.as_mut_ptr()).unwrap();
-
-        // SAFETY: Mostly the same as in `to_vec_unchecked`.
-        unsafe { self.getObjects_range(ptr, range) };
-        unsafe { vec.set_len(range.length) };
-        let vec = unsafe { mem::transmute::<Vec<NonNull<ObjectType>>, Vec<&ObjectType>>(vec) };
-
-        vec.into_iter().map(ObjectType::retain).collect()
-    }
 }
 
 /// Convenience mutation methods.
@@ -291,133 +233,6 @@ impl<ObjectType: Message> NSMutableArray<ObjectType> {
                 index, len
             );
         }
-    }
-
-    /// Sort the array by the given comparison closure.
-    #[cfg(any())]
-    #[doc(alias = "sortUsingFunction:context:")]
-    pub fn sort_by<F: FnMut(&ObjectType, &ObjectType) -> core::cmp::Ordering>(&self, compare: F) {
-        unsafe extern "C-unwind" fn compare_with_closure<
-            ObjectType,
-            F: FnMut(&ObjectType, &ObjectType) -> core::cmp::Ordering,
-        >(
-            obj1: core::ptr::NonNull<ObjectType>,
-            obj2: core::ptr::NonNull<ObjectType>,
-            context: *mut core::ffi::c_void,
-        ) -> isize {
-            let context: *mut F = context.cast();
-            // Bring back a reference to the closure.
-            // Guaranteed to be unique, we gave `sortUsingFunction` unique
-            // ownership, and that method only runs one function at a time.
-            let closure: &mut F = unsafe { context.as_mut().unwrap_unchecked() };
-
-            // SAFETY: The objects are guaranteed to be valid
-            let (obj1, obj2) = unsafe { (obj1.as_ref(), obj2.as_ref()) };
-
-            crate::NSComparisonResult::from((*closure)(obj1, obj2)) as _
-        }
-
-        // Create function pointer
-        let f: unsafe extern "C-unwind" fn(_, _, _) -> _ = compare_with_closure::<ObjectType, F>;
-
-        // Grab a type-erased pointer to the closure (a pointer to stack).
-        let mut closure = compare;
-        let context: *mut F = &mut closure;
-
-        unsafe { self.sortUsingFunction_context(f, context.cast()) };
-        // Keep the closure alive until the function has run.
-        drop(closure);
-    }
-}
-
-#[cfg(any())]
-unsafe impl<ObjectType: Message> iter::FastEnumerationHelper for NSArray<ObjectType> {
-    type Item = ObjectType;
-
-    #[inline]
-    fn maybe_len(&self) -> Option<usize> {
-        Some(self.len())
-    }
-}
-
-#[cfg(any())]
-unsafe impl<ObjectType: Message> iter::FastEnumerationHelper for NSMutableArray<ObjectType> {
-    type Item = ObjectType;
-
-    #[inline]
-    fn maybe_len(&self) -> Option<usize> {
-        Some(self.len())
-    }
-}
-
-/// An iterator over the items of an array.
-#[derive(Debug)]
-#[cfg(any())]
-pub struct Iter<'a, ObjectType: Message>(iter::Iter<'a, NSArray<ObjectType>>);
-
-#[cfg(any())]
-__impl_iter! {
-    impl<'a, ObjectType: Message> Iterator<Item = Retained<ObjectType>> for Iter<'a, ObjectType> { ... }
-}
-
-/// An iterator over unretained items of an array.
-///
-/// # Safety
-///
-/// The array must not be mutated while this is alive.
-#[derive(Debug)]
-#[cfg(any())]
-pub struct IterUnchecked<'a, ObjectType: Message>(iter::IterUnchecked<'a, NSArray<ObjectType>>);
-
-#[cfg(any())]
-__impl_iter! {
-    impl<'a, ObjectType: Message> Iterator<Item = &'a ObjectType> for IterUnchecked<'a, ObjectType> { ... }
-}
-
-/// A retained iterator over the items of an array.
-#[derive(Debug)]
-#[cfg(any())]
-pub struct IntoIter<ObjectType: Message>(iter::IntoIter<NSArray<ObjectType>>);
-
-#[cfg(any())]
-__impl_iter! {
-    impl<ObjectType: Message> Iterator<Item = Retained<ObjectType>> for IntoIter<ObjectType> { ... }
-}
-
-#[cfg(any())]
-__impl_into_iter! {
-    impl<ObjectType: Message> IntoIterator for &NSArray<ObjectType> {
-        type IntoIter = Iter<'_, ObjectType>;
-    }
-
-    impl<ObjectType: Message> IntoIterator for &NSMutableArray<ObjectType> {
-        type IntoIter = Iter<'_, ObjectType>;
-    }
-
-    impl<ObjectType: Message> IntoIterator for Retained<NSArray<ObjectType>> {
-        #[uses(new)]
-        type IntoIter = IntoIter<ObjectType>;
-    }
-
-    impl<ObjectType: Message> IntoIterator for Retained<NSMutableArray<ObjectType>> {
-        #[uses(new_mutable)]
-        type IntoIter = IntoIter<ObjectType>;
-    }
-}
-
-#[cfg(any())]
-impl<ObjectType: fmt::Debug + Message> fmt::Debug for NSArray<ObjectType> {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self).finish()
-    }
-}
-
-#[cfg(any())]
-impl<ObjectType: fmt::Debug + Message> fmt::Debug for NSMutableArray<ObjectType> {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&**self, f)
     }
 }
 
