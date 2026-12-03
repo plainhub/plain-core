@@ -191,13 +191,23 @@ async fn repeated_ble_advertisement_refreshes_the_visible_device_without_another
         .reply(owner, json!({"id":request["id"],"result":{"payload":payload.to_string()}}))
         .unwrap();
     read.await.unwrap();
+    let first = state.nearby_devices.snapshot();
+    assert_eq!(first.devices.len(), 1);
+    let mut lan = first.devices[0].clone();
+    lan.name = "Current LAN name".into();
+    lan.port = 2443;
+    lan.remote_access = true;
+    lan.discovery_methods = vec![DiscoveryMethod::Lan];
+    Context::from(&state).seen(lan, true, false).unwrap();
     let before = state.nearby_devices.snapshot();
-    assert_eq!(before.devices.len(), 1);
     tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
     assert!(matches!(seen(&state, &id, client_id).await.unwrap(), Step::Emit { .. }));
     let after = state.nearby_devices.snapshot();
     assert!(after.devices[0].last_seen_at > before.devices[0].last_seen_at);
-    assert_eq!(after.devices[0].discovery_methods, vec![DiscoveryMethod::Ble]);
+    assert_eq!(after.devices[0].name, "Current LAN name");
+    assert_eq!(after.devices[0].port, 2443);
+    assert!(after.devices[0].remote_access);
+    assert_eq!(after.devices[0].discovery_methods, before.devices[0].discovery_methods);
     assert!(requests.try_recv().is_err());
     core.stop_core().await;
 }

@@ -22,6 +22,20 @@ impl From<&CoreRuntime> for Context {
     }
 }
 impl Context {
+    fn is_local(&self, id: &str) -> plain_libs::anyhow::Result<bool> {
+        Ok(id == self
+            .prefs
+            .get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)?
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn refresh_ble(&self, device: Device) -> plain_libs::anyhow::Result<()> {
+        if !self.is_local(&device.id)? {
+            self.devices.observe_cached_ble(device)?;
+        }
+        Ok(())
+    }
+
     pub fn seen(
         &self,
         device: Device,
@@ -38,12 +52,7 @@ impl Context {
         resident: bool,
         interfaces: impl FnOnce() -> Vec<lan::Interface>,
     ) -> plain_libs::anyhow::Result<bool> {
-        if device.id
-            == self
-                .prefs
-                .get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)?
-                .unwrap_or_default()
-        {
+        if self.is_local(&device.id)? {
             return Ok(false);
         }
         device.validate()?;

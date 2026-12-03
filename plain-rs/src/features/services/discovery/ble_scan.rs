@@ -79,7 +79,7 @@ pub async fn seen(state: &CoreRuntime, id: &str, client_id: &str) -> plain_libs:
             client_id: client_id.to_string(),
             generation: generation.clone(),
         }),
-        Step::Emit { reply } => publish(state, reply.clone()),
+        Step::Emit { reply } => publish(state, reply.clone(), false),
         Step::Wait => {}
     }
     Ok(step)
@@ -120,10 +120,10 @@ async fn run(state: CoreRuntime, pending: Pending) {
             return;
         }
     };
-    publish(&state, reply);
+    publish(&state, reply, true);
 }
 
-fn publish(state: &CoreRuntime, reply: DiscoverReply) {
+fn publish(state: &CoreRuntime, reply: DiscoverReply, fresh: bool) {
     let device = Device {
         id: reply.id,
         name: reply.name,
@@ -137,7 +137,13 @@ fn publish(state: &CoreRuntime, reply: DiscoverReply) {
         signature_public_key: reply.signature_public_key,
         discovery_methods: vec![DiscoveryMethod::Ble],
     };
-    if let Err(error) = Context::from(state).seen(device, true, false) {
+    let context = Context::from(state);
+    let result = if fresh {
+        context.seen(device, true, false).map(|_| ())
+    } else {
+        context.refresh_ble(device)
+    };
+    if let Err(error) = result {
         log::debug!("Publishing Bluetooth discovery failed: {error}");
     }
 }

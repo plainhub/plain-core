@@ -214,16 +214,26 @@ impl Devices {
         Ok(())
     }
     pub fn observe(&self, device: Device) -> Result<()> {
-        self.observe_at(device, Instant::now())
+        self.observe_at(device, Instant::now(), true)
+    }
+    pub(crate) fn observe_cached_ble(&self, device: Device) -> Result<()> {
+        self.observe_at(device, Instant::now(), false)
     }
     #[cfg(test)]
     pub(crate) fn seen_at(&self, device: Device, now: Instant) -> Result<()> {
-        self.observe_at(device, now)
+        self.observe_at(device, now, true)
     }
-    fn observe_at(&self, mut device: Device, now: Instant) -> Result<()> {
+    fn observe_at(&self, mut device: Device, now: Instant, fresh: bool) -> Result<()> {
         device.validate()?;
         let mut s = self.0.lock().unwrap();
         if let Some(old) = s.entries.get(&device.id) {
+            if !fresh {
+                device = Device {
+                    last_seen_at: device.last_seen_at,
+                    discovery_methods: device.discovery_methods,
+                    ..old.device.clone()
+                };
+            }
             let mut ips = old.device.ips.clone();
             for ip in &device.ips {
                 if !ips.contains(ip) {

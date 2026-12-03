@@ -68,7 +68,7 @@ fn merges_methods_and_ips_across_repeated_observations() {
     next.ips.push("10.0.0.2".into());
     devices.seen_at(next.clone(), t + Duration::from_millis(999)).unwrap();
     devices.seen_at(next, t + Duration::from_secs(1)).unwrap();
-    devices.observe_at(device("two", DiscoveryMethod::Lan), t).unwrap();
+    devices.seen_at(device("two", DiscoveryMethod::Lan), t).unwrap();
     devices.seen_at(device("two", DiscoveryMethod::Lan), t).unwrap();
     devices.forget("two");
     let snapshot = devices.snapshot();
