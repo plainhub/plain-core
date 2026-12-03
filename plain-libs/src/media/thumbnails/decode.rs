@@ -57,7 +57,11 @@ impl<R: Read> Read for JpegInput<R> {
 /// nearest supported scale ≥ that box.
 pub fn jpeg_scaled(path: &std::path::Path, tw: u32, th: u32) -> Result<Bitmap> {
     let file = std::fs::File::open(path)?;
-    jpeg_scaled_reader(JpegInput(BufReader::new(file)), tw, th)
+    jpeg_scaled_stream(file, tw, th)
+}
+
+pub(super) fn jpeg_scaled_stream(input: impl Read, tw: u32, th: u32) -> Result<Bitmap> {
+    jpeg_scaled_reader(JpegInput(BufReader::new(input)), tw, th)
 }
 
 /// Same as [`jpeg_scaled`] for in-memory JPEG bytes (embedded covers).
@@ -129,6 +133,12 @@ fn clamp_request(sw: u32, sh: u32, tw: u32, th: u32) -> (u32, u32) {
         }
     }
     (rw, rh)
+}
+
+pub(super) fn jpeg_full(bytes: Vec<u8>) -> Result<Bitmap> {
+    use crate::image::codecs::jpeg::JpegDecoder;
+    let decoder = JpegDecoder::<std::io::Cursor<Vec<u8>>>::from_vec(bytes)?;
+    Ok(Bitmap::from_dynamic(crate::image::DynamicImage::from_decoder(decoder)?))
 }
 
 /// Full decode through the `image` crate (JPEG near-full-size, PNG, WebP,

@@ -33,8 +33,8 @@ fn ring_len(width: usize, mode: Mode) -> usize {
 
 /// Scratch samples one band needs: the expanded chroma rows unless the
 /// conversion is luma-only, plus whatever the source needs to assemble rows.
-pub(crate) fn scratch_len(src: &Source<'_>, mode: Mode) -> usize {
-    ring_len(src.width() as usize, mode) + src.stitch_len()
+pub(crate) fn scratch_len(src: &Source<'_>, mode: Mode, width: usize) -> usize {
+    ring_len(width, mode) + src.stitch_len()
 }
 
 pub(crate) fn planes<const N: usize, const BGR: bool, const WIDE: bool>(
@@ -50,8 +50,8 @@ pub(crate) fn planes<const N: usize, const BGR: bool, const WIDE: bool>(
     let chroma = src.chroma();
     let ch = chroma.chroma_size(src.width(), src.height()).1 as usize;
     let x_shift = chroma.x_shift();
-    let (ring, stitch) = scratch.split_at_mut(core::cmp::min(ring_len(w, mode), scratch.len()));
-    let mut ring = Ring::new(ring, w);
+    let (ring, stitch) = scratch.split_at_mut(core::cmp::min(ring_len(columns.len(), mode), scratch.len()));
+    let mut ring = Ring::new(ring, columns.clone());
     let (luma_buf, chroma_buf) = stitch.split_at_mut(core::cmp::min(w, stitch.len()));
     let stride = columns.len() * N;
     for (band_row, dst) in out.chunks_exact_mut(stride).enumerate() {
@@ -74,7 +74,7 @@ pub(crate) fn planes<const N: usize, const BGR: bool, const WIDE: bool>(
         let (Some((cb0, cr0)), Some((cb1, cr1))) = (ring.get(s0), ring.get(s1)) else {
             return;
         };
-        let rows = [cb0, cb1, cr0, cr1].map(|row| &row[columns.clone()]);
+        let rows = [cb0, cb1, cr0, cr1];
         if mode == Mode::Identity {
             row_identity::<N, BGR, WIDE>(dst, luma, rows, w0, c);
         } else {

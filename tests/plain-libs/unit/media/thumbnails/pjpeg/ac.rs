@@ -95,6 +95,7 @@ fn grouped_ac_preserves_block_boundaries_stuffing_and_long_code_consumption() {
     counts[10] = 1;
     let values = [0, 1, 0xf0, 0x31];
     let table = AcTable::build(&counts, &values).unwrap();
+    let short = vec![(1, 1), (0, 0)];
     let mut dense = vec![(1, 1); 14];
     dense.push((0, 0));
     let mut exact = vec![(0xf0, 0); 3];
@@ -103,7 +104,7 @@ fn grouped_ac_preserves_block_boundaries_stuffing_and_long_code_consumption() {
     long.push((0, 0));
     GROUP_HITS.set(0);
     for offset in 0..8 {
-        for symbols in [&dense, &exact, &long] {
+        for symbols in [&short, &dense, &exact, &long] {
             let data = encoded(&counts, &values, symbols, offset);
             let mut fast = Bits::new(&data, 0);
             let mut serial = Bits::new(&data, 0);

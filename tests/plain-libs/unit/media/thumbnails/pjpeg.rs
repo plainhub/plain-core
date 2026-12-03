@@ -108,8 +108,10 @@ fn sequential_dc_matches_scalar_decoder_with_nonzero_ac_coefficients() {
             .encode(image.as_raw(), w, h, crate::image::ExtendedColorType::Rgb8)
             .unwrap();
         let decoder = Decoder::new(&bytes).unwrap();
+        DIRECT_444_BLOCKS.set(0);
         let decoded = decoder.decode(false, None).unwrap();
         assert_same(&decoded, &reference_1_8(&bytes), "sequential AC skipping");
+        assert_eq!(DIRECT_444_BLOCKS.get(), (w.div_ceil(8) * h.div_ceil(8)) as usize);
         let mut decoder = Decoder::new(&bytes).unwrap();
         decoder.six_bit_color = true;
         let full = decoder.decode(false, None).unwrap();
@@ -308,8 +310,22 @@ fn complete_dc_header_serves_the_same_pixels_without_opening_the_source() {
             .is_err()
     );
     let header = super::super::sniff::sniff_header(&data).unwrap();
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("progressive.jpg");
+    let mut head = data.clone();
+    head.resize(super::super::HEAD_READ, 0);
+    std::fs::write(&path, [head.as_slice(), &[0; 16]].concat()).unwrap();
+    use std::io::Seek;
+    let mut file = std::fs::File::open(path).unwrap();
+    let offset = head.len() as u64;
+    file.seek(std::io::SeekFrom::Start(offset)).unwrap();
+    let input = super::super::ImageInput {
+        head,
+        jpeg_tail: Some(file.try_clone().unwrap()),
+    };
     let decoded =
-        super::super::decode_to_target("absent-source.jpg", &data, header, 8, 8, None).unwrap();
+        super::super::decode_to_target("absent-source.jpg", input, header, 8, 8, None).unwrap();
+    assert_eq!(file.stream_position().unwrap(), offset);
     assert_same(&decoded, &expected, "DC header");
     data.drain(2..20);
     assert!(Decoder::new(&data).unwrap().decode(true, None).is_err());

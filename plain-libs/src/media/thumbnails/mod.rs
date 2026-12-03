@@ -141,7 +141,7 @@ fn stored_target_size(spec: &ThumbSpec, s: Sniffed, orientation: Orientation) ->
 async fn process_image<T: Send + 'static>(
     spec: &ThumbSpec,
     s: Sniffed,
-    head: Vec<u8>,
+    input: ImageInput,
     finish: impl FnOnce(Bitmap) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let orientation = Orientation(s.orientation);
@@ -155,7 +155,7 @@ async fn process_image<T: Send + 'static>(
         bail!("source {}x{} exceeds pixel guard", s.width, s.height);
     }
     let preview = if spec.short_edge.is_none() && orientation == Orientation::NORMAL {
-        crate::utils::image_metadata::thumbnail(&head).and_then(|bytes| {
+        crate::utils::image_metadata::thumbnail(&input.head).and_then(|bytes| {
             let dimensions = sniff::sniff_header(bytes).ok()?;
             (dimensions.kind == ImageKind::Jpeg && dimensions.width >= rw && dimensions.height >= rh)
                 .then(|| (bytes.to_vec(), dimensions))
@@ -185,7 +185,7 @@ async fn process_image<T: Send + 'static>(
                 let (bm, orientation) = decode::image_full_with_orientation(std::path::Path::new(&spec.path))?;
                 (bm, orientation, stored_target_size(&spec, s, orientation))
             } else {
-                (decode_to_target(&spec.path, &head, s, rw, rh, preview)?, orientation, (rw, rh))
+                (decode_to_target(&spec.path, input, s, rw, rh, preview)?, orientation, (rw, rh))
             };
             let bm = scale::resize_to(bm, rw, rh);
             let bm = bm.apply_orientation(orientation);
@@ -196,7 +196,7 @@ async fn process_image<T: Send + 'static>(
 
 fn decode_to_target(
     path: &str,
-    head: &[u8],
+    mut input: ImageInput,
     s: Sniffed,
     rw: u32,
     rh: u32,
@@ -214,18 +214,34 @@ fn decode_to_target(
     if s.kind == ImageKind::Bmp {
         return bmp::thumbnail(p, rw, rh, None);
     }
-    if s.kind == ImageKind::Jpeg
-        && dc_fast_eligible(s, rw, rh)
-        && let Ok(bm) = pjpeg::decode_thumbnail(head, p, None)
-    {
-        return Ok(bm);
+    if s.kind != ImageKind::Jpeg {
+        return decode::image_full(p);
     }
-    let bm = if s.kind == ImageKind::Jpeg && jpeg_use_scaled(s.width, s.height, rw, rh) {
-        decode::jpeg_scaled(p, rw, rh).or_else(|_| decode::image_full(p))?
-    } else {
-        decode::image_full(p)?
-    };
-    Ok(bm)
+    use std::io::Read;
+    let dc = dc_fast_eligible(s, rw, rh);
+    let scaled = jpeg_use_scaled(s.width, s.height, rw, rh);
+    if dc && s.progressive && let Ok(bitmap) = pjpeg::decode_prefix(&input.head) {
+        return Ok(bitmap);
+    }
+    if let Some(mut file) = input.jpeg_tail {
+        if !dc && scaled {
+            let reader = input.head.as_slice().chain(file);
+            return decode::jpeg_scaled_stream(reader, rw, rh).or_else(|_| decode::image_full(p));
+        }
+        if let Err(error) = file.read_to_end(&mut input.head) {
+            if dc && scaled {
+                return decode::jpeg_scaled(p, rw, rh).or_else(|_| decode::image_full(p));
+            }
+            return Err(error.into());
+        }
+    }
+    if dc && let Ok(bitmap) = pjpeg::decode_dc_only_bytes(&input.head) {
+        return Ok(bitmap);
+    }
+    if scaled && let Ok(bitmap) = decode::jpeg_scaled_bytes(&input.head, rw, rh) {
+        return Ok(bitmap);
+    }
+    decode::jpeg_full(input.head)
 }
 
 #[allow(dead_code)] // parity with the server: kept for parity tests
@@ -349,42 +365,65 @@ fn is_video_ext(path: &str) -> bool {
     )
 }
 
-async fn inspect_image(path: &str) -> Result<(Vec<u8>, Option<Sniffed>)> {
+#[derive(Default)]
+struct ImageInput {
+    head: Vec<u8>,
+    jpeg_tail: Option<std::fs::File>,
+}
+
+async fn inspect_image(path: &str) -> Result<(ImageInput, Option<Sniffed>)> {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
         use std::io::Read;
         let Ok(mut file) = std::fs::File::open(&path) else {
-            return Ok((Vec::new(), None));
+            return Ok((ImageInput::default(), None));
         };
-        let mut head = vec![0; 64];
-        let Ok(length) = file.read(&mut head) else {
-            return Ok((Vec::new(), None));
-        };
-        head.truncate(length);
-        if let Some(kind) = still::kind(&head) {
-            return Ok((head, Some(still::probe(std::path::Path::new(&path), kind)?)));
+        let mut input = ImageInput::default();
+        let head = &mut input.head;
+        if (&mut file).take(64).read_to_end(head).is_err() {
+            return Ok((ImageInput::default(), None));
         }
-        if let Ok(source) = sniff::sniff_header(&head)
-            && matches!(source.kind, ImageKind::Png | ImageKind::Gif | ImageKind::WebP)
-        {
-            return Ok((head, Some(source)));
+        if let Some(kind) = still::kind(head) {
+            return Ok((input, Some(still::probe(std::path::Path::new(&path), kind)?)));
         }
-        head.reserve(HEAD_READ - length);
-        if (&mut file)
-            .take((HEAD_READ - length) as u64)
-            .read_to_end(&mut head)
-            .is_err()
-        {
-            return Ok((Vec::new(), None));
-        }
-        let facts = if head.starts_with(b"\xff\xd8") {
-            sniff::sniff_jpeg(&mut std::io::BufReader::new(file), true).ok()
+        let jpeg = head.starts_with(b"\xff\xd8");
+        let limit = if jpeg {
+            HEAD_READ
+        } else if head.starts_with(b"BM") {
+            70 // The BMP alpha mask occupies bytes 66..70.
         } else {
-            sniff::sniff_header(&head).ok()
+            64
         };
-        Ok((head, facts))
+        if head.len() < limit && head.len() == 64 {
+            head.reserve(limit - 64);
+            if (&mut file).take((limit - 64) as u64).read_to_end(head).is_err() {
+                return Ok((ImageInput::default(), None));
+            }
+        }
+        let facts = if jpeg {
+            let facts = inspect_jpeg(head, &mut file)?;
+            if head.len() == HEAD_READ && facts.is_some() {
+                input.jpeg_tail = Some(file);
+            }
+            facts
+        } else {
+            sniff::sniff_header(head).ok()
+        };
+        Ok((input, facts))
     })
     .await?
+}
+
+fn inspect_jpeg(head: &[u8], file: &mut (impl std::io::Read + std::io::Seek)) -> Result<Option<Sniffed>> {
+    let mut cursor = std::io::Cursor::new(head);
+    let facts = sniff::sniff_jpeg(&mut cursor, true);
+    // A SOF before the prefix boundary does not rule out a later EXIF marker.
+    if head.len() == HEAD_READ && (facts.is_err() || cursor.position() >= HEAD_READ as u64) {
+        let result = sniff::sniff_jpeg(&mut std::io::BufReader::new(&mut *file), true);
+        file.seek(std::io::SeekFrom::Start(HEAD_READ as u64))?;
+        return Ok(result.ok());
+    }
+    Ok(facts.ok())
 }
 
 pub use crate::media::thumbnail_limits::compute_target_size;
@@ -416,11 +455,11 @@ async fn process_still<T: Send + 'static>(
     if size == 0 {
         return Ok(None);
     }
-    let (head, source) = inspect_image(path).await?;
+    let (input, source) = inspect_image(path).await?;
     let source = source.ok_or_else(|| crate::anyhow::anyhow!("unsupported file type for thumbnail"))?;
     let mut spec = ThumbSpec::sanitize(path, width.try_into()?, height.try_into()?, 85, size.try_into()?);
     spec.short_edge = short_edge;
-    Ok(Some(process_image(&spec, source, head, move |bitmap| {
+    Ok(Some(process_image(&spec, source, input, move |bitmap| {
         finish(bitmap, source.preserve_alpha)
     }).await?))
 }
@@ -449,10 +488,10 @@ pub async fn render(
     let size = tokio::fs::metadata(path).await?.len();
     let mut spec = ThumbSpec::sanitize(path, width.try_into()?, height.try_into()?, 85, size.try_into()?);
     spec.short_edge = short_edge;
-    let (head, image) = inspect_image(path).await?;
+    let (input, image) = inspect_image(path).await?;
     let quality = spec.quality;
     let bytes = if let Some(source) = image {
-        process_image(&spec, source, head, move |bitmap| {
+        process_image(&spec, source, input, move |bitmap| {
             encode_bitmap(bitmap, quality, source.preserve_alpha)
         })
         .await?

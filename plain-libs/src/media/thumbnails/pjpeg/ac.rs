@@ -86,7 +86,21 @@ impl AcTable {
             groups,
         })
     }
+    #[inline(always)]
     pub(super) fn skip(&self, reader: &mut Bits) -> Result<()> {
+        if reader.cnt >= i32::from(GROUP_BITS) {
+            let group = self.groups[(reader.cur >> (64 - GROUP_BITS)) as usize];
+            if group.end() && group.advance() < 63 {
+                #[cfg(test)]
+                GROUP_HITS.set(GROUP_HITS.get() + 1);
+                reader.consume(u32::from(group.bits()));
+                return Ok(());
+            }
+        }
+        self.skip_block(reader)
+    }
+
+    fn skip_block(&self, reader: &mut Bits) -> Result<()> {
         let mut coefficient = 1usize;
         while coefficient < 64 {
             while reader.cnt < i32::from(GROUP_BITS) {

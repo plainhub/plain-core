@@ -17,7 +17,7 @@ const SLOTS: usize = 3;
 pub(crate) struct Ring<'s> {
     keys: [Option<usize>; SLOTS],
     rows: &'s mut [u16],
-    width: usize,
+    columns: core::ops::Range<usize>,
 }
 
 impl<'s> Ring<'s> {
@@ -27,11 +27,11 @@ impl<'s> Ring<'s> {
     }
 
     /// A ring over `rows`, which is [`Ring::len`] samples long.
-    pub fn new(rows: &'s mut [u16], width: usize) -> Ring<'s> {
+    pub fn new(rows: &'s mut [u16], columns: core::ops::Range<usize>) -> Ring<'s> {
         Ring {
             keys: [None; SLOTS],
             rows,
-            width,
+            columns,
         }
     }
 
@@ -54,18 +54,30 @@ impl<'s> Ring<'s> {
             .enumerate()
             .max_by_key(|(_, k)| k.map_or(usize::MAX, |k| k.abs_diff(r)))
             .map(|(s, _)| s)?;
-        let w = self.width;
+        let w = self.columns.len();
         let slot = self.rows.get_mut(s * 2 * w..(s + 1) * 2 * w)?;
         let (cb, cr) = slot.split_at_mut(w);
-        upsample::horizontal(cb, src.chroma_row(false, r, tmp)?, x_shift);
-        upsample::horizontal(cr, src.chroma_row(true, r, tmp)?, x_shift);
+        #[cfg(test)]
+        super::tests::EXPANDED_WIDTH.set(cb.len());
+        upsample::horizontal_region(
+            cb,
+            src.chroma_row(false, r, tmp)?,
+            x_shift,
+            self.columns.start,
+        );
+        upsample::horizontal_region(
+            cr,
+            src.chroma_row(true, r, tmp)?,
+            x_shift,
+            self.columns.start,
+        );
         self.keys[s] = Some(r);
         Some(s)
     }
 
     /// The expanded Cb and Cr rows in slot `s`.
     pub fn get(&self, s: usize) -> Option<(&[u16], &[u16])> {
-        let w = self.width;
+        let w = self.columns.len();
         let slot = self.rows.get(s * 2 * w..(s + 1) * 2 * w)?;
         Some(slot.split_at(w))
     }

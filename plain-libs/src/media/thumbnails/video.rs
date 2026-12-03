@@ -353,6 +353,8 @@ fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8]) {
     const BLOCK: usize = 32;
     let (blocks, tail) = luma[odd..].as_chunks::<BLOCK>();
     let (out, last) = pixels[odd..].as_chunks_mut::<BLOCK>();
+    #[cfg(test)]
+    tests::AVC_BLOCKS.set(blocks.len());
     let mut pos = odd;
     for (dst, ys) in out.iter_mut().zip(blocks) {
         let us = &u[pos..pos + BLOCK / 2];

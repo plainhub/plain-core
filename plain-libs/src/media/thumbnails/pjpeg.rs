@@ -15,6 +15,7 @@ const MAX_SOURCE_PIXELS: u64 = 300_000_000;
 
 #[cfg(test)]
 thread_local! {
+    static DIRECT_444_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LAST_SKIP: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     static PIXELS_RECONSTRUCTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -29,17 +30,8 @@ pub fn decode_dc_only_bytes(data: &[u8]) -> Result<Bitmap> {
     Decoder::new(data)?.decode(false, None)
 }
 
-pub(super) fn decode_thumbnail(
-    head: &[u8],
-    path: &std::path::Path,
-    crop: Option<(u32, u32)>,
-) -> Result<Bitmap> {
-    Decoder::new(head)
-        .and_then(|d| d.decode(true, crop))
-        .or_else(|_| {
-            let bytes = std::fs::read(path)?;
-            Decoder::new(&bytes)?.decode(false, crop)
-        })
+pub(super) fn decode_prefix(head: &[u8]) -> Result<Bitmap> {
+    Decoder::new(head)?.decode(true, None)
 }
 
 // ---------------------------------------------------------------------------
@@ -528,6 +520,34 @@ impl<'a> Decoder<'a> {
                 cb,
                 cr,
             )?;
+        } else if self.sequential
+            && self.restart_interval == 0
+            && frame.hmax == 1
+            && frame.vmax == 1
+            && ctx.comps == [0, 1, 2]
+            && let [y, cb, cr] = self.coefs.as_mut_slice()
+        {
+            let tables = |i: usize| -> Result<_> {
+                let dc = self.dc_tables[ctx.tables[i]]
+                    .as_ref()
+                    .ok_or_else(|| crate::anyhow::anyhow!("missing DC huffman table"))?;
+                let ac = self.ac_tables[ctx.ac_tables[i]].as_deref().unwrap();
+                Ok((dc, ac))
+            };
+            let channels = [tables(0)?, tables(1)?, tables(2)?];
+            #[cfg(test)]
+            DIRECT_444_BLOCKS.set(y.len());
+            let mut sample = |i: usize| -> Result<i16> {
+                let (dc, ac) = channels[i];
+                pred[i] += dc.difference(&mut reader)?;
+                ac.skip(&mut reader)?;
+                Ok(pred[i].clamp(-32768, 32767) as i16)
+            };
+            for ((y, cb), cr) in y.iter_mut().zip(cb).zip(cr) {
+                *y = sample(0)?;
+                *cb = sample(1)?;
+                *cr = sample(2)?;
+            }
         } else if ctx.interleaved {
             let mcus_x = (u64::from(frame.width).div_ceil(u64::from(frame.hmax) * 8)) as usize;
             let mcus_y = (u64::from(frame.height).div_ceil(u64::from(frame.vmax) * 8)) as usize;

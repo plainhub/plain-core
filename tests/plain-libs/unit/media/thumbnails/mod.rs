@@ -12,8 +12,8 @@ async fn png_inspection_reads_only_the_header() {
         .save(&path)
         .unwrap();
     assert!(path.metadata().unwrap().len() > 64);
-    let (head, image) = inspect_image(path.to_str().unwrap()).await.unwrap();
-    assert_eq!(head.len(), 64);
+    let (input, image) = inspect_image(path.to_str().unwrap()).await.unwrap();
+    assert_eq!(input.head.len(), 64);
     let image = image.unwrap();
     assert_eq!((image.width, image.height), (600, 480));
 }
@@ -506,4 +506,164 @@ async fn transparent_webp_uses_the_shared_aspect_fit_and_alpha_output() {
     let pixels = crate::image::load_from_memory(&bytes).unwrap().into_rgba8();
     assert_eq!(pixels.dimensions(), (256, 192));
     assert!(pixels.pixels().all(|p| p[3] == 128));
+}
+
+#[tokio::test]
+async fn jpeg_preloaded_bytes_cover_dc_scaled_and_full_decodes() {
+    let directory = crate::temporary::tempdir().unwrap();
+    let path = directory.path().join("source.jpg");
+    write_jpeg(&path, 1024, 768);
+    for (w, h) in [(128, 96), (256, 192), (960, 720)] {
+        let (input, image) = inspect_image(path.to_str().unwrap()).await.unwrap();
+        assert!(input.head.len() < HEAD_READ);
+        let expected = match w {
+            128 => pjpeg::decode_dc_only(&path).unwrap(),
+            256 => decode::jpeg_scaled(&path, w, h).unwrap(),
+            _ => decode::image_full(&path).unwrap(),
+        };
+        let actual =
+            decode_to_target("absent-source.jpg", input, image.unwrap(), w, h, None).unwrap();
+        assert_eq!(actual.raw(), expected.raw());
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn jpeg_read_benchmark() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let directory = crate::temporary::tempdir().unwrap();
+    let path = directory.path().join("input.jpg");
+    for (w, h, edge) in [(1024, 768, 128), (4000, 3000, 256), (1024, 768, 256)] {
+        write_jpeg(&path, w, h);
+        let size = path.metadata().unwrap().len();
+        let expected = thumbnail(&path, edge, edge).await.unwrap();
+        let mut hash = DefaultHasher::new();
+        expected.hash(&mut hash);
+        let mut inspect = Vec::new();
+        let mut render = Vec::new();
+        for _ in 0..15 {
+            let start = std::time::Instant::now();
+            std::hint::black_box(inspect_image(path.to_str().unwrap()).await.unwrap());
+            inspect.push(start.elapsed().as_secs_f64() * 1000.);
+            let start = std::time::Instant::now();
+            let bytes = thumbnail(&path, edge, edge).await.unwrap();
+            render.push(start.elapsed().as_secs_f64() * 1000.);
+            assert_eq!(bytes, expected);
+        }
+        inspect.sort_by(f64::total_cmp);
+        render.sort_by(f64::total_cmp);
+        println!(
+            "JPEG {w}x{h}/{edge} bytes={size} hash={:x} inspect_ms={:.5} render_ms={:.5}",
+            hash.finish(),
+            inspect[7],
+            render[7]
+        );
+    }
+}
+
+#[tokio::test]
+async fn jpeg_tail_starts_at_the_prefix_boundary_and_preserves_late_exif() {
+    use std::io::Seek;
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("tail.jpg");
+    write_jpeg(&path, 1024, 768);
+    let bytes = std::fs::read(&path).unwrap();
+    let sos = bytes.windows(2).position(|m| m == [0xff, 0xda]).unwrap();
+    for offset in [HEAD_READ - 9, HEAD_READ, HEAD_READ + 1] {
+        let mut data = bytes[..sos].to_vec();
+        while data.len() < offset {
+            let n = (offset - data.len()).min(60000);
+            data.extend_from_slice(&[0xff, 0xfe]);
+            data.extend_from_slice(&((n - 2) as u16).to_be_bytes());
+            data.resize(data.len() + n - 4, 0);
+        }
+        data.extend_from_slice(&exif::test_app1_orientation(6));
+        data.extend_from_slice(&bytes[sos..]);
+        std::fs::write(&path, data).unwrap();
+        for (w, h) in [(128, 96), (256, 192), (960, 720)] {
+            let (mut input, image) = inspect_image(path.to_str().unwrap()).await.unwrap();
+            let image = image.unwrap();
+            assert_eq!(image.orientation, 6);
+            assert_eq!(
+                input.jpeg_tail.as_mut().unwrap().stream_position().unwrap(),
+                HEAD_READ as u64
+            );
+            let expected = match w {
+                128 => pjpeg::decode_dc_only(&path).unwrap(),
+                256 => decode::jpeg_scaled(&path, w, h).unwrap(),
+                _ => decode::image_full(&path).unwrap(),
+            };
+            let actual = decode_to_target("absent-source.jpg", input, image, w, h, None).unwrap();
+            assert_eq!(actual.raw(), expected.raw());
+        }
+        let output = thumbnail(&path, 128, 128).await.unwrap();
+        let image = crate::image::load_from_memory(&output).unwrap();
+        assert_eq!((image.width(), image.height()), (96, 128));
+    }
+}
+
+#[tokio::test]
+async fn inspection_limits_non_jpeg_reads_and_keeps_the_bmp_alpha_mask() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("input");
+    for magic in [
+        b"ID3".as_slice(),
+        b"fLaC",
+        b"OggS",
+        b"MAC ",
+        b"\0\0\0 ftypisom",
+        &crate::media::asf::HEADER,
+    ] {
+        let mut bytes = vec![0; HEAD_READ + 1];
+        bytes[..magic.len()].copy_from_slice(magic);
+        std::fs::write(&path, bytes).unwrap();
+        let (input, image) = inspect_image(path.to_str().unwrap()).await.unwrap();
+        assert!(image.is_none());
+        assert_eq!(input.head.len(), 64);
+    }
+    let mut bmp = vec![0; HEAD_READ + 1];
+    bmp[..2].copy_from_slice(b"BM");
+    for (offset, value) in [(14, 108u32), (18, 300), (22, 400), (30, 3), (66, 0xff000000)] {
+        bmp[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    std::fs::write(&path, bmp).unwrap();
+    let (input, image) = inspect_image(path.to_str().unwrap()).await.unwrap();
+    assert!(image.unwrap().preserve_alpha);
+    assert_eq!(input.head.len(), 70);
+}
+
+#[tokio::test]
+#[ignore]
+async fn media_inspection_benchmark() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("audio.mp3");
+    let mut bytes = vec![0; 1024 * 1024];
+    bytes[..3].copy_from_slice(b"ID3");
+    std::fs::write(&path, bytes).unwrap();
+    let inspect = || inspect_image(path.to_str().unwrap());
+    let (input, _) = inspect().await.unwrap();
+    let mut times = Vec::new();
+    for _ in 0..51 {
+        let start = std::time::Instant::now();
+        std::hint::black_box(inspect().await.unwrap());
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+    }
+    times.sort_by(f64::total_cmp);
+    println!("probe bytes={} median_ms={:.5}", input.head.len(), times[25]);
+}
+
+#[test]
+fn jpeg_metadata_in_the_prefix_never_touches_the_file() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("source.jpg");
+    write_jpeg(&path, 600, 480);
+    let mut bytes = std::fs::read(path).unwrap();
+    bytes.splice(2..2, exif::test_app1_orientation(6));
+    for size in [bytes.len(), HEAD_READ] {
+        bytes.resize(size, 0);
+        let mut file = std::io::Cursor::new(Vec::<u8>::new());
+        let image = inspect_jpeg(&bytes, &mut file).unwrap().unwrap();
+        assert_eq!(file.position(), 0);
+        assert_eq!((image.width, image.height, image.orientation), (600, 480, 6));
+    }
 }

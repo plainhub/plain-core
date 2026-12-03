@@ -22,6 +22,10 @@ impl<R: BufRead + Seek> JpegDecoder<R> {
         let mut input = Vec::new();
         let mut r = r;
         r.read_to_end(&mut input)?;
+        Self::from_vec(input)
+    }
+
+    pub(crate) fn from_vec(input: Vec<u8>) -> ImageResult<Self> {
         let options = crate::image_codecs::zune::options::DecoderOptions::default()
             .set_strict_mode(false)
             .set_max_width(usize::MAX)

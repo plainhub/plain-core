@@ -165,7 +165,7 @@ fn extreme_aspect_crop_resizes_only_the_center_pixel_region() {
 
 #[test]
 fn rounded_reciprocal_matches_division_for_all_thumbnail_box_sums() {
-    for count in 1..=64 {
+    for count in 1..=65 {
         let mean = RoundedMean::new(count);
         for sum in 0..=255 * count {
             assert_eq!(mean.of(sum), (sum + count / 2) / count);
@@ -180,6 +180,7 @@ fn row_buffer_preserves_both_rounding_steps_at_every_edge() {
             (17u32, 13u32, 3u32),
             (8, 9, 4),
             (2, 1, 64),
+            (131, 67, 65),
             (0, 2, 2),
             (8, 0, 3),
         ] {
@@ -211,5 +212,23 @@ fn row_buffer_preserves_both_rounding_steps_at_every_edge() {
             };
             assert_eq!(box_downscale(&img, f).raw().0, expected);
         }
+    }
+}
+
+#[test]
+#[ignore]
+fn box_pass_benchmark() {
+    for (w, h, f) in [(1000, 1000, 3), (4000, 3000, 11), (1920, 1080, 4)] {
+        let src = rgb(w, h, |x, y| [x as u8, y as u8, (x ^ y) as u8]);
+        let expected = box_downscale(&src, f);
+        let mut times = Vec::new();
+        for _ in 0..15 {
+            let start = std::time::Instant::now();
+            let bitmap = box_downscale(&src, f);
+            times.push(start.elapsed().as_secs_f64() * 1000.);
+            assert_eq!(bitmap.raw(), expected.raw());
+        }
+        times.sort_by(f64::total_cmp);
+        println!("box {w}x{h}/{f} median_ms={:.5}", times[7]);
     }
 }

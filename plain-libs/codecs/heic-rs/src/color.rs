@@ -62,7 +62,7 @@ pub fn rgb8_rows(
     let mode = conversion_mode(frame.chroma, false, nclx);
     let columns = columns.start as usize..columns.end as usize;
     let stride = columns.len() * 3;
-    let mut scratch = alloc::vec![0; kernel::scratch_len(&source, mode)];
+    let mut scratch = alloc::vec![0; kernel::scratch_len(&source, mode, columns.len())];
     let mut rgb = alloc::vec![0; stride * ROWS_PER_BAND.min(rows.len())];
     for top in (rows.start..rows.end).step_by(ROWS_PER_BAND) {
         let end = (rows.end - top).min(ROWS_PER_BAND as u32) as usize * stride;
@@ -228,7 +228,7 @@ fn bands<const N: usize, const BGR: bool, const WIDE: bool>(
     threads: Option<usize>,
 ) {
     let w = src.width() as usize;
-    let scratch_len = kernel::scratch_len(src, mode);
+    let scratch_len = kernel::scratch_len(src, mode, w);
     let small = u64::from(src.width()) * u64::from(src.height()) < PARALLEL_FLOOR_PIXELS;
     let threads = if small { Some(1) } else { threads };
     parallel::for_each_band(out, w * N, ROWS_PER_BAND, threads, |y0, dst| {
@@ -236,3 +236,7 @@ fn bands<const N: usize, const BGR: bool, const WIDE: bool>(
         kernel::planes::<N, BGR, WIDE>(src, c, mode, &mut scratch, dst, y0, 0..w);
     });
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/src/color.rs"]
+mod tests;

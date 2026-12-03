@@ -227,22 +227,25 @@ pub fn box_downscale(bm: &Bitmap, f: u32) -> Bitmap {
 
 struct RoundedMean {
     count: u32,
-    reciprocal: u64,
+    reciprocal: u32,
 }
 
 impl RoundedMean {
     fn new(count: u32) -> Self {
         Self {
             count,
-            reciprocal: (1u64 << 32) / u64::from(count),
+            reciprocal: (1u32 << 22).div_ceil(count),
         }
     }
 
     fn of(&self, sum: u32) -> u32 {
         let value = sum + self.count / 2;
-        let quotient = (u64::from(value) * self.reciprocal >> 32) as u32;
-        // The floor reciprocal can underestimate the quotient by one.
-        quotient + u32::from(value - quotient * self.count >= self.count)
+        // For 1..=64 byte samples, value * count < 2^22, so rounding the reciprocal up is exact.
+        if self.count <= 64 {
+            (value * self.reciprocal) >> 22
+        } else {
+            value / self.count
+        }
     }
 }
 
@@ -255,8 +258,11 @@ fn box_rows<const CHANNELS: usize>(src: &[u8], w: u32, h: u32, f: u32) -> Vec<u8
     let mut output = Vec::with_capacity(w.div_ceil(f) as usize * h.div_ceil(f) as usize * CHANNELS);
     let filter = BoxRowFilter::new(w, f);
     for group in src.chunks(stride * f.min(h) as usize) {
-        vertical.fill(0);
-        for row in group.chunks_exact(stride) {
+        let (first, rest) = group.split_at(stride);
+        for (sum, &byte) in vertical.iter_mut().zip(first) {
+            *sum = u32::from(byte);
+        }
+        for row in rest.chunks_exact(stride) {
             for (sum, &byte) in vertical.iter_mut().zip(row) {
                 *sum += u32::from(byte);
             }

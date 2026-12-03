@@ -128,6 +128,23 @@ pub fn horizontal(dst: &mut [u16], src: &[u16], x_shift: u32) {
     }
 }
 
+pub(crate) fn horizontal_region(dst: &mut [u16], src: &[u16], x_shift: u32, left: usize) {
+    let src = &src[left >> x_shift..];
+    if x_shift == 0 {
+        dst.copy_from_slice(&src[..dst.len()]);
+        return;
+    }
+    let (dst, src) = if left & 1 == 1 {
+        dst[0] = havg(src[0], src.get(1).copied().unwrap_or(src[0]));
+        (&mut dst[1..], &src[1..])
+    } else {
+        (dst, src)
+    };
+    // An odd trailing column copies the last sample of this window, not the frame edge.
+    let end = src.len().min(dst.len() / 2 + 1);
+    horizontal(dst, &src[..end], x_shift);
+}
+
 /// Blend two vertically adjacent samples, `w0` parts of four from the first.
 #[inline(always)]
 pub fn vblend(a: u16, b: u16, w0: u32) -> u16 {

@@ -85,6 +85,10 @@ fn patterned_avc(width: usize, height: usize) -> YuvFrame {
     frame
 }
 
+thread_local! {
+    pub(super) static AVC_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[test]
 fn avc_crops_match_scalar_colors_at_every_chroma_boundary() {
     let frame = patterned_avc(130, 8);
@@ -93,6 +97,7 @@ fn avc_crops_match_scalar_colors_at_every_chroma_boundary() {
             for width in 1..=frame.width - left {
                 let mut actual = vec![0; width * 3];
                 avc_rgb_row(&frame, y, left, &mut actual);
+                assert_eq!(AVC_BLOCKS.get(), (width - left % 2) / 32);
                 for (x, rgb) in (left..left + width).zip(actual.chunks_exact(3)) {
                     let index = y / 2 * frame.chroma_width() + x / 2;
                     let c = i32::from(frame.y[y * frame.width + x]) - 16;
@@ -337,14 +342,11 @@ fn hevc_color_conversion_streams_only_cropped_rows_from_a_reused_band() {
     assert!(addresses.len() <= rows.len() / 2);
 }
 
-#[test]
-#[ignore]
-fn hevc_4k_thumbnail_post_decode_benchmark() {
+fn patterned_hevc(width: u32, height: u32) -> DecodedFrame {
     use heic_rs::hevc::{ChromaFormat, Frame};
-    let (width, height) = (3840, 2160);
     let (chroma_w, chroma_h) = (width / 2, height / 2);
     let sample = |i: usize| ((i ^ (i / 1531)) % 876 + 64) as u16;
-    let frame = DecodedFrame::Hevc(Frame {
+    DecodedFrame::Hevc(Frame {
         width,
         height,
         bit_depth: 10,
@@ -357,7 +359,39 @@ fn hevc_4k_thumbnail_post_decode_benchmark() {
         y_stride: width,
         c_stride: chroma_w,
         color: None,
-    });
+    })
+}
+
+#[test]
+#[ignore]
+fn hevc_region_benchmark() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let frame = patterned_hevc(1920, 1080);
+    for (w, h, crop) in [(256, 256, false), (256, 256, true), (144, 256, true)] {
+        let render = || render_frame(&frame, (w, h), crop, None).unwrap();
+        let expected = render();
+        let mut hash = DefaultHasher::new();
+        expected.raw().hash(&mut hash);
+        let mut times = Vec::new();
+        for _ in 0..15 {
+            let start = std::time::Instant::now();
+            let bitmap = render();
+            times.push(start.elapsed().as_secs_f64() * 1000.);
+            assert_eq!(bitmap.raw(), expected.raw());
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "HEVC {w}x{h}/{crop} hash={:x} render_ms={:.5}",
+            hash.finish(),
+            times[7]
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn hevc_4k_thumbnail_post_decode_benchmark() {
+    let frame = patterned_hevc(3840, 2160);
     let original = || scale::resize_to_fill(full_rgb(&frame), 256, 256);
     let streamed = || render_frame(&frame, (256, 256), true, None).unwrap();
     assert_eq!(original().raw(), streamed().raw());
