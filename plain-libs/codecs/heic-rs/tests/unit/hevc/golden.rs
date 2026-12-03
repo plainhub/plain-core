@@ -145,3 +145,54 @@ fn missing_inputs_are_reported_rather_than_guessed() {
     );
     assert!(crate::hevc::probe(&[]).is_err());
 }
+
+// Synthetic 16x16 testsrc2 frames encoded by x265 at QP 22, with planar FFmpeg reference output.
+#[test]
+fn textured_422_uses_the_subsampled_chroma_directions() {
+    let frame = crate::hevc::decode_annexb(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../plain-rs/testdata/still-images/intra-422.hevc"
+    )))
+    .unwrap();
+    assert_eq!((frame.width, frame.height, frame.bit_depth), (16, 16, 10));
+    assert_eq!(frame.chroma, crate::hevc::ChromaFormat::Yuv422);
+    let samples: Vec<_> = frame
+        .y
+        .iter()
+        .chain(&frame.cb)
+        .chain(&frame.cr)
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    assert_eq!(
+        samples.as_slice(),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../plain-rs/testdata/still-images/intra-422.yuv"
+        ))
+    );
+}
+
+#[test]
+fn textured_444_reads_chroma_flags_for_four_by_four_blocks() {
+    let frame = crate::hevc::decode_annexb(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../plain-rs/testdata/still-images/intra-444.hevc"
+    )))
+    .unwrap();
+    assert_eq!((frame.width, frame.height, frame.bit_depth), (16, 16, 8));
+    assert_eq!(frame.chroma, crate::hevc::ChromaFormat::Yuv444);
+    let samples: Vec<_> = frame
+        .y
+        .iter()
+        .chain(&frame.cb)
+        .chain(&frame.cr)
+        .map(|&v| u8::try_from(v).unwrap())
+        .collect();
+    assert_eq!(
+        samples.as_slice(),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../plain-rs/testdata/still-images/intra-444.yuv"
+        ))
+    );
+}

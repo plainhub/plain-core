@@ -30,7 +30,7 @@ pub fn transform_tree(
     } else {
         forced
     };
-    if log2_size > 2 && d.cat != 0 {
+    if (log2_size > 2 && d.cat != 0) || d.cat == 3 {
         let extra = d.cat == 2 && (!split || log2_size == 3);
         for c in 0..2 {
             let parent = if depth == 0 {
@@ -53,9 +53,6 @@ pub fn transform_tree(
                 d.cbf_cr[dp] = v;
             }
         }
-    } else if log2_size == 2 && d.cat != 0 && depth > 0 {
-        d.cbf_cb[dp] = d.cbf_cb[dp - 1];
-        d.cbf_cr[dp] = d.cbf_cr[dp - 1];
     }
     if split {
         let half = 1usize << (log2_size - 1);
