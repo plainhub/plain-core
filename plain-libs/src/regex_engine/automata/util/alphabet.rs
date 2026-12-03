@@ -1,7 +1,4 @@
-use crate::regex_engine::automata::util::{
-    escape::DebugByte,
-    wire::{self, DeserializeError, SerializeError},
-};
+use crate::regex_engine::automata::util::escape::DebugByte;
 #[derive(Clone, Copy, Eq, PartialEq, PartialOrd, Ord)]
 pub struct Unit(UnitKind);
 #[derive(Clone, Copy, Eq, PartialEq, PartialOrd, Ord)]
@@ -76,35 +73,6 @@ impl ByteClasses {
             classes.set(b, b);
         }
         classes
-    }
-    pub(crate) fn from_bytes(slice: &[u8]) -> Result<(ByteClasses, usize), DeserializeError> {
-        wire::check_slice_len(slice, 256, "byte class map")?;
-        let mut classes = ByteClasses::empty();
-        for (b, &class) in slice[..256].iter().enumerate() {
-            classes.set(u8::try_from(b).unwrap(), class);
-        }
-        for &b in classes.0.iter() {
-            if usize::from(b) >= classes.alphabet_len() {
-                return Err(DeserializeError::generic(
-                    "found equivalence class greater than alphabet len",
-                ));
-            }
-        }
-        Ok((classes, 256))
-    }
-    pub(crate) fn write_to(&self, mut dst: &mut [u8]) -> Result<usize, SerializeError> {
-        let nwrite = self.write_to_len();
-        if dst.len() < nwrite {
-            return Err(SerializeError::buffer_too_small("byte class map"));
-        }
-        for b in 0..=255 {
-            dst[0] = self.get(b);
-            dst = &mut dst[1..];
-        }
-        Ok(nwrite)
-    }
-    pub(crate) fn write_to_len(&self) -> usize {
-        256
     }
     #[inline]
     pub fn set(&mut self, byte: u8, class: u8) {
@@ -394,46 +362,6 @@ impl ByteSet {
     #[cfg_attr(all(), inline(always))]
     pub(crate) fn is_empty(&self) -> bool {
         self.bits.0 == [0, 0]
-    }
-    pub(crate) fn from_bytes(slice: &[u8]) -> Result<(ByteSet, usize), DeserializeError> {
-        use core::mem::size_of;
-        wire::check_slice_len(slice, 2 * size_of::<u128>(), "byte set")?;
-        let mut nread = 0;
-        let (low, nr) = wire::try_read_u128(slice, "byte set low bucket")?;
-        nread += nr;
-        let (high, nr) = wire::try_read_u128(slice, "byte set high bucket")?;
-        nread += nr;
-        Ok((
-            ByteSet {
-                bits: BitSet([low, high]),
-            },
-            nread,
-        ))
-    }
-    pub(crate) fn write_to<E: crate::regex_engine::automata::util::wire::Endian>(
-        &self,
-        dst: &mut [u8],
-    ) -> Result<usize, SerializeError> {
-        use core::mem::size_of;
-        let nwrite = self.write_to_len();
-        if dst.len() < nwrite {
-            return Err(SerializeError::buffer_too_small("byte set"));
-        }
-        let mut nw = 0;
-        E::write_u128(self.bits.0[0], &mut dst[nw..]);
-        nw += size_of::<u128>();
-        E::write_u128(self.bits.0[1], &mut dst[nw..]);
-        nw += size_of::<u128>();
-        assert_eq!(nwrite, nw, "expected to write certain number of bytes",);
-        assert_eq!(
-            nw % 8,
-            0,
-            "expected to write multiple of 8 bytes for byte set",
-        );
-        Ok(nw)
-    }
-    pub(crate) fn write_to_len(&self) -> usize {
-        2 * core::mem::size_of::<u128>()
     }
 }
 impl core::fmt::Debug for BitSet {

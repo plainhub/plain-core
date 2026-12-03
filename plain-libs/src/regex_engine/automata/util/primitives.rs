@@ -389,3 +389,15 @@ pub(crate) trait IteratorIndexExt: Iterator {
     }
 }
 impl<I: Iterator> IteratorIndexExt for I {}
+
+#[cfg_attr(all(), inline(always))]
+pub(crate) fn u32s_to_state_ids(slice: &[u32]) -> &[StateID] {
+    unsafe { core::slice::from_raw_parts(slice.as_ptr().cast::<StateID>(), slice.len()) }
+}
+pub(crate) fn u32s_to_state_ids_mut(slice: &mut [u32]) -> &mut [StateID] {
+    unsafe { core::slice::from_raw_parts_mut(slice.as_mut_ptr().cast::<StateID>(), slice.len()) }
+}
+#[cfg_attr(all(), inline(always))]
+pub(crate) fn u32s_to_pattern_ids(slice: &[u32]) -> &[PatternID] {
+    unsafe { core::slice::from_raw_parts(slice.as_ptr().cast::<PatternID>(), slice.len()) }
+}

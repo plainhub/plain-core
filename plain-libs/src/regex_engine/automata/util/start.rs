@@ -1,7 +1,6 @@
 use crate::regex_engine::automata::util::{
     look::LookMatcher,
     search::{Anchored, Input},
-    wire::{self, DeserializeError, SerializeError},
 };
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -81,34 +80,6 @@ impl StartByteMap {
     #[cfg_attr(all(), inline(always))]
     pub(crate) fn get(&self, byte: u8) -> Start {
         self.map[usize::from(byte)]
-    }
-    pub(crate) fn from_bytes(slice: &[u8]) -> Result<(StartByteMap, usize), DeserializeError> {
-        wire::check_slice_len(slice, 256, "start byte map")?;
-        let mut map = [Start::NonWordByte; 256];
-        for (i, &repr) in slice[..256].iter().enumerate() {
-            map[i] = match Start::from_usize(usize::from(repr)) {
-                Some(start) => start,
-                None => {
-                    return Err(DeserializeError::generic(
-                        "found invalid starting configuration",
-                    ));
-                }
-            };
-        }
-        Ok((StartByteMap { map }, 256))
-    }
-    pub(crate) fn write_to(&self, dst: &mut [u8]) -> Result<usize, SerializeError> {
-        let nwrite = self.write_to_len();
-        if dst.len() < nwrite {
-            return Err(SerializeError::buffer_too_small("start byte map"));
-        }
-        for (i, &start) in self.map.iter().enumerate() {
-            dst[i] = start.as_u8();
-        }
-        Ok(nwrite)
-    }
-    pub(crate) fn write_to_len(&self) -> usize {
-        256
     }
 }
 impl core::fmt::Debug for StartByteMap {

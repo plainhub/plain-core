@@ -1,4 +1,3 @@
-use crate::memchr::ext::Pointer;
 use crate::regex_engine::automata::{
     dfa::{
         DEAD,
@@ -10,10 +9,9 @@ use crate::regex_engine::automata::{
     util::{
         alphabet::{self, ByteClasses, ByteSet},
         prefilter::Prefilter,
-        primitives::{PatternID, StateID},
+        primitives::{self, PatternID, StateID},
         search::Anchored,
         start::{self, Start, StartByteMap},
-        wire::{self, DeserializeError, Endian, SerializeError},
     },
 };
 use crate::regex_engine::automata::{
@@ -23,14 +21,12 @@ use crate::regex_engine::automata::{
 };
 use crate::regex_engine::int::Usize;
 use core::cmp;
-use core::{fmt, iter, mem::size_of, slice};
+use core::{fmt, iter, slice};
 use std::{
     collections::{BTreeMap, BTreeSet},
     vec,
     vec::Vec,
 };
-const LABEL: &str = "rust-regex-automata-dfa-dense";
-const VERSION: u32 = 2;
 #[derive(Clone, Debug, Default)]
 pub struct Config {
     accelerate: Option<bool>,
@@ -325,35 +321,8 @@ impl DFA<&[u32]> {
     }
 }
 impl<T: AsRef<[u32]>> DFA<T> {
-    pub fn as_ref(&self) -> DFA<&'_ [u32]> {
-        DFA {
-            tt: self.tt.as_ref(),
-            st: self.st.as_ref(),
-            ms: self.ms.as_ref(),
-            special: self.special,
-            accels: self.accels(),
-            pre: self.pre.clone(),
-            quitset: self.quitset,
-            flags: self.flags,
-        }
-    }
-    pub fn to_owned(&self) -> OwnedDFA {
-        DFA {
-            tt: self.tt.to_owned(),
-            st: self.st.to_owned(),
-            ms: self.ms.to_owned(),
-            special: self.special,
-            accels: self.accels().to_owned(),
-            pre: self.pre.clone(),
-            quitset: self.quitset,
-            flags: self.flags,
-        }
-    }
     pub fn start_kind(&self) -> StartKind {
         self.st.kind
-    }
-    pub(crate) fn start_map(&self) -> &StartByteMap {
-        &self.st.start_map
     }
     pub fn starts_for_each_pattern(&self) -> bool {
         self.st.pattern_len.is_some()
@@ -377,121 +346,7 @@ impl<T: AsRef<[u32]>> DFA<T> {
             + self.accels.memory_usage()
     }
 }
-impl<T: AsRef<[u32]>> DFA<T> {
-    fn to_bytes<E: Endian>(&self) -> (Vec<u8>, usize) {
-        let len = self.write_to_len();
-        let (mut buf, padding) = wire::alloc_aligned_buffer::<u32>(len);
-        self.as_ref().write_to::<E>(&mut buf[padding..]).unwrap();
-        (buf, padding)
-    }
-
-    pub fn write_to_len(&self) -> usize {
-        wire::write_label_len(LABEL)
-            + wire::write_endianness_check_len()
-            + wire::write_version_len()
-            + size_of::<u32>()
-            + self.flags.write_to_len()
-            + self.tt.write_to_len()
-            + self.st.write_to_len()
-            + self.ms.write_to_len()
-            + self.special.write_to_len()
-            + self.accels.write_to_len()
-            + self.quitset.write_to_len()
-    }
-}
-impl<'a> DFA<&'a [u32]> {
-    pub fn from_bytes(slice: &'a [u8]) -> Result<(DFA<&'a [u32]>, usize), DeserializeError> {
-        let (dfa, nread) = unsafe { DFA::from_bytes_unchecked(slice)? };
-        dfa.accels.validate()?;
-        dfa.ms.validate(&dfa)?;
-        dfa.tt.validate(&dfa)?;
-        dfa.st.validate(&dfa)?;
-        for state in dfa.states() {
-            if dfa.is_accel_state(state.id()) {
-                let index = dfa.accelerator_index(state.id());
-                if index >= dfa.accels.len() {
-                    return Err(DeserializeError::generic(
-                        "found DFA state with invalid accelerator index",
-                    ));
-                }
-                let needles = dfa.accels.needles(index);
-                if !(1 <= needles.len() && needles.len() <= 3) {
-                    return Err(DeserializeError::generic(
-                        "accelerator needles has invalid length",
-                    ));
-                }
-            }
-        }
-        Ok((dfa, nread))
-    }
-    pub unsafe fn from_bytes_unchecked(
-        slice: &'a [u8],
-    ) -> Result<(DFA<&'a [u32]>, usize), DeserializeError> {
-        unsafe {
-            let mut nr = 0;
-            nr += wire::skip_initial_padding(slice);
-            wire::check_alignment::<StateID>(&slice[nr..])?;
-            nr += wire::read_label(&slice[nr..], LABEL)?;
-            nr += wire::read_endianness_check(&slice[nr..])?;
-            nr += wire::read_version(&slice[nr..], VERSION)?;
-            let _unused = wire::try_read_u32(&slice[nr..], "unused space")?;
-            nr += size_of::<u32>();
-            let (flags, nread) = Flags::from_bytes(&slice[nr..])?;
-            nr += nread;
-            let (tt, nread) = TransitionTable::from_bytes_unchecked(&slice[nr..])?;
-            nr += nread;
-            let (st, nread) = StartTable::from_bytes_unchecked(&slice[nr..])?;
-            nr += nread;
-            let (ms, nread) = MatchStates::from_bytes_unchecked(&slice[nr..])?;
-            nr += nread;
-            let (special, nread) = Special::from_bytes(&slice[nr..])?;
-            nr += nread;
-            special.validate_state_len(tt.len(), tt.stride2)?;
-            let (accels, nread) = Accels::from_bytes_unchecked(&slice[nr..])?;
-            nr += nread;
-            let (quitset, nread) = ByteSet::from_bytes(&slice[nr..])?;
-            nr += nread;
-            let pre = None;
-            Ok((
-                DFA {
-                    tt,
-                    st,
-                    ms,
-                    special,
-                    accels,
-                    pre,
-                    quitset,
-                    flags,
-                },
-                nr,
-            ))
-        }
-    }
-    fn write_to<E: Endian>(&self, mut dst: &mut [u8]) -> Result<usize, SerializeError> {
-        let nwrite = self.write_to_len();
-        if dst.len() < nwrite {
-            return Err(SerializeError::buffer_too_small("dense DFA"));
-        }
-        dst = &mut dst[..nwrite];
-        let mut nw = 0;
-        nw += wire::write_label(LABEL, &mut dst[nw..])?;
-        nw += wire::write_endianness_check::<E>(&mut dst[nw..])?;
-        nw += wire::write_version::<E>(VERSION, &mut dst[nw..])?;
-        nw += {
-            E::write_u32(0, &mut dst[nw..]);
-            size_of::<u32>()
-        };
-        nw += self.flags.write_to::<E>(&mut dst[nw..])?;
-        nw += self.tt.write_to::<E>(&mut dst[nw..])?;
-        nw += self.st.write_to::<E>(&mut dst[nw..])?;
-        nw += self.ms.write_to::<E>(&mut dst[nw..])?;
-        nw += self.special.write_to::<E>(&mut dst[nw..])?;
-        nw += self.accels.write_to::<E>(&mut dst[nw..])?;
-        nw += self.quitset.write_to::<E>(&mut dst[nw..])?;
-        Ok(nw)
-    }
-}
-impl<T> DFA<T> {}
+impl<T: AsRef<[u32]>> DFA<T> {}
 impl OwnedDFA {
     pub(crate) fn set_start_state(&mut self, anchored: Anchored, start: Start, id: StateID) {
         assert!(self.tt.is_valid(id), "invalid start state");
@@ -800,9 +655,6 @@ impl<T: AsRef<[u32]>> DFA<T> {
         let min = self.special().min_accel.as_usize();
         self.to_index(StateID::new_unchecked(id.as_usize() - min))
     }
-    fn accels(&self) -> Accels<&[u32]> {
-        self.accels.as_ref()
-    }
     fn trans(&self) -> &[StateID] {
         self.tt.table()
     }
@@ -977,51 +829,6 @@ pub(crate) struct TransitionTable<T> {
     classes: ByteClasses,
     stride2: usize,
 }
-impl<'a> TransitionTable<&'a [u32]> {
-    unsafe fn from_bytes_unchecked(
-        mut slice: &'a [u8],
-    ) -> Result<(TransitionTable<&'a [u32]>, usize), DeserializeError> {
-        unsafe {
-            let slice_start = slice.as_ptr().as_usize();
-            let (state_len, nr) = wire::try_read_u32_as_usize(slice, "state length")?;
-            slice = &slice[nr..];
-            let (stride2, nr) = wire::try_read_u32_as_usize(slice, "stride2")?;
-            slice = &slice[nr..];
-            let (classes, nr) = ByteClasses::from_bytes(slice)?;
-            slice = &slice[nr..];
-            if stride2 > 9 {
-                return Err(DeserializeError::generic(
-                    "dense DFA has invalid stride2 (too big)",
-                ));
-            }
-            if stride2 < 1 {
-                return Err(DeserializeError::generic(
-                    "dense DFA has invalid stride2 (too small)",
-                ));
-            }
-            let stride = 1usize.checked_shl(u32::try_from(stride2).unwrap()).unwrap();
-            if classes.alphabet_len() > stride {
-                return Err(DeserializeError::generic(
-                    "alphabet size cannot be bigger than transition table stride",
-                ));
-            }
-            let trans_len = wire::shl(state_len, stride2, "dense table transition length")?;
-            let table_bytes_len =
-                wire::mul(trans_len, StateID::SIZE, "dense table state byte length")?;
-            wire::check_slice_len(slice, table_bytes_len, "transition table")?;
-            wire::check_alignment::<StateID>(slice)?;
-            let table_bytes = &slice[..table_bytes_len];
-            slice = &slice[table_bytes_len..];
-            let table = core::slice::from_raw_parts(table_bytes.as_ptr().cast::<u32>(), trans_len);
-            let tt = TransitionTable {
-                table,
-                classes,
-                stride2,
-            };
-            Ok((tt, slice.as_ptr().as_usize() - slice_start))
-        }
-    }
-}
 impl TransitionTable<Vec<u32>> {
     fn minimal(classes: ByteClasses) -> TransitionTable<Vec<u32>> {
         let mut tt = TransitionTable {
@@ -1063,75 +870,6 @@ impl TransitionTable<Vec<u32>> {
     }
 }
 impl<T: AsRef<[u32]>> TransitionTable<T> {
-    fn write_to<E: Endian>(&self, mut dst: &mut [u8]) -> Result<usize, SerializeError> {
-        let nwrite = self.write_to_len();
-        if dst.len() < nwrite {
-            return Err(SerializeError::buffer_too_small("transition table"));
-        }
-        dst = &mut dst[..nwrite];
-        E::write_u32(u32::try_from(self.len()).unwrap(), dst);
-        dst = &mut dst[size_of::<u32>()..];
-        E::write_u32(u32::try_from(self.stride2).unwrap(), dst);
-        dst = &mut dst[size_of::<u32>()..];
-        let n = self.classes.write_to(dst)?;
-        dst = &mut dst[n..];
-        for &sid in self.table() {
-            let n = wire::write_state_id::<E>(sid, &mut dst);
-            dst = &mut dst[n..];
-        }
-        Ok(nwrite)
-    }
-    fn write_to_len(&self) -> usize {
-        size_of::<u32>()
-            + size_of::<u32>()
-            + self.classes.write_to_len()
-            + (self.table().len() * StateID::SIZE)
-    }
-    fn validate(&self, dfa: &DFA<T>) -> Result<(), DeserializeError> {
-        let sp = &dfa.special;
-        for state in self.states() {
-            if sp.is_special_state(state.id()) {
-                let is_actually_special = sp.is_dead_state(state.id())
-                    || sp.is_quit_state(state.id())
-                    || sp.is_match_state(state.id())
-                    || sp.is_start_state(state.id())
-                    || sp.is_accel_state(state.id());
-                if !is_actually_special {
-                    return Err(DeserializeError::generic(
-                        "found dense state tagged as special but \
-                         wasn't actually special",
-                    ));
-                }
-                if sp.is_match_state(state.id()) && dfa.match_len(state.id()) == 0 {
-                    return Err(DeserializeError::generic(
-                        "found match state with zero pattern IDs",
-                    ));
-                }
-            }
-            for (_, to) in state.transitions() {
-                if !self.is_valid(to) {
-                    return Err(DeserializeError::generic(
-                        "found invalid state ID in transition table",
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-    fn as_ref(&self) -> TransitionTable<&'_ [u32]> {
-        TransitionTable {
-            table: self.table.as_ref(),
-            classes: self.classes.clone(),
-            stride2: self.stride2,
-        }
-    }
-    fn to_owned(&self) -> TransitionTable<std::vec::Vec<u32>> {
-        TransitionTable {
-            table: self.table.as_ref().to_vec(),
-            classes: self.classes.clone(),
-            stride2: self.stride2,
-        }
-    }
     fn state(&self, id: StateID) -> State<'_> {
         assert!(self.is_valid(id));
         let i = id.as_usize();
@@ -1160,7 +898,7 @@ impl<T: AsRef<[u32]>> TransitionTable<T> {
         self.to_state_id(self.to_index(id).checked_sub(1).unwrap())
     }
     fn table(&self) -> &[StateID] {
-        wire::u32s_to_state_ids(self.table.as_ref())
+        primitives::u32s_to_state_ids(self.table.as_ref())
     }
     fn len(&self) -> usize {
         self.table().len() >> self.stride2
@@ -1181,7 +919,7 @@ impl<T: AsRef<[u32]>> TransitionTable<T> {
 }
 impl<T: AsMut<[u32]>> TransitionTable<T> {
     fn table_mut(&mut self) -> &mut [StateID] {
-        wire::u32s_to_state_ids_mut(self.table.as_mut())
+        primitives::u32s_to_state_ids_mut(self.table.as_mut())
     }
 }
 #[derive(Clone)]
@@ -1229,169 +967,10 @@ impl StartTable<Vec<u32>> {
         })
     }
 }
-impl<'a> StartTable<&'a [u32]> {
-    unsafe fn from_bytes_unchecked(
-        mut slice: &'a [u8],
-    ) -> Result<(StartTable<&'a [u32]>, usize), DeserializeError> {
-        unsafe {
-            let slice_start = slice.as_ptr().as_usize();
-            let (kind, nr) = StartKind::from_bytes(slice)?;
-            slice = &slice[nr..];
-            let (start_map, nr) = StartByteMap::from_bytes(slice)?;
-            slice = &slice[nr..];
-            let (stride, nr) = wire::try_read_u32_as_usize(slice, "start table stride")?;
-            slice = &slice[nr..];
-            if stride != Start::len() {
-                return Err(DeserializeError::generic("invalid starting table stride"));
-            }
-            let (maybe_pattern_len, nr) =
-                wire::try_read_u32_as_usize(slice, "start table patterns")?;
-            slice = &slice[nr..];
-            let pattern_len = if maybe_pattern_len.as_u32() == u32::MAX {
-                None
-            } else {
-                Some(maybe_pattern_len)
-            };
-            if pattern_len.map_or(false, |len| len > PatternID::LIMIT) {
-                return Err(DeserializeError::generic("invalid number of patterns"));
-            }
-            let (universal_unanchored, nr) =
-                wire::try_read_u32(slice, "universal unanchored start")?;
-            slice = &slice[nr..];
-            let universal_start_unanchored = if universal_unanchored == u32::MAX {
-                None
-            } else {
-                Some(StateID::try_from(universal_unanchored).map_err(|e| {
-                    DeserializeError::state_id_error(e, "universal unanchored start")
-                })?)
-            };
-            let (universal_anchored, nr) = wire::try_read_u32(slice, "universal anchored start")?;
-            slice = &slice[nr..];
-            let universal_start_anchored =
-                if universal_anchored == u32::MAX {
-                    None
-                } else {
-                    Some(StateID::try_from(universal_anchored).map_err(|e| {
-                        DeserializeError::state_id_error(e, "universal anchored start")
-                    })?)
-                };
-            let pattern_table_size =
-                wire::mul(stride, pattern_len.unwrap_or(0), "invalid pattern length")?;
-            let start_state_len = wire::add(
-                wire::mul(2, stride, "start state stride too big")?,
-                pattern_table_size,
-                "invalid 'any' pattern starts size",
-            )?;
-            let table_bytes_len =
-                wire::mul(start_state_len, StateID::SIZE, "pattern table bytes length")?;
-            wire::check_slice_len(slice, table_bytes_len, "start ID table")?;
-            wire::check_alignment::<StateID>(slice)?;
-            let table_bytes = &slice[..table_bytes_len];
-            slice = &slice[table_bytes_len..];
-            let table =
-                core::slice::from_raw_parts(table_bytes.as_ptr().cast::<u32>(), start_state_len);
-            let st = StartTable {
-                table,
-                kind,
-                start_map,
-                stride,
-                pattern_len,
-                universal_start_unanchored,
-                universal_start_anchored,
-            };
-            Ok((st, slice.as_ptr().as_usize() - slice_start))
-        }
-    }
-}
 impl<T: AsRef<[u32]>> StartTable<T> {
-    fn write_to<E: Endian>(&self, mut dst: &mut [u8]) -> Result<usize, SerializeError> {
-        let nwrite = self.write_to_len();
-        if dst.len() < nwrite {
-            return Err(SerializeError::buffer_too_small("starting table ids"));
-        }
-        dst = &mut dst[..nwrite];
-        let nw = self.kind.write_to::<E>(dst)?;
-        dst = &mut dst[nw..];
-        let nw = self.start_map.write_to(dst)?;
-        dst = &mut dst[nw..];
-        E::write_u32(u32::try_from(self.stride).unwrap(), dst);
-        dst = &mut dst[size_of::<u32>()..];
-        E::write_u32(
-            u32::try_from(self.pattern_len.unwrap_or(0xFFFF_FFFF)).unwrap(),
-            dst,
-        );
-        dst = &mut dst[size_of::<u32>()..];
-        E::write_u32(
-            self.universal_start_unanchored
-                .map_or(u32::MAX, |sid| sid.as_u32()),
-            dst,
-        );
-        dst = &mut dst[size_of::<u32>()..];
-        E::write_u32(
-            self.universal_start_anchored
-                .map_or(u32::MAX, |sid| sid.as_u32()),
-            dst,
-        );
-        dst = &mut dst[size_of::<u32>()..];
-        for &sid in self.table() {
-            let n = wire::write_state_id::<E>(sid, &mut dst);
-            dst = &mut dst[n..];
-        }
-        Ok(nwrite)
-    }
-    fn write_to_len(&self) -> usize {
-        self.kind.write_to_len()
-            + self.start_map.write_to_len()
-            + size_of::<u32>()
-            + size_of::<u32>()
-            + size_of::<u32>()
-            + size_of::<u32>()
-            + (self.table().len() * StateID::SIZE)
-    }
-    fn validate(&self, dfa: &DFA<T>) -> Result<(), DeserializeError> {
-        let tt = &dfa.tt;
-        if !self
-            .universal_start_unanchored
-            .map_or(true, |s| tt.is_valid(s))
-        {
-            return Err(DeserializeError::generic(
-                "found invalid universal unanchored starting state ID",
-            ));
-        }
-        if !self
-            .universal_start_anchored
-            .map_or(true, |s| tt.is_valid(s))
-        {
-            return Err(DeserializeError::generic(
-                "found invalid universal anchored starting state ID",
-            ));
-        }
-        for &id in self.table() {
-            if !tt.is_valid(id) {
-                return Err(DeserializeError::generic("found invalid starting state ID"));
-            }
-            if dfa.special.is_match_state(id) {
-                return Err(DeserializeError::generic(
-                    "start states cannot be match states",
-                ));
-            }
-        }
-        Ok(())
-    }
     fn as_ref(&self) -> StartTable<&'_ [u32]> {
         StartTable {
             table: self.table.as_ref(),
-            kind: self.kind,
-            start_map: self.start_map.clone(),
-            stride: self.stride,
-            pattern_len: self.pattern_len,
-            universal_start_unanchored: self.universal_start_unanchored,
-            universal_start_anchored: self.universal_start_anchored,
-        }
-    }
-    fn to_owned(&self) -> StartTable<std::vec::Vec<u32>> {
-        StartTable {
-            table: self.table.as_ref().to_vec(),
             kind: self.kind,
             start_map: self.start_map.clone(),
             stride: self.stride,
@@ -1436,7 +1015,7 @@ impl<T: AsRef<[u32]>> StartTable<T> {
         }
     }
     fn table(&self) -> &[StateID] {
-        wire::u32s_to_state_ids(self.table.as_ref())
+        primitives::u32s_to_state_ids(self.table.as_ref())
     }
     fn memory_usage(&self) -> usize {
         self.table().len() * StateID::SIZE
@@ -1466,7 +1045,7 @@ impl<T: AsMut<[u32]>> StartTable<T> {
         self.table_mut()[index] = id;
     }
     fn table_mut(&mut self) -> &mut [StateID] {
-        wire::u32s_to_state_ids_mut(self.table.as_mut())
+        primitives::u32s_to_state_ids_mut(self.table.as_mut())
     }
 }
 pub(crate) struct StartStateIter<'a> {
@@ -1499,45 +1078,6 @@ struct MatchStates<T> {
     slices: T,
     pattern_ids: T,
     pattern_len: usize,
-}
-impl<'a> MatchStates<&'a [u32]> {
-    unsafe fn from_bytes_unchecked(
-        mut slice: &'a [u8],
-    ) -> Result<(MatchStates<&'a [u32]>, usize), DeserializeError> {
-        unsafe {
-            let slice_start = slice.as_ptr().as_usize();
-            let (state_len, nr) = wire::try_read_u32_as_usize(slice, "match state length")?;
-            slice = &slice[nr..];
-            let pair_len = wire::mul(2, state_len, "match state offset pairs")?;
-            let slices_bytes_len = wire::mul(
-                pair_len,
-                PatternID::SIZE,
-                "match state slice offset byte length",
-            )?;
-            wire::check_slice_len(slice, slices_bytes_len, "match state slices")?;
-            wire::check_alignment::<PatternID>(slice)?;
-            let slices_bytes = &slice[..slices_bytes_len];
-            slice = &slice[slices_bytes_len..];
-            let slices = core::slice::from_raw_parts(slices_bytes.as_ptr().cast::<u32>(), pair_len);
-            let (pattern_len, nr) = wire::try_read_u32_as_usize(slice, "pattern length")?;
-            slice = &slice[nr..];
-            let (idlen, nr) = wire::try_read_u32_as_usize(slice, "pattern ID length")?;
-            slice = &slice[nr..];
-            let pattern_ids_len = wire::mul(idlen, PatternID::SIZE, "pattern ID byte length")?;
-            wire::check_slice_len(slice, pattern_ids_len, "match pattern IDs")?;
-            wire::check_alignment::<PatternID>(slice)?;
-            let pattern_ids_bytes = &slice[..pattern_ids_len];
-            slice = &slice[pattern_ids_len..];
-            let pattern_ids =
-                core::slice::from_raw_parts(pattern_ids_bytes.as_ptr().cast::<u32>(), idlen);
-            let ms = MatchStates {
-                slices,
-                pattern_ids,
-                pattern_len,
-            };
-            Ok((ms, slice.as_ptr().as_usize() - slice_start))
-        }
-    }
 }
 impl MatchStates<Vec<u32>> {
     fn empty(pattern_len: usize) -> MatchStates<Vec<u32>> {
@@ -1573,57 +1113,6 @@ impl MatchStates<Vec<u32>> {
     }
 }
 impl<T: AsRef<[u32]>> MatchStates<T> {
-    fn write_to<E: Endian>(&self, mut dst: &mut [u8]) -> Result<usize, SerializeError> {
-        let nwrite = self.write_to_len();
-        if dst.len() < nwrite {
-            return Err(SerializeError::buffer_too_small("match states"));
-        }
-        dst = &mut dst[..nwrite];
-        E::write_u32(u32::try_from(self.len()).unwrap(), dst);
-        dst = &mut dst[size_of::<u32>()..];
-        for &pid in self.slices() {
-            let n = wire::write_pattern_id::<E>(pid, &mut dst);
-            dst = &mut dst[n..];
-        }
-        E::write_u32(u32::try_from(self.pattern_len).unwrap(), dst);
-        dst = &mut dst[size_of::<u32>()..];
-        E::write_u32(u32::try_from(self.pattern_ids().len()).unwrap(), dst);
-        dst = &mut dst[size_of::<u32>()..];
-        for &pid in self.pattern_ids() {
-            let n = wire::write_pattern_id::<E>(pid, &mut dst);
-            dst = &mut dst[n..];
-        }
-        Ok(nwrite)
-    }
-    fn write_to_len(&self) -> usize {
-        size_of::<u32>()
-            + (self.slices().len() * PatternID::SIZE)
-            + size_of::<u32>()
-            + size_of::<u32>()
-            + (self.pattern_ids().len() * PatternID::SIZE)
-    }
-    fn validate(&self, dfa: &DFA<T>) -> Result<(), DeserializeError> {
-        if self.len() != dfa.special.match_len(dfa.stride()) {
-            return Err(DeserializeError::generic("match state length mismatch"));
-        }
-        for si in 0..self.len() {
-            let start = self.slices()[si * 2].as_usize();
-            let len = self.slices()[si * 2 + 1].as_usize();
-            if start >= self.pattern_ids().len() {
-                return Err(DeserializeError::generic("invalid pattern ID start offset"));
-            }
-            if start + len > self.pattern_ids().len() {
-                return Err(DeserializeError::generic("invalid pattern ID length"));
-            }
-            for mi in 0..len {
-                let pid = self.pattern_id(si, mi);
-                if pid.as_usize() >= self.pattern_len {
-                    return Err(DeserializeError::generic("invalid pattern ID"));
-                }
-            }
-        }
-        Ok(())
-    }
     fn to_map(&self, dfa: &DFA<T>) -> BTreeMap<StateID, Vec<PatternID>> {
         let mut map = BTreeMap::new();
         for i in 0..self.len() {
@@ -1634,20 +1123,6 @@ impl<T: AsRef<[u32]>> MatchStates<T> {
             map.insert(self.match_state_id(dfa, i), pids);
         }
         map
-    }
-    fn as_ref(&self) -> MatchStates<&'_ [u32]> {
-        MatchStates {
-            slices: self.slices.as_ref(),
-            pattern_ids: self.pattern_ids.as_ref(),
-            pattern_len: self.pattern_len,
-        }
-    }
-    fn to_owned(&self) -> MatchStates<std::vec::Vec<u32>> {
-        MatchStates {
-            slices: self.slices.as_ref().to_vec(),
-            pattern_ids: self.pattern_ids.as_ref().to_vec(),
-            pattern_len: self.pattern_len,
-        }
     }
     fn match_state_id(&self, dfa: &DFA<T>, index: usize) -> StateID {
         assert!(dfa.special.matches(), "no match states to index");
@@ -1679,7 +1154,7 @@ impl<T: AsRef<[u32]>> MatchStates<T> {
     }
     #[cfg_attr(all(), inline(always))]
     fn slices(&self) -> &[PatternID] {
-        wire::u32s_to_pattern_ids(self.slices.as_ref())
+        primitives::u32s_to_pattern_ids(self.slices.as_ref())
     }
     #[cfg_attr(all(), inline(always))]
     fn len(&self) -> usize {
@@ -1688,7 +1163,7 @@ impl<T: AsRef<[u32]>> MatchStates<T> {
     }
     #[cfg_attr(all(), inline(always))]
     fn pattern_ids(&self) -> &[PatternID] {
-        wire::u32s_to_pattern_ids(self.pattern_ids.as_ref())
+        primitives::u32s_to_pattern_ids(self.pattern_ids.as_ref())
     }
     fn memory_usage(&self) -> usize {
         (self.slices().len() + self.pattern_ids().len()) * PatternID::SIZE
@@ -1707,32 +1182,6 @@ impl Flags {
             is_utf8: nfa.is_utf8(),
             is_always_start_anchored: nfa.is_always_start_anchored(),
         }
-    }
-    pub(crate) fn from_bytes(slice: &[u8]) -> Result<(Flags, usize), DeserializeError> {
-        let (bits, nread) = wire::try_read_u32(slice, "flag bitset")?;
-        let flags = Flags {
-            has_empty: bits & (1 << 0) != 0,
-            is_utf8: bits & (1 << 1) != 0,
-            is_always_start_anchored: bits & (1 << 2) != 0,
-        };
-        Ok((flags, nread))
-    }
-    pub(crate) fn write_to<E: Endian>(&self, dst: &mut [u8]) -> Result<usize, SerializeError> {
-        fn bool_to_int(b: bool) -> u32 {
-            if b { 1 } else { 0 }
-        }
-        let nwrite = self.write_to_len();
-        if dst.len() < nwrite {
-            return Err(SerializeError::buffer_too_small("flag bitset"));
-        }
-        let bits = (bool_to_int(self.has_empty) << 0)
-            | (bool_to_int(self.is_utf8) << 1)
-            | (bool_to_int(self.is_always_start_anchored) << 2);
-        E::write_u32(bits, dst);
-        Ok(nwrite)
-    }
-    pub(crate) fn write_to_len(&self) -> usize {
-        size_of::<u32>()
     }
 }
 pub(crate) struct StateIter<'a, T> {
@@ -1862,7 +1311,6 @@ impl<'a> Iterator for StateSparseTransitionIter<'a> {
 pub struct BuildError {
     kind: BuildErrorKind,
 }
-impl BuildError {}
 #[derive(Clone, Debug)]
 enum BuildErrorKind {
     NFA(thompson::BuildError),

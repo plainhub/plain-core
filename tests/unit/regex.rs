@@ -22,3 +22,24 @@ fn packed_literal_search_and_capture_offsets_match_byte_positions() {
         assert!(!regex.is_match(&"中".repeat(offset)));
     }
 }
+
+#[test]
+fn dense_search_preserves_pattern_ids_and_offsets_after_long_prefixes() {
+    use crate::regex_engine::automata::{
+        Input,
+        dfa::{Automaton, dense},
+        nfa::thompson::NFA,
+    };
+
+    let nfa = NFA::new_many(&[r"a[0-9]+", r"b[0-9]+", r"c[0-9]+"]).unwrap();
+    let dfa = dense::Builder::new().build_from_nfa(&nfa).unwrap();
+    for prefix in ["", "中", &"x".repeat(4096)] {
+        for (id, word) in ["a7", "b03", "c123"].into_iter().enumerate() {
+            let text = format!("{prefix}{word}!");
+            let found = dfa.try_search_fwd(&Input::new(&text)).unwrap().unwrap();
+            assert_eq!(found.pattern().as_usize(), id);
+            assert_eq!(found.offset(), prefix.len() + word.len());
+        }
+        assert_eq!(dfa.try_search_fwd(&Input::new(prefix)).unwrap(), None);
+    }
+}

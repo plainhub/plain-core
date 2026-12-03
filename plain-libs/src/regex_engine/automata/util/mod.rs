@@ -16,4 +16,3 @@ pub mod start;
 pub mod syntax;
 pub(crate) mod unicode_data;
 pub(crate) mod utf8;
-pub mod wire;

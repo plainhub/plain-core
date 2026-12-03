@@ -1,10 +1,8 @@
 use crate::regex_engine::automata::util::{
     look::LookSet,
     primitives::{PatternID, StateID},
-    wire::{self, Endian},
 };
 use crate::regex_engine::int::{I32, U32};
-use core::mem;
 use std::{sync::Arc, vec::Vec};
 #[derive(Clone, Eq, Hash, PartialEq, PartialOrd, Ord)]
 pub(crate) struct State(Arc<[u8]>);
@@ -192,7 +190,9 @@ impl<'a> Repr<'a> {
             PatternID::ZERO
         } else {
             let offset = 13 + index * PatternID::SIZE;
-            wire::read_pattern_id_unchecked(&self.0[offset..]).0
+            PatternID::from_ne_bytes_unchecked(
+                self.0[offset..offset + PatternID::SIZE].try_into().unwrap(),
+            )
         }
     }
     fn match_pattern_ids(&self) -> Option<Vec<PatternID>> {
@@ -211,11 +211,10 @@ impl<'a> Repr<'a> {
             f(PatternID::ZERO);
             return;
         }
-        let mut pids = &self.0[13..self.pattern_offset_end()];
-        while !pids.is_empty() {
-            let pid = wire::read_u32(pids);
-            pids = &pids[PatternID::SIZE..];
-            f(PatternID::new_unchecked(usize::try_from(pid).unwrap()));
+        for bytes in self.0[13..self.pattern_offset_end()].chunks_exact(PatternID::SIZE) {
+            f(PatternID::from_ne_bytes_unchecked(
+                bytes.try_into().unwrap(),
+            ));
         }
     }
     fn iter_nfa_state_ids<F: FnMut(StateID)>(&self, mut f: F) {
@@ -240,7 +239,7 @@ impl<'a> Repr<'a> {
         if !self.has_pattern_ids() {
             return 0;
         }
-        usize::try_from(wire::read_u32(&self.0[9..13])).unwrap()
+        usize::try_from(u32::from_ne_bytes(self.0[9..13].try_into().unwrap())).unwrap()
     }
 }
 impl<'a> core::fmt::Debug for Repr<'a> {
@@ -290,15 +289,15 @@ impl<'a> ReprVec<'a> {
                 self.set_is_match();
                 return;
             }
-            self.0.extend(core::iter::repeat(0).take(PatternID::SIZE));
+            self.0.extend_from_slice(&0u32.to_ne_bytes());
             self.set_has_pattern_ids();
             if self.repr().is_match() {
-                write_u32(self.0, 0)
+                self.0.extend_from_slice(&PatternID::ZERO.to_ne_bytes());
             } else {
                 self.set_is_match();
             }
         }
-        write_u32(self.0, pid.as_u32());
+        self.0.extend_from_slice(&pid.to_ne_bytes());
     }
     fn close_match_pattern_ids(&mut self) {
         if !self.repr().has_pattern_ids() {
@@ -308,7 +307,7 @@ impl<'a> ReprVec<'a> {
         let pattern_bytes = self.0.len() - 13;
         assert_eq!(pattern_bytes % patsize, 0);
         let count32 = u32::try_from(pattern_bytes / patsize).unwrap();
-        wire::NE::write_u32(count32, &mut self.0[9..13]);
+        self.0[9..13].copy_from_slice(&count32.to_ne_bytes());
     }
     fn add_nfa_state_id(&mut self, prev: &mut StateID, sid: StateID) {
         let delta = sid.as_i32() - prev.as_i32();
@@ -352,10 +351,4 @@ fn read_varu32(data: &[u8]) -> (u32, usize) {
         shift += 7;
     }
     (0, 0)
-}
-fn write_u32(dst: &mut Vec<u8>, n: u32) {
-    use crate::regex_engine::automata::util::wire::NE;
-    let start = dst.len();
-    dst.extend(core::iter::repeat(0).take(mem::size_of::<u32>()));
-    NE::write_u32(n, &mut dst[start..]);
 }

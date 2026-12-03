@@ -1,13 +1,7 @@
-use crate::regex_engine::automata::{
-    dfa::DEAD,
-    util::{
-        primitives::StateID,
-        wire::{self, DeserializeError, Endian, SerializeError},
-    },
-};
+use crate::regex_engine::automata::{dfa::DEAD, util::primitives::StateID};
 macro_rules! err {
     ($ msg : expr) => {
-        return Err(DeserializeError::generic($msg));
+        return Err($msg);
     };
 }
 #[derive(Clone, Copy, Debug)]
@@ -46,38 +40,7 @@ impl Special {
             max_start: map(self.max_start),
         }
     }
-    pub(crate) fn from_bytes(mut slice: &[u8]) -> Result<(Special, usize), DeserializeError> {
-        wire::check_slice_len(slice, 8 * StateID::SIZE, "special states")?;
-        let mut nread = 0;
-        let mut read_id = |what| -> Result<StateID, DeserializeError> {
-            let (id, nr) = wire::try_read_state_id(slice, what)?;
-            nread += nr;
-            slice = &slice[StateID::SIZE..];
-            Ok(id)
-        };
-        let max = read_id("special max id")?;
-        let quit_id = read_id("special quit id")?;
-        let min_match = read_id("special min match id")?;
-        let max_match = read_id("special max match id")?;
-        let min_accel = read_id("special min accel id")?;
-        let max_accel = read_id("special max accel id")?;
-        let min_start = read_id("special min start id")?;
-        let max_start = read_id("special max start id")?;
-        let special = Special {
-            max,
-            quit_id,
-            min_match,
-            max_match,
-            min_accel,
-            max_accel,
-            min_start,
-            max_start,
-        };
-        special.validate()?;
-        assert_eq!(nread, special.write_to_len());
-        Ok((special, nread))
-    }
-    pub(crate) fn validate(&self) -> Result<(), DeserializeError> {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.min_match == DEAD && self.max_match != DEAD {
             err!("min_match is DEAD, but max_match is not");
         }
@@ -141,40 +104,11 @@ impl Special {
         &self,
         len: usize,
         stride2: usize,
-    ) -> Result<(), DeserializeError> {
+    ) -> Result<(), &'static str> {
         if (self.max.as_usize() >> stride2) >= len {
             err!("max should not be greater than or equal to state length");
         }
         Ok(())
-    }
-    pub(crate) fn write_to<E: Endian>(&self, dst: &mut [u8]) -> Result<usize, SerializeError> {
-        use crate::regex_engine::automata::util::wire::write_state_id as write;
-        if dst.len() < self.write_to_len() {
-            return Err(SerializeError::buffer_too_small("special state ids"));
-        }
-        let mut nwrite = 0;
-        nwrite += write::<E>(self.max, &mut dst[nwrite..]);
-        nwrite += write::<E>(self.quit_id, &mut dst[nwrite..]);
-        nwrite += write::<E>(self.min_match, &mut dst[nwrite..]);
-        nwrite += write::<E>(self.max_match, &mut dst[nwrite..]);
-        nwrite += write::<E>(self.min_accel, &mut dst[nwrite..]);
-        nwrite += write::<E>(self.max_accel, &mut dst[nwrite..]);
-        nwrite += write::<E>(self.min_start, &mut dst[nwrite..]);
-        nwrite += write::<E>(self.max_start, &mut dst[nwrite..]);
-        assert_eq!(
-            self.write_to_len(),
-            nwrite,
-            "expected to write certain number of bytes",
-        );
-        assert_eq!(
-            nwrite % 8,
-            0,
-            "expected to write multiple of 8 bytes for special states",
-        );
-        Ok(nwrite)
-    }
-    pub(crate) fn write_to_len(&self) -> usize {
-        8 * StateID::SIZE
     }
     pub(crate) fn set_max(&mut self) {
         use core::cmp::max;
