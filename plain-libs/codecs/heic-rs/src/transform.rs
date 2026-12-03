@@ -23,9 +23,6 @@ pub fn apply_all(mut image: Image, transforms: &[Transform]) -> Result<Image> {
 }
 
 /// The size an image of `(width, height)` becomes after these transforms.
-///
-/// This is what [`crate::probe()`] reports, and it is computed without touching
-/// a single pixel.
 pub fn transformed_size(width: u32, height: u32, transforms: &[Transform]) -> Result<(u32, u32)> {
     let (mut w, mut h) = (width, height);
     for t in transforms {

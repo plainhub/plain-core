@@ -1,18 +1,10 @@
-//! One parsed file, and the questions both `probe` and `decode` ask of it.
-//!
-//! Keeping the resolution logic here means the two public entry points cannot
-//! disagree about which item is the primary one, what its geometry is, or
-//! whether it has alpha.
-
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
 use crate::error::{Error, Result};
-use crate::ftyp::{Brand, FileType};
 use crate::grid::{self, Grid};
 use crate::meta::iref::{RefKind, targets};
 use crate::meta::{self, Meta};
-use crate::metadata;
 use crate::props::simple::AuxKind;
 use crate::props::{self, ItemProps};
 
@@ -21,8 +13,6 @@ use crate::props::{self, ItemProps};
 pub struct Context<'a> {
     /// The whole file, which `iloc` file offsets index into.
     pub file: &'a [u8],
-    /// The `ftyp` box.
-    pub ftyp: FileType,
     /// The `meta` box.
     pub meta: Meta<'a>,
 }
@@ -30,18 +20,9 @@ pub struct Context<'a> {
 impl<'a> Context<'a> {
     /// Parse the container of `bytes`. No pixels are touched.
     pub fn open(bytes: &'a [u8]) -> Result<Context<'a>> {
-        let ftyp = crate::ftyp::parse(bytes)?;
+        crate::ftyp::validate(bytes)?;
         let meta = meta::parse(bytes)?;
-        Ok(Context {
-            file: bytes,
-            ftyp,
-            meta,
-        })
-    }
-
-    /// The brand this file was read as.
-    pub fn brand(&self) -> Brand {
-        self.ftyp.effective
+        Ok(Context { file: bytes, meta })
     }
 
     /// Every property associated with an item.
@@ -122,59 +103,5 @@ impl<'a> Context<'a> {
             }
         }
         Ok(None)
-    }
-
-    /// The `Exif` item attached to `item` by a `cdsc` reference.
-    pub fn exif_item(&self, item: u32) -> Option<u32> {
-        self.described_by(item, b"Exif")
-    }
-
-    /// The XMP `mime` item attached to `item` by a `cdsc` reference.
-    pub fn xmp_item(&self, item: u32) -> Option<u32> {
-        for r in &self.meta.refs {
-            if r.kind != RefKind::Cdsc || !r.to.contains(&item) {
-                continue;
-            }
-            let is_xmp = self
-                .meta
-                .item(r.from)
-                .is_some_and(|i| &i.item_type == b"mime" && metadata::is_xmp(i.content_type));
-            if is_xmp {
-                return Some(r.from);
-            }
-        }
-        None
-    }
-
-    fn described_by(&self, item: u32, kind: &[u8; 4]) -> Option<u32> {
-        for r in &self.meta.refs {
-            if r.kind != RefKind::Cdsc || !r.to.contains(&item) {
-                continue;
-            }
-            if self.meta.item(r.from).is_some_and(|i| &i.item_type == kind) {
-                return Some(r.from);
-            }
-        }
-        None
-    }
-
-    /// The EXIF TIFF block for an item, if it has one.
-    pub fn exif(&self, item: u32) -> Result<Option<&'a [u8]>> {
-        let Some(id) = self.exif_item(item) else {
-            return Ok(None);
-        };
-        match self.item_data(id)? {
-            Cow::Borrowed(b) => metadata::exif_tiff(b).map(Some),
-            // An EXIF item split across extents is rare enough that copying it
-            // would be the only way to return it; say so rather than lie.
-            Cow::Owned(_) => Err(Error::Unsupported(
-                "the EXIF item is stored in more than one extent; borrowing it is not possible",
-            )),
-        }
-    }
-
-    /// The ICC profile for an item, if `colr` carried one.
-    pub fn icc(&self, p: &ItemProps<'a>) -> Option<&'a [u8]> {
-        p.icc
     }
 }

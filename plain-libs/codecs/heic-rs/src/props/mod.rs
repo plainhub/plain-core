@@ -9,9 +9,8 @@ use alloc::vec::Vec;
 
 use crate::error::Result;
 use crate::meta::iprp::Properties;
-use colr::ColorInfo;
 use hvcc::HevcConfig;
-use simple::{AuxC, Clap, Ispe, Mirror, Pasp, Pixi, Rotation};
+use simple::{AuxC, Clap, Ispe, Mirror, Rotation};
 
 /// Every property this crate understands, for one item.
 ///
@@ -25,17 +24,8 @@ pub struct ItemProps<'a> {
     pub hvcc: Option<HevcConfig<'a>>,
     /// The coded size.
     pub ispe: Option<Ispe>,
-    /// Bit depth per channel.
-    pub pixi: Option<Pixi>,
     /// The coded colour description from a `colr` box of type `nclx`.
     pub nclx: Option<colr::Nclx>,
-    /// An ICC profile from a `colr` box of type `prof` or `rICC`, borrowed
-    /// from the file. A file may carry both this and [`nclx`].
-    ///
-    /// [`nclx`]: ItemProps::nclx
-    pub icc: Option<&'a [u8]>,
-    /// True when the ICC profile came from `rICC` rather than `prof`.
-    pub icc_restricted: bool,
     /// The transformative properties, in the order `ipma` associated them.
     ///
     /// ISO/IEC 23008-12 says a reader applies these in association order, so
@@ -44,8 +34,6 @@ pub struct ItemProps<'a> {
     pub transforms: Vec<Transform>,
     /// Auxiliary type, on auxiliary items.
     pub auxc: Option<AuxC<'a>>,
-    /// Pixel aspect ratio, reported but not applied.
-    pub pasp: Option<Pasp>,
 }
 
 /// One transformative property, carrying its parameters.
@@ -59,43 +47,6 @@ pub enum Transform {
     Mirror(Mirror),
 }
 
-impl ItemProps<'_> {
-    /// The rotation among the transformative properties, if any.
-    pub fn rotation(&self) -> Rotation {
-        self.transforms
-            .iter()
-            .find_map(|t| match t {
-                Transform::Rotate(r) => Some(*r),
-                _ => None,
-            })
-            .unwrap_or(Rotation::None)
-    }
-
-    /// The mirroring among the transformative properties, if any.
-    pub fn mirror(&self) -> Option<Mirror> {
-        self.transforms.iter().find_map(|t| match t {
-            Transform::Mirror(m) => Some(*m),
-            _ => None,
-        })
-    }
-
-    /// The clean aperture among the transformative properties, if any.
-    pub fn clap(&self) -> Option<Clap> {
-        self.transforms.iter().find_map(|t| match t {
-            Transform::Crop(c) => Some(*c),
-            _ => None,
-        })
-    }
-
-    /// The luma bit depth, preferring `pixi` and falling back to `hvcC`.
-    pub fn bit_depth(&self) -> Option<u8> {
-        if let Some(first) = self.pixi.as_ref().and_then(|p| p.bits_per_channel.first()) {
-            return Some(*first);
-        }
-        self.hvcc.as_ref().map(|c| c.bit_depth_luma)
-    }
-}
-
 /// Collect every property associated with `item`.
 ///
 /// Properties this crate does not model are skipped here; the caller can ask
@@ -106,21 +57,19 @@ pub fn gather<'a>(props: &Properties<'a>, item: u32) -> Result<ItemProps<'a>> {
         let Some(b) = props.resolve(*a) else { continue };
         match &b.boxtype {
             b"av1C" => {
-                if b.payload.len() < 4 || b.payload[0] != 0x81 { return Err(crate::error::Error::Malformed("Invalid av1C record")); }
+                if b.payload.len() < 4 || b.payload[0] != 0x81 {
+                    return Err(crate::error::Error::Malformed("Invalid av1C record"));
+                }
                 out.av1c = Some(b.payload);
             }
             b"hvcC" => out.hvcc = Some(hvcc::parse(b)?),
             b"ispe" => out.ispe = Some(simple::parse_ispe(b)?),
-            b"pixi" => out.pixi = Some(simple::parse_pixi(b)?),
-            // A file may carry two `colr` boxes, one of each flavour. They
-            // answer different questions, so both are kept.
-            b"colr" => match colr::parse(b)? {
-                ColorInfo::Nclx(n) => out.nclx = Some(n),
-                ColorInfo::Icc { restricted, data } => {
-                    out.icc = Some(data);
-                    out.icc_restricted = restricted;
+            b"pixi" => simple::validate_pixi(b)?,
+            b"colr" => {
+                if let Some(nclx) = colr::parse(b)? {
+                    out.nclx = Some(nclx);
                 }
-            },
+            }
             b"irot" => out
                 .transforms
                 .push(Transform::Rotate(simple::parse_irot(b)?)),
@@ -129,9 +78,13 @@ pub fn gather<'a>(props: &Properties<'a>, item: u32) -> Result<ItemProps<'a>> {
                 .push(Transform::Mirror(simple::parse_imir(b)?)),
             b"clap" => out.transforms.push(Transform::Crop(simple::parse_clap(b)?)),
             b"auxC" => out.auxc = Some(simple::parse_auxc(b)?),
-            b"pasp" => out.pasp = Some(simple::parse_pasp(b)?),
+            b"pasp" => simple::validate_pasp(b)?,
             _ => {}
         }
     }
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/src/props/mod.rs"]
+pub(crate) mod tests;

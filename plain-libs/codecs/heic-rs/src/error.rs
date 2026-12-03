@@ -33,9 +33,6 @@ pub enum Error {
         /// Pixels the caller allowed.
         max_pixels: u64,
     },
-    /// A filesystem failure from the `io` module. Never produced by the
-    /// decoding path, which performs no I/O.
-    Io(std::io::ErrorKind),
     /// A box declared a size that cannot be honoured on this machine.
     BoxTooLarge {
         /// The four-character box type.
@@ -74,7 +71,6 @@ impl fmt::Display for Error {
                 "image would be {pixels} pixels, above the {max_pixels} pixel limit"
             ),
 
-            Error::Io(kind) => write!(f, "i/o error: {kind}"),
             Error::BoxTooLarge { boxtype, size } => write!(
                 f,
                 "box `{}` declares an implausible size of {size} bytes",
@@ -85,12 +81,6 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
-
-impl From<std::io::Error> for Error {
-    fn from(e: std::io::Error) -> Error {
-        Error::Io(e.kind())
-    }
-}
 
 /// Shorthand for results carried through this crate.
 pub type Result<T> = core::result::Result<T, Error>;

@@ -19,7 +19,13 @@ fn decode_uses_significant_positions_without_rescanning_scaled_blocks() {
     ));
     SCANS.set(0);
     BLOCKS.set(0);
-    crate::decode(input, &crate::DecodeOptions::default()).unwrap();
+    let ctx = crate::context::Context::open(input).unwrap();
+    crate::decode::decode_context(
+        &ctx,
+        &crate::DecodeOptions::default(),
+        &crate::decode::decode_coded,
+    )
+    .unwrap();
     assert!(BLOCKS.get() > 0);
     assert_eq!(SCANS.get(), 0);
 }

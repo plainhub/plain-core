@@ -108,11 +108,6 @@ impl Image {
     pub const fn row_bytes(&self) -> usize {
         self.width as usize * self.layout.bytes_per_pixel()
     }
-
-    /// Number of pixels.
-    pub const fn pixel_count(&self) -> u64 {
-        self.width as u64 * self.height as u64
-    }
 }
 
 /// Multiply out a size, refusing anything past the limit before it becomes an
@@ -153,8 +148,6 @@ pub struct DecodeOptions {
     /// Refuse files that carry an essential property this crate cannot act on,
     /// rather than ignoring it.
     pub strict: bool,
-    /// Retained for API compatibility. This decoder runs on the calling thread.
-    pub threads: Option<usize>,
 }
 
 impl Default for DecodeOptions {
@@ -165,7 +158,6 @@ impl Default for DecodeOptions {
             apply_transforms: true,
             decode_alpha: true,
             strict: false,
-            threads: None,
         }
     }
 }
@@ -177,42 +169,5 @@ impl DecodeOptions {
             Some(n) => n,
             None => u64::MAX,
         }
-    }
-
-    /// Builder: choose the output layout.
-    pub fn with_layout(mut self, layout: PixelLayout) -> Self {
-        self.layout = layout;
-        self
-    }
-
-    /// Builder: choose the pixel ceiling.
-    pub fn with_max_pixels(mut self, max_pixels: Option<u64>) -> Self {
-        self.max_pixels = max_pixels;
-        self
-    }
-
-    /// Builder: apply or ignore `clap`, `irot` and `imir`.
-    pub fn with_transforms(mut self, apply: bool) -> Self {
-        self.apply_transforms = apply;
-        self
-    }
-
-    /// Builder: decode or skip an auxiliary alpha plane.
-    pub fn with_alpha(mut self, decode: bool) -> Self {
-        self.decode_alpha = decode;
-        self
-    }
-
-    /// Builder: refuse files carrying an essential property this build does
-    /// not implement.
-    pub fn with_strict(mut self, strict: bool) -> Self {
-        self.strict = strict;
-        self
-    }
-
-    /// Builder: choose the thread count. See [`DecodeOptions::threads`].
-    pub fn with_threads(mut self, threads: Option<usize>) -> Self {
-        self.threads = threads;
-        self
     }
 }

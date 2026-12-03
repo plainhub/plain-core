@@ -23,7 +23,7 @@
 //! The decoder has its own, narrower notion of failure, defined in the private
 //! `error` submodule. It never reaches a caller: it is converted into
 //! [`crate::Error`] at this seam, carrying the same message, so that a caller
-//! of [`crate::decode()`] matches on exactly one error type.
+//! of [`crate::decode::decode_context`] matches on exactly one error type.
 
 mod bits;
 mod cabac;

@@ -57,6 +57,8 @@ impl<'a> Reader<'a> {
 
     /// Read one byte.
     pub fn u8(&mut self, what: &'static str) -> Result<u8> {
+        #[cfg(test)]
+        crate::props::tests::BYTE_READS.set(crate::props::tests::BYTE_READS.get() + 1);
         Ok(self.take(1, what)?[0])
     }
 

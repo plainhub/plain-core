@@ -226,7 +226,6 @@ fn decode_primary(
             heic_rs::PixelLayout::Rgb8
         },
         max_pixels: Some(admission::MAX_SOURCE_PIXELS),
-        threads: Some(1),
         apply_transforms,
         ..Default::default()
     };

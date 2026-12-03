@@ -63,7 +63,6 @@ fn full_rgb(frame: &DecodedFrame) -> Bitmap {
                 frame.color.unwrap_or_default(),
                 heic_rs::PixelLayout::Rgb8,
                 MAX_SOURCE_PIXELS,
-                Some(1),
             )
             .unwrap();
             Bitmap::new_rgb(image.data, image.width, image.height)

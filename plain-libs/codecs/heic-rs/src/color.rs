@@ -101,7 +101,6 @@ pub fn convert(
     nclx: Nclx,
     layout: PixelLayout,
     max_pixels: u64,
-    _threads: Option<usize>,
 ) -> Result<Image> {
     frame.validate()?;
     convert_source(

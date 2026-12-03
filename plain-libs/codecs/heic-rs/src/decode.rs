@@ -1,4 +1,4 @@
-//! [`decode`]: container to pixels.
+//! Decode a parsed HEIF container.
 //!
 //! Resolving the primary item, splitting NAL units, decoding each coded
 //! picture through [`crate::hevc::decode_still`], composing a grid, converting
@@ -14,31 +14,9 @@ use crate::grid::{self, Grid, Mosaic};
 use crate::hevc::{self, Frame};
 use crate::image::{DecodeOptions, Image, check_pixels};
 use crate::props::ItemProps;
-use crate::props::colr::Nclx;
 use crate::transform;
 
-/// Decode the primary image of a HEIF file.
-///
-/// # Errors
-///
-/// Container-level failures are reported before anything is decoded, so a
-/// malformed file costs nothing. A file whose bitstream uses a coding tool
-/// this decoder does not implement comes back as [`Error::Unsupported`] naming
-/// that tool.
-pub fn decode(bytes: &[u8], options: &DecodeOptions) -> Result<Image> {
-    decode_with(bytes, options, &decode_coded)
-}
-
 pub type CodedDecoder<'a> = dyn Fn(&Context<'_>, u32, &ItemProps<'_>) -> Result<Frame> + Sync + 'a;
-
-pub fn decode_with(
-    bytes: &[u8],
-    options: &DecodeOptions,
-    decoder: &CodedDecoder<'_>,
-) -> Result<Image> {
-    let ctx = Context::open(bytes)?;
-    decode_context(&ctx, options, decoder)
-}
 
 /// Decode an opened container through the supplied picture decoder.
 pub fn decode_context(
@@ -176,10 +154,4 @@ fn alpha_frame(
     decode_item(ctx, aux, &aux_props, decoder)?
         .into_frame(limit)
         .map(Some)
-}
-
-/// The colour description that will be used for an item, including the
-/// documented fallback for files that carry no `colr`.
-pub fn effective_nclx(p: &ItemProps<'_>) -> Nclx {
-    p.nclx.unwrap_or_default()
 }

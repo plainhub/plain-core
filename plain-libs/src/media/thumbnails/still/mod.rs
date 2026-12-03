@@ -41,7 +41,7 @@ pub(super) fn kind(bytes: &[u8]) -> Option<ImageKind> {
         if matches!(code, b"avif" | b"avis") {
             return Some(ImageKind::Avif);
         }
-        heif |= heic_rs::Brand::from_fourcc(code.try_into().ok()?).is_some();
+        heif |= heic_rs::ftyp::is_heif_brand(code);
     }
     heif.then_some(ImageKind::Heif)
 }

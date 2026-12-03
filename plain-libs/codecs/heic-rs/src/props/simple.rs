@@ -1,8 +1,6 @@
 //! The small descriptive properties: `ispe`, `pixi`, `pasp`, `auxC`, and the
 //! three transformative ones, `irot`, `imir` and `clap`.
 
-use alloc::vec::Vec;
-
 use crate::boxes::BoxHeader;
 use crate::error::{Error, Result};
 
@@ -26,15 +24,7 @@ pub fn parse_ispe(b: &BoxHeader<'_>) -> Result<Ispe> {
     Ok(Ispe { width, height })
 }
 
-/// `pixi`: bits per channel.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pixi {
-    /// One entry per channel, in coding order.
-    pub bits_per_channel: Vec<u8>,
-}
-
-/// Parse `pixi`.
-pub fn parse_pixi(b: &BoxHeader<'_>) -> Result<Pixi> {
+pub(super) fn validate_pixi(b: &BoxHeader<'_>) -> Result<()> {
     let (_v, _f, mut r) = b.full_box("pixi")?;
     let n = r.u8("pixi channel count")?;
     if usize::from(n) > r.remaining() {
@@ -42,29 +32,14 @@ pub fn parse_pixi(b: &BoxHeader<'_>) -> Result<Pixi> {
             "pixi declares more channels than it holds",
         ));
     }
-    let mut bits_per_channel = Vec::with_capacity(usize::from(n));
-    for _ in 0..n {
-        bits_per_channel.push(r.u8("pixi channel depth")?);
-    }
-    Ok(Pixi { bits_per_channel })
+    Ok(())
 }
 
-/// `pasp`: the pixel aspect ratio. Reported, never applied.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Pasp {
-    /// Horizontal spacing.
-    pub h_spacing: u32,
-    /// Vertical spacing.
-    pub v_spacing: u32,
-}
-
-/// Parse `pasp`.
-pub fn parse_pasp(b: &BoxHeader<'_>) -> Result<Pasp> {
+pub(super) fn validate_pasp(b: &BoxHeader<'_>) -> Result<()> {
     let mut r = b.reader();
-    Ok(Pasp {
-        h_spacing: r.u32("pasp hSpacing")?,
-        v_spacing: r.u32("pasp vSpacing")?,
-    })
+    r.u32("pasp hSpacing")?;
+    r.u32("pasp vSpacing")?;
+    Ok(())
 }
 
 /// `irot`: a counter-clockwise rotation in whole quarter turns.

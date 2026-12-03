@@ -97,22 +97,7 @@ impl Default for Nclx {
     }
 }
 
-/// The contents of a `colr` box.
-#[derive(Debug, Clone, Copy)]
-pub enum ColorInfo<'a> {
-    /// Coded colour description.
-    Nclx(Nclx),
-    /// An embedded ICC profile.
-    Icc {
-        /// True for `rICC` (a restricted profile), false for `prof`.
-        restricted: bool,
-        /// The profile bytes, borrowed from the file.
-        data: &'a [u8],
-    },
-}
-
-/// Parse a `colr` property box.
-pub fn parse<'a>(b: &BoxHeader<'a>) -> Result<ColorInfo<'a>> {
+pub(super) fn parse(b: &BoxHeader<'_>) -> Result<Option<Nclx>> {
     let mut r = b.reader();
     let kind = r.fourcc("colr colour type")?;
     match &kind {
@@ -126,7 +111,7 @@ pub fn parse<'a>(b: &BoxHeader<'a>) -> Result<ColorInfo<'a>> {
             } else {
                 Range::Limited
             };
-            Ok(ColorInfo::Nclx(Nclx {
+            Ok(Some(Nclx {
                 primaries,
                 transfer,
                 matrix: MatrixCoefficients::from_code(matrix_code),
@@ -134,14 +119,7 @@ pub fn parse<'a>(b: &BoxHeader<'a>) -> Result<ColorInfo<'a>> {
                 range,
             }))
         }
-        b"rICC" => Ok(ColorInfo::Icc {
-            restricted: true,
-            data: r.rest(),
-        }),
-        b"prof" => Ok(ColorInfo::Icc {
-            restricted: false,
-            data: r.rest(),
-        }),
+        b"rICC" | b"prof" => Ok(None),
         b"nclc" => Err(Error::Unsupported(
             "the `nclc` colour type belongs to QuickTime, not HEIF",
         )),
