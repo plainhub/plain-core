@@ -180,11 +180,52 @@ fn bounds_remain_valid_when_scaling_rounds_outer_coefficients_to_zero() {
         block[0] = 2048;
         block[n * n - 1] = -1;
         let factors = vec![1; n * n];
-        let bounds = crate::hevc::transform::scale(&mut block, n, 0, 10, Some(&factors));
+        let bounds = super::super::extent::extent(&block, n);
+        crate::hevc::transform::scale(&mut block, n, 0, 10, Some(&factors), bounds);
         assert_ne!(block[0], 0);
         assert_eq!(block[n * n - 1], 0);
         let expected = ref_inverse(&block, n, 0, 10);
         inverse_transform(&mut block, n, 0, 10, bounds);
         assert_eq!(block, expected);
+    }
+}
+
+thread_local! {
+    pub(super) static PRODUCTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn dc_dct_skips_matrix_products_but_dst_keeps_its_basis() {
+    for n in [4, 8, 16, 32] {
+        for depth in 8..=16 {
+            for dc in [-32768, -32767, -3, -1, 1, 3, 32766, 32767] {
+                let mut block = vec![0; n * n];
+                block[0] = dc;
+                PRODUCTS.set(0);
+                check(&block, n, 0, depth, "DC DCT");
+                assert_eq!(PRODUCTS.get(), 0);
+                if n == 4 {
+                    check(&block, n, 1, depth, "DC DST");
+                    assert!(PRODUCTS.get() > 0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sign_aligned_products_match_the_wide_reference() {
+    for n in [4, 8, 16, 32] {
+        for tr in 0..=u8::from(n == 4) {
+            let matrix = ref_matrix(n, tr);
+            for column in 0..n {
+                let mut b = vec![0; n * n];
+                for (line, basis) in b.chunks_exact_mut(n).zip(&matrix) {
+                    line.fill(if basis[column] < 0 { -32768 } else { 32767 });
+                }
+                check(&b, n, tr, 8, "maximum aligned products");
+                check(&b, n, tr, 16, "maximum aligned products");
+            }
+        }
     }
 }

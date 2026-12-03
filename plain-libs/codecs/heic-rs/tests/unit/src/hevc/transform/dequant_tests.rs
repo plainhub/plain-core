@@ -1,6 +1,7 @@
 //! Tests for clause 8.6.3, comparing the extent-bounded fast path against a
 //! literal per-coefficient transcription of the scaling formula.
 
+use super::super::extent::extent;
 use super::*;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -61,7 +62,7 @@ fn a_zero_level_scales_to_zero_at_every_qp_and_depth() {
         for qp in 0..=(51 + 6 * (bit_depth as i32 - 8)) {
             for &n in &[4usize, 8, 16, 32] {
                 let mut b = vec![0i32; n * n];
-                scale(&mut b, n, qp, bit_depth, None);
+                scale(&mut b, n, qp, bit_depth, None, (n, n));
                 assert!(b.iter().all(|&v| v == 0), "n={n} qp={qp} bd={bit_depth}");
             }
         }
@@ -78,7 +79,7 @@ fn sparse_blocks_match_the_reference_with_a_flat_factor() {
                     let d = sparse(&mut rng, n);
                     let expected = reference(&d, n, qp, bit_depth, None);
                     let mut got = d.clone();
-                    scale(&mut got, n, qp, bit_depth, None);
+                    scale(&mut got, n, qp, bit_depth, None, extent(&d, n));
                     assert_eq!(got, expected, "n={n} qp={qp} bd={bit_depth}");
                 }
             }
@@ -95,12 +96,12 @@ fn dense_blocks_match_the_reference_with_scaling_factors() {
             let f = factors(&mut rng, n);
             let expected = reference(&d, n, qp, 8, Some(&f));
             let mut got = d.clone();
-            scale(&mut got, n, qp, 8, Some(&f));
+            scale(&mut got, n, qp, 8, Some(&f), extent(&d, n));
             assert_eq!(got, expected, "n={n} qp={qp}");
             let d = sparse(&mut rng, n);
             let expected = reference(&d, n, qp, 8, Some(&f));
             let mut got = d.clone();
-            scale(&mut got, n, qp, 8, Some(&f));
+            scale(&mut got, n, qp, 8, Some(&f), extent(&d, n));
             assert_eq!(got, expected, "sparse n={n} qp={qp}");
         }
     }
@@ -112,7 +113,7 @@ fn a_level_past_n_squared_is_neither_scaled_nor_read() {
     b[3] = 5;
     b[16] = 5;
     let expected = reference(&b[..16], 4, 30, 8, None);
-    scale(&mut b, 4, 30, 8, None);
+    scale(&mut b, 4, 30, 8, None, (4, 4));
     assert_eq!(&b[..16], &expected[..]);
     // 5 * levelScale[30 % 6] * 16 << (30 / 6), then >> bdShift of 5.
     assert_eq!(b[3], 5 * 40 * 16, "the level is scaled, not saturated");
@@ -130,7 +131,7 @@ fn invalid_arguments_leave_the_block_untouched() {
     ] {
         let mut b = original[..len].to_vec();
         let f = flen.map(|l| vec![16u8; l]);
-        scale(&mut b, n, 30, bd, f.as_deref());
+        scale(&mut b, n, 30, bd, f.as_deref(), (n, n));
         assert_eq!(b, &original[..len], "n={n} bd={bd} len={len} flen={flen:?}");
     }
 }

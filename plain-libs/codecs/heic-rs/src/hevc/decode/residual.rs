@@ -7,13 +7,17 @@ use crate::hevc::cabac::off;
 use crate::hevc::error::{Error, Result};
 use crate::hevc::scan::{SUB_RASTER, scan_order, scan_pos};
 
-/// Parses one `residual_coding()` into `d.coeffs` and reports `transform_skip_flag`.
-pub fn residual_coding(
+pub(super) struct Residual {
+    pub skip: bool,
+    pub bounds: (usize, usize),
+}
+
+pub(super) fn residual_coding(
     d: &mut Dec<'_>,
     log2_size: usize,
     c_idx: usize,
     pred_mode: u8,
-) -> Result<bool> {
+) -> Result<Residual> {
     let n = 1usize << log2_size;
     d.coeffs[..n * n].fill(0);
     let mut ts = false;
@@ -44,6 +48,7 @@ pub fn residual_coding(
     let ts_ctx = d.sps.transform_skip_context && (ts || d.tq_bypass);
     let sb_type = (if c_idx == 0 { 0 } else { 2 }) + usize::from(ts || d.tq_bypass);
     let raster = &SUB_RASTER[scan_idx];
+    let mut bounds = (0, 0);
     let mut c1 = 1i32;
     for i in (0..=last_sb).rev() {
         let xs = sb_scan[i][0] as usize;
@@ -101,7 +106,8 @@ pub fn residual_coding(
             scan_idx,
             xs,
             ys,
+            &mut bounds,
         )?;
     }
-    Ok(ts)
+    Ok(Residual { skip: ts, bounds })
 }

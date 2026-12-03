@@ -1,7 +1,5 @@
 //! Scaling of transform coefficients (clause 8.6.3).
 
-use super::extent::extent;
-
 /// `levelScale[]` from clause 8.6.3.
 pub const LEVEL_SCALE: [i64; 6] = [40, 45, 51, 57, 64, 72];
 
@@ -21,26 +19,25 @@ pub const COEFF_MAX: i64 = 32767;
 ///
 /// `levels` is left untouched when it is shorter than `n * n`, when `n` is
 /// zero, or when `factors` is present but shorter than `n * n`.
-/// Returns bounds for the inverse transform since scaling cannot make a zero non-zero.
 pub fn scale(
     levels: &mut [i32],
     n: usize,
     qp: i32,
     bit_depth: u8,
     factors: Option<&[u8]>,
-) -> (usize, usize) {
-    #[cfg(test)]
-    super::tests::BLOCKS.set(super::tests::BLOCKS.get() + 1);
+    bounds: (usize, usize),
+) {
     let log2n = n.trailing_zeros() as i32;
     let bd_shift = bit_depth as i32 + log2n - 5;
     if !(1..=40).contains(&bd_shift) {
-        return (n, n);
+        return;
     }
     let count = n * n;
     if n == 0 || levels.len() < count {
-        return (n, n);
+        return;
     }
-    let bounds = extent(levels, n);
+    #[cfg(test)]
+    super::tests::check_bounds(&levels[..count], n, bounds);
     let (rows, cols) = bounds;
     let qp = qp.max(0);
     let ls = LEVEL_SCALE[(qp % 6) as usize];
@@ -67,7 +64,6 @@ pub fn scale(
         }
         Some(_) => {}
     }
-    bounds
 }
 
 #[cfg(test)]

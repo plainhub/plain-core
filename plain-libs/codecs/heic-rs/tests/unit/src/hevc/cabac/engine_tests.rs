@@ -133,3 +133,36 @@ fn state_transition_tables_are_self_consistent() {
         }
     }
 }
+
+thread_local! {
+    pub(super) static SINGLE_BINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn bypass_groups_match_single_bins_across_refills_and_truncation() {
+    let mut seed = 0x5691fed1;
+    for len in [2, 3, 7, 64] {
+        let mut data: Vec<_> = (0..len).map(|_| xorshift(&mut seed) as u8).collect();
+        data[0] &= 127;
+        for prefix in 0..32 {
+            let mut start = Cabac::new(&data, 0, 26).unwrap();
+            for i in 0..prefix {
+                start.decision(i);
+                start.bypass();
+            }
+            for n in 0..=32 {
+                let (mut reference, mut actual) = (start.clone(), start.clone());
+                let expected = (0..n).fold(0, |v, _| (v << 1) | reference.bypass());
+                SINGLE_BINS.set(0);
+                assert_eq!(actual.bypass_bits(n), expected);
+                assert_eq!(SINGLE_BINS.get(), 0);
+                assert_eq!(actual.aligned_pos(), reference.aligned_pos());
+                for i in 0..12 {
+                    assert_eq!(actual.decision(i), reference.decision(i));
+                    assert_eq!(actual.bypass(), reference.bypass());
+                }
+                assert_eq!(actual.terminate(), reference.terminate());
+            }
+        }
+    }
+}

@@ -22,6 +22,7 @@ pub fn decode_levels(
     scan_idx: usize,
     xs: usize,
     ys: usize,
+    bounds: &mut (usize, usize),
 ) -> Result<()> {
     let mut ctx_set = if i > 0 && c_idx == 0 { 2 } else { 0 };
     if *c1 == 0 {
@@ -87,8 +88,6 @@ pub fn decode_levels(
             if level > 3i64 << rice {
                 rice = (rice + 1).min(4);
             }
-        } else if level > 3i64 << rice {
-            rice = (rice + 1).min(4);
         }
         sum_abs += level;
         let mut v = level;
@@ -100,6 +99,8 @@ pub fn decode_levels(
         }
         let xc = xs * 4 + pos_scan[m][0] as usize;
         let yc = ys * 4 + pos_scan[m][1] as usize;
+        bounds.0 = bounds.0.max(yc + 1);
+        bounds.1 = bounds.1.max(xc + 1);
         d.coeffs[yc * n + xc] = v.clamp(-32768, 32767) as i32;
     }
     Ok(())

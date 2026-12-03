@@ -65,6 +65,8 @@ fn mul_1d<const N: usize, const SKIP: bool>(
     src: &[i32; N],
     terms: usize,
 ) -> [i32; N] {
+    #[cfg(test)]
+    tests::PRODUCTS.set(tests::PRODUCTS.get() + 1);
     let mut acc = [0i32; N];
     for j in 0..core::cmp::min(terms, N) {
         let c = src[j];
@@ -73,7 +75,8 @@ fn mul_1d<const N: usize, const SKIP: bool>(
         }
         let row = &m[j];
         for i in 0..N {
-            acc[i] += row[i] * c;
+            // The 16-bit bounds above make these exact and allow vectorization with overflow checks on.
+            acc[i] = acc[i].wrapping_add(row[i].wrapping_mul(c));
         }
     }
     acc
@@ -84,10 +87,7 @@ fn mul_1d<const N: usize, const SKIP: bool>(
 /// `block` is row-major with `d[x][y]` at `block[y * N + x]`; it is overwritten
 /// with the residual `r[x][y]` at the same position.
 ///
-/// With `BOUNDED` set, both stages sum only over the rectangle that holds the
-/// non-zero coefficients. A 4x4 block is too small for the scan to pay for
-/// itself, so it runs the full, branch-free matrix product instead; the two
-/// give identical results because the skipped terms are all zero.
+/// Larger blocks use the decoded bounds. Dense 4x4 products avoid per-term branches.
 fn two_stage<const N: usize, const BOUNDED: bool>(
     block: &mut [i32],
     m: &[[i32; N]; N],
@@ -164,6 +164,12 @@ pub fn inverse_transform(
         Some(s) => s,
         None => return,
     };
+    if tr_type == 0 && bounds == (1, 1) && matches!(n, 4 | 8 | 16 | 32) && block.len() >= n * n {
+        // The DCT's constant basis is 64 in both stages, with rounding between them.
+        let dc = (block[0] + 1) >> 1;
+        block[..n * n].fill((64 * dc + (1 << (bd_shift - 1))) >> bd_shift);
+        return;
+    }
     match (tr_type, n) {
         (1, 4) if block.len() >= 16 => two_stage::<4, false>(block, &MDST, bd_shift, bounds),
         (0, 4) if block.len() >= 16 => two_stage::<4, false>(block, &M4, bd_shift, bounds),

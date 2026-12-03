@@ -1,6 +1,7 @@
 //! Block reconstruction: intra prediction plus the inverse-transformed residual.
 
 use super::refs::gather_refs;
+use super::residual::residual_coding;
 use super::state::Dec;
 use crate::hevc::error::Result;
 use crate::hevc::intra::{filter_refs, predict};
@@ -19,7 +20,6 @@ pub fn reconstruct(
     c_idx: usize,
     mode: u8,
     has_resid: bool,
-    ts: bool,
 ) -> Result<()> {
     let n = 1usize << log2;
     let bd = if c_idx == 0 {
@@ -27,6 +27,24 @@ pub fn reconstruct(
     } else {
         d.sps.bit_depth_c
     };
+    if has_resid {
+        let residual = residual_coding(d, log2, c_idx, mode)?;
+        if !d.tq_bypass {
+            let qp = if c_idx == 0 {
+                d.qp_luma()
+            } else {
+                d.qp_chroma(c_idx)
+            };
+            let fac = d.factors(log2, c_idx, residual.skip);
+            scale(&mut d.coeffs, n, qp, bd, fac, residual.bounds);
+            if residual.skip {
+                transform_skip(&mut d.coeffs, n, bd, d.sps.transform_skip_rotation);
+            } else {
+                let tr_type = u8::from(c_idx == 0 && n == 4);
+                inverse_transform(&mut d.coeffs, n, tr_type, bd, residual.bounds);
+            }
+        }
+    }
     let raw = gather_refs(d, x, y, n, c_idx);
     let filtered = filter_refs(
         &raw,
@@ -38,25 +56,6 @@ pub fn reconstruct(
         d.sps.intra_smoothing_disabled,
     );
     predict(&filtered, mode, c_idx, bd, &mut d.pred, n);
-    if has_resid {
-        if d.tq_bypass {
-            // Residual samples are the coefficient levels themselves.
-        } else {
-            let qp = if c_idx == 0 {
-                d.qp_luma()
-            } else {
-                d.qp_chroma(c_idx)
-            };
-            let fac = d.factors(log2, c_idx, ts);
-            let bounds = scale(&mut d.coeffs, n, qp, bd, fac);
-            if ts {
-                transform_skip(&mut d.coeffs, n, bd, d.sps.transform_skip_rotation);
-            } else {
-                let tr_type = u8::from(c_idx == 0 && n == 4);
-                inverse_transform(&mut d.coeffs, n, tr_type, bd, bounds);
-            }
-        }
-    }
     let max = (1i32 << bd) - 1;
     let plane = match c_idx {
         0 => &mut d.pic.y,

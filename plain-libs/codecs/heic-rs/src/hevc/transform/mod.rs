@@ -5,6 +5,7 @@ pub use dct::{inverse_transform, transform_skip};
 mod dequant;
 pub use dequant::scale;
 
+#[cfg(test)]
 mod extent;
 
 #[cfg(test)]

@@ -180,6 +180,8 @@ impl<'a> Cabac<'a> {
     /// `DecodeBypass`: decodes one bin with the equiprobable model.
     #[inline(always)]
     pub fn bypass(&mut self) -> u32 {
+        #[cfg(test)]
+        super::tests::SINGLE_BINS.set(super::tests::SINGLE_BINS.get() + 1);
         self.shift_one();
         let scaled = self.range << 7;
         // Bypass bins are equiprobable, so a branch here mispredicts half the
@@ -191,12 +193,24 @@ impl<'a> Cabac<'a> {
 
     /// Decodes `n` bypass bins as an unsigned integer, most significant first.
     #[inline]
-    pub fn bypass_bits(&mut self, n: u32) -> u32 {
-        let mut v = 0u32;
-        for _ in 0..n {
-            v = (v << 1) | self.bypass();
+    pub fn bypass_bits(&mut self, mut n: u32) -> u32 {
+        let scaled = self.range << 7;
+        let mut bins = 0;
+        while n != 0 {
+            let take = n.min(8);
+            self.value <<= take;
+            self.bits_needed += take as i32;
+            if self.bits_needed >= 0 {
+                self.value |= self.fetch() << self.bits_needed;
+                self.bits_needed -= 8;
+            }
+            // Each bypass bin uses the same range, so the quotient contains all its bits in order.
+            let group = self.value / scaled;
+            self.value -= group * scaled;
+            bins = (bins << take) | group;
+            n -= take;
         }
-        v
+        bins
     }
 
     /// `DecodeTerminate`: decodes `end_of_slice_segment_flag` and `pcm_flag`.

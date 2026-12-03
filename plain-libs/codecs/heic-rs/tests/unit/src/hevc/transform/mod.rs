@@ -3,8 +3,16 @@ thread_local! {
     pub(super) static BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+pub(super) fn check_bounds(levels: &[i32], n: usize, (rows, cols): (usize, usize)) {
+    BLOCKS.set(BLOCKS.get() + 1);
+    for (y, row) in levels.chunks_exact(n).enumerate() {
+        let end = if y < rows { cols } else { 0 };
+        assert!(row[end..].iter().all(|&v| v == 0));
+    }
+}
+
 #[test]
-fn decode_scans_coefficients_once_per_scaled_block() {
+fn decode_uses_significant_positions_without_rescanning_scaled_blocks() {
     let input = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../plain-rs/testdata/still-images/grid.heic"
@@ -13,5 +21,5 @@ fn decode_scans_coefficients_once_per_scaled_block() {
     BLOCKS.set(0);
     crate::decode(input, &crate::DecodeOptions::default()).unwrap();
     assert!(BLOCKS.get() > 0);
-    assert_eq!(SCANS.get(), BLOCKS.get());
+    assert_eq!(SCANS.get(), 0);
 }
