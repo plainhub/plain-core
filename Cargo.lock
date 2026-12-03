@@ -434,13 +434,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dispatch2"
-version = "0.3.1"
-dependencies = [
- "objc2",
-]
-
-[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1137,7 +1130,6 @@ dependencies = [
  "curve25519-dalek",
  "der 0.8.2",
  "des",
- "dispatch2",
  "ed25519-dalek",
  "form_urlencoded",
  "futures-core",

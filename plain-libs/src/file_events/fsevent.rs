@@ -1,6 +1,7 @@
 use super::macos_ffi as fs;
 use crate::file_events::event::*;
 use crate::file_events::{Error, EventHandler, RecursiveMode, Result, Watcher};
+use crate::platform::apple::queue::SerialQueue;
 use crate::platform::apple_device as cf;
 use crate::platform::apple_device::OwnedCF;
 use std::collections::HashMap;
@@ -166,10 +167,6 @@ type DispatchQueue = *mut libc::c_void;
 static EVENT_QUEUE_KEY: u8 = 0;
 
 unsafe extern "C" {
-    fn dispatch_queue_create(
-        label: *const libc::c_char,
-        attributes: *const libc::c_void,
-    ) -> DispatchQueue;
     fn dispatch_sync_f(
         queue: DispatchQueue,
         context: *mut libc::c_void,
@@ -187,35 +184,31 @@ unsafe extern "C" {
         destructor: Option<extern "C" fn(*mut libc::c_void)>,
     );
     fn dispatch_get_specific(key: *const libc::c_void) -> *mut libc::c_void;
-    fn dispatch_release(object: DispatchQueue);
 }
 
-struct EventQueue(DispatchQueue);
-impl EventQueue {
-    fn new() -> Result<Self> {
-        let queue = unsafe { dispatch_queue_create(c"filesystem events".as_ptr(), ptr::null()) };
-        if queue.is_null() {
-            return Err(Error::generic("Cannot allocate native event queue"));
-        }
+impl SerialQueue {
+    fn for_events() -> Result<Self> {
+        let queue = Self::new(c"filesystem events")
+            .ok_or_else(|| Error::generic("Cannot allocate native event queue"))?;
         unsafe {
-            dispatch_queue_set_specific(queue, (&EVENT_QUEUE_KEY as *const u8).cast(), queue, None);
+            dispatch_queue_set_specific(
+                queue.as_ptr(),
+                (&EVENT_QUEUE_KEY as *const u8).cast(),
+                queue.as_ptr(),
+                None,
+            );
         }
-        Ok(Self(queue))
+        Ok(queue)
     }
+
     fn is_current(&self) -> bool {
-        unsafe { dispatch_get_specific((&EVENT_QUEUE_KEY as *const u8).cast()) == self.0 }
+        unsafe { dispatch_get_specific((&EVENT_QUEUE_KEY as *const u8).cast()) == self.as_ptr() }
     }
 }
-impl Drop for EventQueue {
-    fn drop(&mut self) {
-        unsafe {
-            dispatch_release(self.0);
-        }
-    }
-}
+
 struct EventStream {
     pointer: fs::FSEventStreamRef,
-    queue: EventQueue,
+    queue: SerialQueue,
     started: bool,
     context: Arc<StreamContextInfo>,
 }
@@ -236,9 +229,9 @@ impl Drop for EventStream {
             fs::FSEventStreamInvalidate(self.pointer);
             if self.queue.is_current() {
                 // Release after this callback returns; synchronously waiting on its own queue would deadlock.
-                dispatch_async_f(self.queue.0, self.pointer.cast(), release_stream);
+                dispatch_async_f(self.queue.as_ptr(), self.pointer.cast(), release_stream);
             } else {
-                dispatch_sync_f(self.queue.0, ptr::null_mut(), drained);
+                dispatch_sync_f(self.queue.as_ptr(), ptr::null_mut(), drained);
                 fs::FSEventStreamRelease(self.pointer);
             }
         }
@@ -356,7 +349,7 @@ impl FsEventWatcher {
             return Ok(());
         }
 
-        let queue = EventQueue::new()?;
+        let queue = SerialQueue::for_events()?;
         let context = Arc::new(StreamContextInfo {
             active: AtomicBool::new(true),
             event_handler: self.event_handler.clone(),
@@ -391,7 +384,7 @@ impl FsEventWatcher {
             ));
         }
         unsafe {
-            fs::FSEventStreamSetDispatchQueue(stream, queue.0);
+            fs::FSEventStreamSetDispatchQueue(stream, queue.as_ptr());
         }
         let mut stream = EventStream {
             pointer: stream,

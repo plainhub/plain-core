@@ -1,7 +1,7 @@
 use super::bindings::*;
+use super::queue::SerialQueue;
 use crate::anyhow::{Context, Result, anyhow, ensure};
 use block2::RcBlock;
-use dispatch2::{DispatchQueue, DispatchQueueAttr};
 use objc2::{
     AnyThread,
     rc::{Retained, autoreleasepool},
@@ -227,7 +227,8 @@ fn transcode_file(source: &Path, destination: &Path, canceled: &AtomicBool) -> R
                     .unwrap_or_else(|| "Video writer did not start".into())
             );
             session.writer.startSessionAtSourceTime(kCMTimeZero);
-            let queue = DispatchQueue::new("plain.video.writer", DispatchQueueAttr::SERIAL);
+            let queue = SerialQueue::new(c"plain.video.writer")
+                .expect("function was marked as returning non-null, but actually returned NULL");
             let (ready_sender, ready_receiver) = mpsc::sync_channel(0);
             // The callback transfers only a wakeup; native objects stay on this worker.
             let ready = RcBlock::new(move || {
@@ -236,7 +237,7 @@ fn transcode_file(source: &Path, destination: &Path, canceled: &AtomicBool) -> R
             for stream in &streams {
                 stream
                     .input
-                    .requestMediaDataWhenReadyOnQueue_usingBlock(&queue, &ready);
+                    .requestMediaDataWhenReadyOnQueue_usingBlock(queue.as_object(), &ready);
                 #[cfg(test)]
                 READY_REQUESTS.set(READY_REQUESTS.get() + 1);
             }

@@ -30,5 +30,13 @@
     "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
     "archive_sha256": "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536",
     "license": "Zlib OR Apache-2.0 OR MIT"
+  },
+  {
+    "name": "dispatch2",
+    "version": "0.3.1",
+    "repository": "https://github.com/madsmtm/objc2",
+    "revision": "8852b424193ca41602281b3d7540d7c8ed51e49a",
+    "archive_sha256": "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38",
+    "license": "Zlib OR Apache-2.0 OR MIT"
   }
 ]

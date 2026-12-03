@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["vendor/native/objc2", "vendor/native/objc2-encode", "vendor/native/block2", "vendor/native/dispatch2", "vendor/native/objc2-foundation"]
+exclude = ["vendor/native/objc2", "vendor/native/objc2-encode", "vendor/native/block2", "vendor/native/objc2-foundation"]
 members = ["plain-libs/codecs/undoc", "plain-libs", "plain-rs", "plain-server", "plain-cli", "plain-graphql", "plain-graphql/macros", "plain-libs/codecs/heic-rs", "plain-libs/codecs/rav1d", "plain-libs/codecs/zerocopy-derive", "plain-libs/codecs/zerocopy"]
 
 [profile.dev]
@@ -57,5 +57,4 @@ strip = "symbols"
 objc2 = { path = "vendor/native/objc2" }
 objc2-encode = { path = "vendor/native/objc2-encode" }
 block2 = { path = "vendor/native/block2" }
-dispatch2 = { path = "vendor/native/dispatch2" }
 objc2-foundation = { path = "vendor/native/objc2-foundation" }

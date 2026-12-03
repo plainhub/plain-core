@@ -5,7 +5,6 @@ use core::{
     cell::UnsafeCell,
     marker::{PhantomData, PhantomPinned},
 };
-use dispatch2::DispatchQueue;
 use objc2::__framework_prelude::*;
 use objc2::cf_objc2_type;
 use objc2_foundation::*;
@@ -370,7 +369,7 @@ impl AVAssetWriterInput {
         #[unsafe(method_family = none)]
         pub unsafe fn requestMediaDataWhenReadyOnQueue_usingBlock(
             &self,
-            queue: &DispatchQueue,
+            queue: &objc2::runtime::AnyObject,
             block: &block2::DynBlock<dyn Fn()>,
         );
         #[unsafe(method(appendSampleBuffer:))]

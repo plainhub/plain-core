@@ -14,10 +14,10 @@ APPLE_PACKAGES = {
     "objc2": "0.6.5",
     "objc2-encode": "4.1.0",
     "block2": "0.6.2",
-    "dispatch2": "0.3.1",
     "objc2-foundation": "0.3.2",
 }
 MEDIA_BINDINGS = {
+    "dispatch2": "0.3.1",
     "objc2-core-foundation": "0.3.2",
     "objc2-av-foundation": "0.3.2",
     "objc2-core-media": "0.3.2",
@@ -57,7 +57,9 @@ class NativeVideoDependencies(unittest.TestCase):
             self.assertNotIn(name, packages)
             self.assertFalse((NATIVE / name / "Cargo.toml").exists())
             self.assertEqual(source["repository"], "https://github.com/madsmtm/objc2")
-            self.assertEqual(source["revision"], "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b")
+            revision = ("8852b424193ca41602281b3d7540d7c8ed51e49a" if name == "dispatch2"
+                        else "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b")
+            self.assertEqual(source["revision"], revision)
             self.assertRegex(source["archive_sha256"], r"^[a-f0-9]{64}$")
 
     def test_platform_adapters_use_local_target_dependencies(self):
@@ -102,13 +104,15 @@ class NativeVideoDependencies(unittest.TestCase):
             self.assertFalse((source / "Windows/ApplicationModel").exists())
             self.assertLess(sum(p.stat().st_size for p in source.rglob("*.rs")), 250_000)
 
-    def test_reference_counted_pointer_forwarding_has_one_source(self):
-        shared = NATIVE / "objc2/src/rc/retained_forwarding_impls.rs"
-        source = NATIVE / "dispatch2" / "src/retained.rs"
-        match = re.search(r'#\[path = "([^"]+)"\]\s*mod forwarding_impls;', source.read_text())
-        self.assertIsNotNone(match)
-        self.assertEqual((source.parent / match[1]).resolve(), shared)
-        self.assertFalse((source.parent / "retained/forwarding_impls.rs").exists())
+    def test_native_watch_and_video_share_one_serial_queue_owner(self):
+        watcher = ROOT / "plain-libs/src/file_events/fsevent.rs"
+        for caller in [watcher, APPLE / "video.rs"]:
+            source = caller.read_text()
+            self.assertIn("queue::SerialQueue", source)
+            self.assertNotIn("fn dispatch_queue_create(", source)
+            self.assertNotIn("fn dispatch_release(", source)
+        self.assertFalse((NATIVE / "dispatch2/src/retained.rs").exists())
+        self.assertTrue((NATIVE / "objc2/src/rc/retained_forwarding_impls.rs").is_file())
 
     def test_android_and_linux_do_not_build_apple_or_windows_packages(self):
         for target in ["aarch64-linux-android", "x86_64-unknown-linux-gnu"]:

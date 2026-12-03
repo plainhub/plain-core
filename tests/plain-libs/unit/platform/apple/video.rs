@@ -68,12 +68,12 @@ fn foundation_value_copy_preserves_size_and_range_abi() {
 
 #[test]
 fn dispatch_queue_clone_keeps_the_native_object_alive() {
-    let queue = DispatchQueue::new("plain.video.test", DispatchQueueAttr::SERIAL);
+    let queue = SerialQueue::new(c"plain.video.test").unwrap();
     let retained = queue.clone();
-    assert!(std::ptr::eq(&*queue, &*retained));
+    assert_eq!(queue.as_ptr(), retained.as_ptr());
     drop(queue);
     std::thread::spawn(move || {
-        let object: &AnyObject = retained.as_ref();
+        let object = retained.as_object();
         assert!(!object.class().name().to_bytes().is_empty());
     })
     .join()

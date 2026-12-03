@@ -86,7 +86,7 @@ fn dropping_a_watcher_on_its_event_queue_defers_release_without_self_waiting() {
     watcher
         .watch(directory.path(), RecursiveMode::Recursive)
         .unwrap();
-    let queue = watcher.stream.as_ref().unwrap().queue.0;
+    let queue = watcher.stream.as_ref().unwrap().queue.as_ptr();
     unsafe {
         dispatch_async_f(queue, Box::into_raw(Box::new(watcher)).cast(), drop_watcher);
     }
