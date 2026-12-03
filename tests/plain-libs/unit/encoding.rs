@@ -141,3 +141,53 @@ fn legacy_decoder_preserves_ascii_prefix_across_stride_boundaries() {
         assert_eq!(decoded, expected);
     }
 }
+
+#[test]
+fn ascii_copy_stops_at_the_first_non_ascii_byte_or_output_limit() {
+    for first in 0..=97 {
+        let mut bytes = [b'a'; 97];
+        if first < bytes.len() {
+            bytes[first] = 0xe2;
+        }
+        for capacity in [0, 1, 15, 16, 17, 31, 32, 63, 64, 96, 97, 98] {
+            let mut out = [0xcc; 98];
+            let copied = first.min(capacity);
+            let stop = (first < bytes.len().min(capacity)).then_some((0xe2, first));
+            assert_eq!(ascii::ascii_to_ascii(&bytes, &mut out[..capacity]), stop);
+            assert_eq!(&out[..copied], &bytes[..copied]);
+            assert!(out[copied..].iter().all(|&byte| byte == 0xcc));
+        }
+    }
+}
+
+#[test]
+#[ignore = "Offline encoding throughput"]
+fn encoding_throughput() {
+    use std::{hint::black_box, time::Instant};
+    for (name, input) in [
+        ("ascii", "test 0123456789 ".repeat(2048)),
+        ("mixed", "Rust 日本語 简体中文 한글 ".repeat(1024)),
+        ("small", "abcde λ 가나다".to_string()),
+    ] {
+        let mut dst = vec![0; input.len()];
+        let iterations = if name == "small" { 200000 } else { 2000 };
+        let start = Instant::now();
+        for _ in 0..iterations {
+            black_box(ascii::ascii_to_ascii(
+                black_box(input.as_bytes()),
+                black_box(&mut dst),
+            ));
+        }
+        println!("{name} copy {}", start.elapsed().as_nanos());
+        let start = Instant::now();
+        for _ in 0..iterations {
+            black_box(utf8_valid_up_to(black_box(input.as_bytes())));
+        }
+        println!("{name} utf8 {}", start.elapsed().as_nanos());
+        let start = Instant::now();
+        for _ in 0..iterations {
+            black_box(ascii_valid_up_to(black_box(input.as_bytes())));
+        }
+        println!("{name} validate {}", start.elapsed().as_nanos());
+    }
+}

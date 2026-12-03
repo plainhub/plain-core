@@ -497,9 +497,20 @@ fn minimally_init(buf: &mut [MaybeUninit<u8>]) -> &mut [u8] {
     }
     unsafe { core::slice::from_raw_parts_mut(buf.as_mut_ptr().cast(), buf.len()) }
 }
-cfg_if::cfg_if! { if # [cfg (all (not (miri) , all () , any (target_arch = "x86" , target_arch = "x86_64" , target_arch = "arm" , target_arch = "aarch64" , target_arch = "arm64ec" , target_arch = "riscv32" , target_arch = "riscv64" , target_arch = "loongarch64" , target_arch = "s390x")))] { # [inline (always)] unsafe fn pointer_escapes (ptr : * mut MaybeUninit < u8 >) { unsafe { core :: arch :: asm ! ("/* {0} */" , in (reg) ptr) ; } } } else if #[cfg(all())] { # [inline (never)] unsafe fn pointer_escapes (_ptr : * mut MaybeUninit < u8 >) {
-unsafe { }
-} } else { } }
+core::cfg_select! {
+    all(not(miri), any(target_arch = "x86", target_arch = "x86_64", target_arch = "arm",
+        target_arch = "aarch64", target_arch = "arm64ec", target_arch = "riscv32",
+        target_arch = "riscv64", target_arch = "loongarch64", target_arch = "s390x")) => {
+        #[inline(always)]
+        unsafe fn pointer_escapes(ptr: *mut MaybeUninit<u8>) {
+            unsafe { core::arch::asm!("/* {0} */", in(reg) ptr) }
+        }
+    }
+    _ => {
+        #[inline(never)]
+        unsafe fn pointer_escapes(_: *mut MaybeUninit<u8>) {}
+    }
+}
 mod utf8_simd;
 
 #[cfg(test)]

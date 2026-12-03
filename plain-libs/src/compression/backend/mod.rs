@@ -1,7 +1,10 @@
 pub mod crc32;
-crate::cpu_features::cfg_select! {
-_ => { pub (crate) mod allocate ; pub (crate) mod c_api ; pub (crate) mod deflate ; pub (crate) mod inflate ; pub (crate) const MIN_WBITS : i32 = 8 ; pub (crate) const MAX_WBITS : i32 = 15 ; }
-}
+pub(crate) mod allocate;
+pub(crate) mod c_api;
+pub(crate) mod deflate;
+pub(crate) mod inflate;
+pub(crate) const MIN_WBITS: i32 = 8;
+pub(crate) const MAX_WBITS: i32 = 15;
 
 mod stable;
 mod weak_slice;

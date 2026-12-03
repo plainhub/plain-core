@@ -39,11 +39,6 @@ pub fn is_enabled_avx2_and_bmi2() -> bool {
     false
 }
 
-
-
-macro_rules ! cfg_select { ({ $ ($ tt : tt) * }) => { { $ crate::cpu_features::cfg_select ! { $ ($ tt) * } } } ; (_ => { $ ($ output : tt) * }) => { $ ($ output) * } ; ($ cfg : meta => $ output : tt $ ($ ($ rest : tt) +) ?) => { # [cfg ($ cfg)] $ crate::cpu_features::cfg_select ! { _ => $ output } $ (# [cfg (not ($ cfg))] $ crate::cpu_features::cfg_select ! { $ ($ rest) + }) ? } }
-pub(crate) use cfg_select;
-
 #[inline(always)]
 pub(crate) fn is_enabled_avx2() -> bool {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -80,10 +75,6 @@ pub(crate) fn is_enabled_sse42() -> bool {
     }
 }
 
-
-
-
-
 #[inline(always)]
 pub(crate) fn is_enabled_neon() -> bool {
     #[cfg(target_arch = "aarch64")]
@@ -95,8 +86,6 @@ pub(crate) fn is_enabled_neon() -> bool {
         false
     }
 }
-
-
 
 #[inline(always)]
 pub(crate) fn is_enabled_simd128() -> bool {

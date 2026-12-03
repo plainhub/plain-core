@@ -1,6 +1,15 @@
 use super::super::{BitMask, Tag};
 use core::{mem, ptr};
-cfg_if! { if #[cfg (any (target_pointer_width = "64" , target_arch = "aarch64" , target_arch = "x86_64" , target_arch = "wasm32" ,))] { type GroupWord = u64 ; type NonZeroGroupWord = core::num::NonZeroU64 ; } else { type GroupWord = u32 ; type NonZeroGroupWord = core::num::NonZeroU32 ; } }
+core::cfg_select! {
+    any(target_pointer_width = "64", target_arch = "aarch64", target_arch = "x86_64", target_arch = "wasm32") => {
+        type GroupWord = u64;
+        type NonZeroGroupWord = core::num::NonZeroU64;
+    }
+    _ => {
+        type GroupWord = u32;
+        type NonZeroGroupWord = core::num::NonZeroU32;
+    }
+}
 pub(crate) type BitMaskWord = GroupWord;
 pub(crate) type NonZeroBitMaskWord = NonZeroGroupWord;
 pub(crate) const BITMASK_STRIDE: usize = 8;

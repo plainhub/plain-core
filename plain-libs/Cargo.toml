@@ -53,8 +53,8 @@ description = "Reusable cryptography, media, file, format and native components"
 "image" = ["dep:num-traits", "dep:bitflags", "compression"]
 "zip" = ["compression"]
 
-"compression" = ["dep:cfg-if"]
-"encoding" = ["dep:cfg-if"]
+"compression" = []
+"encoding" = []
 
 [dependencies]
 prost = { version = "=0.14.6", default-features = false, features = ["derive", "std"], optional = true }
@@ -70,7 +70,6 @@ slab = { version = "=0.4.12", optional = true }
 socket2 = { version = "=0.6.5", features = ["all"], optional = true }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"], optional = true }
 
-cfg-if = { version = "=1.0.5", optional = true }
 num-traits = { version = "=0.2.19", optional = true }
 bitflags = { version = "=2.13.2", optional = true }
 

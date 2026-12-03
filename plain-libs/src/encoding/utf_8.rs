@@ -2,7 +2,7 @@ use super::*;
 use crate::encoding::ascii::validate_ascii;
 use crate::encoding::handles::*;
 use crate::encoding::variant::*;
-cfg_if::cfg_if! { if #[cfg(all())] { # [inline (always)] fn unlikely (b : bool) -> bool { b } # [inline (always)] fn likely (b : bool) -> bool { b } } }
+
 #[repr(align(64))]
 pub struct Utf8Data {
     pub table: [u8; 384],
@@ -30,7 +30,39 @@ pub static UTF8_DATA: Utf8Data = Utf8Data {
         4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
     ],
 };
-cfg_if::cfg_if! { if # [cfg (all (target_arch = "aarch64" , target_feature = "neon"))] { # [inline (always)] fn fast_utf8_valid_up_to (src : & [u8]) -> Option < usize > { if src . len () >= 64 { Some (match unsafe { crate::encoding::utf8_simd::implementation::aarch64::neon::validate_utf8_compat (src) } { Ok (_) => src . len () , Err (e) => e . valid_up_to () , }) } else { None } } } else if # [cfg (target_feature = "avx2")] { # [inline (always)] fn fast_utf8_valid_up_to (src : & [u8]) -> Option < usize > { if src . len () >= 64 { Some (match unsafe { crate::encoding::utf8_simd::implementation::x86::avx2::validate_utf8_compat (src) } { Ok (_) => src . len () , Err (e) => e . valid_up_to () , }) } else { None } } } else if # [cfg (target_feature = "sse4.2")] { # [inline (always)] fn fast_utf8_valid_up_to (src : & [u8]) -> Option < usize > { if src . len () >= 64 { if crate::cpu_features::is_enabled_avx2() { Some (match unsafe { crate::encoding::utf8_simd::implementation::x86::avx2::validate_utf8_compat (src) } { Ok (_) => src . len () , Err (e) => e . valid_up_to () , }) } else { Some (match unsafe { crate::encoding::utf8_simd::implementation::x86::sse42::validate_utf8_compat (src) } { Ok (_) => src . len () , Err (e) => e . valid_up_to () , }) } } else { None } } } else if # [cfg (target_feature = "sse")] { # [inline (always)] fn fast_utf8_valid_up_to (src : & [u8]) -> Option < usize > { if src . len () >= 64 { if crate::cpu_features::is_enabled_avx2() { Some (match unsafe { crate::encoding::utf8_simd::implementation::x86::avx2::validate_utf8_compat (src) } { Ok (_) => src . len () , Err (e) => e . valid_up_to () , }) } else if crate::cpu_features::is_enabled_sse42() { Some (match unsafe { crate::encoding::utf8_simd::implementation::x86::sse42::validate_utf8_compat (src) } { Ok (_) => src . len () , Err (e) => e . valid_up_to () , }) } else { None } } else { None } } } else if # [cfg (all (target_arch = "wasm32" , target_feature = "simd128"))] { # [inline (always)] fn fast_utf8_valid_up_to (src : & [u8]) -> Option < usize > { if src . len () >= 64 { Some (match unsafe { crate::encoding::utf8_simd::implementation::wasm32::simd128::validate_utf8_compat (src) } { Ok (_) => src . len () , Err (e) => e . valid_up_to () , }) } else { None } } } else { # [inline (always)] fn fast_utf8_valid_up_to (_src : & [u8]) -> Option < usize > { None } } }
+#[inline(always)]
+fn fast_utf8_valid_up_to(src: &[u8]) -> Option<usize> {
+    if src.len() < 64 {
+        return None;
+    }
+    let result: Result<(), super::utf8_simd::compat::Utf8Error> = core::cfg_select! {
+        all(target_arch = "aarch64", target_feature = "neon") => {
+            Some(unsafe { super::utf8_simd::implementation::aarch64::neon::validate_utf8_compat(src) })
+        }
+        target_feature = "avx2" => {
+            Some(unsafe { super::utf8_simd::implementation::x86::avx2::validate_utf8_compat(src) })
+        }
+        any(target_feature = "sse4.2", target_feature = "sse") => {
+            if crate::cpu_features::is_enabled_avx2() {
+                Some(unsafe { super::utf8_simd::implementation::x86::avx2::validate_utf8_compat(src) })
+            } else if cfg!(target_feature = "sse4.2") || crate::cpu_features::is_enabled_sse42() {
+                Some(unsafe { super::utf8_simd::implementation::x86::sse42::validate_utf8_compat(src) })
+            } else {
+                None
+            }
+        }
+        all(target_arch = "wasm32", target_feature = "simd128") => {
+            Some(unsafe { super::utf8_simd::implementation::wasm32::simd128::validate_utf8_compat(src) })
+        }
+
+        _ => { None }
+    }?;
+    Some(match result {
+        Ok(_) => src.len(),
+        Err(error) => error.valid_up_to(),
+    })
+}
+
 pub fn utf8_valid_up_to(src: &[u8]) -> usize {
     if let Some(up_to) = fast_utf8_valid_up_to(src) {
         return up_to;
@@ -49,15 +81,15 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                 }
             }
         };
-        if likely(read + 4 <= src.len()) {
+        if read + 4 <= src.len() {
             'inner: loop {
-                if likely(in_inclusive_range8(byte, 0xC2, 0xDF)) {
+                if in_inclusive_range8(byte, 0xC2, 0xDF) {
                     let second = unsafe { *(src.get_unchecked(read + 1)) };
                     if !in_inclusive_range8(second, 0x80, 0xBF) {
                         break 'outer;
                     }
                     read += 2;
-                    if likely(read + 4 <= src.len()) {
+                    if read + 4 <= src.len() {
                         byte = unsafe { *(src.get_unchecked(read)) };
                         if byte < 0x80 {
                             read += 1;
@@ -67,7 +99,7 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                     }
                     break 'inner;
                 }
-                if likely(byte < 0xF0) {
+                if byte < 0xF0 {
                     'three: loop {
                         let second = unsafe { *(src.get_unchecked(read + 1)) };
                         let third = unsafe { *(src.get_unchecked(read + 2)) };
@@ -79,12 +111,12 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                             break 'outer;
                         }
                         read += 3;
-                        if likely(read + 4 <= src.len()) {
+                        if read + 4 <= src.len() {
                             byte = unsafe { *(src.get_unchecked(read)) };
                             if in_inclusive_range8(byte, 0xE0, 0xEF) {
                                 continue 'three;
                             }
-                            if likely(byte < 0x80) {
+                            if byte < 0x80 {
                                 read += 1;
                                 continue 'outer;
                             }
@@ -106,7 +138,7 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                     break 'outer;
                 }
                 read += 4;
-                if likely(read + 4 <= src.len()) {
+                if read + 4 <= src.len() {
                     byte = unsafe { *(src.get_unchecked(read)) };
                     if byte < 0x80 {
                         read += 1;

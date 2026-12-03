@@ -272,12 +272,14 @@ pub enum Grain {
 
 impl Default for Grain {
     fn default() -> Self {
-        cfg_if::cfg_if! {
-            if #[cfg(feature = "bitdepth_8")] {
+        core::cfg_select! {
+            feature = "bitdepth_8" => {
                 Self::Bpc8(Default::default())
-            } else if #[cfg(feature = "bitdepth_16")] {
+            }
+            feature = "bitdepth_16" => {
                 Self::Bpc16(Default::default())
-            } else {
+            }
+            _ => {
                 compile_error!("No bitdepths enabled");
             }
         }
