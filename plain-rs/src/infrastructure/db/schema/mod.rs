@@ -1,8 +1,8 @@
 #[cfg(feature = "library")]
 mod audit_event;
-use plain_libs::rusqlite::Connection;
+use plain_libs::rusqlite::{Connection, Transaction, TransactionBehavior};
 
-pub(crate) const VERSION: i32 = 1;
+pub(crate) const VERSION: i32 = 2;
 
 #[cfg(feature = "chat")]
 mod app_file;
@@ -94,10 +94,29 @@ pub(crate) fn init(conn: &Connection) -> plain_libs::rusqlite::Result<()> {
     trashed_sms::init(conn)?;
     #[cfg(feature = "library")]
     media_play_history::init(conn)?;
-    conn.pragma_update(None, "user_version", VERSION)?;
-    Ok(())
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let version: i32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 1 {
+        let needs_bookmark: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='volumes')
+                AND NOT EXISTS(SELECT 1 FROM pragma_table_info('volumes') WHERE name='bookmark')",
+            [],
+            |row| row.get(0),
+        )?;
+        if needs_bookmark {
+            tx.execute_batch(include_str!("../../../../../schema/migrations/002_volume_bookmark.sql"))?;
+        }
+    }
+    if version < VERSION {
+        tx.pragma_update(None, "user_version", VERSION)?;
+    }
+    tx.commit()
 }
 
 #[cfg(test)]
 #[path = "../../../../../tests/plain-rs/unit/infrastructure/db/schema/mod.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "library"))]
+#[path = "../../../../../tests/plain-rs/unit/infrastructure/db/schema/upgrade.rs"]
+mod upgrade_tests;

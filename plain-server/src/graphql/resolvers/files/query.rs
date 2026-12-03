@@ -1,6 +1,6 @@
 use crate::graphql::resolvers::files::types::{
     AudioFileInfo, DriveType, File, FileInfo, ImageFileInfo, Location, MediaFileInfo, Mount,
-    VideoFileInfo,
+    VideoFileInfo, VolumeBookmark,
 };
 use crate::graphql::types::facts::{flag, integer, list, rows, text};
 use crate::http::auth::public_gate;
@@ -12,6 +12,7 @@ use plain_libs::serde_json::{Value, json};
 use plain_rs::features::access::AccessFeature;
 use plain_rs::features::prefs::settings::FileSortBy;
 use plain_rs::features::services::files::browse as file_reads;
+use plain_rs::infrastructure::db::Db;
 use plain_rs::infrastructure::types::{Instant, Long};
 use std::path::Path;
 use std::sync::Arc;
@@ -23,6 +24,12 @@ pub struct FilesQuery;
 
 #[Object]
 impl FilesQuery {
+    /// List local folder access bookmarks in selection order.
+    #[graphql(guard = "crate::http::auth::public_gate::LocalOwner")]
+    fn volume_bookmarks(&self, ctx: &Context<'_>) -> plain_graphql::Result<Vec<VolumeBookmark>> {
+        Ok(ctx.data::<Arc<Db>>()?.volume_bookmarks()?.into_iter().map(Into::into).collect())
+    }
+
     async fn indexed_files(
         &self,
         ctx: &Context<'_>,

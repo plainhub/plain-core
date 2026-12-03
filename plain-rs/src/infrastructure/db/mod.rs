@@ -30,6 +30,8 @@ pub use repositories::{
     audio_catalog, audio_queue, favorite_folder, files, image_catalog, image_editor_project,
     media_play_history, notes_feeds, tag,
 };
+#[cfg(feature = "library")]
+pub use repositories::volume_bookmarks::VolumeBookmark;
 #[cfg(feature = "chat")]
 pub use repositories::{bookmark, chat_store};
 

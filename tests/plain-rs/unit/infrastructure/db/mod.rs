@@ -26,7 +26,7 @@ fn open_creates_every_table_once() {
             |conn| conn.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
         )
         .unwrap(),
-        1
+        2
     );
     let tables: Vec<String> = db.with_conn(|conn| {
         let mut stmt = conn

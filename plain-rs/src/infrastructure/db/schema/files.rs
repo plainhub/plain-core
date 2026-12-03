@@ -14,7 +14,8 @@ pub(crate) fn init(connection: &Connection) -> plain_libs::rusqlite::Result<()> 
     last_scan_at TEXT,
     last_scan_status TEXT CHECK(last_scan_status IN ('COMPLETED','CANCELED','FAILED')),
     last_scan_count INTEGER CHECK(last_scan_count>=0),
-    last_scan_total INTEGER CHECK(last_scan_total>=0)
+    last_scan_total INTEGER CHECK(last_scan_total>=0),
+    bookmark BLOB
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS files (

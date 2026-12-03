@@ -183,6 +183,13 @@ type VideoFileInfo {
 	location: Location
 }
 
+type VolumeBookmark {
+	id: ID!
+	path: String!
+	alias: String!
+	bookmark: String!
+}
+
 extend type Mutation {
 	cacheZipEntry(path: String!): String!
 	copyFileToDirectory(src: String!, directory: String!, name: String!): String!
@@ -200,6 +207,10 @@ extend type Mutation {
 	"""
 	deleteMediaItems(type: MediaDataType!, query: String!): DeleteReceipt!
 	deleteTrashedFiles(paths: [String!]!): ActionResult!
+	"""
+	Remove a local folder access bookmark.
+	"""
+	deleteVolumeBookmark(id: ID!): Boolean!
 	extractZipArchive(path: String!, target: String!): String!
 	mergeAppFileChunks(fileId: String!, totalChunks: Int!, fileName: String!, totalSize: Long!): MergeTask!
 	"""
@@ -212,6 +223,14 @@ extend type Mutation {
 	renameFile(path: String!, name: String!): String
 	restoreFiles(paths: [String!]!): ActionResult!
 	restoreMediaItems(type: MediaDataType!, query: String!): ActionResult!
+	"""
+	Save a local folder access bookmark or refresh it by volume ID.
+	"""
+	saveVolumeBookmark(id: ID, path: String!, bookmark: String!): VolumeBookmark!
+	"""
+	Set the display alias for a bookmarked volume.
+	"""
+	setVolumeBookmarkAlias(id: ID!, alias: String!): String!
 	trashFiles(paths: [String!]!): ActionResult!
 	trashMediaItems(type: MediaDataType!, query: String!): ActionResult!
 	writeTextFile(path: String!, content: String!, overwrite: Boolean!): File!
@@ -248,4 +267,8 @@ extend type Query {
 	trashedFileCount(query: String!): Int!
 	trashedFiles(query: String!, offset: Int!, limit: Int!): [File!]!
 	uploadedChunks(fileId: String!): [UploadedChunk!]!
+	"""
+	List local folder access bookmarks in selection order.
+	"""
+	volumeBookmarks: [VolumeBookmark!]!
 }

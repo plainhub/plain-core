@@ -3,7 +3,7 @@
 -- Generate: node scripts/gen-db-schema-sql.mjs --write
 -- Check: node scripts/gen-db-schema-sql.mjs
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 
 CREATE TABLE IF NOT EXISTS app_files (
     id TEXT NOT NULL PRIMARY KEY CHECK(length(id)>0),
@@ -193,7 +193,8 @@ CREATE TABLE IF NOT EXISTS volumes (
     last_scan_at TEXT,
     last_scan_status TEXT CHECK(last_scan_status IN ('COMPLETED','CANCELED','FAILED')),
     last_scan_count INTEGER CHECK(last_scan_count>=0),
-    last_scan_total INTEGER CHECK(last_scan_total>=0)
+    last_scan_total INTEGER CHECK(last_scan_total>=0),
+    bookmark BLOB
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS files (

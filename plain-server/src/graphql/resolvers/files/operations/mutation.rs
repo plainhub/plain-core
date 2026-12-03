@@ -2,12 +2,13 @@
 //! actions and the resumable-upload merge state.
 //!
 use super::{MergeTask, STORAGE, merge_task, prefs};
-use crate::graphql::resolvers::files::types::File;
+use crate::graphql::resolvers::files::types::{File, VolumeBookmark};
 use crate::graphql::resolvers::media::query::MediaDataType;
 use crate::graphql::types::ActionResult;
 use crate::http::auth::public_gate;
-use plain_graphql::{Context, Object};
+use plain_graphql::{Context, ID, Object};
 use plain_libs::serde_json::{Value, json};
+use plain_libs::utils::base64::base64_decode_checked;
 use plain_rs::features::access_error::AccessErrorCode;
 use plain_rs::features::services::files::provider_query as provider_plan;
 use plain_rs::features::services::files::provider_query::Provider;
@@ -19,6 +20,38 @@ pub struct FileOpsMutation;
 
 #[Object]
 impl FileOpsMutation {
+    /// Save a local folder access bookmark or refresh it by volume ID.
+    #[graphql(guard = "crate::http::auth::public_gate::LocalOwner")]
+    fn save_volume_bookmark(
+        &self,
+        ctx: &Context<'_>,
+        id: Option<ID>,
+        path: String,
+        bookmark: String,
+    ) -> plain_graphql::Result<VolumeBookmark> {
+        let bookmark = base64_decode_checked(&bookmark)?;
+        Ok(ctx.data::<Arc<Db>>()?
+            .save_volume_bookmark(id.as_ref().map(|id| id.as_str()), &path, &bookmark)?
+            .into())
+    }
+
+    /// Set the display alias for a bookmarked volume.
+    #[graphql(guard = "crate::http::auth::public_gate::LocalOwner")]
+    fn set_volume_bookmark_alias(
+        &self,
+        ctx: &Context<'_>,
+        id: ID,
+        alias: String,
+    ) -> plain_graphql::Result<String> {
+        Ok(ctx.data::<Arc<Db>>()?.set_volume_bookmark_alias(id.as_str(), &alias)?)
+    }
+
+    /// Remove a local folder access bookmark.
+    #[graphql(guard = "crate::http::auth::public_gate::LocalOwner")]
+    fn delete_volume_bookmark(&self, ctx: &Context<'_>, id: ID) -> plain_graphql::Result<bool> {
+        Ok(ctx.data::<Arc<Db>>()?.delete_volume_bookmark(id.as_str())?)
+    }
+
     async fn create_file(&self, ctx: &Context<'_>, path: String) -> plain_graphql::Result<File> {
         public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
         let record = plain_rs::features::services::files::writes::execute(

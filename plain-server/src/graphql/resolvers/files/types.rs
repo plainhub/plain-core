@@ -48,6 +48,25 @@ pub struct Mount {
     pub disk_model: String,
 }
 
+#[derive(SimpleObject)]
+pub struct VolumeBookmark {
+    pub id: ID,
+    pub path: String,
+    pub alias: String,
+    pub bookmark: String,
+}
+
+impl From<plain_rs::infrastructure::db::VolumeBookmark> for VolumeBookmark {
+    fn from(record: plain_rs::infrastructure::db::VolumeBookmark) -> Self {
+        Self {
+            id: ID(record.id),
+            path: record.path,
+            alias: record.alias,
+            bookmark: plain_libs::utils::base64::base64_encode(&record.bookmark),
+        }
+    }
+}
+
 /// One entry of a directory listing or a search page.
 #[derive(SimpleObject, Clone, Debug)]
 #[graphql(complex)]

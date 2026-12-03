@@ -465,7 +465,7 @@ impl Db {
     pub fn refresh_volume_availability(&self) -> plain_libs::rusqlite::Result<()> {
         self.with_conn(|conn| {
             let volumes = conn
-                .prepare("SELECT id,identity,path FROM volumes WHERE instr(path,'://')=0")?
+                .prepare("SELECT id,identity,path FROM volumes WHERE bookmark IS NULL AND instr(path,'://')=0")?
                 .query_map([], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -607,7 +607,7 @@ impl Db {
 
     pub fn volumes(&self) -> plain_libs::rusqlite::Result<Vec<VolumeRow>> {
         self.with_conn(|conn| {
-            conn.prepare("SELECT id,identity,path,is_available,index_mode,included_dirs,excluded_dirs,last_scan_at,last_scan_status,last_scan_count,last_scan_total,alias FROM volumes ORDER BY path")?
+            conn.prepare("SELECT id,identity,path,is_available,index_mode,included_dirs,excluded_dirs,last_scan_at,last_scan_status,last_scan_count,last_scan_total,alias FROM volumes WHERE bookmark IS NULL ORDER BY path")?
                 .query_map([], |row| {
                     let path: String = row.get(2)?;
                     let path = if path.contains("://") { path } else { crate::features::files::index_scope::normalized(Path::new(&path)) };
