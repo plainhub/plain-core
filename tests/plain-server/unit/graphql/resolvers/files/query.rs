@@ -432,7 +432,7 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
              "alias":"","driveType":"INTERNAL_STORAGE","diskId":""},
             {"id":"path:/storage/1234-5678","name":"","path":"/storage/1234-5678",
              "mountPoint":"/storage/1234-5678","fsType":"vfat","totalBytes":10,"usedBytes":4,
-             "freeBytes":6,"remote":false,"alias":"USB","driveType":"USB_STORAGE","diskId":"1234"},
+             "freeBytes":6,"remote":false,"alias":"Host alias","label":"USB","driveType":"USB_STORAGE","diskId":"1234"},
         ]),
         other => panic!("unexpected host call {other}"),
     });
@@ -443,7 +443,7 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
     let response = schema
         .execute(
             r#"query { mounts { id name mountPoint fsType totalBytes usedBytes
-                                remote alias driveType diskId } }"#,
+                                remote driveType diskId } }"#,
         )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -454,7 +454,8 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
     assert_eq!(mounts[0]["usedBytes"], 40);
     assert_eq!(mounts[1]["usedBytes"], 4);
     assert_eq!(mounts[1]["driveType"], "USB_STORAGE");
-    assert_eq!(mounts[1]["alias"], "", "host metadata cannot override the volume alias store");
+    assert_eq!(mounts[1]["name"], "USB");
+    assert_eq!(mounts[1]["diskId"], "1234");
 }
 
 /// The bookmarks come straight out of Rust SQLite — the host is never
@@ -1088,31 +1089,7 @@ async fn audio_duration_selection_preserves_permission_and_probe_errors() {
 }
 
 #[tokio::test]
-async fn mount_labels_and_disk_ids_are_available_in_the_main_schema() {
-    struct Volumes;
-    #[plain_graphql::Object]
-    impl Volumes {
-        async fn mounts(&self) -> Vec<Mount> {
-            vec![mount(
-                &json!({"name":"usb1","label":"Photos","diskId":"disk:example"}),
-            )]
-        }
-    }
-    let schema = plain_graphql::Schema::new(
-        Volumes,
-        plain_graphql::EmptyMutation,
-        plain_graphql::EmptySubscription,
-    );
-    let response = schema.execute("{mounts{name label diskId}}").await;
-    assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(
-        response.data.into_json().unwrap(),
-        json!({"mounts":[{"name":"usb1","label":"Photos","diskId":"disk:example"}]})
-    );
-}
-
-#[tokio::test]
-async fn mount_schema_exposes_used_capacity_and_disk_reference() {
+async fn mount_schema_exposes_one_name_used_capacity_and_disk_reference() {
     let (_directory, schema) = fixture(GRANTED);
     let response = schema
         .execute("{mount:__type(name:\"Mount\"){fields{name}} disk:__type(name:\"Disk\"){fields{name}}}")
@@ -1123,8 +1100,10 @@ async fn mount_schema_exposes_used_capacity_and_disk_reference() {
     let disk = data["disk"]["fields"].as_array().unwrap();
     assert!(mount.iter().any(|field| field["name"] == "diskId"));
     assert!(mount.iter().any(|field| field["name"] == "usedBytes"));
-    assert!(mount.iter().all(|field| field["name"] != "diskModel"));
-    assert!(mount.iter().all(|field| field["name"] != "freeBytes"));
+    assert!(mount.iter().any(|field| field["name"] == "name"));
+    for removed in ["alias", "displayName", "label", "diskModel", "freeBytes"] {
+        assert!(mount.iter().all(|field| field["name"] != removed));
+    }
     assert!(disk.iter().any(|field| field["name"] == "model"));
 }
 

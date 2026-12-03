@@ -145,17 +145,14 @@ enum MergeTaskStatus {
 type Mount {
 	id: ID!
 	name: String!
-	displayName: String!
 	path: String!
 	mountPoint: String!
 	fsType: String!
 	totalBytes: Long!
 	usedBytes: Long!
 	remote: Boolean!
-	alias: String!
 	driveType: DriveType!
 	diskId: String!
-	label: String!
 }
 
 type UploadedChunk {

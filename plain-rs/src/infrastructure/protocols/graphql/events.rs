@@ -60,7 +60,7 @@ pub const EVENTS: &[EventSpec] = &[
         event: crate::infrastructure::events::MOUNTS_CHANGED,
         aliases: &["ACCESS_UPDATED"],
         invalidation: false,
-        selection: "{ id name displayName path mountPoint fsType totalBytes usedBytes remote alias driveType diskId label }",
+        selection: "{ id name path mountPoint fsType totalBytes usedBytes remote driveType diskId }",
         access: &[],
         capability: None,
     },

@@ -375,7 +375,6 @@ fn mount(item: &Value) -> Mount {
     Mount {
         id: plain_graphql::ID(plain_rs::features::services::files::mounts::mount_id(item)),
         name: text(item, "name"),
-        display_name: text(item, "displayName"),
         path: text(item, "path"),
         mount_point: item
             .get("mountPoint")
@@ -394,10 +393,8 @@ fn mount(item: &Value) -> Mount {
                 }),
         ),
         remote: flag(item, "remote"),
-        alias: text(item, "alias"),
         drive_type: DriveType::parse(&text(item, "driveType")),
         disk_id: text(item, "diskId"),
-        label: text(item, "label"),
     }
 }
 

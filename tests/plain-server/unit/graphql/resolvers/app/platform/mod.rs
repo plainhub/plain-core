@@ -160,9 +160,9 @@ async fn public_mount_alias_is_database_owned_and_ignores_retired_preferences() 
     let prefs_path = directory.path().join("prefs.json");
     let before = std::fs::read(&prefs_path).unwrap();
     let executor = core.native_graphql().unwrap();
-    let query = executor.execute("{ mounts { id alias } }".into()).await;
+    let query = executor.execute("{ mounts { id name } }".into()).await;
     assert!(query.errors.is_empty(), "{:?}", query.errors);
-    assert_eq!(query.data.into_json().unwrap()["mounts"][0]["alias"], "");
+    assert_eq!(query.data.into_json().unwrap()["mounts"][0]["name"], "Fixture volume");
     for (input, expected) in [(" Photos ", "Photos"), ("", "")] {
         let response = executor
             .execute(
@@ -197,11 +197,11 @@ async fn public_mount_alias_is_database_owned_and_ignores_retired_preferences() 
             })
             .unwrap();
         assert_eq!(alias, expected);
-        let query = executor.execute("{ mounts { id alias } }".into()).await;
+        let query = executor.execute("{ mounts { id name } }".into()).await;
         assert!(query.errors.is_empty(), "{:?}", query.errors);
         assert_eq!(
-            query.data.into_json().unwrap()["mounts"][0]["alias"],
-            expected
+            query.data.into_json().unwrap()["mounts"][0]["name"],
+            if expected.is_empty() { "Fixture volume" } else { expected }
         );
     }
     let rejected = executor
@@ -247,12 +247,12 @@ async fn mount_alias_bookmarks_use_the_exact_grant_on_a_shared_filesystem() {
         }
     });
     let executor = core.native_graphql().unwrap();
-    let initial = executor.execute("{ mounts { id name alias } }".into()).await;
+    let initial = executor.execute("{ mounts { id name } }".into()).await;
     assert!(initial.errors.is_empty(), "{:?}", initial.errors);
     assert_eq!(initial.data.into_json().unwrap()["mounts"], plain_libs::serde_json::json!([
-        {"id":first_bookmark.id,"name":"First","alias":"First alias"},
-        {"id":second_bookmark.id,"name":"Second","alias":""},
-        {"id":"disk","name":"Disk","alias":"Disk alias"}
+        {"id":first_bookmark.id,"name":"First alias"},
+        {"id":second_bookmark.id,"name":"Second"},
+        {"id":"disk","name":"Disk alias"}
     ]));
     let remote_rename = || plain_graphql::Request::new(
         "mutation($id: ID!) { setMountAlias(id:$id, alias:\" Second alias \") }"
@@ -265,12 +265,12 @@ async fn mount_alias_bookmarks_use_the_exact_grant_on_a_shared_filesystem() {
     state.prefs.set("api_permissions", plain_libs::serde_json::json!(["FILES"])).unwrap();
     let rename = state.public.execute(remote_rename()).await;
     assert!(rename.errors.is_empty(), "{:?}", rename.errors);
-    let response = executor.execute("{ mounts { id alias displayName } }".into()).await;
+    let response = executor.execute("{ mounts { id name } }".into()).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(response.data.into_json().unwrap()["mounts"], plain_libs::serde_json::json!([
-        {"id":first_bookmark.id,"alias":"First alias","displayName":"First alias"},
-        {"id":second_bookmark.id,"alias":"Second alias","displayName":"Second alias"},
-        {"id":"disk","alias":"Disk alias","displayName":"Disk alias"}
+        {"id":first_bookmark.id,"name":"First alias"},
+        {"id":second_bookmark.id,"name":"Second alias"},
+        {"id":"disk","name":"Disk alias"}
     ]));
     let rejected = executor.execute(r#"mutation { setMountAlias(id:"removed",alias:"Rejected") }"#.into()).await;
     assert!(!rejected.errors.is_empty());
@@ -280,9 +280,9 @@ async fn mount_alias_bookmarks_use_the_exact_grant_on_a_shared_filesystem() {
         plain_libs::serde_json::json!({"id":second_bookmark.id})
     ))).await;
     assert!(reset.errors.is_empty(), "{:?}", reset.errors);
-    let response = executor.execute("{ mounts { id displayName } }".into()).await;
+    let response = executor.execute("{ mounts { id name } }".into()).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(response.data.into_json().unwrap()["mounts"][1]["displayName"], "Second");
+    assert_eq!(response.data.into_json().unwrap()["mounts"][1]["name"], "Second");
     core.stop_core().await;
     provider.abort();
 }

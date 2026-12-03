@@ -28,7 +28,7 @@ async fn mount_alias_snapshot_starts_current_and_tracks_committed_changes() {
     let handle = executor.open_subscriptions(Default::default()).unwrap();
     let session = executor.subscription_session(handle).unwrap();
     session.send(&json!({"type":"subscribe","id":"mounts","payload":{
-        "query":"subscription { mountsChanged { id displayName } }"
+        "query":"subscription { mountsChanged { id name } }"
     }}).to_string()).unwrap();
     let next_mounts = || async {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -42,10 +42,13 @@ async fn mount_alias_snapshot_starts_current_and_tracks_committed_changes() {
             }
         }).await.unwrap()
     };
-    assert_eq!(next_mounts().await, json!([{"id":"fixture-mount","displayName":""}]));
+    assert_eq!(next_mounts().await, json!([{"id":"fixture-mount","name":"Folder"}]));
     let renamed = executor.execute(r#"mutation { setMountAlias(id:"fixture-mount", alias:"New title") }"#.into()).await;
     assert!(renamed.errors.is_empty(), "{:?}", renamed.errors);
-    assert_eq!(next_mounts().await, json!([{"id":"fixture-mount","displayName":"New title"}]));
+    assert_eq!(next_mounts().await, json!([{"id":"fixture-mount","name":"New title"}]));
+    let reset = executor.execute(r#"mutation { setMountAlias(id:"fixture-mount", alias:"") }"#.into()).await;
+    assert!(reset.errors.is_empty(), "{:?}", reset.errors);
+    assert_eq!(next_mounts().await, json!([{"id":"fixture-mount","name":"Folder"}]));
     reported.send_replace(json!([]));
     state.events.send(plain_rs::infrastructure::events::WsEvent::broadcast("ACCESS_UPDATED", "true".into())).unwrap();
     assert_eq!(next_mounts().await, json!([]));

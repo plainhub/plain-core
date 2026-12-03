@@ -27,7 +27,6 @@ impl DriveType {
 pub struct Mount {
     pub id: ID,
     pub name: String,
-    pub display_name: String,
     pub path: String,
     #[graphql(name = "mountPoint")]
     pub mount_point: String,
@@ -38,12 +37,10 @@ pub struct Mount {
     #[graphql(name = "usedBytes")]
     pub used_bytes: Long,
     pub remote: bool,
-    pub alias: String,
     #[graphql(name = "driveType")]
     pub drive_type: DriveType,
     #[graphql(name = "diskId")]
     pub disk_id: String,
-    pub label: String,
 }
 
 #[derive(SimpleObject)]

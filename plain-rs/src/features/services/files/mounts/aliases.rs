@@ -38,13 +38,12 @@ pub fn apply_aliases(db: &Db, facts: Value) -> Result<Value, String> {
                 .map(String::as_str)
                 .unwrap_or_default()
         };
-        let display_name = if alias.is_empty() && bookmark.is_some() {
-            mount["name"].as_str().unwrap_or_default()
-        } else {
-            alias
-        };
-        mount["displayName"] = Value::String(display_name.to_owned());
-        mount["alias"] = Value::String(alias.to_owned());
+        let name = [Some(alias), mount["name"].as_str(), mount["label"].as_str()]
+            .into_iter()
+            .flatten()
+            .find(|name| !name.is_empty())
+            .unwrap_or_default();
+        mount["name"] = Value::String(name.to_owned());
         resolved.push(mount);
     }
     Ok(Value::Array(resolved))
