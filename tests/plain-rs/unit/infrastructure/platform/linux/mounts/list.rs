@@ -15,9 +15,9 @@ fn block_usage_preserves_available_blocks_and_rejects_unrepresentable_sizes() {
 #[test]
 fn statfs_usage_reads_native_statistics_and_reports_invalid_paths() {
     let directory = plain_libs::temporary::tempdir().unwrap();
-    let (total, used, free) = statfs_usage(directory.path().to_str().unwrap()).unwrap();
+    let (total, used) = statfs_usage(directory.path().to_str().unwrap()).unwrap();
     assert!(total > 0);
-    assert_eq!(total, used + free);
+    assert!((0..=total).contains(&used));
     assert_eq!(statfs_usage("/fixture\0suffix"), None);
     assert_eq!(
         statfs_usage(directory.path().join("missing").to_str().unwrap()),
