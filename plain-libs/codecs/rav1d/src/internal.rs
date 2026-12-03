@@ -2,10 +2,7 @@ use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::bitdepth::BitDepth16;
 use crate::include::common::bitdepth::BitDepth8;
 use crate::include::common::bitdepth::BPC;
-use crate::include::dav1d::common::Rav1dDataProps;
 use crate::include::dav1d::data::Rav1dData;
-use crate::include::dav1d::dav1d::Rav1dDecodeFrameType;
-use crate::include::dav1d::dav1d::Rav1dEventFlags;
 use crate::include::dav1d::dav1d::Rav1dInloopFilterType;
 use crate::include::dav1d::headers::DRav1d;
 use crate::include::dav1d::headers::Dav1dFrameHeader;
@@ -55,7 +52,6 @@ use crate::src::mem::MemPool;
 use crate::src::msac::MsacContext;
 use crate::src::msac::Rav1dMsacDSPContext;
 use crate::src::pal::Rav1dPalDSPContext;
-use crate::src::picture::PictureFlags;
 use crate::src::picture::Rav1dThreadPicture;
 use crate::src::recon::rav1d_backup_ipred_edge;
 use crate::src::recon::rav1d_copy_pal_block_uv;
@@ -394,9 +390,7 @@ pub struct Rav1dState {
     pub(crate) operating_point_idc: c_uint,
     pub(crate) max_spatial_id: u8,
     pub(crate) drain: bool,
-    pub(crate) frame_flags: PictureFlags,
-    pub(crate) event_flags: Rav1dEventFlags,
-    pub(crate) cached_error_props: Rav1dDataProps,
+    pub(crate) new_temporal_unit: bool,
     pub(crate) cached_error: Option<Rav1dError>,
 }
 
@@ -427,7 +421,6 @@ pub struct Rav1dContext {
     pub(crate) strict_std_compliance: bool,
     pub(crate) output_invisible_frames: bool,
     pub(crate) inloop_filters: Rav1dInloopFilterType,
-    pub(crate) decode_frame_type: Rav1dDecodeFrameType,
 
     pub(crate) logger: Option<Rav1dLogger>,
 
@@ -655,12 +648,6 @@ pub(crate) struct TxLpfRightEdge {
 }
 
 impl TxLpfRightEdge {
-    pub fn new() -> Self {
-        Self {
-            inner: DisjointMut::default(),
-        }
-    }
-
     pub fn resize(&mut self, right_edge_size: usize, value: u8) {
         self.inner.resize(right_edge_size * 32 * 2, value)
     }
@@ -718,13 +705,6 @@ pub struct Rav1dFrameContextLf {
     // in-loop filter per-frame state keeping
     pub start_of_tile_row: Vec<u8>,
     pub restore_planes: LrRestorePlanes,
-}
-
-#[derive(Default)]
-#[repr(C)]
-pub struct Rav1dFrameContextTaskThreadPendingTasks {
-    pub head: Rav1dTaskIndex,
-    pub tail: Rav1dTaskIndex,
 }
 
 #[derive(Default)]
@@ -950,10 +930,6 @@ pub const CF_LEN: usize = 32 * 32;
 pub struct Cf([i32; CF_LEN]);
 
 impl Cf {
-    pub fn select<BD: BitDepth>(&self) -> &[BD::Coef; CF_LEN] {
-        FromBytes::ref_from_prefix(AsBytes::as_bytes(&self.0)).unwrap()
-    }
-
     pub fn select_mut<BD: BitDepth>(&mut self) -> &mut [BD::Coef; CF_LEN] {
         FromBytes::mut_from_prefix(AsBytes::as_bytes_mut(&mut self.0)).unwrap()
     }

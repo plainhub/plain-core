@@ -122,3 +122,24 @@ fn test_range_overlap() {
     assert!(!overlaps(..=7, 8..10));
     assert!(!overlaps(8..10, ..=7));
 }
+
+#[cfg(debug_assertions)]
+thread_local! {
+    pub(super) static CAPTURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn one_diagnostic_record_per_borrow() {
+    let data = DisjointMut::new(vec![0u8; 8]);
+    CAPTURES.set(0);
+    let left = data.index(0..4);
+    let mut right = data.index_mut(4..8);
+    right.copy_from_slice(&left);
+    assert_eq!(CAPTURES.get(), 2);
+    drop(left);
+    drop(right);
+    data.index_mut(..).fill(7);
+    assert_eq!(&*data.index(..), &[7; 8]);
+    assert_eq!(CAPTURES.get(), 4);
+}

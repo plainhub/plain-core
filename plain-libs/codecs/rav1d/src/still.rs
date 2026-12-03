@@ -4,7 +4,6 @@ use crate::include::dav1d::dav1d::Rav1dSettings;
 use crate::include::dav1d::headers::Rav1dPixelLayout;
 use crate::include::dav1d::picture::Rav1dPicture;
 use crate::src::c_arc::CArc;
-use crate::src::c_box::CBox;
 use crate::src::error::{Rav1dError, Rav1dResult};
 use crate::src::internal::Rav1dContext;
 use crate::src::lib::{rav1d_close, rav1d_get_picture, rav1d_open, rav1d_send_data};
@@ -42,7 +41,7 @@ pub fn decode(bytes: Vec<u8>, max_pixels: u32) -> Rav1dResult<Picture> {
     };
     let decoder = Decoder(Some(rav1d_open(&settings)?));
     let context = decoder.0.as_ref().unwrap();
-    let mut packet = Rav1dData::from(CArc::wrap(CBox::from_box(bytes.into_boxed_slice()))?);
+    let mut packet = Rav1dData::from(CArc::from(Arc::new(Box::into_pin(bytes.into_boxed_slice()))));
     let mut frame = Rav1dPicture::default();
     while !packet.as_ref().is_empty() {
         match rav1d_send_data(context, &mut packet) {

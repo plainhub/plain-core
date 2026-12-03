@@ -1,7 +1,5 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use crate::src::c_box::CBox;
-use crate::src::error::Rav1dResult;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::pin::Pin;
@@ -15,30 +13,10 @@ pub fn arc_into_raw<T: ?Sized>(arc: Arc<T>) -> NonNull<T> {
     unsafe { NonNull::new_unchecked(raw) }
 }
 
-/// A C/custom [`Arc`].
-///
-/// That is, it is analogous to an [`Arc`],
-/// but it lets you set a C-style `free` `fn` for deallocation
-/// instead of the normal [`Box`] (de)allocator.
-/// It can also store a normal [`Box`] as well.
-///
-/// It is built around the [`CBox`] abstraction.
-/// However, that necessitates a double indirection
-/// to reach the ptr through the [`Arc`] and [`CBox`].
-/// To remedy this and improve performance,
-/// a stable pointer is stored inline,
-/// removing the double indirection.
-/// This self-referential ptr is sound
-/// because the [`CBox`] is [`Pin`]ned.
-/// As long as [`Self::owner`] is never replaced
-/// without also re-updating [`Self::stable_ref`], this is sound.
-///
-/// Furthermore, storing this stable ref ptr like this
-/// allows for provenance projections of [`Self::stable_ref`],
-/// such as slicing it for a `CArc<[T]>` (see [`Self::slice_in_place`]).
+/// The pinned owner keeps packet slices valid as the decoder advances its view.
 #[derive(Debug)]
 pub struct CArc<T: ?Sized> {
-    owner: Arc<Pin<CBox<T>>>,
+    owner: Arc<Pin<Box<T>>>,
 
     /// The same as [`Self::stable_ref`] but it never changes.
     #[cfg(debug_assertions)]
@@ -106,9 +84,9 @@ impl<T: ?Sized> AsRef<T> for CArc<T> {
         }
 
         // SAFETY: [`Self::stable_ref`] is a ptr
-        // derived from [`Self::owner`]'s through [`CBox::as_ref`]
+        // derived from [`Self::owner`]'s through [`Box::as_ref`]
         // and is thus safe to dereference.
-        // The [`CBox`] is [`Pin`]ned and
+        // The [`Box`] is [`Pin`]ned and
         // [`Self::stable_ref`] is always updated on writes to [`Self::owner`],
         // so they are always in sync.
         unsafe { self.stable_ref.0.as_ref() }
@@ -140,8 +118,8 @@ impl<T: ?Sized> Clone for CArc<T> {
     }
 }
 
-impl<T: ?Sized> From<Arc<Pin<CBox<T>>>> for CArc<T> {
-    fn from(owner: Arc<Pin<CBox<T>>>) -> Self {
+impl<T: ?Sized> From<Arc<Pin<Box<T>>>> for CArc<T> {
+    fn from(owner: Arc<Pin<Box<T>>>) -> Self {
         let stable_ref = StableRef((*owner).as_ref().get_ref().into());
         Self {
             owner,
@@ -149,13 +127,6 @@ impl<T: ?Sized> From<Arc<Pin<CBox<T>>>> for CArc<T> {
             base_stable_ref: stable_ref,
             stable_ref,
         }
-    }
-}
-
-impl<T: ?Sized> CArc<T> {
-    pub fn wrap(owner: CBox<T>) -> Rav1dResult<Self> {
-        let owner = Arc::new(owner.into_pin()); // TODO fallible allocation
-        Ok(owner.into())
     }
 }
 
@@ -226,7 +197,7 @@ impl<T> RawArc<T> {
 }
 
 #[repr(transparent)]
-pub struct RawCArc<T: ?Sized>(RawArc<Pin<CBox<T>>>);
+pub struct RawCArc<T: ?Sized>(RawArc<Pin<Box<T>>>);
 
 impl<T: ?Sized> CArc<T> {
     /// Convert into a raw, opaque form suitable for C FFI.
@@ -264,15 +235,5 @@ impl<T> CArc<[T]> {
         first.slice_in_place(..mid);
         second.slice_in_place(mid..);
         (first, second)
-    }
-}
-
-impl<T> CArc<[T]>
-where
-    T: Default + 'static,
-{
-    pub fn zeroed_slice(size: usize) -> Rav1dResult<Self> {
-        let owned_slice = (0..size).map(|_| Default::default()).collect::<Box<[_]>>(); // TODO fallible allocation
-        Self::wrap(CBox::from_box(owned_slice))
     }
 }

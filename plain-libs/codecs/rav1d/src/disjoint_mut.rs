@@ -129,7 +129,7 @@ impl<'a, T: AsMutPtr> DisjointMutGuard<'a, T, [u8]> {
             #[cfg(debug_assertions)]
             parent: old_guard.parent,
             #[cfg(debug_assertions)]
-            bounds: mem::take(&mut old_guard.bounds),
+            bounds: old_guard.bounds.clone(),
         }
     }
 
@@ -145,7 +145,7 @@ impl<'a, T: AsMutPtr> DisjointMutGuard<'a, T, [u8]> {
             #[cfg(debug_assertions)]
             parent: old_guard.parent,
             #[cfg(debug_assertions)]
-            bounds: mem::take(&mut old_guard.bounds),
+            bounds: old_guard.bounds.clone(),
         }
     }
 }
@@ -189,7 +189,7 @@ impl<'a, T: AsMutPtr> DisjointImmutGuard<'a, T, [u8]> {
             #[cfg(debug_assertions)]
             parent: old_guard.parent,
             #[cfg(debug_assertions)]
-            bounds: mem::take(&mut old_guard.bounds),
+            bounds: old_guard.bounds.clone(),
         }
     }
 
@@ -205,7 +205,7 @@ impl<'a, T: AsMutPtr> DisjointImmutGuard<'a, T, [u8]> {
             #[cfg(debug_assertions)]
             parent: old_guard.parent,
             #[cfg(debug_assertions)]
-            bounds: mem::take(&mut old_guard.bounds),
+            bounds: old_guard.bounds.clone(),
         }
     }
 }
@@ -783,70 +783,46 @@ mod debug {
     use std::thread;
     use std::thread::ThreadId;
 
-    #[derive(Debug)]
+    #[derive(Clone, Debug, PartialEq)]
     pub(super) struct DisjointMutBounds {
         bounds: Bounds,
         mutable: bool,
         location: &'static Location<'static>,
-        backtrace: Backtrace,
         thread: ThreadId,
     }
 
-    impl Default for DisjointMutBounds {
-        fn default() -> Self {
-            Self {
-                bounds: Default::default(),
-                mutable: Default::default(),
-                location: Location::caller(),
-                backtrace: Backtrace::disabled(),
-                thread: thread::current().id(),
-            }
-        }
+    struct ActiveBorrow {
+        key: DisjointMutBounds,
+        backtrace: Backtrace,
     }
 
-    impl PartialEq for DisjointMutBounds {
-        fn eq(&self, other: &Self) -> bool {
-            self.bounds == other.bounds
-                && self.mutable == other.mutable
-                && self.location == other.location
-                && self.thread == other.thread
-        }
-    }
-
-    impl DisjointMutBounds {
+    impl ActiveBorrow {
         #[track_caller]
-        pub fn new(bounds: Bounds, mutable: bool) -> Self {
+        fn new(bounds: Bounds, mutable: bool) -> Self {
+            #[cfg(test)]
+            super::tests::CAPTURES.set(super::tests::CAPTURES.get() + 1);
             Self {
-                bounds,
-                mutable,
-                location: Location::caller(),
+                key: DisjointMutBounds {
+                    bounds,
+                    mutable,
+                    location: Location::caller(),
+                    thread: thread::current().id(),
+                },
                 backtrace: Backtrace::capture(),
-                thread: thread::current().id(),
             }
         }
 
-        pub fn check_overlaps(&self, existing: &Self) {
-            if !self.bounds.overlaps(&existing.bounds) {
-                return;
+        fn check_overlaps(&self, existing: &Self) {
+            if self.key.bounds.overlaps(&existing.key.bounds) {
+                panic!("\toverlapping DisjointMut:\n current: {self}\nexisting: {existing}");
             }
-            // Example:
-            //
-            //         overlapping DisjointMut:
-            //  current: &mut _[0..2] on ThreadId(2) at src/disjoint_mut.rs:855:24
-            // existing:    & _[0..1] on ThreadId(2) at src/disjoint_mut.rs:854:24
-            panic!("\toverlapping DisjointMut:\n current: {self}\nexisting: {existing}");
         }
     }
 
-    impl Display for DisjointMutBounds {
+    impl Display for ActiveBorrow {
         fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-            let Self {
-                bounds,
-                mutable,
-                location,
-                backtrace,
-                thread,
-            } = self;
+            let DisjointMutBounds { bounds, mutable, location, thread } = &self.key;
+            let backtrace = &self.backtrace;
             let mutable = if *mutable { "&mut" } else { "   &" };
             write!(f, "{mutable} _[{bounds}] on {thread:?} at {location}")?;
             if backtrace.status() == BacktraceStatus::Captured {
@@ -858,9 +834,9 @@ mod debug {
 
     #[derive(Default)]
     pub struct DisjointMutAllBounds {
-        mutable: Mutex<Vec<DisjointMutBounds>>,
+        mutable: Mutex<Vec<ActiveBorrow>>,
 
-        immutable: Mutex<Vec<DisjointMutBounds>>,
+        immutable: Mutex<Vec<ActiveBorrow>>,
     }
 
     impl DisjointMutAllBounds {
@@ -874,7 +850,7 @@ mod debug {
 
     impl<T: ?Sized + AsMutPtr> DisjointMut<T> {
         #[track_caller]
-        fn add_mut_bounds(&self, current: DisjointMutBounds) {
+        fn add_mut_bounds(&self, current: ActiveBorrow) {
             for existing in self.bounds.immutable.lock().iter() {
                 current.check_overlaps(existing);
             }
@@ -886,7 +862,7 @@ mod debug {
         }
 
         #[track_caller]
-        fn add_immut_bounds(&self, current: DisjointMutBounds) {
+        fn add_immut_bounds(&self, current: ActiveBorrow) {
             let mut_bounds = self.bounds.mutable.lock();
             for existing in mut_bounds.iter() {
                 current.check_overlaps(existing);
@@ -902,7 +878,7 @@ mod debug {
             };
             let idx = all_bounds
                 .iter()
-                .position(|r| r == bounds)
+                .position(|r| &r.key == bounds)
                 .expect("Expected range {range:?} to be in the active ranges");
             all_bounds.remove(idx);
         }
@@ -911,8 +887,9 @@ mod debug {
     impl<'a, T: ?Sized + AsMutPtr, V: ?Sized> DisjointMutGuard<'a, T, V> {
         #[track_caller]
         pub fn new(parent: &'a DisjointMut<T>, slice: &'a mut V, bounds: Bounds) -> Self {
-            parent.add_mut_bounds(DisjointMutBounds::new(bounds.clone(), true));
-            let bounds = DisjointMutBounds::new(bounds, true);
+            let current = ActiveBorrow::new(bounds, true);
+            let bounds = current.key.clone();
+            parent.add_mut_bounds(current);
             Self {
                 parent,
                 slice,
@@ -931,8 +908,9 @@ mod debug {
     impl<'a, T: ?Sized + AsMutPtr, V: ?Sized> DisjointImmutGuard<'a, T, V> {
         #[track_caller]
         pub fn new(parent: &'a DisjointMut<T>, slice: &'a V, bounds: Bounds) -> Self {
-            parent.add_immut_bounds(DisjointMutBounds::new(bounds.clone(), false));
-            let bounds = DisjointMutBounds::new(bounds, false);
+            let current = ActiveBorrow::new(bounds, false);
+            let bounds = current.key.clone();
+            parent.add_immut_bounds(current);
             Self {
                 parent,
                 slice,

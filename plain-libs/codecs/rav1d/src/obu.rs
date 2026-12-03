@@ -4,9 +4,7 @@ use crate::include::common::intops::clip_u8;
 use crate::include::common::intops::ulog2;
 use crate::include::dav1d::common::Rav1dDataProps;
 use crate::include::dav1d::data::Rav1dData;
-use crate::include::dav1d::dav1d::Rav1dDecodeFrameType;
 use crate::include::dav1d::headers::DRav1d;
-use crate::include::dav1d::headers::Dav1dSequenceHeader;
 use crate::include::dav1d::headers::Rav1dAdaptiveBoolean;
 use crate::include::dav1d::headers::Rav1dChromaSamplePosition;
 use crate::include::dav1d::headers::Rav1dColorPrimaries;
@@ -56,7 +54,6 @@ use crate::src::c_arc::CArc;
 use crate::src::decode::rav1d_submit_frame;
 use crate::src::env::get_poc_diff;
 use crate::src::error::Rav1dError::EINVAL;
-use crate::src::error::Rav1dError::ENOENT;
 use crate::src::error::Rav1dError::ERANGE;
 use crate::src::error::Rav1dResult;
 use crate::src::getbits::GetBits;
@@ -67,7 +64,6 @@ use crate::src::internal::Rav1dTileGroupHeader;
 use crate::src::levels::ObuMetaType;
 use crate::src::log::Rav1dLog as _;
 use crate::src::picture::rav1d_picture_copy_props;
-use crate::src::picture::PictureFlags;
 use crate::src::thread_task::FRAME_ERROR;
 use std::array;
 use std::cmp;
@@ -555,51 +551,6 @@ fn parse_seq_hdr(
         film_grain_present,
         operating_parameter_info,
     })
-}
-
-pub(crate) fn rav1d_parse_sequence_header(
-    mut data: &[u8],
-) -> Rav1dResult<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>> {
-    let mut res = Err(ENOENT);
-
-    while !data.is_empty() {
-        let gb = &mut GetBits::new(data);
-
-        gb.get_bit(); // obu_forbidden_bit
-        let r#type = Rav1dObuType::from_repr(gb.get_bits(4) as usize);
-        let has_extension = gb.get_bit();
-        let has_length_field = gb.get_bit();
-        gb.get_bits(1 + has_extension as i32 * 8); // reserved
-
-        // obu length field
-        let obu_end = if has_length_field {
-            let len = gb.get_uleb128() as usize;
-            let len = gb.byte_pos() + len;
-            if len > data.len() {
-                return Err(EINVAL);
-            }
-            len
-        } else {
-            data.len()
-        };
-
-        if r#type == Some(Rav1dObuType::SeqHdr) {
-            res = Ok(parse_seq_hdr(gb, false)?);
-            if gb.byte_pos() > obu_end {
-                return Err(EINVAL);
-            }
-            gb.bytealign();
-        }
-
-        if gb.has_error() != 0 {
-            return Err(EINVAL);
-        }
-        assert!(!gb.has_pending_bits());
-
-        data = &data[obu_end..]
-    }
-
-    res.map(DRav1d::from_rav1d)
 }
 
 fn parse_frame_size(
@@ -2150,20 +2101,6 @@ fn parse_obus(
     props: &Rav1dDataProps,
     gb: &mut GetBits,
 ) -> Rav1dResult<()> {
-    fn skip(state: &mut Rav1dState) {
-        // update refs with only the headers in case we skip the frame
-        for i in 0..8 {
-            if state.frame_hdr.as_ref().unwrap().refresh_frame_flags & (1 << i) != 0 {
-                let _ = mem::take(&mut state.refs[i as usize].p);
-                state.refs[i as usize].p.p.frame_hdr = state.frame_hdr.clone();
-                state.refs[i as usize].p.p.seq_hdr = state.seq_hdr.clone();
-            }
-        }
-
-        let _ = mem::take(&mut state.frame_hdr);
-        state.n_tiles = 0;
-    }
-
     // obu header
     let obu_forbidden_bit = gb.get_bit();
     if c.strict_std_compliance && obu_forbidden_bit {
@@ -2278,7 +2215,6 @@ fn parse_obus(
             match &state.seq_hdr {
                 None => {
                     state.frame_hdr = None;
-                    state.frame_flags |= PictureFlags::NEW_SEQUENCE;
                 }
                 Some(c_seq_hdr) if !seq_hdr.eq_without_operating_parameter_info(&c_seq_hdr) => {
                     // See 7.5, `operating_parameter_info` is allowed to change in
@@ -2294,13 +2230,6 @@ fn parse_obus(
                         let _ = mem::take(&mut state.refs[i as usize].refmvs);
                         let _ = mem::take(&mut state.cdf[i]);
                     }
-                    state.frame_flags |= PictureFlags::NEW_SEQUENCE;
-                }
-                Some(c_seq_hdr)
-                    if seq_hdr.operating_parameter_info != c_seq_hdr.operating_parameter_info =>
-                {
-                    // If operating_parameter_info changed, signal it
-                    state.frame_flags |= PictureFlags::NEW_OP_PARAMS_INFO;
                 }
                 _ => {}
             }
@@ -2456,7 +2385,7 @@ fn parse_obus(
                 }
             }
         }
-        Some(Rav1dObuType::Td) => state.frame_flags |= PictureFlags::NEW_TEMPORAL_UNIT,
+        Some(Rav1dObuType::Td) => state.new_temporal_unit = true,
         Some(Rav1dObuType::Padding) => {} // Ignore OBUs we don't care about.
         None => {
             // Print a warning, but don't fail for unknown types.
@@ -2468,36 +2397,10 @@ fn parse_obus(
     if let (Some(_), Some(frame_hdr)) = (state.seq_hdr.as_ref(), state.frame_hdr.as_ref()) {
         let frame_hdr = &***frame_hdr;
         if frame_hdr.show_existing_frame != 0 {
-            match state.refs[frame_hdr.existing_frame_idx as usize]
-                .p
-                .p
-                .frame_hdr
-                .as_ref()
-                .ok_or(EINVAL)?
-                .frame_type
-            {
-                Rav1dFrameType::Inter | Rav1dFrameType::Switch => {
-                    if c.decode_frame_type > Rav1dDecodeFrameType::Reference {
-                        return Ok(skip(state));
-                    }
-                }
-                Rav1dFrameType::Intra => {
-                    if c.decode_frame_type > Rav1dDecodeFrameType::Intra {
-                        return Ok(skip(state));
-                    }
-                }
-                _ => {}
-            }
-            if state.refs[frame_hdr.existing_frame_idx as usize]
-                .p
-                .p
-                .data
-                .is_none()
-            {
-                return Err(EINVAL);
-            }
-            if c.strict_std_compliance
-                && !state.refs[frame_hdr.existing_frame_idx as usize].p.showable
+            let reference = &state.refs[frame_hdr.existing_frame_idx as usize].p;
+            if reference.p.frame_hdr.is_none()
+                || reference.p.data.is_none()
+                || (c.strict_std_compliance && !reference.showable)
             {
                 return Err(EINVAL);
             }
@@ -2511,10 +2414,6 @@ fn parse_obus(
                     Rav1dITUTT35::to_immut(mem::take(&mut state.itut_t35)),
                     props.clone(),
                 );
-                state.event_flags |= state.refs[frame_hdr.existing_frame_idx as usize]
-                    .p
-                    .flags
-                    .into();
             } else {
                 let mut task_thread_lock = c.task_thread.lock.lock();
                 // Need to append this to the frame output queue.
@@ -2549,7 +2448,6 @@ fn parse_obus(
                 let error = &mut *fc.task_thread.retval.try_lock().unwrap();
                 if error.is_some() {
                     state.cached_error = mem::take(error);
-                    state.cached_error_props = out_delayed.p.m.clone();
                     let _ = mem::take(out_delayed);
                 } else if out_delayed.p.data.is_some() {
                     let progress =
@@ -2557,7 +2455,6 @@ fn parse_obus(
                     if (out_delayed.visible || c.output_invisible_frames) && progress != FRAME_ERROR
                     {
                         state.out = out_delayed.clone();
-                        state.event_flags |= out_delayed.flags.into();
                     }
                     let _ = mem::take(out_delayed);
                 }
@@ -2601,25 +2498,6 @@ fn parse_obus(
             }
             state.frame_hdr = None;
         } else if state.n_tiles == frame_hdr.tiling.cols as c_int * frame_hdr.tiling.rows as c_int {
-            match frame_hdr.frame_type {
-                Rav1dFrameType::Inter | Rav1dFrameType::Switch => {
-                    if c.decode_frame_type > Rav1dDecodeFrameType::Reference
-                        || c.decode_frame_type == Rav1dDecodeFrameType::Reference
-                            && frame_hdr.refresh_frame_flags == 0
-                    {
-                        return Ok(skip(state));
-                    }
-                }
-                Rav1dFrameType::Intra => {
-                    if c.decode_frame_type > Rav1dDecodeFrameType::Intra
-                        || c.decode_frame_type == Rav1dDecodeFrameType::Reference
-                            && frame_hdr.refresh_frame_flags == 0
-                    {
-                        return Ok(skip(state));
-                    }
-                }
-                _ => {}
-            }
             if state.tiles.is_empty() {
                 return Err(EINVAL);
             }
@@ -2643,7 +2521,6 @@ pub(crate) fn rav1d_parse_obus(
 
     parse_obus(c, state, r#in, props, gb)
         .inspect_err(|_| {
-            state.cached_error_props = props.clone();
             writeln!(
                 c.logger,
                 "{}",

@@ -242,10 +242,7 @@ pub trait BitDepth: Clone + Copy {
 }
 
 #[derive(Clone, Copy)]
-pub struct BitDepth8 {
-    // For parity with [`BitDepth16`], where it is used.
-    bitdepth_max: <Self as BitDepth>::BitDepthMax,
-}
+pub struct BitDepth8;
 
 impl BitDepth for BitDepth8 {
     const BPC: BPC = BPC::BPC8;
@@ -265,8 +262,8 @@ impl BitDepth for BitDepth8 {
 
     type DisplayPixel = DisplayPixel8;
 
-    fn new(bitdepth_max: Self::BitDepthMax) -> Self {
-        Self { bitdepth_max }
+    fn new(_: Self::BitDepthMax) -> Self {
+        Self
     }
 
     fn from_c(_bitdepth_max: c_int) -> Self {

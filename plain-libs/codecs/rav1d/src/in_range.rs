@@ -1,6 +1,5 @@
 use crate::src::assume::assume;
 use crate::src::const_fn::const_for;
-use crate::src::enum_map::DefaultValue;
 use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Display;
@@ -64,39 +63,13 @@ where
     }
 }
 
-macro_rules! impl_const_new {
-    ($T:ty) => {
-        impl<const MIN: u128, const MAX: u128> DefaultValue for InRange<$T, MIN, MAX> {
-            const DEFAULT: Self = Self(0);
-        }
-
-        impl<const MIN: u128, const MAX: u128> InRange<$T, MIN, MAX> {
-
-            pub const fn const_new(value: $T) -> Self {
-                assert!(value as u128 >= MIN && value as u128 <= MAX);
-                Self(value)
-            }
-
-
-            pub const fn new_array<const N: usize>(a: [$T; N]) -> [Self; N] {
-                let mut b = [DefaultValue::DEFAULT; N];
-                const_for!(i in 0..N => {
-                    b[i] = Self::const_new(a[i]);
-                });
-                b
-            }
-        }
-    };
+impl<const MIN: u128, const MAX: u128> InRange<u16, MIN, MAX> {
+    pub const fn new_array<const N: usize>(a: [u16; N]) -> [Self; N] {
+        let mut b = [Self(0); N];
+        const_for!(i in 0..N => {
+            assert!(a[i] as u128 >= MIN && a[i] as u128 <= MAX);
+            b[i] = Self(a[i]);
+        });
+        b
+    }
 }
-
-impl_const_new!(u8);
-impl_const_new!(u16);
-impl_const_new!(u32);
-impl_const_new!(u64);
-impl_const_new!(u128);
-
-impl_const_new!(i8);
-impl_const_new!(i16);
-impl_const_new!(i32);
-impl_const_new!(i64);
-impl_const_new!(i128);

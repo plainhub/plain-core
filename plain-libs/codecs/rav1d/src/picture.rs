@@ -1,7 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::include::dav1d::common::Rav1dDataProps;
-use crate::include::dav1d::dav1d::Rav1dEventFlags;
 use crate::include::dav1d::headers::DRav1d;
 use crate::include::dav1d::headers::Dav1dFrameHeader;
 use crate::include::dav1d::headers::Dav1dITUTT35;
@@ -26,7 +25,6 @@ use crate::src::log::Rav1dLog as _;
 use crate::src::log::Rav1dLogger;
 use crate::src::mem::MemPool;
 use crate::src::send_sync_non_null::SendSyncNonNull;
-use bitflags::bitflags;
 use libc::ptrdiff_t;
 use parking_lot::Mutex;
 use std::ffi::c_int;
@@ -38,26 +36,6 @@ use std::ptr::NonNull;
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct PictureFlags(u8);
-
-bitflags! {
-    impl PictureFlags: u8 {
-        const NEW_SEQUENCE = 1 << 0;
-        const NEW_OP_PARAMS_INFO = 1 << 1;
-        const NEW_TEMPORAL_UNIT = 1 << 2;
-    }
-}
-
-impl From<PictureFlags> for Rav1dEventFlags {
-    fn from(value: PictureFlags) -> Self {
-        // [`Rav1dEventFlags`] just has one extra flag vs. [`PictureFlags`],
-        // which this just truncates off.
-        // Otherwise the values are the same so we can convert the bits.
-        Self::from_bits_truncate(value.bits())
-    }
-}
-
 #[derive(Clone, Default)]
 #[repr(C)]
 pub(crate) struct Rav1dThreadPicture {
@@ -67,7 +45,7 @@ pub(crate) struct Rav1dThreadPicture {
     /// or for invisible keyframes that have not yet been made visible
     /// using the show-existing-frame mechanism.
     pub showable: bool,
-    pub flags: PictureFlags,
+    pub new_temporal_unit: bool,
     /// `[0]`: block data (including segmentation map and motion vectors)
     /// `[1]`: pixel data
     pub progress: Option<Arc<[AtomicU32; 2]>>,
@@ -256,9 +234,7 @@ pub(crate) fn rav1d_thread_picture_alloc(
     allocator: &Rav1dPicAllocator,
     content_light: Option<Arc<Rav1dContentLightLevel>>,
     mastering_display: Option<Arc<Rav1dMasteringDisplay>>,
-    output_invisible_frames: bool,
-    max_spatial_id: u8,
-    frame_flags: &mut PictureFlags,
+    new_temporal_unit: &mut bool,
     f: &mut Rav1dFrameData,
     bpc: u8,
     itut_t35: Arc<Mutex<Vec<Rav1dITUTT35>>>,
@@ -285,17 +261,7 @@ pub(crate) fn rav1d_thread_picture_alloc(
         f.tiles[0].data.m.clone(),
     );
 
-    // Don't clear these flags from `c.frame_flags` if the frame is not going to be output.
-    // This way they will be added to the next visible frame too.
-    let flags_mask = if (frame_hdr.show_frame != 0 || output_invisible_frames)
-        && max_spatial_id == frame_hdr.spatial_id
-    {
-        PictureFlags::empty()
-    } else {
-        PictureFlags::NEW_SEQUENCE | PictureFlags::NEW_OP_PARAMS_INFO
-    };
-    p.flags = *frame_flags;
-    *frame_flags &= flags_mask;
+    p.new_temporal_unit = mem::take(new_temporal_unit);
     p.visible = frame_hdr.show_frame != 0;
     p.showable = frame_hdr.showable_frame != 0;
     p.progress = if have_frame_mt {

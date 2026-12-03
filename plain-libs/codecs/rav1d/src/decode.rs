@@ -4,7 +4,6 @@ use crate::include::common::intops::apply_sign64;
 use crate::include::common::intops::clip;
 use crate::include::common::intops::clip_u8;
 use crate::include::common::intops::iclip;
-use crate::include::dav1d::common::Rav1dDataProps;
 use crate::include::dav1d::headers::Rav1dFilterMode;
 use crate::include::dav1d::headers::Rav1dFrameHeader;
 use crate::include::dav1d::headers::Rav1dFrameHeaderTiling;
@@ -4964,13 +4963,11 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let error = &mut *fc.task_thread.retval.try_lock().unwrap();
         if error.is_some() {
             state.cached_error = mem::take(&mut *error);
-            state.cached_error_props = out_delayed.p.m.clone();
             let _ = mem::take(out_delayed);
         } else if out_delayed.p.data.is_some() {
             let progress = out_delayed.progress.as_ref().unwrap()[1].load(Ordering::Relaxed);
             if (out_delayed.visible || c.output_invisible_frames) && progress != FRAME_ERROR {
                 state.out = out_delayed.clone();
-                state.event_flags |= out_delayed.flags.into();
             }
             let _ = mem::take(out_delayed);
         }
@@ -4988,8 +4985,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         fc: &Rav1dFrameContext,
         f: &mut Rav1dFrameData,
         out: &mut Rav1dThreadPicture,
-        cached_error_props: &mut Rav1dDataProps,
-        m: &Rav1dDataProps,
     ) {
         fc.task_thread.error.store(1, Ordering::Relaxed);
         let _ = mem::take(&mut *fc.in_cdf.try_write().unwrap());
@@ -5008,7 +5003,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let _ = mem::take(&mut f.mvs);
         let _ = mem::take(&mut f.seq_hdr);
         let _ = mem::take(&mut f.frame_hdr);
-        *cached_error_props = m.clone();
 
         f.tiles.clear();
         fc.task_thread.finished.store(true, Ordering::SeqCst);
@@ -5019,13 +5013,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         Some(dsp) => f.dsp = dsp,
         None => {
             writeln!(c.logger, "Compiled without support for {bpc}-bit decoding",);
-            on_error(
-                fc,
-                &mut f,
-                out,
-                &mut state.cached_error_props,
-                &state.in_0.m,
-            );
+            on_error(fc, &mut f, out);
             return Err(ENOPROTOOPT);
         }
     };
@@ -5040,13 +5028,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         if frame_hdr.primary_ref_frame != RAV1D_PRIMARY_REF_NONE {
             let pri_ref = frame_hdr.refidx[frame_hdr.primary_ref_frame as usize] as usize;
             if state.refs[pri_ref].p.p.data.is_none() {
-                on_error(
-                    fc,
-                    &mut f,
-                    out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
-                );
+                on_error(fc, &mut f, out);
                 return Err(EINVAL);
             }
         }
@@ -5063,13 +5045,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 for j in 0..i {
                     let _ = mem::take(&mut f.refp[j]);
                 }
-                on_error(
-                    fc,
-                    &mut f,
-                    out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
-                );
+                on_error(fc, &mut f, out);
                 return Err(EINVAL);
             }
             f.refp[i] = state.refs[refidx].p.clone();
@@ -5110,13 +5086,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let res = rav1d_cdf_thread_alloc(c.fc.len() > 1);
         match res {
             Err(e) => {
-                on_error(
-                    fc,
-                    &mut f,
-                    out,
-                    &mut state.cached_error_props,
-                    &state.in_0.m,
-                );
+                on_error(fc, &mut f, out);
                 return Err(e);
             }
             Ok(res) => {
@@ -5143,21 +5113,13 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         &c.allocator,
         state.content_light.clone(),
         state.mastering_display.clone(),
-        c.output_invisible_frames,
-        state.max_spatial_id,
-        &mut state.frame_flags,
+        &mut state.new_temporal_unit,
         &mut f,
         bpc,
         itut_t35,
     );
     if res.is_err() {
-        on_error(
-            fc,
-            &mut f,
-            out,
-            &mut state.cached_error_props,
-            &state.in_0.m,
-        );
+        on_error(fc, &mut f, out);
         return res;
     }
 
@@ -5170,7 +5132,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let res =
             rav1d_picture_alloc_copy(&c.logger, &mut f.cur, frame_hdr.size.width[0], &f.sr_cur.p);
         if res.is_err() {
-            on_error(fc, f, out, &mut state.cached_error_props, &state.in_0.m);
+            on_error(fc, f, out);
             return res;
         }
     } else {
@@ -5190,7 +5152,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
     if c.fc.len() == 1 {
         if frame_hdr.show_frame != 0 || c.output_invisible_frames {
             *out = f.sr_cur.clone();
-            state.event_flags |= f.sr_cur.flags.into();
         }
     } else {
         *out = f.sr_cur.clone();
@@ -5339,13 +5300,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
                 }
             }
             let mut f = fc.data.try_write().unwrap();
-            on_error(
-                fc,
-                &mut f,
-                &mut state.out,
-                &mut state.cached_error_props,
-                &state.in_0.m,
-            );
+            on_error(fc, &mut f, &mut state.out);
             return res;
         }
     } else {

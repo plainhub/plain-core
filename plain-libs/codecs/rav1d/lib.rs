@@ -27,7 +27,6 @@ pub mod src {
     pub mod align;
     pub(crate) mod assume;
     pub(crate) mod c_arc;
-    pub(crate) mod c_box;
     mod cdef;
     mod cdef_apply;
     mod cdf;
@@ -35,7 +34,6 @@ pub mod src {
     pub mod cpu;
     mod ctx;
     mod cursor;
-    mod data;
     mod decode;
     mod dequant_tables;
     pub(crate) mod disjoint_mut;
@@ -86,8 +84,6 @@ pub mod src {
     mod warpmv;
     mod wedge;
 } // mod src
-
-pub use src::error::Dav1dResult;
 
 #[path = "src/still.rs"]
 pub mod still;

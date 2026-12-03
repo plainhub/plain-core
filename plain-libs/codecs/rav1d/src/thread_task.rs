@@ -677,7 +677,6 @@ fn delayed_fg_task<'l, 'ttd: 'l>(
     let delayed_fg_type = ttd.delayed_fg.try_read().unwrap().type_0;
     let mut row;
     let mut progmax;
-    let mut done;
     match delayed_fg_type {
         TaskType::FgPrep => {
             ttd.delayed_fg_exec.set(0);
@@ -763,10 +762,7 @@ fn delayed_fg_task<'l, 'ttd: 'l>(
         }
         row = ttd.delayed_fg_progress[0].fetch_add(1, Ordering::SeqCst);
 
-        // TODO(kkysen) non-trivial due to the atomics, so leaving for later
-        {
-            done = ttd.delayed_fg_progress[1].fetch_add(1, Ordering::SeqCst) + 1;
-        }
+        ttd.delayed_fg_progress[1].fetch_add(1, Ordering::SeqCst);
         if row < progmax {
             continue;
         }
@@ -774,7 +770,7 @@ fn delayed_fg_task<'l, 'ttd: 'l>(
         ttd.delayed_fg_exec.set(0);
         break;
     }
-    done = ttd.delayed_fg_progress[1].fetch_add(1, Ordering::SeqCst) + 1;
+    let done = ttd.delayed_fg_progress[1].fetch_add(1, Ordering::SeqCst) + 1;
     progmax = ttd.delayed_fg_progress[0].load(Ordering::SeqCst);
     if !(done < progmax) {
         ttd.delayed_fg_cond.notify_one();

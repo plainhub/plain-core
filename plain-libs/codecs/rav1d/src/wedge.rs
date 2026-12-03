@@ -1,5 +1,4 @@
 use crate::src::align::Align16;
-use crate::src::align::Align32;
 use crate::src::align::Align64;
 use crate::src::const_fn::const_for;
 use crate::src::const_fn::const_min;
@@ -441,22 +440,6 @@ const fn build_nondc_ii_masks<const N: usize>(
     masks
 }
 
-static II_NONDC_MASK_32X32: Align64<[[u8; 32 * 32]; N_II_PRED_MODES]> =
-    Align64(build_nondc_ii_masks(32, 32, 1));
-static II_NONDC_MASK_16X32: Align64<[[u8; 16 * 32]; N_II_PRED_MODES]> =
-    Align64(build_nondc_ii_masks(16, 32, 1));
-static II_NONDC_MASK_16X16: Align64<[[u8; 16 * 16]; N_II_PRED_MODES]> =
-    Align64(build_nondc_ii_masks(16, 16, 2));
-static II_NONDC_MASK_8X32: Align64<[[u8; 8 * 32]; N_II_PRED_MODES]> =
-    Align64(build_nondc_ii_masks(8, 32, 1));
-static II_NONDC_MASK_8X16: Align64<[[u8; 8 * 16]; N_II_PRED_MODES]> =
-    Align64(build_nondc_ii_masks(8, 16, 2));
-static II_NONDC_MASK_8X8: Align64<[[u8; 8 * 8]; N_II_PRED_MODES]> =
-    Align64(build_nondc_ii_masks(8, 8, 4));
-static II_NONDC_MASK_4X16: Align64<[[u8; 4 * 16]; N_II_PRED_MODES]> =
-    Align64(build_nondc_ii_masks(4, 16, 2));
-static II_NONDC_MASK_4X8: Align32<[[u8; 4 * 8]; N_II_PRED_MODES]> =
-    Align32(build_nondc_ii_masks(4, 8, 4));
 static II_NONDC_MASK_4X4: Align16<[[u8; 4 * 4]; N_II_PRED_MODES]> =
     Align16(build_nondc_ii_masks(4, 4, 8));
 

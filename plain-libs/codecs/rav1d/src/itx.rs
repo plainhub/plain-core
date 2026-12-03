@@ -68,7 +68,7 @@ fn inv_txfm_add<const W: usize, const H: usize, BD: BitDepth>(
     shift: u8,
     first_1d_fn: Itx1dFn,
     second_1d_fn: Itx1dFn,
-    has_dc_only: bool,
+    dct: bool,
     bd: BD,
 ) {
     let (w, h) = (W, H);
@@ -76,7 +76,7 @@ fn inv_txfm_add<const W: usize, const H: usize, BD: BitDepth>(
     assert!(h >= 4 && h <= 64);
     assert!(eob >= 0);
 
-    if eob < has_dc_only as i32 {
+    if dct && eob == 0 {
         let is_rect2 = w * 2 == h || h * 2 == w;
         let rnd = 1 << shift >> 1;
         let mut dc = coeff[0].as_::<i32>();
@@ -98,7 +98,16 @@ fn inv_txfm_add<const W: usize, const H: usize, BD: BitDepth>(
     }
 
     let mut block = [[0; W]; H];
-    add_residual(dst, coeff, shift, first_1d_fn, second_1d_fn, &mut block, bd);
+    add_residual(
+        dst,
+        coeff,
+        shift,
+        first_1d_fn,
+        second_1d_fn,
+        &mut block,
+        dct,
+        bd,
+    );
 }
 
 #[inline(never)]
@@ -109,6 +118,7 @@ fn add_residual<const W: usize, BD: BitDepth>(
     first_1d_fn: Itx1dFn,
     second_1d_fn: Itx1dFn,
     block: &mut [[i32; W]],
+    dct: bool,
     bd: BD,
 ) {
     let (w, h) = (W, block.len());
@@ -135,40 +145,64 @@ fn add_residual<const W: usize, BD: BitDepth>(
     let row_clip_max = !row_clip_min;
     let col_clip_max = !col_clip_min;
 
-    let mut c = &mut tmp[..];
-    for y in 0..sh {
-        if is_rect2 {
-            for x in 0..sw {
-                c[x] = coeff[y + x * sh].as_::<i32>() * 181 + 128 >> 8;
-            }
-        } else {
-            for x in 0..sw {
-                c[x] = coeff[y + x * sh].as_();
-            }
+    let mut first_col_only = dct;
+    let mut first_row_only = dct;
+    for (y, row) in tmp.chunks_exact_mut(w).take(sh).enumerate() {
+        for x in 0..sw {
+            let v = coeff[y + x * sh].as_::<i32>();
+            row[x] = if is_rect2 { (v * 181 + 128) >> 8 } else { v };
         }
-        first_1d_fn(c, 1.try_into().unwrap(), row_clip_min, row_clip_max);
-        c = &mut c[w..];
+        if dct && row[1..sw].iter().all(|&v| v == 0) {
+            if row[0] == 0 {
+                continue;
+            }
+            // With only DC present, every DCT output equals the same rounded first term.
+            let dc = iclip((row[0] * 181 + 128) >> 8, row_clip_min, row_clip_max);
+            row.fill(dc);
+        } else {
+            first_col_only = false;
+            #[cfg(test)]
+            tests::ROW_TRANSFORMS.set(tests::ROW_TRANSFORMS.get() + 1);
+            first_1d_fn(row, NonZeroUsize::MIN, row_clip_min, row_clip_max);
+        }
+        first_row_only &= y == 0;
+        for v in row {
+            *v = iclip((*v + rnd) >> shift, col_clip_min, col_clip_max);
+        }
     }
-
     coeff.fill(0.into());
-    for i in 0..w * sh {
-        tmp[i] = iclip(tmp[i] + rnd >> shift, col_clip_min, col_clip_max);
-    }
 
-    for x in 0..w {
-        second_1d_fn(
-            &mut tmp[x..],
-            w.try_into().unwrap(),
-            col_clip_min,
-            col_clip_max,
-        );
+    if first_row_only {
+        for v in &mut tmp[..w] {
+            *v = (*v * 181 + 128) >> 8;
+        }
+    } else {
+        let columns = if first_col_only { 1 } else { w };
+        for x in 0..columns {
+            #[cfg(test)]
+            tests::COL_TRANSFORMS.set(tests::COL_TRANSFORMS.get() + 1);
+            second_1d_fn(
+                &mut tmp[x..],
+                w.try_into().unwrap(),
+                col_clip_min,
+                col_clip_max,
+            );
+        }
     }
 
     for y in 0..h {
         let dst = dst + (y as isize * dst.pixel_stride::<BD>());
         let dst = &mut *dst.slice_mut::<BD>(w);
-        for x in 0..w {
-            dst[x] = bd.iclip_pixel(dst[x].as_::<i32>() + (tmp[y * w + x] + 8 >> 4));
+        let start = if first_row_only { 0 } else { y * w };
+        if first_col_only {
+            let dc = (tmp[start] + 8) >> 4;
+            for pixel in dst {
+                *pixel = bd.iclip_pixel((*pixel).as_::<i32>() + dc);
+            }
+        } else {
+            for x in 0..w {
+                dst[x] = bd.iclip_pixel(dst[x].as_::<i32>() + ((tmp[start + x] + 8) >> 4));
+            }
         }
     }
 }
@@ -201,7 +235,7 @@ fn inv_txfm_add_rust<const W: usize, const H: usize, const TYPE: TxfmType, BD: B
         (64, 64) => 2,
         _ => unreachable!(),
     };
-    let has_dc_only = TYPE == DCT_DCT;
+    let dct = TYPE == DCT_DCT;
 
     enum Type {
         Identity,
@@ -256,16 +290,7 @@ fn inv_txfm_add_rust<const W: usize, const H: usize, const TYPE: TxfmType, BD: B
     let first_1d_fn = resolve_1d_fn(first, W);
     let second_1d_fn = resolve_1d_fn(second, H);
 
-    inv_txfm_add::<W, H, BD>(
-        dst,
-        coeff,
-        eob,
-        shift,
-        first_1d_fn,
-        second_1d_fn,
-        has_dc_only,
-        bd,
-    )
+    inv_txfm_add::<W, H, BD>(dst, coeff, eob, shift, first_1d_fn, second_1d_fn, dct, bd)
 }
 
 /// # Safety

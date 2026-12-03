@@ -276,3 +276,41 @@ fn hevc_without_clean_aperture_rejects_dimensions_that_disagree_with_ispe() {
     assert!(coded(&ctx, id, &properties).is_err());
     assert!(decode_unoriented(&fixture("rgb.heic")).is_ok());
 }
+
+// Reference hashes cover the little-endian Y, Cb and Cr planes from FFmpeg's libdav1d decoder.
+#[test]
+fn high_bit_depth_avif_gradients_match_reference_planes() {
+    for (name, depth, chroma, expected) in [
+        (
+            "gradient-10bit-422.avif",
+            10,
+            ChromaFormat::Yuv422,
+            "f428ac65f895d6247598deb566c1c969e14399c7db0860179e4b3fcac12f0fd9",
+        ),
+        (
+            "gradient-12bit-444.avif",
+            12,
+            ChromaFormat::Yuv444,
+            "e2f1a46c0a88a5391c5d440d1c5d5c0aa4a05263119f751214123c6b6fd92286",
+        ),
+    ] {
+        let bytes = fixture(name);
+        let ctx = Context::open(&bytes).unwrap();
+        let id = ctx.meta.primary;
+        let frame = coded(&ctx, id, &ctx.props(id).unwrap()).unwrap();
+        assert_eq!((frame.width, frame.height), (191, 137));
+        assert_eq!((frame.bit_depth, frame.chroma), (depth, chroma));
+        let samples: Vec<_> = frame
+            .y
+            .iter()
+            .chain(&frame.cb)
+            .chain(&frame.cr)
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        assert_eq!(
+            crate::crypto::hash::sha256_reader(&samples[..]).unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+}
