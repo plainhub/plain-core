@@ -37,7 +37,6 @@ use crate::src::tables::dav1d_sm_weights;
 use crate::src::tables::filter_fn;
 use crate::src::tables::FLT_INCR;
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
-use libc::ptrdiff_t;
 use std::cmp;
 use std::ffi::c_int;
 use std::ffi::c_uint;
@@ -56,7 +55,7 @@ use crate::include::common::bitdepth::bpc_fn;
 
 wrap_fn_ptr!(pub unsafe extern "C" fn angular_ipred(
     dst_ptr: *mut DynPixel,
-    stride: ptrdiff_t,
+    stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -115,7 +114,7 @@ impl angular_ipred::Fn {
 wrap_fn_ptr!(pub unsafe extern "C" fn cfl_ac(
     ac: &mut [i16; SCRATCH_AC_TXTP_LEN],
     y_ptr: *const DynPixel,
-    stride: ptrdiff_t,
+    stride: isize,
     w_pad: c_int,
     h_pad: c_int,
     cw: c_int,
@@ -143,7 +142,7 @@ impl cfl_ac::Fn {
 
 wrap_fn_ptr!(pub unsafe extern "C" fn cfl_pred(
     dst_ptr: *mut DynPixel,
-    stride: ptrdiff_t,
+    stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -191,7 +190,7 @@ impl cfl_pred::Fn {
 
 wrap_fn_ptr!(pub unsafe extern "C" fn pal_pred(
     dst_ptr: *mut DynPixel,
-    stride: ptrdiff_t,
+    stride: isize,
     pal: *const [DynPixel; 8],
     idx: *const u8,
     w: c_int,
@@ -393,7 +392,7 @@ unsafe fn reconstruct_topleft<'a, BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_dc_c_erased<BD: BitDepth, const DC_GEN: u8>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -421,7 +420,7 @@ unsafe extern "C" fn ipred_dc_c_erased<BD: BitDepth, const DC_GEN: u8>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_cfl_c_erased<BD: BitDepth, const DC_GEN: u8>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -448,7 +447,7 @@ unsafe extern "C" fn ipred_cfl_c_erased<BD: BitDepth, const DC_GEN: u8>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_dc_128_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     _topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -472,7 +471,7 @@ unsafe extern "C" fn ipred_dc_128_c_erased<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_cfl_128_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     _topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -515,7 +514,7 @@ fn ipred_v_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_v_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -559,7 +558,7 @@ fn ipred_h_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_h_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -617,7 +616,7 @@ fn ipred_paeth_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_paeth_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     tl_ptr: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -668,7 +667,7 @@ fn ipred_smooth_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_smooth_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -715,7 +714,7 @@ fn ipred_smooth_v_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_smooth_v_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -762,7 +761,7 @@ fn ipred_smooth_h_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_smooth_h_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -1198,7 +1197,7 @@ fn ipred_z3_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn ipred_z_c_erased<BD: BitDepth, const Z: usize>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft_in: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -1288,7 +1287,7 @@ fn ipred_filter_rust<BD: BitDepth>(
 
 unsafe extern "C" fn ipred_filter_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     topleft_in: *const DynPixel,
     width: c_int,
     height: c_int,
@@ -1389,7 +1388,7 @@ fn cfl_ac_rust<BD: BitDepth>(
 unsafe extern "C" fn cfl_ac_c_erased<BD: BitDepth, const IS_SS_HOR: bool, const IS_SS_VER: bool>(
     ac: &mut [i16; SCRATCH_AC_TXTP_LEN],
     _y_ptr: *const DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     w_pad: c_int,
     h_pad: c_int,
     cw: c_int,
@@ -1434,7 +1433,7 @@ fn pal_pred_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn pal_pred_c_erased<BD: BitDepth>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     pal: *const [DynPixel; 8],
     idx: *const u8,
     w: c_int,
@@ -1462,7 +1461,7 @@ mod neon {
 
     wrap_fn_ptr!(unsafe extern "C" fn z13_fill(
         dst: *mut DynPixel,
-        stride: ptrdiff_t,
+        stride: isize,
         topleft: *const DynPixel,
         width: c_int,
         height: c_int,
@@ -1474,7 +1473,7 @@ mod neon {
         pub fn call<BD: BitDepth>(
             &self,
             dst: *mut BD::Pixel,
-            stride: ptrdiff_t,
+            stride: isize,
             topleft: &[BD::Pixel],
             width: c_int,
             height: c_int,
@@ -1490,7 +1489,7 @@ mod neon {
 
     wrap_fn_ptr!(unsafe extern "C" fn z2_fill(
         dst: *mut DynPixel,
-        stride: ptrdiff_t,
+        stride: isize,
         top: *const DynPixel,
         left: *const DynPixel,
         width: c_int,
@@ -1503,7 +1502,7 @@ mod neon {
         pub fn call<BD: BitDepth>(
             &self,
             dst: *mut BD::Pixel,
-            stride: ptrdiff_t,
+            stride: isize,
             top: &[BD::Pixel],
             left: &[BD::Pixel],
             width: c_int,
@@ -1645,7 +1644,7 @@ mod neon {
 
     fn ipred_z1_neon<BD: BitDepth>(
         dst: *mut BD::Pixel,
-        stride: ptrdiff_t,
+        stride: isize,
         topleft_in: &[BD::Pixel; SCRATCH_EDGE_LEN],
         topleft_off: usize,
         width: c_int,
@@ -1718,7 +1717,7 @@ mod neon {
 
     fn ipred_z2_neon<BD: BitDepth>(
         dst: *mut BD::Pixel,
-        stride: ptrdiff_t,
+        stride: isize,
         topleft_in: &[BD::Pixel; SCRATCH_EDGE_LEN],
         topleft_off: usize,
         width: c_int,
@@ -1884,7 +1883,7 @@ mod neon {
 
     fn ipred_z3_neon<BD: BitDepth>(
         dst: *mut BD::Pixel,
-        stride: ptrdiff_t,
+        stride: isize,
         topleft_in: &[BD::Pixel; SCRATCH_EDGE_LEN],
         topleft_off: usize,
         width: c_int,
@@ -1977,7 +1976,7 @@ mod neon {
     #[deny(unsafe_op_in_unsafe_fn)]
     pub unsafe extern "C" fn ipred_z_neon_erased<BD: BitDepth, const Z: usize>(
         dst: *mut DynPixel,
-        stride: ptrdiff_t,
+        stride: isize,
         topleft_in: *const DynPixel,
         width: c_int,
         height: c_int,

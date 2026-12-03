@@ -1083,4 +1083,4 @@ impl<T> Default for DisjointMutArcSlice<T> {
 
 #[cfg(test)]
 #[path = "../tests/unit/disjoint_mut.rs"]
-mod tests;
+pub(crate) mod tests;

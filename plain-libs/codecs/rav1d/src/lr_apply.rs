@@ -14,7 +14,6 @@ use crate::src::looprestoration::LrEdgeFlags;
 use crate::src::strided::Strided as _;
 use crate::src::tables::dav1d_sgr_params;
 use bitflags::bitflags;
-use libc::ptrdiff_t;
 use std::cmp;
 use std::ffi::c_int;
 
@@ -44,10 +43,10 @@ fn lr_stripe<BD: BitDepth>(
 ) {
     let bd = BD::from_c(f.bitdepth_max);
 
-    let seq_hdr = &***f.seq_hdr.as_ref().unwrap();
+    let seq_hdr = f.seq_hdr.as_deref().unwrap();
     let chroma = (plane != 0) as c_int;
     let ss_ver = chroma & (f.sr_cur.p.p.layout == Rav1dPixelLayout::I420) as c_int;
-    let stride: ptrdiff_t = f.sr_cur.p.stride[chroma as usize];
+    let stride: isize = f.sr_cur.p.stride[chroma as usize];
     let sby = y + (if y != 0 { 8 << ss_ver } else { 0 }) >> 6 - ss_ver + seq_hdr.sb128 as c_int;
     let have_tt = (c.tc.len() > 1) as c_int;
     let lpf_stride = BD::pxstride(stride);
@@ -155,7 +154,7 @@ fn lr_sbrow<BD: BitDepth>(
     let chroma = (plane != 0) as c_int;
     let ss_ver = chroma & (f.sr_cur.p.p.layout == Rav1dPixelLayout::I420) as c_int;
     let ss_hor = chroma & (f.sr_cur.p.p.layout != Rav1dPixelLayout::I444) as c_int;
-    let frame_hdr = &***f.frame_hdr.as_ref().unwrap();
+    let frame_hdr = f.frame_hdr.as_deref().unwrap();
     let unit_size_log2 = frame_hdr.restoration.unit_size[(plane != 0) as usize];
     let unit_size = (1 as c_int) << unit_size_log2;
     let half_unit_size = unit_size >> 1;
@@ -255,7 +254,7 @@ pub(crate) fn rav1d_lr_sbrow<BD: BitDepth>(
     let offset_y = 8 * (sby != 0) as c_int;
     let restore_planes = f.lf.restore_planes;
     let not_last = ((sby + 1) < f.sbh) as c_int;
-    let seq_hdr = &***f.seq_hdr.as_ref().unwrap();
+    let seq_hdr = f.seq_hdr.as_deref().unwrap();
     if restore_planes.contains(LrRestorePlanes::Y) {
         let h = f.sr_cur.p.p.h;
         let w = f.sr_cur.p.p.w;

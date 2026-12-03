@@ -125,7 +125,7 @@ fn test_range_overlap() {
 
 #[cfg(debug_assertions)]
 thread_local! {
-    pub(super) static CAPTURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static CAPTURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(debug_assertions)]

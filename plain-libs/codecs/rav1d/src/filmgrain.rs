@@ -21,8 +21,6 @@ use crate::src::internal::GrainLut;
 use crate::src::strided::Strided as _;
 use crate::src::tables::dav1d_gaussian_sequence;
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
-use libc::intptr_t;
-use libc::ptrdiff_t;
 use std::cmp;
 use std::ffi::c_int;
 use std::ffi::c_uint;
@@ -71,7 +69,7 @@ wrap_fn_ptr!(pub unsafe extern "C" fn generate_grain_uv(
     buf: *mut GrainLut<DynEntry>,
     buf_y: *const GrainLut<DynEntry>,
     data: &Dav1dFilmGrainData,
-    uv: intptr_t,
+    uv: isize,
     bitdepth_max: c_int,
 ) -> ());
 
@@ -97,7 +95,7 @@ impl generate_grain_uv::Fn {
 wrap_fn_ptr!(pub unsafe extern "C" fn fgy_32x32xn(
     dst_row_ptr: *mut DynPixel,
     src_row_ptr: *const DynPixel,
-    stride: ptrdiff_t,
+    stride: isize,
     data: &Dav1dFilmGrainData,
     pw: usize,
     scaling: *const DynScaling,
@@ -159,7 +157,7 @@ impl fgy_32x32xn::Fn {
 wrap_fn_ptr!(pub unsafe extern "C" fn fguv_32x32xn(
     dst_row_ptr: *mut DynPixel,
     src_row_ptr: *const DynPixel,
-    stride: ptrdiff_t,
+    stride: isize,
     data: &Dav1dFilmGrainData,
     pw: usize,
     scaling: *const DynScaling,
@@ -167,7 +165,7 @@ wrap_fn_ptr!(pub unsafe extern "C" fn fguv_32x32xn(
     bh: c_int,
     row_num: c_int,
     luma_row_ptr: *const DynPixel,
-    luma_stride: ptrdiff_t,
+    luma_stride: isize,
     uv_pl: c_int,
     is_id: c_int,
     bitdepth_max: c_int,
@@ -486,7 +484,7 @@ unsafe extern "C" fn generate_grain_uv_c_erased<
     buf: *mut GrainLut<DynEntry>,
     buf_y: *const GrainLut<DynEntry>,
     data: &Dav1dFilmGrainData,
-    uv: intptr_t,
+    uv: isize,
     bitdepth_max: c_int,
 ) {
     // SAFETY: Casting back to the original type from the `generate_grain_uv::Fn::call`.
@@ -529,7 +527,7 @@ fn sample_lut<BD: BitDepth>(
 unsafe extern "C" fn fgy_32x32xn_c_erased<BD: BitDepth>(
     _dst_row_ptr: *mut DynPixel,
     _src_row_ptr: *const DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     data: &Dav1dFilmGrainData,
     pw: usize,
     scaling: *const DynScaling,
@@ -864,7 +862,7 @@ unsafe extern "C" fn fguv_32x32xn_c_erased<
 >(
     _dst_row_ptr: *mut DynPixel,
     _src_row_ptr: *const DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     data: &Dav1dFilmGrainData,
     pw: usize,
     scaling: *const DynScaling,
@@ -872,7 +870,7 @@ unsafe extern "C" fn fguv_32x32xn_c_erased<
     bh: c_int,
     row_num: c_int,
     _luma_row_ptr: *const DynPixel,
-    _luma_stride: ptrdiff_t,
+    _luma_stride: isize,
     uv_pl: c_int,
     is_id: c_int,
     bitdepth_max: c_int,
@@ -919,19 +917,19 @@ mod neon {
     wrap_fn_ptr!(unsafe extern "C" fn fgy_32x32xn_neon(
         dst: *mut DynPixel,
         src: *const DynPixel,
-        stride: ptrdiff_t,
+        stride: isize,
         scaling: *const DynScaling,
         scaling_shift: c_int,
         grain_lut: *const GrainLut<DynEntry>,
         offsets: &[[c_int; 2]; 2],
         h: c_int,
-        clip: ptrdiff_t,
-        r#type: ptrdiff_t,
+        clip: isize,
+        r#type: isize,
         bitdepth_max: c_int,
     ) -> ());
 
     impl fgy_32x32xn_neon::Fn {
-        /// Use [`ptrdiff_t`] instead of [`c_int`] for the last few parameters,
+        /// Use [`isize`] instead of [`c_int`] for the last few parameters,
         /// to get the same layout of parameters on the stack across platforms.
         fn call<BD: BitDepth>(
             &self,
@@ -952,8 +950,8 @@ mod neon {
             let scaling = scaling.cast();
             let scaling_shift = scaling_shift as c_int;
             let grain_lut = grain_lut.cast();
-            let clip = clip as ptrdiff_t;
-            let r#type = r#type as ptrdiff_t;
+            let clip = clip as isize;
+            let r#type = r#type as isize;
             let bd = bd.into_c();
             // SAFETY: asm should be safe.
             unsafe {
@@ -981,7 +979,7 @@ mod neon {
     pub unsafe extern "C" fn fgy_32x32xn_neon_erased<BD: BitDepth>(
         dst_row_ptr: *mut DynPixel,
         src_row_ptr: *const DynPixel,
-        stride: ptrdiff_t,
+        stride: isize,
         data: &Dav1dFilmGrainData,
         pw: usize,
         scaling: *const DynScaling,
@@ -1007,7 +1005,7 @@ mod neon {
     fn fgy_32x32xn_neon<BD: BitDepth>(
         dst_row: *mut BD::Pixel,
         src_row: *const BD::Pixel,
-        stride: ptrdiff_t,
+        stride: isize,
         data: &Rav1dFilmGrainData,
         pw: usize,
         scaling: *const BD::Scaling,
@@ -1063,33 +1061,33 @@ mod neon {
     wrap_fn_ptr!(unsafe extern "C" fn fguv_32x32xn_neon(
         dst: *mut DynPixel,
         src: *const DynPixel,
-        stride: ptrdiff_t,
+        stride: isize,
         scaling: *const DynScaling,
         data: &Dav1dFilmGrainData,
         grain_lut: *const GrainLut<DynEntry>,
         luma_row: *const DynPixel,
-        luma_stride: ptrdiff_t,
+        luma_stride: isize,
         offsets: &[[c_int; 2]; 2],
-        h: ptrdiff_t,
-        uv: ptrdiff_t,
-        is_id: ptrdiff_t,
-        r#type: ptrdiff_t,
+        h: isize,
+        uv: isize,
+        is_id: isize,
+        r#type: isize,
         bitdepth_max: c_int,
     ) -> ());
 
     impl fguv_32x32xn_neon::Fn {
-        /// Use [`ptrdiff_t`] instead of [`c_int`] for the last few parameters,
+        /// Use [`isize`] instead of [`c_int`] for the last few parameters,
         /// to get the parameters on the stack with the same layout across platforms.
         fn call<BD: BitDepth>(
             &self,
             dst: *mut BD::Pixel,
             src: *const BD::Pixel,
-            stride: ptrdiff_t,
+            stride: isize,
             scaling: *const BD::Scaling,
             data: &Dav1dFilmGrainData,
             grain_lut: *const GrainLut<BD::Entry>,
             luma_row: *const BD::Pixel,
-            luma_stride: ptrdiff_t,
+            luma_stride: isize,
             offsets: &[[c_int; 2]; 2],
             h: c_int,
             uv: c_int,
@@ -1102,10 +1100,10 @@ mod neon {
             let scaling = scaling.cast();
             let grain_lut = grain_lut.cast();
             let luma_row = luma_row.cast();
-            let h = h as ptrdiff_t;
-            let uv = uv as ptrdiff_t;
-            let is_id = is_id as ptrdiff_t;
-            let r#type = r#type as ptrdiff_t;
+            let h = h as isize;
+            let uv = uv as isize;
+            let is_id = is_id as isize;
+            let r#type = r#type as isize;
             let bd = bd.into_c();
             // SAFETY: asm should be safe.
             unsafe {
@@ -1141,7 +1139,7 @@ mod neon {
     >(
         dst_row_ptr: *mut DynPixel,
         src_row_ptr: *const DynPixel,
-        stride: ptrdiff_t,
+        stride: isize,
         data: &Dav1dFilmGrainData,
         pw: usize,
         scaling: *const DynScaling,
@@ -1149,7 +1147,7 @@ mod neon {
         bh: c_int,
         row_num: c_int,
         luma_row_ptr: *const DynPixel,
-        luma_stride: ptrdiff_t,
+        luma_stride: isize,
         uv: c_int,
         is_id: c_int,
         bitdepth_max: c_int,
@@ -1188,7 +1186,7 @@ mod neon {
     fn fguv_32x32xn_neon<BD: BitDepth, const NM: usize, const IS_SX: bool, const IS_SY: bool>(
         dst_row: *mut BD::Pixel,
         src_row: *const BD::Pixel,
-        stride: ptrdiff_t,
+        stride: isize,
         data: &Rav1dFilmGrainData,
         data_c: &Dav1dFilmGrainData,
         pw: usize,
@@ -1197,7 +1195,7 @@ mod neon {
         bh: c_int,
         row_num: usize,
         luma_row: *const BD::Pixel,
-        luma_stride: ptrdiff_t,
+        luma_stride: isize,
         uv: c_int,
         is_id: c_int,
         bd: BD,

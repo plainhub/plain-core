@@ -2,18 +2,14 @@ use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::bitdepth::BitDepth16;
 use crate::include::common::bitdepth::BitDepth8;
 use crate::include::common::bitdepth::BPC;
-use crate::include::dav1d::data::Rav1dData;
+use crate::src::packet::Packet;
 use crate::include::dav1d::dav1d::Rav1dInloopFilterType;
-use crate::include::dav1d::headers::DRav1d;
-use crate::include::dav1d::headers::Dav1dFrameHeader;
-use crate::include::dav1d::headers::Dav1dSequenceHeader;
 use crate::include::dav1d::headers::Rav1dContentLightLevel;
 use crate::include::dav1d::headers::Rav1dFrameHeader;
 use crate::include::dav1d::headers::Rav1dITUTT35;
 use crate::include::dav1d::headers::Rav1dMasteringDisplay;
 use crate::include::dav1d::headers::Rav1dSequenceHeader;
 use crate::include::dav1d::headers::Rav1dWarpedMotionParams;
-use crate::include::dav1d::picture::Rav1dPicAllocator;
 use crate::include::dav1d::picture::Rav1dPicture;
 use crate::src::align::Align16;
 use crate::src::align::Align64;
@@ -48,7 +44,7 @@ use crate::src::loopfilter::Rav1dLoopFilterDSPContext;
 use crate::src::looprestoration::Rav1dLoopRestorationDSPContext;
 use crate::src::lr_apply::LrRestorePlanes;
 use crate::src::mc::Rav1dMCDSPContext;
-use crate::src::mem::MemPool;
+use crate::include::dav1d::picture::PicturePool;
 use crate::src::msac::MsacContext;
 use crate::src::msac::Rav1dMsacDSPContext;
 use crate::src::pal::Rav1dPalDSPContext;
@@ -83,7 +79,6 @@ use crate::src::relaxed_atomic::RelaxedAtomic;
 use crate::src::relaxed_atomic::{Atom, Atomic};
 use crate::src::thread_task::Rav1dTaskIndex;
 use crate::src::thread_task::Rav1dTasks;
-use libc::ptrdiff_t;
 use parking_lot::Condvar;
 use parking_lot::Mutex;
 use parking_lot::RwLock;
@@ -214,9 +209,9 @@ pub(crate) struct Rav1dTileGroupHeader {
     pub end: c_int,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Rav1dTileGroup {
-    pub data: Rav1dData,
+    pub data: Packet,
     pub hdr: Rav1dTileGroupHeader,
 }
 
@@ -371,14 +366,14 @@ pub struct Rav1dState {
     /// to a frame worker to be decoded.
     pub(crate) tiles: Vec<Rav1dTileGroup>,
     pub(crate) n_tiles: c_int,
-    pub(crate) seq_hdr: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>, // TODO(kkysen) Previously pooled.
-    pub(crate) frame_hdr: Option<Arc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>>>, // TODO(kkysen) Previously pooled.
+    pub(crate) seq_hdr: Option<Arc<Rav1dSequenceHeader>>, // TODO(kkysen) Previously pooled.
+    pub(crate) frame_hdr: Option<Arc<Rav1dFrameHeader>>, // TODO(kkysen) Previously pooled.
     pub(crate) content_light: Option<Arc<Rav1dContentLightLevel>>,
     pub(crate) mastering_display: Option<Arc<Rav1dMasteringDisplay>>,
     pub(crate) itut_t35: Arc<Mutex<Vec<Rav1dITUTT35>>>,
 
     // decoded output picture queue
-    pub(crate) in_0: Rav1dData,
+    pub(crate) in_0: Option<Packet>,
     pub(crate) out: Rav1dThreadPicture,
     pub(crate) cache: Rav1dThreadPicture,
     pub(crate) frame_thread: Rav1dContextFrameThread,
@@ -413,7 +408,6 @@ pub struct Rav1dContext {
 
     pub dsp: &'static Rav1dDSPContext,
 
-    pub(crate) allocator: Rav1dPicAllocator,
     pub(crate) apply_grain: bool,
     pub(crate) operating_point: u8,
     pub(crate) all_layers: bool,
@@ -424,7 +418,7 @@ pub struct Rav1dContext {
 
     pub(crate) logger: Option<Rav1dLogger>,
 
-    pub(crate) picture_pool: Arc<MemPool<u8>>,
+    pub(crate) picture_pool: Arc<PicturePool>,
 }
 
 // TODO(SJC): Remove when Rav1dContext is thread-safe
@@ -756,7 +750,7 @@ impl Rav1dFrameContext {
         self.in_cdf.try_read().unwrap()
     }
 
-    pub fn frame_hdr(&self) -> Arc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>> {
+    pub fn frame_hdr(&self) -> Arc<Rav1dFrameHeader> {
         self.data
             .try_read()
             .unwrap()
@@ -770,8 +764,8 @@ impl Rav1dFrameContext {
 #[derive(Default)]
 #[repr(C)]
 pub(crate) struct Rav1dFrameData {
-    pub seq_hdr: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>,
-    pub frame_hdr: Option<Arc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>>>,
+    pub seq_hdr: Option<Arc<Rav1dSequenceHeader>>,
+    pub frame_hdr: Option<Arc<Rav1dFrameHeader>>,
     pub refp: [Rav1dThreadPicture; 7],
     // during block coding / reconstruction
     pub cur: Rav1dPicture,
@@ -802,7 +796,7 @@ pub(crate) struct Rav1dFrameData {
     pub ipred_edge: DisjointMut<AlignedVec64<u8>>, // DynPixel
     pub ipred_edge_off: usize,
 
-    pub b4_stride: ptrdiff_t,
+    pub b4_stride: isize,
     pub w4: c_int,
     pub h4: c_int,
     pub bw: c_int,

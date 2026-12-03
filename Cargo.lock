@@ -1446,7 +1446,6 @@ version = "1.1.0"
 dependencies = [
  "bitflags",
  "cfg-if",
- "libc",
  "parking_lot",
  "zerocopy",
 ]

@@ -1,4 +1,3 @@
-use crate::include::dav1d::picture::Rav1dPicAllocator;
 use crate::src::log::Rav1dLogger;
 use bitflags::bitflags;
 use std::ffi::c_int;
@@ -21,7 +20,6 @@ pub(crate) struct Rav1dSettings {
     pub operating_point: u8,
     pub all_layers: bool,
     pub frame_size_limit: c_uint,
-    pub allocator: Rav1dPicAllocator,
     pub logger: Option<Rav1dLogger>,
     pub strict_std_compliance: bool,
     pub output_invisible_frames: bool,

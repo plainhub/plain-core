@@ -2,9 +2,6 @@
 
 use crate::include::common::intops::clip_u8;
 use crate::include::common::intops::ulog2;
-use crate::include::dav1d::common::Rav1dDataProps;
-use crate::include::dav1d::data::Rav1dData;
-use crate::include::dav1d::headers::DRav1d;
 use crate::include::dav1d::headers::Rav1dAdaptiveBoolean;
 use crate::include::dav1d::headers::Rav1dChromaSamplePosition;
 use crate::include::dav1d::headers::Rav1dColorPrimaries;
@@ -50,7 +47,7 @@ use crate::include::dav1d::headers::RAV1D_MAX_TILE_COLS;
 use crate::include::dav1d::headers::RAV1D_MAX_TILE_ROWS;
 use crate::include::dav1d::headers::RAV1D_PRIMARY_REF_NONE;
 use crate::include::dav1d::headers::RAV1D_REFS_PER_FRAME;
-use crate::src::c_arc::CArc;
+use crate::src::packet::Packet;
 use crate::src::decode::rav1d_submit_frame;
 use crate::src::env::get_poc_diff;
 use crate::src::error::Rav1dError::EINVAL;
@@ -2097,8 +2094,7 @@ fn parse_tile_hdr(tiling: &Rav1dFrameHeaderTiling, gb: &mut GetBits) -> Rav1dTil
 fn parse_obus(
     c: &Rav1dContext,
     state: &mut Rav1dState,
-    r#in: &CArc<[u8]>,
-    props: &Rav1dDataProps,
+    r#in: &Packet,
     gb: &mut GetBits,
 ) -> Rav1dResult<()> {
     // obu header
@@ -2149,8 +2145,7 @@ fn parse_obus(
 
     fn parse_tile_grp(
         state: &mut Rav1dState,
-        r#in: &CArc<[u8]>,
-        props: &Rav1dDataProps,
+        r#in: &Packet,
         gb: &mut GetBits,
     ) -> Rav1dResult {
         let hdr = parse_tile_hdr(&state.frame_hdr.as_ref().ok_or(EINVAL)?.tiling, gb);
@@ -2161,8 +2156,8 @@ fn parse_obus(
         }
 
         let mut data = r#in.clone();
-        data.slice_in_place(gb.byte_pos()..);
-        data.slice_in_place(..gb.remaining_len());
+        data.advance(gb.byte_pos());
+        data.truncate(gb.remaining_len());
         // Ensure tile groups are in order and sane; see 6.10.1.
         if hdr.start > hdr.end || hdr.start != state.n_tiles {
             state.tiles.clear();
@@ -2173,15 +2168,7 @@ fn parse_obus(
             return Err(EINVAL);
         }
         state.n_tiles += 1 + hdr.end - hdr.start;
-        state.tiles.push(Rav1dTileGroup {
-            data: Rav1dData {
-                data: Some(data),
-                // TODO(kkysen) Are props needed here?
-                // Also, if it's not needed, we don't need the `Option` for `CArc<[u8]>` either.
-                m: props.clone(),
-            },
-            hdr,
-        });
+        state.tiles.push(Rav1dTileGroup { data, hdr });
 
         Ok(())
     }
@@ -2233,7 +2220,7 @@ fn parse_obus(
                 }
                 _ => {}
             }
-            state.seq_hdr = Some(Arc::new(DRav1d::from_rav1d(seq_hdr))); // TODO(kkysen) fallible allocation
+            state.seq_hdr = Some(Arc::new(seq_hdr)); // TODO(kkysen) fallible allocation
         }
         Some(Rav1dObuType::RedundantFrameHdr) if state.frame_hdr.is_some() => {}
         Some(Rav1dObuType::RedundantFrameHdr | Rav1dObuType::Frame | Rav1dObuType::FrameHdr) => {
@@ -2278,18 +2265,18 @@ fn parse_obus(
                 }
             }
 
-            state.frame_hdr = Some(Arc::new(DRav1d::from_rav1d(frame_hdr))); // TODO(kkysen) fallible allocation
+            state.frame_hdr = Some(Arc::new(frame_hdr)); // TODO(kkysen) fallible allocation
 
             if r#type == Some(Rav1dObuType::Frame) {
                 // This is the frame header at the start of a frame OBU.
                 // There's no trailing bit at the end to skip,
                 // but we do need to align to the next byte.
                 gb.bytealign();
-                parse_tile_grp(state, r#in, props, gb)?;
+                parse_tile_grp(state, r#in, gb)?;
             }
         }
         Some(Rav1dObuType::TileGrp) => {
-            parse_tile_grp(state, r#in, props, gb)?;
+            parse_tile_grp(state, r#in, gb)?;
         }
         Some(Rav1dObuType::Metadata) => {
             let debug = Debug::new(false, "OBU", &gb);
@@ -2395,7 +2382,7 @@ fn parse_obus(
     }
 
     if let (Some(_), Some(frame_hdr)) = (state.seq_hdr.as_ref(), state.frame_hdr.as_ref()) {
-        let frame_hdr = &***frame_hdr;
+        let frame_hdr = &**frame_hdr;
         if frame_hdr.show_existing_frame != 0 {
             let reference = &state.refs[frame_hdr.existing_frame_idx as usize].p;
             if reference.p.frame_hdr.is_none()
@@ -2412,7 +2399,6 @@ fn parse_obus(
                     state.mastering_display.clone(),
                     // Must be moved from the context to the frame.
                     Rav1dITUTT35::to_immut(mem::take(&mut state.itut_t35)),
-                    props.clone(),
                 );
             } else {
                 let mut task_thread_lock = c.task_thread.lock.lock();
@@ -2466,7 +2452,6 @@ fn parse_obus(
                     state.mastering_display.clone(),
                     // Must be moved from the context to the frame.
                     Rav1dITUTT35::to_immut(mem::take(&mut state.itut_t35)),
-                    props.clone(),
                 );
             }
             if state.refs[frame_hdr.existing_frame_idx as usize]
@@ -2514,12 +2499,11 @@ fn parse_obus(
 pub(crate) fn rav1d_parse_obus(
     c: &Rav1dContext,
     state: &mut Rav1dState,
-    r#in: &CArc<[u8]>,
-    props: &Rav1dDataProps,
+    r#in: &Packet,
 ) -> Rav1dResult<usize> {
     let gb = &mut GetBits::new(r#in);
 
-    parse_obus(c, state, r#in, props, gb)
+    parse_obus(c, state, r#in, gb)
         .inspect_err(|_| {
             writeln!(
                 c.logger,

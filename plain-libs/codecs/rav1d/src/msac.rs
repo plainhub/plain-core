@@ -3,7 +3,7 @@
 use crate::include::common::attributes::clz;
 use crate::include::common::intops::inv_recenter;
 use crate::include::common::intops::ulog2;
-use crate::src::c_arc::CArc;
+use crate::src::packet::Packet;
 use crate::src::cpu::CpuFlags;
 use cfg_if::cfg_if;
 use std::ffi::c_int;
@@ -232,7 +232,7 @@ impl MsacAsmContext {
 #[derive(Default)]
 pub struct MsacContext {
     asm: MsacAsmContext,
-    data: Option<CArc<[u8]>>,
+    data: Option<Packet>,
 }
 
 impl Deref for MsacContext {
@@ -491,7 +491,7 @@ fn rav1d_msac_decode_hi_tok_rust(s: &mut MsacContext, cdf: &mut [u16; 4]) -> u8 
 }
 
 impl MsacContext {
-    pub fn new(data: CArc<[u8]>, disable_cdf_update_flag: bool, dsp: &Rav1dMsacDSPContext) -> Self {
+    pub fn new(data: Packet, disable_cdf_update_flag: bool, dsp: &Rav1dMsacDSPContext) -> Self {
         let asm = MsacAsmContext {
             buf: data.as_ref().into(),
             dif: 0,

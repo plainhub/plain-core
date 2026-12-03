@@ -17,7 +17,6 @@ use crate::src::tables::dav1d_cdef_directions;
 use crate::src::with_offset::WithOffset;
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
 use bitflags::bitflags;
-use libc::ptrdiff_t;
 use std::cmp;
 use std::ffi::c_int;
 use std::ffi::c_uint;
@@ -45,7 +44,7 @@ bitflags! {
 
 wrap_fn_ptr!(pub unsafe extern "C" fn cdef(
     dst_ptr: *mut DynPixel,
-    stride: ptrdiff_t,
+    stride: isize,
     left: *const [LeftPixelRow2px<DynPixel>; 8],
     top_ptr: *const DynPixel,
     bottom_ptr: *const DynPixel,
@@ -117,7 +116,7 @@ impl cdef::Fn {
 
 wrap_fn_ptr!(pub unsafe extern "C" fn cdef_dir(
     dst_ptr: *const DynPixel,
-    dst_stride: ptrdiff_t,
+    dst_stride: isize,
     variance: &mut c_uint,
     bitdepth_max: c_int,
     _dst: *const FFISafe<Rav1dPictureDataComponentOffset>,
@@ -375,7 +374,7 @@ fn cdef_filter_block_rust<BD: BitDepth>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn cdef_filter_block_c_erased<BD: BitDepth, const W: usize, const H: usize>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     left: *const [LeftPixelRow2px<DynPixel>; 8],
     _top_ptr: *const DynPixel,
     _bottom_ptr: *const DynPixel,
@@ -420,7 +419,7 @@ unsafe extern "C" fn cdef_filter_block_c_erased<BD: BitDepth, const W: usize, co
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn cdef_find_dir_c_erased<BD: BitDepth>(
     _img_ptr: *const DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     variance: &mut c_uint,
     bitdepth_max: c_int,
     img: *const FFISafe<Rav1dPictureDataComponentOffset>,
@@ -515,7 +514,7 @@ mod neon {
     wrap_fn_ptr!(unsafe extern "C" fn padding(
         tmp: *mut u16,
         src: *const DynPixel,
-        src_stride: ptrdiff_t,
+        src_stride: isize,
         left: *const [LeftPixelRow2px<DynPixel>; 8],
         top: *const DynPixel,
         bottom: *const DynPixel,
@@ -528,7 +527,7 @@ mod neon {
             &self,
             tmp: &mut [u16],
             src: *const BD::Pixel,
-            src_stride: ptrdiff_t,
+            src_stride: isize,
             left: *const [LeftPixelRow2px<BD::Pixel>; 8],
             top: *const BD::Pixel,
             bottom: *const BD::Pixel,
@@ -556,7 +555,7 @@ mod neon {
 
     wrap_fn_ptr!(unsafe extern "C" fn filter(
         dst: *mut DynPixel,
-        dst_stride: ptrdiff_t,
+        dst_stride: isize,
         tmp: *const u16,
         pri_strength: c_int,
         sec_strength: c_int,
@@ -571,7 +570,7 @@ mod neon {
         fn call<BD: BitDepth>(
             &self,
             dst: *mut BD::Pixel,
-            dst_stride: ptrdiff_t,
+            dst_stride: isize,
             tmp: &[u16],
             pri_strength: c_int,
             sec_strength: c_int,
@@ -621,7 +620,7 @@ mod neon {
         const TMP_LEN: usize,
     >(
         dst: *mut DynPixel,
-        stride: ptrdiff_t,
+        stride: isize,
         left: *const [LeftPixelRow2px<DynPixel>; 8],
         top: *const DynPixel,
         bottom: *const DynPixel,

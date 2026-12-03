@@ -5,7 +5,7 @@ use crate::include::common::bitdepth::BitDepth16;
 #[cfg(feature = "bitdepth_8")]
 use crate::include::common::bitdepth::BitDepth8;
 use crate::include::common::validate::validate_input;
-use crate::include::dav1d::data::Rav1dData;
+use crate::src::packet::Packet;
 use crate::include::dav1d::dav1d::Rav1dInloopFilterType;
 use crate::include::dav1d::dav1d::Rav1dSettings;
 use crate::include::dav1d::headers::Rav1dFilmGrainData;
@@ -34,13 +34,11 @@ use crate::src::log::Rav1dLog as _;
 use crate::src::log::Rav1dLogger;
 use crate::src::obu::rav1d_parse_obus;
 use crate::src::picture::rav1d_picture_alloc_copy;
-use crate::src::send_sync_non_null::SendSyncNonNull;
 use crate::src::thread_task::rav1d_task_delayed_fg;
 use crate::src::thread_task::rav1d_worker_task;
 use crate::src::thread_task::FRAME_ERROR;
 use parking_lot::Mutex;
 use std::cmp;
-use std::ffi::c_void;
 use std::mem;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU32;
@@ -63,7 +61,6 @@ impl Default for Rav1dSettings {
             operating_point: 0,
             all_layers: true,
             frame_size_limit: 0,
-            allocator: Default::default(),
             logger: Some(Rav1dLogger),
             strict_std_compliance: false,
             output_invisible_frames: false,
@@ -100,11 +97,6 @@ pub(crate) fn rav1d_open(s: &Rav1dSettings) -> Rav1dResult<Arc<Rav1dContext>> {
     validate_input!((s.n_threads >= 0 && s.n_threads <= 256, EINVAL))?;
     validate_input!((s.max_frame_delay >= 0 && s.max_frame_delay <= 256, EINVAL))?;
     validate_input!((s.operating_point <= 31, EINVAL))?;
-    validate_input!((
-        !s.allocator.is_default() || s.allocator.cookie.is_none(),
-        EINVAL
-    ))?;
-
     // On 32-bit systems, extremely large frame sizes can cause overflows in
     // `rav1d_decode_frame` alloc size calculations. Prevent that from occuring
     // by enforcing a maximum frame size limit, chosen to roughly correspond to
@@ -181,7 +173,6 @@ pub(crate) fn rav1d_open(s: &Rav1dSettings) -> Rav1dResult<Arc<Rav1dContext>> {
         .collect();
 
     let c = Rav1dContext {
-        allocator: s.allocator.clone(),
         logger: s.logger.clone(),
         apply_grain: s.apply_grain,
         operating_point: s.operating_point,
@@ -198,16 +189,7 @@ pub(crate) fn rav1d_open(s: &Rav1dSettings) -> Rav1dResult<Arc<Rav1dContext>> {
     };
 
     // TODO fallible allocation
-    let mut c = Arc::new(c);
-
-    if c.allocator.is_default() {
-        let c = Arc::get_mut(&mut c).unwrap();
-        // SAFETY: When `allocator.is_default()`, `allocator.cookie` should be a `&c.picture_pool`.
-        // See `Rav1dPicAllocator::cookie` docs for more, including an analysis of the lifetime.
-        // Note also that we must do this after we created the `Arc` so that `c` has a stable address.
-        c.allocator.cookie = Some(SendSyncNonNull::from_ref(&c.picture_pool).cast::<c_void>());
-    }
-    let c = c;
+    let c = Arc::new(c);
 
     for tc in c.tc.iter() {
         if let Rav1dContextTaskType::Worker(handle) = &tc.task {
@@ -343,25 +325,17 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
     if output_picture_ready(c, state, false) {
         return Ok(());
     }
-    // Take so we don't have 2 `&mut`s.
-    let Rav1dData {
-        data: r#in,
-        m: props,
-    } = mem::take(&mut state.in_0);
-    let Some(mut r#in) = r#in else { return Ok(()) };
+    let Some(mut r#in) = state.in_0.take() else { return Ok(()) };
     while !r#in.is_empty() {
-        let len = rav1d_parse_obus(c, state, &r#in, &props);
+        let len = rav1d_parse_obus(c, state, &r#in);
         if let Ok(len) = len {
-            r#in.slice_in_place(len..);
+            r#in.advance(len);
         }
         // Note that [`output_picture_ready`] doesn't read [`Rav1dContext::in_0`].
         if output_picture_ready(c, state, false) {
             // Restore into `c` when there's still data left.
             if !r#in.is_empty() {
-                state.in_0 = Rav1dData {
-                    data: Some(r#in),
-                    m: props,
-                }
+                state.in_0 = Some(r#in);
             }
             break;
         }
@@ -370,22 +344,12 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
     Ok(())
 }
 
-pub(crate) fn rav1d_send_data(c: &Rav1dContext, in_0: &mut Rav1dData) -> Rav1dResult {
+pub(crate) fn rav1d_send_data(c: &Rav1dContext, packet: Packet) -> Rav1dResult {
     let state = &mut *c.state.try_lock().unwrap();
-    if in_0.data.is_some() {
-        let sz = in_0.data.as_ref().unwrap().len();
-        validate_input!((sz > 0 && sz <= usize::MAX / 2, EINVAL))?;
-        state.drain = false;
-    }
-    if state.in_0.data.is_some() {
-        return Err(EAGAIN);
-    }
-    state.in_0 = in_0.clone();
-    let res = gen_picture(c, state);
-    if res.is_ok() {
-        let _ = mem::take(in_0);
-    }
-    res
+    validate_input!((!packet.is_empty() && packet.len() <= usize::MAX / 2, EINVAL))?;
+    state.drain = false;
+    state.in_0 = Some(packet);
+    gen_picture(c, state)
 }
 
 pub(crate) fn rav1d_get_picture(c: &Rav1dContext, out: &mut Rav1dPicture) -> Rav1dResult {

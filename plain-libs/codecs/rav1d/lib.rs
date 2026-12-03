@@ -16,8 +16,6 @@ pub mod include {
         pub(crate) mod validate;
     } // mod common
     pub mod dav1d {
-        pub mod common;
-        pub mod data;
         pub mod dav1d;
         pub mod headers;
         pub mod picture;
@@ -26,7 +24,7 @@ pub mod include {
 pub mod src {
     pub mod align;
     pub(crate) mod assume;
-    pub(crate) mod c_arc;
+    pub(crate) mod packet;
     mod cdef;
     mod cdef_apply;
     mod cdf;
@@ -47,7 +45,6 @@ pub mod src {
     pub(crate) mod pic_or_buf;
     pub(crate) mod pixels;
     pub(crate) mod relaxed_atomic;
-    pub mod send_sync_non_null;
     pub(crate) mod strided;
     pub(crate) mod with_offset;
     pub(crate) mod wrap_fn_ptr;
@@ -70,7 +67,6 @@ pub mod src {
     mod looprestoration;
     mod lr_apply;
     mod mc;
-    mod mem;
     mod msac;
     mod obu;
     mod pal;

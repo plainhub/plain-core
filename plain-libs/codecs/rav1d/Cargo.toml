@@ -29,6 +29,5 @@ doctest = false
 [dependencies]
 "bitflags" = { version = "=2.13.2" }
 "cfg-if" = { version = "=1.0.5" }
-"libc" = { version = "=0.2.189" }
 "parking_lot" = { version = "=0.12.5" }
 "zerocopy" = { path = "../zerocopy", features = ["derive"] }

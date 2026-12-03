@@ -14,7 +14,6 @@ use crate::src::lf_mask::Av1FilterLUT;
 use crate::src::strided::Strided as _;
 use crate::src::with_offset::WithOffset;
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
-use libc::ptrdiff_t;
 use std::cmp;
 use std::ffi::c_int;
 
@@ -26,10 +25,10 @@ use crate::include::common::bitdepth::bd_fn;
 
 wrap_fn_ptr!(pub unsafe extern "C" fn loopfilter_sb(
     dst_ptr: *mut DynPixel,
-    stride: ptrdiff_t,
+    stride: isize,
     mask: &[u32; 3],
     lvl_ptr: *const [u8; 4],
-    b4_stride: ptrdiff_t,
+    b4_stride: isize,
     lut: &Align16<Av1FilterLUT>,
     w: c_int,
     bitdepth_max: c_int,
@@ -91,8 +90,8 @@ fn loop_filter<BD: BitDepth>(
     e: u8,
     i: u8,
     h: u8,
-    stridea: ptrdiff_t,
-    strideb: ptrdiff_t,
+    stridea: isize,
+    strideb: isize,
     wd: c_int,
     bd: BD,
 ) {
@@ -367,7 +366,7 @@ fn loop_filter_sb128_rust<BD: BitDepth, const HV: usize, const YUV: usize>(
 #[deny(unsafe_op_in_unsafe_fn)]
 unsafe extern "C" fn loop_filter_sb128_c_erased<BD: BitDepth, const HV: usize, const YUV: usize>(
     _dst_ptr: *mut DynPixel,
-    _stride: ptrdiff_t,
+    _stride: isize,
     vmask: &[u32; 3],
     _lvl_ptr: *const [u8; 4],
     b4_stride: isize,

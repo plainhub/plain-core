@@ -14,7 +14,6 @@ use crate::src::levels::SegmentId;
 use crate::src::levels::TxfmSize;
 use crate::src::relaxed_atomic::RelaxedAtomic;
 use crate::src::tables::dav1d_txfm_dimensions;
-use libc::ptrdiff_t;
 use parking_lot::RwLock;
 use std::cmp;
 use std::ffi::c_int;
@@ -426,7 +425,7 @@ fn mask_edges_chroma(
 pub(crate) fn rav1d_create_lf_mask_intra(
     lflvl: &Av1Filter,
     level_cache: &DisjointMut<Vec<u8>>,
-    b4_stride: ptrdiff_t,
+    b4_stride: isize,
     filter_level: &Align16<[[[u8; 2]; 8]; 4]>,
     b: Bxy,
     iw: c_int,
@@ -519,7 +518,7 @@ pub(crate) fn rav1d_create_lf_mask_intra(
 pub(crate) fn rav1d_create_lf_mask_inter(
     lflvl: &Av1Filter,
     level_cache: &DisjointMut<Vec<u8>>,
-    b4_stride: ptrdiff_t,
+    b4_stride: isize,
     filter_level: &Align16<[[[u8; 2]; 8]; 4]>,
     r#ref: usize,
     is_gmv: bool,
