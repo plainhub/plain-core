@@ -372,6 +372,10 @@ pub(crate) async fn mounts_snapshot(
 }
 
 fn mount(item: &Value) -> Mount {
+    let total_bytes = item["totalBytes"].as_i64();
+    let used_bytes = item["usedBytes"].as_i64().or_else(|| {
+        Some(total_bytes?.saturating_sub(item["freeBytes"].as_i64()?).max(0))
+    });
     Mount {
         id: plain_graphql::ID(plain_rs::features::services::files::mounts::mount_id(item)),
         name: text(item, "name"),
@@ -382,16 +386,8 @@ fn mount(item: &Value) -> Mount {
             .unwrap_or_else(|| item.get("path").and_then(Value::as_str).unwrap_or_default())
             .to_owned(),
         fs_type: text(item, "fsType"),
-        total_bytes: Long(integer(item, "totalBytes")),
-        used_bytes: Long(
-            item.get("usedBytes")
-                .and_then(Value::as_i64)
-                .unwrap_or_else(|| {
-                    integer(item, "totalBytes")
-                        .saturating_sub(integer(item, "freeBytes"))
-                        .max(0)
-                }),
-        ),
+        total_bytes: total_bytes.map(Long),
+        used_bytes: used_bytes.map(Long),
         remote: flag(item, "remote"),
         drive_type: DriveType::parse(&text(item, "driveType")),
         disk_id: text(item, "diskId"),

@@ -33,9 +33,9 @@ pub struct Mount {
     #[graphql(name = "fsType")]
     pub fs_type: String,
     #[graphql(name = "totalBytes")]
-    pub total_bytes: Long,
+    pub total_bytes: Option<Long>,
     #[graphql(name = "usedBytes")]
-    pub used_bytes: Long,
+    pub used_bytes: Option<Long>,
     pub remote: bool,
     #[graphql(name = "driveType")]
     pub drive_type: DriveType,

@@ -1,0 +1,1 @@
+import{v as e}from"./chunk-gql-client-D4WRAR7Q.js";function t(t){return t.path.startsWith(`ph://`)&&t.title?t.title:e(t.path)}function n(t){return t.title||(t.path.startsWith(`ph://`)?``:e(t.path))}export{t as n,n as t};

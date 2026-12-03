@@ -433,6 +433,9 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
             {"id":"path:/storage/1234-5678","name":"","path":"/storage/1234-5678",
              "mountPoint":"/storage/1234-5678","fsType":"vfat","totalBytes":10,"usedBytes":4,
              "freeBytes":6,"remote":false,"alias":"Host alias","label":"USB","driveType":"USB_STORAGE","diskId":"1234"},
+            {"id":"app-data","path":"/app","driveType":"APP","totalBytes":null,"freeBytes":null},
+            {"id":"total-only","path":"/total-only","totalBytes":75},
+            {"id":"zero","path":"/zero","totalBytes":0,"freeBytes":0},
         ]),
         other => panic!("unexpected host call {other}"),
     });
@@ -456,6 +459,12 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
     assert_eq!(mounts[1]["driveType"], "USB_STORAGE");
     assert_eq!(mounts[1]["name"], "USB");
     assert_eq!(mounts[1]["diskId"], "1234");
+    assert_eq!(mounts[2].get("totalBytes"), Some(&Value::Null));
+    assert_eq!(mounts[2].get("usedBytes"), Some(&Value::Null));
+    assert_eq!(mounts[3]["totalBytes"], 75);
+    assert_eq!(mounts[3].get("usedBytes"), Some(&Value::Null));
+    assert_eq!(mounts[4]["totalBytes"], 0);
+    assert_eq!(mounts[4]["usedBytes"], 0);
 }
 
 /// The bookmarks come straight out of Rust SQLite — the host is never
@@ -997,17 +1006,19 @@ fn mount_projection_preserves_stable_ids_and_explicit_statistics() {
     assert_eq!(partition.id.as_str(), "part:disk:1");
     assert!(partition.path.is_empty());
     assert!(partition.mount_point.is_empty());
+    assert_eq!(partition.total_bytes, Some(Long(100)));
+    assert_eq!(partition.used_bytes, None);
     let volume = mount(
         &json!({"id":"fsuuid:volume", "path":"/volume", "mountPoint":"/mounted",
         "totalBytes":100,"usedBytes":35,"freeBytes":60}),
     );
     assert_eq!(volume.id.as_str(), "fsuuid:volume");
     assert_eq!(volume.mount_point, "/mounted");
-    assert_eq!(volume.used_bytes.0, 35);
+    assert_eq!(volume.used_bytes, Some(Long(35)));
     let sdk = mount(&json!({"path":"/storage", "totalBytes":100,"freeBytes":60}));
     assert_eq!(sdk.id.as_str(), "path:/storage");
     assert_eq!(sdk.mount_point, "/storage");
-    assert_eq!(sdk.used_bytes.0, 40);
+    assert_eq!(sdk.used_bytes, Some(Long(40)));
 }
 
 #[tokio::test]
