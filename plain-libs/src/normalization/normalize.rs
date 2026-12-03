@@ -42,15 +42,13 @@ where
     D: Fn(char) -> Option<&'static [char]>,
     F: FnMut(char),
 {
+    debug_assert!(
+        !is_hangul_syllable(c),
+        "Hangul must bypass generic decomposition"
+    );
     // 7-bit ASCII never decomposes
     if c <= '\x7f' {
         emit_char(c);
-        return;
-    }
-
-    // Perform decomposition for Hangul
-    if is_hangul_syllable(c) {
-        decompose_hangul(c, emit_char);
         return;
     }
 
@@ -69,6 +67,9 @@ where
 /// See [Unicode Standard Annex #15](http://www.unicode.org/reports/tr15/)
 /// for more information.
 pub(super) fn compose<const MODERN: bool>(a: char, b: char) -> Option<char> {
+    if b < '\u{300}' {
+        return None;
+    }
     compose_hangul(a, b).or_else(|| composition_table::<MODERN>(a, b))
 }
 
@@ -93,13 +94,13 @@ const T_LAST: u32 = T_BASE + T_COUNT - 1;
 // i.e. `T_BASE + 1 ..= T_LAST`.
 const T_FIRST: u32 = T_BASE + 1;
 
-fn is_hangul_syllable(c: char) -> bool {
+pub(super) fn is_hangul_syllable(c: char) -> bool {
     (c as u32) >= S_BASE && (c as u32) < (S_BASE + S_COUNT)
 }
 
 // Decompose a precomposed Hangul syllable
 #[inline(always)]
-fn decompose_hangul<F>(s: char, mut emit_char: F)
+pub(super) fn decompose_hangul<F>(s: char, mut emit_char: F)
 where
     F: FnMut(char),
 {

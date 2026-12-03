@@ -12,6 +12,7 @@ use smallvec::SmallVec;
 use std::iter::Fuse;
 use std::ops::Range;
 
+#[derive(Clone, Copy)]
 enum DecompositionType {
     Canonical,
     #[cfg(feature = "ai-image-search")]
@@ -23,9 +24,6 @@ pub(super) struct Decompositions<I, A: Character, const MODERN: bool> {
     kind: DecompositionType,
     iter: Fuse<I>,
 
-    // This buffer stores pairs of (canonical combining class, character),
-    // pushed onto the end in text order.
-    //
     // It's divided into up to three sections:
     // 1) A prefix that is free space;
     // 2) "Ready" characters which are sorted and ready to emit on demand;
@@ -62,102 +60,90 @@ pub(super) fn new_compatible<I: Iterator<Item = char>>(
 
 impl<I, A: Character, const MODERN: bool> Decompositions<I, A, MODERN> {
     #[inline]
-    fn push_back(&mut self, ch: char, first: bool) {
+    fn push_back(&mut self, ch: char, first: bool, direct: &mut Option<A::Entry>) {
         let class = super::lookups::canonical_combining_class::<MODERN>(ch);
-
-        if class == 0 {
-            self.sort_pending();
+        let entry = A::entry(class, ch, first);
+        if class != 0 {
+            self.buffer.push(entry);
+            return;
         }
 
-        self.buffer.push(A::entry(class, ch, first));
-        if MODERN && class == 0 {
-            self.ready.end = self.buffer.len();
+        // A starter cannot be reordered behind later combining marks.
+        if self.buffer.is_empty() && direct.is_none() {
+            *direct = Some(entry);
+            return;
         }
+        self.sort_pending();
+        self.buffer.push(entry);
+        self.ready.end = self.buffer.len();
     }
 
     #[inline]
     fn sort_pending(&mut self) {
         // NB: `sort_by_key` is stable, so it will preserve the original text's
         // order within a combining class.
-        self.buffer[self.ready.end..].sort_by_key(A::class);
+        if self.buffer.len() > self.ready.end + 1 {
+            self.buffer[self.ready.end..].sort_by_key(A::class);
+        }
         self.ready.end = self.buffer.len();
-    }
-
-    #[inline]
-    fn reset_buffer(&mut self) {
-        // Equivalent to `self.buffer.drain(0..self.ready.end)` (if SmallVec
-        // supported this API)
-        let pending = self.buffer.len() - self.ready.end;
-        for i in 0..pending {
-            self.buffer[i] = self.buffer[i + self.ready.end];
-        }
-        self.buffer.truncate(pending);
-        self.ready = 0..0;
-    }
-
-    #[inline]
-    fn increment_next_ready(&mut self) {
-        let next = self.ready.start + 1;
-        if next == self.ready.end {
-            self.reset_buffer();
-        } else {
-            self.ready.start = next;
-        }
     }
 }
 
 impl<I: Iterator<Item = char>, A: Character, const MODERN: bool> Iterator
     for Decompositions<I, A, MODERN>
 {
-    type Item = A;
+    type Item = A::Entry;
 
     #[inline]
-    fn next(&mut self) -> Option<A> {
+    fn next(&mut self) -> Option<Self::Item> {
         while self.ready.end == 0 {
-            match (self.iter.next(), &self.kind) {
-                (Some(ch), &DecompositionType::Canonical) => {
-                    let mut first = true;
-                    super::normalize::decompose_canonical::<_, MODERN>(ch, |d| {
-                        self.push_back(d, first);
-                        first = false;
-                    });
+            let Some(ch) = self.iter.next() else {
+                if self.buffer.is_empty() {
+                    return None;
+                }
+                self.sort_pending();
+                break;
+            };
+            if super::normalize::is_hangul_syllable(ch) {
+                // All decomposed Hangul Jamo are starters, so the entire syllable is ready.
+                self.sort_pending();
+                let mut first = true;
+                super::normalize::decompose_hangul(ch, |d| {
+                    self.buffer.push(A::entry(0, d, first));
+                    first = false;
+                });
+                self.ready.end = self.buffer.len();
+                break;
+            }
+            let mut direct = None;
+            let mut first = true;
+            let kind = self.kind;
+            let emit = |d| {
+                self.push_back(d, first, &mut direct);
+                first = false;
+            };
+            match kind {
+                DecompositionType::Canonical => {
+                    super::normalize::decompose_canonical::<_, MODERN>(ch, emit)
                 }
                 #[cfg(feature = "ai-image-search")]
-                (Some(ch), &DecompositionType::Compatible) => {
-                    let mut first = true;
-                    super::normalize::decompose_compatible(ch, |d| {
-                        self.push_back(d, first);
-                        first = false;
-                    });
-                }
-                (None, _) => {
-                    if self.buffer.is_empty() {
-                        return None;
-                    } else {
-                        self.sort_pending();
-
-                        // This implementation means that we can call `next`
-                        // on an exhausted iterator; the last outer `next` call
-                        // will result in an inner `next` call. To make this
-                        // safe, we use `fuse`.
-                        break;
-                    }
-                }
+                DecompositionType::Compatible => super::normalize::decompose_compatible(ch, emit),
+            }
+            if direct.is_some() {
+                return direct;
             }
         }
 
-        // We can assume here that, if `self.ready.end` is greater than zero,
-        // it's also greater than `self.ready.start`. That's because we only
-        // increment `self.ready.start` inside `increment_next_ready`, and
-        // whenever it reaches equality with `self.ready.end`, we reset both
-        // to zero, maintaining the invariant that:
-        //      self.ready.start < self.ready.end || self.ready.end == self.ready.start == 0
-        //
-        // This less-than-obviously-safe implementation is chosen for performance,
-        // minimizing the number & complexity of branches in `next` in the common
-        // case of buffering then unbuffering a single character with each call.
-        let item = A::item(self.buffer[self.ready.start]);
-        self.increment_next_ready();
+        let item = self.buffer[self.ready.start];
+        self.ready.start += 1;
+        if self.ready.start == self.ready.end {
+            let pending = self.buffer.len() - self.ready.end;
+            if pending != 0 {
+                self.buffer.copy_within(self.ready.end.., 0);
+            }
+            self.buffer.truncate(pending);
+            self.ready = 0..0;
+        }
         Some(item)
     }
 

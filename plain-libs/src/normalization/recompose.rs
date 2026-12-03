@@ -23,7 +23,7 @@ pub(super) struct Recompositions<I, A: Character, const MODERN: bool> {
     state: RecompositionState,
     buffer: SmallVec<[A; 4]>,
     composee: Option<A>,
-    last_ccc: Option<u8>,
+    last_ccc: u8,
 }
 
 #[inline]
@@ -35,7 +35,7 @@ pub(super) fn new_canonical<I: Iterator<Item = char>, A: Character, const MODERN
         state: self::RecompositionState::Composing,
         buffer: SmallVec::new(),
         composee: None,
-        last_ccc: None,
+        last_ccc: 0,
     }
 }
 
@@ -49,7 +49,7 @@ pub(super) fn new_compatible<I: Iterator<Item = char>>(
         state: self::RecompositionState::Composing,
         buffer: SmallVec::new(),
         composee: None,
-        last_ccc: None,
+        last_ccc: 0,
     }
 }
 
@@ -65,9 +65,10 @@ impl<I: Iterator<Item = char>, A: Character, const MODERN: bool> Iterator
         loop {
             match self.state {
                 Composing => {
-                    for item in self.iter.by_ref() {
+                    for entry in self.iter.by_ref() {
+                        let item = A::item(entry);
                         let ch = item.character();
-                        let ch_class = super::lookups::canonical_combining_class::<MODERN>(ch);
+                        let ch_class = A::class(&entry);
                         let k = match self.composee {
                             None => {
                                 if ch_class != 0 {
@@ -78,46 +79,23 @@ impl<I: Iterator<Item = char>, A: Character, const MODERN: bool> Iterator
                             }
                             Some(k) => k,
                         };
-                        match self.last_ccc {
-                            None => match super::normalize::compose::<MODERN>(k.character(), ch) {
-                                Some(r) => {
-                                    self.composee = Some(k.merge(item, r));
-                                    continue;
-                                }
-                                None => {
-                                    if ch_class == 0 {
-                                        self.composee = Some(item);
-                                        return Some(k);
-                                    }
-                                    self.buffer.push(item);
-                                    self.last_ccc = Some(ch_class);
-                                }
-                            },
-                            Some(l_class) => {
-                                if l_class >= ch_class {
-                                    // `ch` is blocked from `composee`
-                                    if ch_class == 0 {
-                                        self.composee = Some(item);
-                                        self.last_ccc = None;
-                                        self.state = Purging(0);
-                                        return Some(k);
-                                    }
-                                    self.buffer.push(item);
-                                    self.last_ccc = Some(ch_class);
-                                    continue;
-                                }
-                                match super::normalize::compose::<MODERN>(k.character(), ch) {
-                                    Some(r) => {
-                                        self.composee = Some(k.merge(item, r));
-                                        continue;
-                                    }
-                                    None => {
-                                        self.buffer.push(item);
-                                        self.last_ccc = Some(ch_class);
-                                    }
-                                }
-                            }
+                        if (self.last_ccc == 0 || self.last_ccc < ch_class)
+                            && let Some(composed) =
+                                super::normalize::compose::<MODERN>(k.character(), ch)
+                        {
+                            self.composee = Some(k.merge(item, composed));
+                            continue;
                         }
+                        if ch_class == 0 {
+                            self.composee = Some(item);
+                            if self.last_ccc != 0 {
+                                self.last_ccc = 0;
+                                self.state = Purging(0);
+                            }
+                            return Some(k);
+                        }
+                        self.buffer.push(item);
+                        self.last_ccc = ch_class;
                     }
                     self.state = Finished(0);
                     if self.composee.is_some() {

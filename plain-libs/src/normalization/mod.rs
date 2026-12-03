@@ -1,8 +1,7 @@
-// Unicode 9 normalization and alignment data from unicode-normalization-alignments 0.1.12 (SOURCE.json).
+// Search aligns against Unicode 9, while documents use Unicode 18 (see both SOURCE.json files).
 mod decompose;
 mod lookups;
 mod normalize;
-mod perfect_hash;
 mod recompose;
 mod tables;
 #[cfg(feature = "document-nfc")]
@@ -14,13 +13,13 @@ pub(crate) use lookups::is_combining_mark;
 #[inline]
 #[cfg(feature = "ai-image-search")]
 pub(crate) fn nfd(text: &str) -> impl Iterator<Item = (char, isize)> + '_ {
-    decompose::new_canonical::<_, _, false>(text.chars())
+    decompose::new_canonical::<_, (char, isize), false>(text.chars()).map(Character::item)
 }
 
 #[inline]
 #[cfg(feature = "ai-image-search")]
 pub(crate) fn nfkd(text: &str) -> impl Iterator<Item = (char, isize)> + '_ {
-    decompose::new_compatible(text.chars())
+    decompose::new_compatible(text.chars()).map(Character::item)
 }
 
 #[inline]
@@ -40,7 +39,9 @@ pub fn nfc_text(text: &str) -> String {
     if text.is_ascii() {
         return text.to_owned();
     }
-    recompose::new_canonical::<_, char, true>(text.chars()).collect()
+    let mut output = String::with_capacity(text.len());
+    output.extend(recompose::new_canonical::<_, char, true>(text.chars()));
+    output
 }
 
 trait Character: Copy {
@@ -111,3 +112,7 @@ impl Character for char {
         composed
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/plain-libs/unit/normalization.rs"]
+mod tests;
