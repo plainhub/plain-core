@@ -548,22 +548,20 @@ async fn media_resource_lookup_uses_zero_sql_and_tracks_committed_changes() {
         "INSERT OR REPLACE INTO files(id,volume_id,path,file_name,kind,updated_at) VALUES('replacement','media-lookup','renamed.jpg','renamed.jpg','IMAGE','2026')",
     );
     assert!(state.file_platform.resource_media_file(&id).await.is_err());
-    change("UPDATE files SET trashed_at='2026',original_path='renamed.jpg' WHERE id='replacement'");
-    assert!(
-        state
-            .file_platform
-            .resource_media_file("replacement")
-            .await
-            .is_err()
-    );
-    change("UPDATE files SET trashed_at=NULL,original_path=NULL WHERE id='replacement'");
-    assert!(
-        state
-            .file_platform
-            .resource_media_file("replacement")
-            .await
-            .is_ok()
-    );
+    change("UPDATE files SET original_path=path,path='.plain-trash/synthetic/renamed.jpg',trashed_at='2026' WHERE id='replacement'");
+    let trashed = state
+        .file_platform
+        .resource_media_file("replacement")
+        .await
+        .unwrap();
+    assert_eq!(trashed.path, "/remounted/.plain-trash/synthetic/renamed.jpg");
+    change("UPDATE files SET path=original_path,trashed_at=NULL,original_path=NULL WHERE id='replacement'");
+    let restored = state
+        .file_platform
+        .resource_media_file("replacement")
+        .await
+        .unwrap();
+    assert_eq!(restored.path, "/remounted/renamed.jpg");
     change("UPDATE files SET missing=1 WHERE id='replacement'");
     assert!(
         state
