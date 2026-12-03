@@ -1,32 +1,38 @@
 use super::*;
 use std::mem::{offset_of, size_of};
 
-// The offsets are the slots in the Windows Media Foundation interfaces, including inherited methods.
-const _: () = {
-    const SLOT: usize = size_of::<usize>();
-    assert!(size_of::<Guid>() == 16);
-    assert!(offset_of!(Unknown, release) == 2 * SLOT);
-    assert!(offset_of!(Attributes, get_u32) == 7 * SLOT);
-    assert!(offset_of!(Attributes, get_u64) == 8 * SLOT);
-    assert!(offset_of!(Attributes, get_guid) == 10 * SLOT);
-    assert!(offset_of!(Attributes, set_u32) == 21 * SLOT);
-    assert!(offset_of!(Attributes, set_u64) == 22 * SLOT);
-    assert!(offset_of!(Attributes, set_guid) == 24 * SLOT);
-    assert!(offset_of!(Reader, select) == 4 * SLOT);
-    assert!(offset_of!(Reader, native_media_type) == 5 * SLOT);
-    assert!(offset_of!(Reader, current_media_type) == 6 * SLOT);
-    assert!(offset_of!(Reader, set_media_type) == 7 * SLOT);
-    assert!(offset_of!(Reader, read_sample) == 9 * SLOT);
-    assert!(offset_of!(Reader, stream_service) == 11 * SLOT);
-    assert!(offset_of!(MediaSource, descriptor) == 8 * SLOT);
-    assert!(offset_of!(Descriptor, stream_count) == 33 * SLOT);
-    assert!(offset_of!(Writer, add_stream) == 3 * SLOT);
-    assert!(offset_of!(Writer, set_input) == 4 * SLOT);
-    assert!(offset_of!(Writer, begin) == 5 * SLOT);
-    assert!(offset_of!(Writer, write_sample) == 6 * SLOT);
-    assert!(offset_of!(Writer, send_tick) == 7 * SLOT);
-    assert!(offset_of!(Writer, finish) == 11 * SLOT);
-};
+// Media Foundation slots and signatures from windows 0.57.0, including inherited COM methods.
+macro_rules! check_method {
+    ($table:ident, $field:ident, $slot:literal, ($($arg:ty),*) -> $ret:ty) => {
+        const _: () = assert!(offset_of!($table, $field) == $slot * size_of::<usize>());
+        const _: fn(&$table) -> unsafe extern "system" fn($($arg),*) -> $ret = |table| table.$field;
+    };
+}
+
+const _: fn(Raw) -> *mut std::ffi::c_void = |ptr| ptr;
+const _: fn(Status) -> i32 = |status| status;
+const _: () = assert!(size_of::<Guid>() == 16);
+check_method!(Unknown, release, 2, (Raw) -> u32);
+check_method!(Attributes, get_u32, 7, (Raw, *const Guid, *mut u32) -> Status);
+check_method!(Attributes, get_u64, 8, (Raw, *const Guid, *mut u64) -> Status);
+check_method!(Attributes, get_guid, 10, (Raw, *const Guid, *mut Guid) -> Status);
+check_method!(Attributes, set_u32, 21, (Raw, *const Guid, u32) -> Status);
+check_method!(Attributes, set_u64, 22, (Raw, *const Guid, u64) -> Status);
+check_method!(Attributes, set_guid, 24, (Raw, *const Guid, *const Guid) -> Status);
+check_method!(MediaSource, descriptor, 8, (Raw, *mut Raw) -> Status);
+check_method!(Descriptor, stream_count, 33, (Raw, *mut u32) -> Status);
+check_method!(Reader, select, 4, (Raw, u32, i32) -> Status);
+check_method!(Reader, native_media_type, 5, (Raw, u32, u32, *mut Raw) -> Status);
+check_method!(Reader, current_media_type, 6, (Raw, u32, *mut Raw) -> Status);
+check_method!(Reader, set_media_type, 7, (Raw, u32, *const u32, Raw) -> Status);
+check_method!(Reader, read_sample, 9, (Raw, u32, u32, *mut u32, *mut u32, *mut i64, *mut Raw) -> Status);
+check_method!(Reader, stream_service, 11, (Raw, u32, *const Guid, *const Guid, *mut Raw) -> Status);
+check_method!(Writer, add_stream, 3, (Raw, Raw, *mut u32) -> Status);
+check_method!(Writer, set_input, 4, (Raw, u32, Raw, Raw) -> Status);
+check_method!(Writer, begin, 5, (Raw) -> Status);
+check_method!(Writer, write_sample, 6, (Raw, u32, Raw) -> Status);
+check_method!(Writer, send_tick, 7, (Raw, u32, i64) -> Status);
+check_method!(Writer, finish, 11, (Raw) -> Status);
 
 #[test]
 fn media_source_guid_matches_native_byte_layout() {
