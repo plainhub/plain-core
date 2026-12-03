@@ -1,6 +1,6 @@
+use crate::regex::Regex;
 use crate::tokenizer::utils::SysRegex;
 use crate::tokenizer::{Offsets, Result};
-use crate::regex::{self, Regex};
 
 pub trait Pattern {
     fn find_matches(&self, inside: &str) -> Result<Vec<(Offsets, bool)>>;
@@ -8,8 +8,10 @@ pub trait Pattern {
 
 impl Pattern for char {
     fn find_matches(&self, inside: &str) -> Result<Vec<(Offsets, bool)>> {
-        let is_char = |c: char| -> bool { c == *self };
-        is_char.find_matches(inside)
+        let matches = inside
+            .match_indices(*self)
+            .map(|(at, text)| (at, at + text.len()));
+        Ok(matches_and_gaps(inside, matches))
     }
 }
 
@@ -20,8 +22,9 @@ impl Pattern for &str {
             return Ok(vec![((0, inside.chars().count()), false)]);
         }
 
-        let re = regex::compile(&regex::escape(self))?;
-        (&re).find_matches(inside)
+        let matches = crate::memchr::memmem::find_iter(inside.as_bytes(), self.as_bytes())
+            .map(|at| (at, at + self.len()));
+        Ok(matches_and_gaps(inside, matches))
     }
 }
 
@@ -47,19 +50,45 @@ impl Pattern for &SysRegex {
     }
 }
 
-fn matches_and_gaps(inside: &str, matches: impl Iterator<Item = Offsets>) -> Vec<(Offsets, bool)> {
+#[inline]
+fn matches_and_gaps(
+    inside: &str,
+    mut matches: impl Iterator<Item = Offsets>,
+) -> Vec<(Offsets, bool)> {
     if inside.is_empty() {
         return vec![((0, 0), false)];
     }
 
+    let Some(first) = matches.next() else {
+        return vec![((0, inside.len()), false)];
+    };
+    let first_parts = 1 + usize::from(first.0 != 0);
+    let second = matches.next();
+    let capacity = match second {
+        None => first_parts + usize::from(first.1 != inside.len()),
+        Some((start, end)) => {
+            // Estimate split density from the first two matches without rescanning the input.
+            let parts = first_parts + 1 + usize::from(first.1 != start);
+            inside
+                .len()
+                .div_ceil(end.max(1))
+                .saturating_mul(parts)
+                .min(inside.len())
+        }
+    };
+    let mut splits = Vec::with_capacity(capacity);
     let mut prev = 0;
-    let mut splits = Vec::with_capacity(inside.len());
-    for (start, end) in matches {
+    let mut push = |(start, end)| {
         if prev != start {
             splits.push(((prev, start), false));
         }
         splits.push(((start, end), true));
         prev = end;
+    };
+    push(first);
+    if let Some(second) = second {
+        push(second);
+        matches.for_each(push);
     }
     if prev != inside.len() {
         splits.push(((prev, inside.len()), false));
@@ -72,38 +101,10 @@ where
     F: Fn(char) -> bool,
 {
     fn find_matches(&self, inside: &str) -> Result<Vec<(Offsets, bool)>> {
-        if inside.is_empty() {
-            return Ok(vec![((0, 0), false)]);
-        }
-
-        let mut last_offset = 0;
-        let mut last_seen = 0;
-
-        let mut matches = inside
-            .char_indices()
-            .flat_map(|(b, c)| {
-                last_seen = b + c.len_utf8();
-                if self(c) {
-                    let mut events = Vec::with_capacity(2);
-                    if last_offset < b {
-                        // We need to emit what was before this match
-                        events.push(((last_offset, b), false));
-                    }
-                    events.push(((b, b + c.len_utf8()), true));
-                    last_offset = b + c.len_utf8();
-                    events
-                } else {
-                    vec![]
-                }
-            })
-            .collect::<Vec<_>>();
-
-        // Do not forget the last potential split
-        if last_seen > last_offset {
-            matches.push(((last_offset, last_seen), false));
-        }
-
-        Ok(matches)
+        let matches = inside
+            .match_indices(self)
+            .map(|(at, text)| (at, at + text.len()));
+        Ok(matches_and_gaps(inside, matches))
     }
 }
 
