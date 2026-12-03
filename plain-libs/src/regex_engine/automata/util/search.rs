@@ -434,63 +434,51 @@ impl MatchKind {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MatchError(
-    #[cfg(all())] std::boxed::Box<MatchErrorKind>,
-    #[cfg(not(all()))] MatchErrorKind,
-);
-impl MatchError {
-    pub fn new(kind: MatchErrorKind) -> MatchError {
-        { MatchError(std::boxed::Box::new(kind)) }
-    }
-    pub fn kind(&self) -> &MatchErrorKind {
-        &self.0
-    }
-    pub fn quit(byte: u8, offset: usize) -> MatchError {
-        MatchError::new(MatchErrorKind::Quit { byte, offset })
-    }
-    pub fn gave_up(offset: usize) -> MatchError {
-        MatchError::new(MatchErrorKind::GaveUp { offset })
-    }
-    pub fn haystack_too_long(len: usize) -> MatchError {
-        MatchError::new(MatchErrorKind::HaystackTooLong { len })
-    }
-    pub fn unsupported_anchored(mode: Anchored) -> MatchError {
-        MatchError::new(MatchErrorKind::UnsupportedAnchored { mode })
-    }
-}
-#[non_exhaustive]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum MatchErrorKind {
+pub enum MatchError {
     Quit { byte: u8, offset: usize },
     GaveUp { offset: usize },
     HaystackTooLong { len: usize },
     UnsupportedAnchored { mode: Anchored },
 }
+impl MatchError {
+    pub fn quit(byte: u8, offset: usize) -> MatchError {
+        Self::Quit { byte, offset }
+    }
+    pub fn gave_up(offset: usize) -> MatchError {
+        Self::GaveUp { offset }
+    }
+    pub fn haystack_too_long(len: usize) -> MatchError {
+        Self::HaystackTooLong { len }
+    }
+    pub fn unsupported_anchored(mode: Anchored) -> MatchError {
+        Self::UnsupportedAnchored { mode }
+    }
+}
 impl std::error::Error for MatchError {}
 impl core::fmt::Display for MatchError {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-        match *self.kind() {
-            MatchErrorKind::Quit { byte, offset } => write!(
+        match *self {
+            Self::Quit { byte, offset } => write!(
                 f,
                 "quit search after observing byte {:?} at offset {}",
                 DebugByte(byte),
                 offset,
             ),
-            MatchErrorKind::GaveUp { offset } => {
+            Self::GaveUp { offset } => {
                 write!(f, "gave up searching at offset {offset}")
             }
-            MatchErrorKind::HaystackTooLong { len } => {
+            Self::HaystackTooLong { len } => {
                 write!(f, "haystack of length {len} is too long")
             }
-            MatchErrorKind::UnsupportedAnchored {
+            Self::UnsupportedAnchored {
                 mode: Anchored::Yes,
             } => {
                 write!(f, "anchored searches are not supported or enabled")
             }
-            MatchErrorKind::UnsupportedAnchored { mode: Anchored::No } => {
+            Self::UnsupportedAnchored { mode: Anchored::No } => {
                 write!(f, "unanchored searches are not supported or enabled")
             }
-            MatchErrorKind::UnsupportedAnchored {
+            Self::UnsupportedAnchored {
                 mode: Anchored::Pattern(pid),
             } => {
                 write!(

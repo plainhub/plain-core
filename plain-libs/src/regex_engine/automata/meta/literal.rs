@@ -1,46 +1,37 @@
 use crate::regex_engine::automata::{meta::regex::RegexInfo, util::search::MatchKind};
 use crate::regex_engine::syntax::hir::Hir;
-use std::{vec, vec::Vec};
-pub(crate) fn alternation_literals(info: &RegexInfo, hirs: &[&Hir]) -> Option<Vec<Vec<u8>>> {
+pub(crate) fn alternation_literals<'a>(
+    info: &RegexInfo,
+    hirs: &[&'a Hir],
+) -> Option<impl ExactSizeIterator<Item = &'a [u8]> + use<'a>> {
     use crate::regex_engine::syntax::hir::{HirKind, Literal};
-    if !cfg!(all()) {
-        return None;
-    }
     if hirs.len() != 1
-        || !info.props()[0].look_set().is_empty()
-        || info.props()[0].explicit_captures_len() > 0
-        || !info.props()[0].is_alternation_literal()
+        || !info.props_union().look_set().is_empty()
+        || info.props_union().explicit_captures_len() > 0
+        || !info.props_union().is_alternation_literal()
         || info.config().get_match_kind() != MatchKind::LeftmostFirst
     {
         return None;
     }
     let hir = &hirs[0];
     let alts = match *hir.kind() {
-        HirKind::Alternation(ref alts) => alts,
+        HirKind::Alternation(ref alts) if alts.len() >= 3000 => alts,
         _ => return None,
     };
-    let mut lits = vec![];
-    for alt in alts {
-        let mut lit = vec![];
-        match *alt.kind() {
-            HirKind::Literal(Literal(ref bytes)) => lit.extend_from_slice(bytes),
-            HirKind::Concat(ref exprs) => {
-                for e in exprs {
-                    match *e.kind() {
-                        HirKind::Literal(Literal(ref bytes)) => {
-                            lit.extend_from_slice(bytes);
-                        }
-                        _ => unreachable!("expected literal, got {e:?}"),
-                    }
-                }
-            }
-            _ => unreachable!("expected literal or concat, got {alt:?}"),
-        }
-        lits.push(lit);
-    }
-    if lits.len() < 3000 {
-        debug!("skipping Aho-Corasick because there are too few literals");
-        return None;
-    }
-    Some(lits)
+    #[cfg(test)]
+    LITERAL_COUNT.set(LITERAL_COUNT.get() + alts.len());
+    // Hir::concat coalesces adjacent literals before building the alternation.
+    Some(alts.iter().map(|alt| match alt.kind() {
+        HirKind::Literal(Literal(bytes)) => bytes.as_ref(),
+        _ => unreachable!("expected a literal alternative"),
+    }))
 }
+
+#[cfg(test)]
+thread_local! {
+    static LITERAL_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/plain-libs/unit/regex_engine/automata/meta/literal.rs"]
+mod tests;

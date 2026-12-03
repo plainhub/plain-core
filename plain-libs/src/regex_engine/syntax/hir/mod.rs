@@ -90,12 +90,6 @@ impl Hir {
     pub fn properties(&self) -> &Properties {
         &self.props
     }
-    fn into_parts(mut self) -> (HirKind, Properties) {
-        (
-            core::mem::replace(&mut self.kind, HirKind::Empty),
-            core::mem::replace(&mut self.props, Properties::empty()),
-        )
-    }
 }
 impl Hir {
     #[inline]
@@ -177,50 +171,30 @@ impl Hir {
     pub fn concat(subs: Vec<Hir>) -> Hir {
         let mut new = vec![];
         let mut prior_lit: Option<Vec<u8>> = None;
-        for sub in subs {
-            let (kind, props) = sub.into_parts();
-            match kind {
-                HirKind::Literal(Literal(bytes)) => {
-                    if let Some(ref mut prior_bytes) = prior_lit {
-                        prior_bytes.extend_from_slice(&bytes);
-                    } else {
-                        prior_lit = Some(bytes.to_vec());
-                    }
+        let mut append = |mut sub: Hir| match &mut sub.kind {
+            HirKind::Empty => {}
+            HirKind::Literal(Literal(bytes)) => match &mut prior_lit {
+                Some(prior) => prior.extend_from_slice(bytes),
+                None => prior_lit = Some(core::mem::take(bytes).into_vec()),
+            },
+            _ => {
+                if let Some(bytes) = prior_lit.take() {
+                    new.push(Hir::literal(bytes));
                 }
-                HirKind::Concat(subs2) => {
-                    for sub2 in subs2 {
-                        let (kind2, props2) = sub2.into_parts();
-                        match kind2 {
-                            HirKind::Literal(Literal(bytes)) => {
-                                if let Some(ref mut prior_bytes) = prior_lit {
-                                    prior_bytes.extend_from_slice(&bytes);
-                                } else {
-                                    prior_lit = Some(bytes.to_vec());
-                                }
-                            }
-                            kind2 => {
-                                if let Some(prior_bytes) = prior_lit.take() {
-                                    new.push(Hir::literal(prior_bytes));
-                                }
-                                new.push(Hir {
-                                    kind: kind2,
-                                    props: props2,
-                                });
-                            }
-                        }
-                    }
+                new.push(sub);
+            }
+        };
+        for mut sub in subs {
+            if let HirKind::Concat(parts) = &mut sub.kind {
+                for part in core::mem::take(parts) {
+                    append(part);
                 }
-                HirKind::Empty => {}
-                kind => {
-                    if let Some(prior_bytes) = prior_lit.take() {
-                        new.push(Hir::literal(prior_bytes));
-                    }
-                    new.push(Hir { kind, props });
-                }
+            } else {
+                append(sub);
             }
         }
-        if let Some(prior_bytes) = prior_lit.take() {
-            new.push(Hir::literal(prior_bytes));
+        if let Some(bytes) = prior_lit {
+            new.push(Hir::literal(bytes));
         }
         if new.is_empty() {
             return Hir::empty();
@@ -234,17 +208,19 @@ impl Hir {
         }
     }
     pub fn alternation(subs: Vec<Hir>) -> Hir {
-        let mut new = Vec::with_capacity(subs.len());
-        for sub in subs {
-            let (kind, props) = sub.into_parts();
-            match kind {
-                HirKind::Alternation(subs2) => {
-                    new.extend(subs2);
-                }
-                kind => {
-                    new.push(Hir { kind, props });
+        let mut new = subs;
+        if new
+            .iter()
+            .any(|sub| matches!(sub.kind, HirKind::Alternation(_)))
+        {
+            let mut flat = Vec::with_capacity(new.len());
+            for mut sub in new {
+                match &mut sub.kind {
+                    HirKind::Alternation(branches) => flat.append(branches),
+                    _ => flat.push(sub),
                 }
             }
+            new = flat;
         }
         if new.is_empty() {
             return Hir::fail();
@@ -906,21 +882,14 @@ impl Drop for Hir {
             HirKind::Alternation(ref x) if x.is_empty() => return,
             _ => {}
         }
-        let mut stack = vec![mem::replace(self, Hir::empty())];
-        while let Some(mut expr) = stack.pop() {
-            match expr.kind {
+        let mut stack = vec![mem::replace(&mut self.kind, HirKind::Empty)];
+        while let Some(kind) = stack.pop() {
+            match kind {
                 HirKind::Empty | HirKind::Literal(_) | HirKind::Class(_) | HirKind::Look(_) => {}
-                HirKind::Capture(ref mut x) => {
-                    stack.push(mem::replace(&mut x.sub, Hir::empty()));
-                }
-                HirKind::Repetition(ref mut x) => {
-                    stack.push(mem::replace(&mut x.sub, Hir::empty()));
-                }
-                HirKind::Concat(ref mut x) => {
-                    stack.extend(x.drain(..));
-                }
-                HirKind::Alternation(ref mut x) => {
-                    stack.extend(x.drain(..));
+                HirKind::Capture(x) => stack.push(x.sub.into_kind()),
+                HirKind::Repetition(x) => stack.push(x.sub.into_kind()),
+                HirKind::Concat(xs) | HirKind::Alternation(xs) => {
+                    stack.extend(xs.into_iter().map(Hir::into_kind));
                 }
             }
         }
@@ -1537,3 +1506,7 @@ fn lift_common_prefix(hirs: Vec<Hir>) -> Result<Hir, Vec<Hir>> {
     concat.push(Hir::alternation(suffix_alts));
     Ok(Hir::concat(concat))
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/plain-libs/unit/regex_engine/syntax/hir/mod.rs"]
+mod tests;

@@ -1,5 +1,4 @@
 use core::{char, fmt, iter::FusedIterator, slice};
-use std::{vec, vec::Vec};
 const MAX_UTF8_BYTES: usize = 4;
 #[derive(Copy, Clone, Eq, PartialEq, PartialOrd, Ord)]
 pub enum Utf8Sequence {
@@ -41,14 +40,6 @@ impl Utf8Sequence {
     }
     pub fn len(&self) -> usize {
         self.as_slice().len()
-    }
-    pub fn reverse(&mut self) {
-        match *self {
-            Utf8Sequence::One(_) => {}
-            Utf8Sequence::Two(ref mut x) => x.reverse(),
-            Utf8Sequence::Three(ref mut x) => x.reverse(),
-            Utf8Sequence::Four(ref mut x) => x.reverse(),
-        }
     }
     pub fn matches(&self, bytes: &[u8]) -> bool {
         if bytes.len() < self.len() {
@@ -106,7 +97,9 @@ impl fmt::Debug for Utf8Range {
 }
 #[derive(Debug)]
 pub struct Utf8Sequences {
-    range_stack: Vec<ScalarRange>,
+    // One pending tail per split at the surrogate gap, UTF-8 width and each continuation byte.
+    range_stack: [ScalarRange; MAX_UTF8_BYTES + 1],
+    len: usize,
 }
 impl Utf8Sequences {
     pub fn new(start: char, end: char) -> Self {
@@ -115,13 +108,16 @@ impl Utf8Sequences {
             end: u32::from(end),
         };
         Utf8Sequences {
-            range_stack: vec![range],
+            range_stack: [range; MAX_UTF8_BYTES + 1],
+            len: 1,
         }
     }
     fn push(&mut self, start: u32, end: u32) {
-        self.range_stack.push(ScalarRange { start, end });
+        self.range_stack[self.len] = ScalarRange { start, end };
+        self.len += 1;
     }
 }
+#[derive(Clone, Copy)]
 struct ScalarRange {
     start: u32,
     end: u32,
@@ -134,7 +130,9 @@ impl fmt::Debug for ScalarRange {
 impl Iterator for Utf8Sequences {
     type Item = Utf8Sequence;
     fn next(&mut self) -> Option<Self::Item> {
-        'TOP: while let Some(mut r) = self.range_stack.pop() {
+        'TOP: while self.len > 0 {
+            self.len -= 1;
+            let mut r = self.range_stack[self.len];
             'INNER: loop {
                 if let Some((r1, r2)) = r.split() {
                     self.push(r2.start, r2.end);
@@ -231,3 +229,7 @@ fn max_scalar_value(nbytes: usize) -> u32 {
         _ => unreachable!("invalid UTF-8 byte sequence size"),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/regex_engine/syntax/utf8.rs"]
+mod tests;

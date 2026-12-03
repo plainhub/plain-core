@@ -61,6 +61,9 @@ fn unicode_regex_throughput() {
         ("word", r"\b\w+\b", "文件_abc９ ! "),
         ("script", r"\p{scx=Hiragana}+", "abc あーい "),
         ("ascii", r"[a-z]+[0-9]+", "XYZ: test123 "),
+        ("negated", r"[^\w\s]+", "中文 !? a "),
+        ("union", r"[\p{L}\p{N}_]+", "界１２ abc "),
+        ("alternation", r"ab|cd|ef|gh", "ab gh ef "),
     ] {
         let text = input.repeat(512);
         let start = Instant::now();
@@ -74,5 +77,29 @@ fn unicode_regex_throughput() {
             black_box(re.find_iter(black_box(&text)).count());
         }
         println!("{name} find {}", start.elapsed().as_nanos());
+    }
+}
+
+#[test]
+fn empty_matches_advance_once_and_keep_unicode_boundaries() {
+    for (pattern, expected) in [
+        ("", vec![0..0, 3..3, 4..4, 8..8]),
+        ("a*", vec![0..0, 3..4, 8..8]),
+        ("界|a|🙂", vec![0..3, 3..4, 4..8]),
+    ] {
+        let re = compile(pattern).unwrap();
+        let text = "界a🙂";
+        assert_eq!(
+            re.find_iter(text).map(|m| m.range()).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(re.find_iter(text).count(), expected.len());
+        assert_eq!(
+            re.captures_iter(text)
+                .map(|c| c.get_match().unwrap().range())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(re.captures_iter(text).count(), expected.len());
     }
 }

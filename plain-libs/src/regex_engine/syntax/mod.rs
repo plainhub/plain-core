@@ -1,12 +1,11 @@
 #![forbid(unsafe_code)]
-pub use crate::regex_engine::syntax::{error::Error, parser::ParserBuilder};
+pub use error::Error;
 use std::string::String;
 pub mod ast;
 mod debug;
 mod either;
 mod error;
 pub mod hir;
-mod parser;
 mod rank;
 mod unicode;
 mod unicode_tables;

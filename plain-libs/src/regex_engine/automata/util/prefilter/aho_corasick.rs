@@ -7,7 +7,10 @@ pub(crate) struct AhoCorasick {
     ac: crate::regex_engine::aho::AhoCorasick,
 }
 impl AhoCorasick {
-    pub(crate) fn new<B: AsRef<[u8]>>(kind: MatchKind, needles: &[B]) -> Option<AhoCorasick> {
+    pub(crate) fn new<B: AsRef<[u8]>>(
+        kind: MatchKind,
+        needles: impl ExactSizeIterator<Item = B>,
+    ) -> Option<AhoCorasick> {
         {
             let ac_match_kind = match kind {
                 MatchKind::LeftmostFirst | MatchKind::All => {

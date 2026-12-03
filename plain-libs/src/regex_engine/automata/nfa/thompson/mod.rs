@@ -6,7 +6,6 @@ mod literal_trie;
 mod map;
 mod nfa;
 pub mod pikevm;
-mod range_trie;
 pub use self::{
     builder::Builder,
     error::BuildError,

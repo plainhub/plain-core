@@ -121,8 +121,8 @@ impl From<RetryFailError> for RetryError {
 }
 impl From<MatchError> for RetryFailError {
     fn from(merr: MatchError) -> RetryFailError {
-        use crate::regex_engine::automata::util::search::MatchErrorKind::*;
-        match *merr.kind() {
+        use MatchError::*;
+        match merr {
             Quit { offset, .. } => RetryFailError::from_offset(offset),
             GaveUp { offset } => RetryFailError::from_offset(offset),
             HaystackTooLong { .. } | UnsupportedAnchored { .. } => {

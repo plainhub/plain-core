@@ -8,7 +8,6 @@ pub struct BuildError {
 }
 #[derive(Clone, Debug)]
 enum BuildErrorKind {
-    Syntax(crate::regex_engine::syntax::Error),
     Captures(captures::GroupInfoError),
     Word(look::UnicodeWordBoundaryError),
     TooManyPatterns { given: usize, limit: usize },
@@ -26,11 +25,6 @@ impl BuildError {
     }
     fn kind(&self) -> &BuildErrorKind {
         &self.kind
-    }
-    pub(crate) fn syntax(err: crate::regex_engine::syntax::Error) -> BuildError {
-        BuildError {
-            kind: BuildErrorKind::Syntax(err),
-        }
     }
     pub(crate) fn captures(err: captures::GroupInfoError) -> BuildError {
         BuildError {
@@ -73,7 +67,6 @@ impl BuildError {
 impl std::error::Error for BuildError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self.kind() {
-            BuildErrorKind::Syntax(err) => Some(err),
             BuildErrorKind::Captures(err) => Some(err),
             _ => None,
         }
@@ -82,7 +75,6 @@ impl std::error::Error for BuildError {
 impl core::fmt::Display for BuildError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self.kind() {
-            BuildErrorKind::Syntax(_) => write!(f, "error parsing regex"),
             BuildErrorKind::Captures(_) => {
                 write!(f, "error with capture groups")
             }

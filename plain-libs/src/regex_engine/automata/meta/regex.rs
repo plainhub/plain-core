@@ -23,7 +23,7 @@ use core::{
     borrow::Borrow,
     panic::{RefUnwindSafe, UnwindSafe},
 };
-use std::{boxed::Box, sync::Arc, vec, vec::Vec};
+use std::{boxed::Box, sync::Arc, vec::Vec};
 type CachePool = Pool<Cache, CachePoolFn>;
 type CachePoolGuard<'a> = PoolGuard<'a, Cache, CachePoolFn>;
 type CachePoolFn = Box<dyn Fn() -> Cache + Send + Sync + UnwindSafe + RefUnwindSafe>;
@@ -243,37 +243,32 @@ pub(crate) struct RegexInfo(Arc<RegexInfoI>);
 #[derive(Clone, Debug)]
 struct RegexInfoI {
     config: Config,
-    props: Vec<hir::Properties>,
+    pattern_len: usize,
     props_union: hir::Properties,
 }
 impl RegexInfo {
     pub(super) fn new(config: Config, hirs: &[&Hir]) -> RegexInfo {
-        let mut props = vec![];
-        for hir in hirs.iter() {
-            props.push(hir.properties().clone());
-        }
-        let props_union = hir::Properties::union(&props);
+        let props_union = match hirs {
+            [hir] => hir.properties().clone(),
+            _ => hir::Properties::union(hirs.iter().map(|hir| hir.properties())),
+        };
         RegexInfo(Arc::new(RegexInfoI {
             config,
-            props,
+            pattern_len: hirs.len(),
             props_union,
         }))
     }
     pub(crate) fn config(&self) -> &Config {
         &self.0.config
     }
-    pub(crate) fn props(&self) -> &[hir::Properties] {
-        &self.0.props
-    }
     pub(crate) fn props_union(&self) -> &hir::Properties {
         &self.0.props_union
     }
     pub(crate) fn pattern_len(&self) -> usize {
-        self.props().len()
+        self.0.pattern_len
     }
     pub(crate) fn memory_usage(&self) -> usize {
-        self.props().iter().map(|p| p.memory_usage()).sum::<usize>()
-            + self.props_union().memory_usage()
+        self.props_union().memory_usage()
     }
     #[cfg_attr(all(), inline(always))]
     pub(crate) fn is_anchored_start(&self, input: &Input<'_>) -> bool {
@@ -344,14 +339,13 @@ impl<'r, 'h> Iterator for FindMatches<'r, 'h> {
             ref mut cache,
             ref mut it,
         } = *self;
-        it.advance(|input| Ok(re.search_with(cache, input)))
+        it.advance(|input| re.search_with(cache, input), Match::end)
     }
     #[inline]
     fn count(self) -> usize {
         let FindMatches { re, mut cache, it } = self;
         let cache = &mut *cache;
-        it.into_half_matches_iter(|input| Ok(re.search_half_with(cache, input)))
-            .count()
+        it.count(|input| re.search_half_with(cache, input))
     }
 }
 impl<'r, 'h> core::iter::FusedIterator for FindMatches<'r, 'h> {}
@@ -382,15 +376,14 @@ impl<'r, 'h> Iterator for CapturesMatches<'r, 'h> {
             ref mut caps,
             ref mut it,
         } = *self;
-        let _ = it.advance(|input| {
-            re.search_captures_with(cache, input, caps);
-            Ok(caps.get_match())
-        });
-        if caps.is_match() {
-            Some(caps.clone())
-        } else {
-            None
-        }
+        it.advance(
+            |input| {
+                re.search_captures_with(cache, input, caps);
+                caps.get_match()
+            },
+            Match::end,
+        )?;
+        Some(caps.clone())
     }
     #[inline]
     fn count(self) -> usize {
@@ -398,8 +391,7 @@ impl<'r, 'h> Iterator for CapturesMatches<'r, 'h> {
             re, mut cache, it, ..
         } = self;
         let cache = &mut *cache;
-        it.into_half_matches_iter(|input| Ok(re.search_half_with(cache, input)))
-            .count()
+        it.count(|input| re.search_half_with(cache, input))
     }
 }
 impl<'r, 'h> core::iter::FusedIterator for CapturesMatches<'r, 'h> {}
@@ -682,7 +674,6 @@ impl Config {
             .utf8(self.get_utf8_empty())
             .reverse(false)
             .nfa_size_limit(self.get_nfa_size_limit())
-            .shrink(false)
             .which_captures(self.get_which_captures())
             .look_matcher(lookm)
     }
@@ -723,38 +714,55 @@ impl Builder {
         }
     }
     pub fn build(&self, pattern: &str) -> Result<Regex, BuildError> {
-        self.build_many(&[pattern])
+        let ast = self.parse_ast(PatternID::ZERO, pattern)?;
+        let hir = self.translate(PatternID::ZERO, pattern, &ast)?;
+        drop(ast);
+        self.build_from_hir(&hir)
     }
     pub fn build_many<P: AsRef<str>>(&self, patterns: &[P]) -> Result<Regex, BuildError> {
+        if let [pattern] = patterns {
+            return self.build(pattern.as_ref());
+        }
+        self.build_many_from_hir(&self.parse_many(patterns)?)
+    }
+    fn parse_ast(&self, pid: PatternID, pattern: &str) -> Result<ast::Ast, BuildError> {
+        self.ast
+            .build()
+            .parse(pattern)
+            .map_err(|err| BuildError::ast(pid, err))
+    }
+    fn translate(&self, pid: PatternID, pattern: &str, ast: &ast::Ast) -> Result<Hir, BuildError> {
+        self.hir
+            .build()
+            .translate(pattern, ast)
+            .map_err(|err| BuildError::hir(pid, err))
+    }
+    pub(crate) fn parse_many<P: AsRef<str>>(&self, patterns: &[P]) -> Result<Vec<Hir>, BuildError> {
         use crate::regex_engine::automata::util::primitives::IteratorIndexExt;
-        log! { debug ! ("building meta regex with {} patterns:" , patterns . len ()) ; for (pid , p) in patterns . iter () . with_pattern_ids () { let p = p . as_ref () ; let maxoff = p . char_indices () . map (| (i , ch) | i + ch . len_utf8 ()) . take (1000) . last () . unwrap_or (0) ; if maxoff < p . len () { debug ! ("{pid:?}: {}[... snip ...]" , & p [.. maxoff]) ; } else { debug ! ("{pid:?}: {p}") ; } } }
-        let (mut asts, mut hirs) = (vec![], vec![]);
+        // Syntax errors in any pattern take precedence over translation errors.
+        let mut asts = Vec::with_capacity(patterns.len());
         for (pid, p) in patterns.iter().with_pattern_ids() {
-            let ast = self
-                .ast
-                .build()
-                .parse(p.as_ref())
-                .map_err(|err| BuildError::ast(pid, err))?;
-            asts.push(ast);
+            asts.push(self.parse_ast(pid, p.as_ref())?);
         }
-        for ((pid, p), ast) in patterns.iter().with_pattern_ids().zip(asts.iter()) {
-            let hir = self
-                .hir
-                .build()
-                .translate(p.as_ref(), ast)
-                .map_err(|err| BuildError::hir(pid, err))?;
-            hirs.push(hir);
+        let mut hirs = Vec::with_capacity(patterns.len());
+        for ((pid, p), ast) in patterns.iter().with_pattern_ids().zip(asts) {
+            hirs.push(self.translate(pid, p.as_ref(), &ast)?);
         }
-        self.build_many_from_hir(&hirs)
+        Ok(hirs)
     }
     pub fn build_from_hir(&self, hir: &Hir) -> Result<Regex, BuildError> {
-        self.build_many_from_hir(&[hir])
+        self.build_hirs(&[hir])
     }
     pub fn build_many_from_hir<H: Borrow<Hir>>(&self, hirs: &[H]) -> Result<Regex, BuildError> {
-        let config = self.config.clone();
-        let hirs: Vec<&Hir> = hirs.iter().map(|hir| hir.borrow()).collect();
-        let info = RegexInfo::new(config, &hirs);
-        let strat = strategy::new(&info, &hirs)?;
+        if let [hir] = hirs {
+            return self.build_from_hir(hir.borrow());
+        }
+        let refs: Vec<&Hir> = hirs.iter().map(Borrow::borrow).collect();
+        self.build_hirs(&refs)
+    }
+    fn build_hirs(&self, hirs: &[&Hir]) -> Result<Regex, BuildError> {
+        let info = RegexInfo::new(self.config.clone(), hirs);
+        let strat = strategy::new(&info, hirs)?;
         let pool = {
             let strat = Arc::clone(&strat);
             let create: CachePoolFn = Box::new(move || strat.create_cache());
@@ -778,3 +786,7 @@ impl Builder {
         self
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/plain-libs/unit/regex_engine/automata/meta/regex.rs"]
+mod tests;

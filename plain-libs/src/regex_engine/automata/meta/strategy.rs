@@ -127,10 +127,10 @@ impl Pre<()> {
         if info.pattern_len() != 1 {
             return None;
         }
-        if info.props()[0].explicit_captures_len() != 0 {
+        if info.props_union().explicit_captures_len() != 0 {
             return None;
         }
-        if !info.props()[0].look_set().is_empty() {
+        if !info.props_union().look_set().is_empty() {
             return None;
         }
         if kind != MatchKind::LeftmostFirst {
@@ -164,7 +164,7 @@ impl Pre<()> {
     fn from_alternation_literals(info: &RegexInfo, hirs: &[&Hir]) -> Option<Arc<dyn Strategy>> {
         use crate::regex_engine::automata::util::prefilter::AhoCorasick;
         let lits = crate::regex_engine::automata::meta::literal::alternation_literals(info, hirs)?;
-        let ac = AhoCorasick::new(MatchKind::LeftmostFirst, &lits)?;
+        let ac = AhoCorasick::new(MatchKind::LeftmostFirst, lits)?;
         Some(Pre::new(ac))
     }
 }
@@ -1156,7 +1156,7 @@ impl ReverseInner {
             .which_captures(WhichCaptures::None);
         let result = thompson::Compiler::new()
             .configure(thompson_config)
-            .build_from_hir(&prefilter.prefix);
+            .build_many_from_hir(&[&prefilter.prefix]);
         let nfarev = match result {
             Ok(nfarev) => nfarev,
             Err(_err) => {

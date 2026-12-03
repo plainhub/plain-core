@@ -5,7 +5,6 @@ use crate::regex_engine::automata::{
         literal_trie::LiteralTrie,
         map::{Utf8BoundedMap, Utf8SuffixKey, Utf8SuffixMap},
         nfa::{NFA, Transition},
-        range_trie::RangeTrie,
     },
     util::{
         look::{Look, LookMatcher},
@@ -13,7 +12,6 @@ use crate::regex_engine::automata::{
     },
 };
 use crate::regex_engine::syntax::{
-    ParserBuilder,
     hir::{self, Hir},
     utf8::{Utf8Range, Utf8Sequences},
 };
@@ -24,7 +22,6 @@ pub struct Config {
     utf8: Option<bool>,
     reverse: Option<bool>,
     nfa_size_limit: Option<Option<usize>>,
-    shrink: Option<bool>,
     which_captures: Option<WhichCaptures>,
     look_matcher: Option<LookMatcher>,
 }
@@ -44,10 +41,6 @@ impl Config {
         self.nfa_size_limit = Some(bytes);
         self
     }
-    pub fn shrink(mut self, yes: bool) -> Config {
-        self.shrink = Some(yes);
-        self
-    }
     pub fn which_captures(mut self, which_captures: WhichCaptures) -> Config {
         self.which_captures = Some(which_captures);
         self
@@ -65,9 +58,6 @@ impl Config {
     pub fn get_nfa_size_limit(&self) -> Option<usize> {
         self.nfa_size_limit.unwrap_or(None)
     }
-    pub fn get_shrink(&self) -> bool {
-        self.shrink.unwrap_or(false)
-    }
     pub fn get_which_captures(&self) -> WhichCaptures {
         self.which_captures.unwrap_or(WhichCaptures::All)
     }
@@ -82,7 +72,6 @@ impl Config {
             utf8: o.utf8.or(self.utf8),
             reverse: o.reverse.or(self.reverse),
             nfa_size_limit: o.nfa_size_limit.or(self.nfa_size_limit),
-            shrink: o.shrink.or(self.shrink),
             which_captures: o.which_captures.or(self.which_captures),
             look_matcher: o.look_matcher.or_else(|| self.look_matcher.clone()),
         }
@@ -109,11 +98,9 @@ impl WhichCaptures {
 }
 #[derive(Clone, Debug)]
 pub struct Compiler {
-    parser: ParserBuilder,
     config: Config,
     builder: RefCell<Builder>,
     utf8_state: RefCell<Utf8State>,
-    trie_state: RefCell<RangeTrie>,
     utf8_suffix: RefCell<Utf8SuffixMap>,
 }
 impl Compiler {
@@ -121,40 +108,17 @@ impl Compiler {
         #[cfg(test)]
         COMPILERS_CREATED.set(COMPILERS_CREATED.get() + 1);
         Compiler {
-            parser: ParserBuilder::new(),
             config: Config::default(),
             builder: RefCell::new(Builder::new()),
             utf8_state: RefCell::new(Utf8State::new()),
-            trie_state: RefCell::new(RangeTrie::new()),
             utf8_suffix: RefCell::new(Utf8SuffixMap::new(1000)),
         }
-    }
-    pub fn build_many<P: AsRef<str>>(&self, patterns: &[P]) -> Result<NFA, BuildError> {
-        let mut hirs = vec![];
-        for p in patterns {
-            hirs.push(
-                self.parser
-                    .build()
-                    .parse(p.as_ref())
-                    .map_err(BuildError::syntax)?,
-            );
-            debug!("parsed: {:?}", p.as_ref());
-        }
-        self.build_many_from_hir(&hirs)
-    }
-    pub fn build_from_hir(&self, expr: &Hir) -> Result<NFA, BuildError> {
-        self.build_many_from_hir(&[expr])
-    }
-    pub fn build_many_from_hir<H: Borrow<Hir>>(&self, exprs: &[H]) -> Result<NFA, BuildError> {
-        self.compile(exprs)
     }
     pub fn configure(&mut self, config: Config) -> &mut Compiler {
         self.config = self.config.overwrite(config);
         self
     }
-}
-impl Compiler {
-    fn compile<H: Borrow<Hir>>(&self, exprs: &[H]) -> Result<NFA, BuildError> {
+    pub fn build_many_from_hir<H: Borrow<Hir>>(&self, exprs: &[H]) -> Result<NFA, BuildError> {
         if exprs.len() > PatternID::LIMIT {
             return Err(BuildError::too_many_patterns(exprs.len()));
         }
@@ -464,26 +428,7 @@ impl Compiler {
                 end,
             })
         } else if self.is_reverse() {
-            if !self.config.get_shrink() {
-                self.c_unicode_class_reverse_with_suffix(cls)
-            } else {
-                let mut trie = self.trie_state.borrow_mut();
-                trie.clear();
-                for rng in cls.iter() {
-                    for mut seq in Utf8Sequences::new(rng.start(), rng.end()) {
-                        seq.reverse();
-                        trie.insert(seq.as_slice());
-                    }
-                }
-                let mut builder = self.builder.borrow_mut();
-                let mut utf8_state = self.utf8_state.borrow_mut();
-                let mut utf8c = Utf8Compiler::new(&mut *builder, &mut *utf8_state)?;
-                trie.iter(|seq| {
-                    utf8c.add(&seq)?;
-                    Ok(())
-                })?;
-                utf8c.finish()
-            }
+            self.c_unicode_class_reverse_with_suffix(cls)
         } else {
             let mut builder = self.builder.borrow_mut();
             let mut utf8_state = self.utf8_state.borrow_mut();

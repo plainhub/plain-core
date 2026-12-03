@@ -151,7 +151,7 @@ impl Choice {
             debug!("prefilter built: byteset");
             return Some(Choice::ByteSet(pre));
         }
-        if let Some(pre) = AhoCorasick::new(kind, needles) {
+        if let Some(pre) = AhoCorasick::new(kind, needles.iter()) {
             debug!("prefilter built: aho-corasick");
             return Some(Choice::AhoCorasick(pre));
         }

@@ -70,9 +70,30 @@ impl<I: Interval> IntervalSet<I> {
         if other.ranges.is_empty() || self.ranges == other.ranges {
             return;
         }
-        self.ranges.extend(&other.ranges);
-        self.canonicalize();
-        self.folded = self.folded && other.folded;
+        self.folded &= other.folded;
+        let first = &other.ranges[0];
+        if self
+            .ranges
+            .last()
+            .is_none_or(|last| last < first && !last.is_contiguous(first))
+        {
+            self.ranges.extend_from_slice(&other.ranges);
+            return;
+        }
+        let (mut left, mut right) = (self.ranges.len(), other.ranges.len());
+        self.ranges.resize(left + right, I::default());
+        // Merge backwards to avoid overwriting unread ranges.
+        while right > 0 {
+            let dest = left + right - 1;
+            if left > 0 && self.ranges[left - 1] > other.ranges[right - 1] {
+                left -= 1;
+                self.ranges[dest] = self.ranges[left];
+            } else {
+                right -= 1;
+                self.ranges[dest] = other.ranges[right];
+            }
+        }
+        self.merge_overlaps();
     }
     pub fn intersect(&mut self, other: &IntervalSet<I>) {
         if self.ranges.is_empty() {
@@ -166,41 +187,43 @@ impl<I: Interval> IntervalSet<I> {
             self.folded = true;
             return;
         }
-        let drain_end = self.ranges.len();
-        if self.ranges[0].lower() > I::Bound::min_value() {
-            let upper = self.ranges[0].lower().decrement();
-            self.ranges.push(I::create(I::Bound::min_value(), upper));
+        let first = self.ranges[0];
+        let mut upper = first.upper();
+        let mut written = 0;
+        if first.lower() > I::Bound::min_value() {
+            self.ranges[0] = I::create(I::Bound::min_value(), first.lower().decrement());
+            written = 1;
         }
-        for i in 1..drain_end {
-            let lower = self.ranges[i - 1].upper().increment();
-            let upper = self.ranges[i].lower().decrement();
-            self.ranges.push(I::create(lower, upper));
+        for i in 1..self.ranges.len() {
+            let range = self.ranges[i];
+            self.ranges[written] = I::create(upper.increment(), range.lower().decrement());
+            written += 1;
+            upper = range.upper();
         }
-        if self.ranges[drain_end - 1].upper() < I::Bound::max_value() {
-            let lower = self.ranges[drain_end - 1].upper().increment();
-            self.ranges.push(I::create(lower, I::Bound::max_value()));
+        self.ranges.truncate(written);
+        if upper < I::Bound::max_value() {
+            self.ranges
+                .push(I::create(upper.increment(), I::Bound::max_value()));
         }
-        self.ranges.drain(..drain_end);
     }
     fn canonicalize(&mut self) {
         if self.is_canonical() {
             return;
         }
-        self.ranges.sort();
-        assert!(!self.ranges.is_empty());
-        let drain_end = self.ranges.len();
-        for oldi in 0..drain_end {
-            if self.ranges.len() > drain_end {
-                let (last, rest) = self.ranges.split_last_mut().unwrap();
-                if let Some(union) = last.union(&rest[oldi]) {
-                    *last = union;
-                    continue;
-                }
+        #[cfg(test)]
+        SORT_CALLS.set(SORT_CALLS.get() + 1);
+        self.ranges.sort_unstable();
+        self.merge_overlaps();
+    }
+    fn merge_overlaps(&mut self) {
+        self.ranges.dedup_by(|current, previous| {
+            if let Some(merged) = previous.union(current) {
+                *previous = merged;
+                true
+            } else {
+                false
             }
-            let range = self.ranges[oldi];
-            self.ranges.push(range);
-        }
-        self.ranges.drain(..drain_end);
+        });
     }
     fn is_canonical(&self) -> bool {
         for pair in self.ranges.windows(2) {
@@ -348,3 +371,12 @@ impl Bound for char {
         }
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    static SORT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/plain-libs/unit/regex_engine/syntax/hir/interval.rs"]
+mod tests;

@@ -1,4 +1,3 @@
-use crate::regex_engine::automata::nfa::thompson::{compiler::Compiler, error::BuildError};
 use crate::regex_engine::automata::util::{
     alphabet::{self, ByteClassSet, ByteClasses},
     captures::{GroupInfo, GroupInfoError},
@@ -11,12 +10,6 @@ use std::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 #[derive(Clone)]
 pub struct NFA(Arc<Inner>);
 impl NFA {
-    pub fn new_many<P: AsRef<str>>(patterns: &[P]) -> Result<NFA, BuildError> {
-        NFA::compiler().build_many(patterns)
-    }
-    pub fn compiler() -> Compiler {
-        Compiler::new()
-    }
     pub fn patterns(&self) -> PatternIter<'_> {
         PatternIter {
             it: PatternID::iter(self.pattern_len()),
