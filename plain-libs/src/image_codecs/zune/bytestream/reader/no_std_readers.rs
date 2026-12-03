@@ -1,4 +1,4 @@
-use crate::image_codecs::zune::bytestream::{ZByteIoError, ZByteReaderTrait, ZSeekFrom};
+use crate::image_codecs::zune::bytestream::ZByteIoError;
 pub struct ZCursor<T> {
     pub(crate) stream: T,
     pub(crate) position: usize,
@@ -16,10 +16,6 @@ impl<T: AsRef<[u8]>> ZCursor<T> {
     pub fn skip(&mut self, num: usize) {
         self.position = self.position.wrapping_add(num);
     }
-    #[inline]
-    pub fn rewind(&mut self, num: usize) {
-        self.position = self.position.saturating_sub(num);
-    }
     pub fn split(&self) -> (&[u8], &[u8]) {
         let slice = self.stream.as_ref();
         let pos = self.position.min(slice.len());
@@ -27,16 +23,6 @@ impl<T: AsRef<[u8]>> ZCursor<T> {
     }
 }
 impl<T: AsRef<[u8]>> ZCursor<T> {
-    #[inline(always)]
-    pub(crate) fn read_exact_bytes_impl(&mut self, buf: &mut [u8]) -> Result<(), ZByteIoError> {
-        let bytes_read = self.read_bytes(buf)?;
-        if bytes_read != buf.len() {
-            self.rewind(bytes_read);
-            return Err(ZByteIoError::NotEnoughBytes(bytes_read, buf.len()));
-        }
-        Ok(())
-    }
-
     #[inline(always)]
     pub(crate) fn read_bytes_impl(&mut self, buf: &mut [u8]) -> Result<usize, ZByteIoError> {
         let len = self.peek_bytes_impl(buf)?;

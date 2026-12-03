@@ -24,36 +24,6 @@ impl Default for RobertaProcessing {
     }
 }
 
-impl RobertaProcessing {
-    pub fn new(sep: (String, u32), cls: (String, u32)) -> Self {
-        Self {
-            sep,
-            cls,
-            ..Default::default()
-        }
-    }
-
-    #[must_use]
-    pub fn trim_offsets(mut self, v: bool) -> Self {
-        self.trim_offsets = v;
-        self
-    }
-
-    #[must_use]
-    pub fn add_prefix_space(mut self, v: bool) -> Self {
-        self.add_prefix_space = v;
-        self
-    }
-
-    pub fn get_sep_copy(&self) -> (String, u32) {
-        (self.sep.0.clone(), self.sep.1)
-    }
-
-    pub fn get_cls_copy(&self) -> (String, u32) {
-        (self.cls.0.clone(), self.cls.1)
-    }
-}
-
 impl PostProcessor for RobertaProcessing {
     fn added_tokens(&self, is_pair: bool) -> usize {
         if is_pair { 4 } else { 2 }

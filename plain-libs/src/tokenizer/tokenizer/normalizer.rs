@@ -473,17 +473,6 @@ impl NormalizedString {
         self
     }
 
-    pub fn uppercase(&mut self) -> &mut Self {
-        let mut new_chars: Vec<(char, isize)> = vec![];
-        self.for_each(|c| {
-            c.to_uppercase().enumerate().for_each(|(index, c)| {
-                new_chars.push((c, isize::from(index > 0)));
-            })
-        });
-        self.transform(new_chars, 0);
-        self
-    }
-
     pub fn replace<P: Pattern>(&mut self, pattern: P, content: &str) -> Result<()> {
         let mut new_normalized = String::with_capacity(self.normalized.len()); // Initially allocate for the input size
         let mut new_alignments: Vec<(usize, usize)> = Vec::with_capacity(self.alignments.len());

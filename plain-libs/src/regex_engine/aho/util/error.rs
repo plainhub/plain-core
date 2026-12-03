@@ -77,15 +77,6 @@ impl MatchError {
     pub fn invalid_input_unanchored() -> MatchError {
         MatchError::new(MatchErrorKind::InvalidInputUnanchored)
     }
-    pub fn unsupported_stream(got: MatchKind) -> MatchError {
-        MatchError::new(MatchErrorKind::UnsupportedStream { got })
-    }
-    pub fn unsupported_overlapping(got: MatchKind) -> MatchError {
-        MatchError::new(MatchErrorKind::UnsupportedOverlapping { got })
-    }
-    pub fn unsupported_empty() -> MatchError {
-        MatchError::new(MatchErrorKind::UnsupportedEmpty)
-    }
 }
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -16,10 +16,6 @@ pub struct SendRequest<B: Buf> {
     inner: proto::Streams<B, Peer>,
     pending: Option<proto::OpaqueStreamRef>,
 }
-#[derive(Debug)]
-pub struct ReadySendRequest<B: Buf> {
-    inner: Option<SendRequest<B>>,
-}
 #[must_use = "futures do nothing unless polled"]
 pub struct Connection<T, B: Buf = Bytes> {
     inner: proto::Connection<T, Peer, B>,
@@ -29,21 +25,6 @@ pub struct Connection<T, B: Buf = Bytes> {
 pub struct ResponseFuture {
     inner: proto::OpaqueStreamRef,
     push_promise_consumed: bool,
-}
-#[derive(Debug)]
-#[must_use = "futures do nothing unless polled"]
-pub struct PushedResponseFuture {
-    inner: ResponseFuture,
-}
-#[derive(Debug)]
-pub struct PushPromise {
-    request: Request<()>,
-    response: PushedResponseFuture,
-}
-#[derive(Debug)]
-#[must_use = "streams do nothing unless polled"]
-pub struct PushPromises {
-    inner: proto::OpaqueStreamRef,
 }
 #[derive(Clone, Debug)]
 pub struct Builder {
@@ -68,9 +49,6 @@ where
         ready!(self.inner.poll_pending_open(cx, self.pending.as_ref()))?;
         self.pending = None;
         Poll::Ready(Ok(()))
-    }
-    pub fn ready(self) -> ReadySendRequest<B> {
-        ReadySendRequest { inner: Some(self) }
     }
     pub fn send_request(
         &mut self,
@@ -119,21 +97,6 @@ where
             inner: self.inner.clone(),
             pending: None,
         }
-    }
-}
-impl<B> Future for ReadySendRequest<B>
-where
-    B: Buf,
-{
-    type Output = Result<SendRequest<B>, crate::h2::Error>;
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        match &mut self.inner {
-            Some(send_request) => {
-                ready!(send_request.poll_ready(cx))?;
-            }
-            None => panic!("called `poll` after future completed"),
-        }
-        Poll::Ready(Ok(self.inner.take().unwrap()))
     }
 }
 impl Builder {
@@ -202,10 +165,6 @@ impl Builder {
     }
     pub fn header_table_size(&mut self, size: u32) -> &mut Self {
         self.settings.set_header_table_size(Some(size));
-        self
-    }
-    pub fn data_frame_budget(&mut self, budget: usize) -> &mut Self {
-        self.data_frame_budget = proto::DataFrameBudget::Configured(budget);
         self
     }
     pub fn handshake<T, B>(
@@ -304,12 +263,6 @@ where
     pub fn ping_pong(&mut self) -> Option<PingPong> {
         self.inner.take_user_pings().map(PingPong::new)
     }
-    pub fn max_concurrent_send_streams(&self) -> usize {
-        self.inner.max_send_streams()
-    }
-    pub fn max_concurrent_recv_streams(&self) -> usize {
-        self.inner.max_recv_streams()
-    }
 }
 impl<T, B> Future for Connection<T, B>
 where
@@ -347,58 +300,6 @@ impl Future for ResponseFuture {
         let (parts, _) = ready!(self.inner.poll_response(cx))?.into_parts();
         let body = RecvStream::new(FlowControl::new(self.inner.clone()));
         Poll::Ready(Ok(Response::from_parts(parts, body)))
-    }
-}
-impl ResponseFuture {
-    pub fn stream_id(&self) -> crate::h2::StreamId {
-        crate::h2::StreamId::from_internal(self.inner.stream_id())
-    }
-    pub fn poll_informational(
-        &mut self,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Response<()>, crate::h2::Error>>> {
-        self.inner.poll_informational(cx).map_err(Into::into)
-    }
-}
-impl PushPromises {
-    pub fn poll_push_promise(
-        &mut self,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<PushPromise, crate::h2::Error>>> {
-        match self.inner.poll_pushed(cx) {
-            Poll::Ready(Some(Ok((request, response)))) => {
-                let response = PushedResponseFuture {
-                    inner: ResponseFuture {
-                        inner: response,
-                        push_promise_consumed: false,
-                    },
-                };
-                Poll::Ready(Some(Ok(PushPromise { request, response })))
-            }
-            Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(e.into()))),
-            Poll::Ready(None) => Poll::Ready(None),
-            Poll::Pending => Poll::Pending,
-        }
-    }
-}
-impl PushPromise {
-    pub fn request(&self) -> &Request<()> {
-        &self.request
-    }
-
-    pub fn into_parts(self) -> (Request<()>, PushedResponseFuture) {
-        (self.request, self.response)
-    }
-}
-impl Future for PushedResponseFuture {
-    type Output = Result<Response<RecvStream>, crate::h2::Error>;
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        Pin::new(&mut self.inner).poll(cx)
-    }
-}
-impl PushedResponseFuture {
-    pub fn stream_id(&self) -> crate::h2::StreamId {
-        self.inner.stream_id()
     }
 }
 impl Peer {

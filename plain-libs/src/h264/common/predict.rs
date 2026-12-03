@@ -72,14 +72,6 @@ impl I16Mode {
             _ => I16Mode::Plane,
         }
     }
-    pub fn available(self, avail_top: bool, avail_left: bool) -> bool {
-        match self {
-            I16Mode::Vertical => avail_top,
-            I16Mode::Horizontal => avail_left,
-            I16Mode::Dc => true,
-            I16Mode::Plane => avail_top && avail_left,
-        }
-    }
 }
 pub fn luma16x16_pred(
     mode: I16Mode,
@@ -92,7 +84,6 @@ pub fn luma16x16_pred(
     if abl_intra() {
         return [128; 256];
     }
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::IntraPred);
     let mut out = [0u8; 256];
     match mode {
         I16Mode::Vertical => {
@@ -156,7 +147,6 @@ pub fn intra4x4_pred(
     if abl_intra() {
         return [128; 16];
     }
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::IntraPred);
     let mut e = [0i32; 13];
     for k in 0..4 {
         e[3 - k] = left[k] as i32;
@@ -339,7 +329,6 @@ pub fn chroma8x8_pred(
     if abl_intra() {
         return [128; 64];
     }
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::IntraPred);
     match mode {
         1 => {
             let mut out = [0u8; 64];
@@ -419,7 +408,6 @@ pub fn reconstruct_4x4_into(
         }
         return;
     }
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Reconstruct);
     let res = crate::h264::common::transform::inverse_core(deq);
     for r in 0..4 {
         let src = &pred[p_off + r * p_stride..][..4];
@@ -449,7 +437,6 @@ pub fn reconstruct_4x4_scan_into<const AC: bool>(
         }
         return;
     }
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Reconstruct);
     let raster = if AC {
         let mut d = [0i32; 16];
         crate::h264::common::cavlc::un_scan_4x4_ac_into(&scan[..15], &mut d);
@@ -480,7 +467,6 @@ pub fn reconstruct_4x4_dc_into(
         }
         return;
     }
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Reconstruct);
     for r in 0..4 {
         let src = &pred[p_off + r * p_stride..][..4];
         let dst = &mut rec[r_off + r * r_stride..][..4];
@@ -490,14 +476,6 @@ pub fn reconstruct_4x4_dc_into(
     }
 }
 
-#[inline]
-pub fn add_residual_4x4(res: &[i32; 16], pred: &[i32; 16]) -> [u8; 16] {
-    let mut out = [0u8; 16];
-    for i in 0..16 {
-        out[i] = clip_u8(pred[i] + res[i]);
-    }
-    out
-}
 pub fn intra8x8_pred(
     mode: u8,
     avail_top: bool,
@@ -507,7 +485,6 @@ pub fn intra8x8_pred(
     left: &[u8; 8],
     corner: u8,
 ) -> [u8; 64] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::IntraPred);
     let t = |k: usize| top[k] as i32;
     let l = |k: usize| left[k] as i32;
     let cc = corner as i32;
@@ -673,7 +650,6 @@ pub fn intra8x8_pred(
     out
 }
 pub fn add_residual_8x8(res: &[i32; 64], pred: &[i32; 64]) -> [u8; 64] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Reconstruct);
     let mut out = [0u8; 64];
     for i in 0..64 {
         out[i] = clip_u8(pred[i] + res[i]);

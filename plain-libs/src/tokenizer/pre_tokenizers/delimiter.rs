@@ -12,12 +12,6 @@ impl_serde_type! {
     }
 }
 
-impl CharDelimiterSplit {
-    pub fn new(delimiter: char) -> Self {
-        Self { delimiter }
-    }
-}
-
 impl PreTokenizer for CharDelimiterSplit {
     fn pre_tokenize(&self, pretokenized: &mut PreTokenizedString) -> Result<()> {
         // TODO: Maybe add the option to specify the behavior

@@ -43,11 +43,6 @@ impl Send {
         self.next_stream_id = stream_id.next_id();
         Ok(stream_id)
     }
-    pub fn reserve_local(&mut self) -> Result<StreamId, UserError> {
-        let stream_id = self.ensure_next_stream_id()?;
-        self.next_stream_id = stream_id.next_id();
-        Ok(stream_id)
-    }
     fn check_headers(fields: &crate::http::HeaderMap) -> Result<(), UserError> {
         if fields.contains_key(crate::http::header::CONNECTION)
             || fields.contains_key(crate::http::header::TRANSFER_ENCODING)
@@ -63,26 +58,6 @@ impl Send {
                 return Err(UserError::MalformedHeaders);
             }
         }
-        Ok(())
-    }
-    pub fn send_push_promise<B>(
-        &mut self,
-        frame: frame::PushPromise,
-        buffer: &mut Buffer<Frame<B>>,
-        stream: &mut store::Ptr,
-        task: &mut Option<Waker>,
-    ) -> Result<(), UserError> {
-        if !self.is_push_enabled {
-            return Err(UserError::PeerDisabledServerPush);
-        }
-        tracing::trace!(
-            "send_push_promise; frame={:?}; init_window={:?}",
-            frame,
-            self.init_window_sz
-        );
-        Self::check_headers(frame.fields())?;
-        self.prioritize
-            .queue_frame(frame.into(), buffer, stream, task);
         Ok(())
     }
     pub fn send_headers<B>(
@@ -113,32 +88,6 @@ impl Send {
                 task.wake();
             }
         }
-        Ok(())
-    }
-    pub fn send_interim_informational_headers<B>(
-        &mut self,
-        frame: frame::Headers,
-        buffer: &mut Buffer<Frame<B>>,
-        stream: &mut store::Ptr,
-        _counts: &mut Counts,
-        task: &mut Option<Waker>,
-    ) -> Result<(), UserError> {
-        tracing::trace!(
-            "send_interim_informational_headers; frame={:?}; stream_id={:?}",
-            frame,
-            frame.stream_id()
-        );
-        Self::check_headers(frame.fields())?;
-        debug_assert!(
-            frame.is_informational(),
-            "Frame must be informational (1xx status code) at this point. Validation should happen at the public API boundary."
-        );
-        debug_assert!(
-            !frame.is_end_stream(),
-            "Informational frames must not have end_stream flag set. Validation should happen at the internal send informational header streams."
-        );
-        self.prioritize
-            .queue_frame(frame.into(), buffer, stream, task);
         Ok(())
     }
     pub fn send_reset<B>(

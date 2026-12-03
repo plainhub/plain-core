@@ -37,11 +37,3 @@ impl From<AacFile> for crate::audio_tags::file::TaggedFile {
         )
     }
 }
-impl AacFile {
-    pub fn id3v2_mut(&mut self) -> Option<&mut Id3v2Tag> {
-        self.id3v2_tag.as_mut()
-    }
-    pub fn set_id3v2(&mut self, tag: Id3v2Tag) -> Option<Id3v2Tag> {
-        self.id3v2_tag.replace(tag)
-    }
-}

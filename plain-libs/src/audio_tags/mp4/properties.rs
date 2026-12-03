@@ -156,44 +156,6 @@ impl From<Mp4Properties> for FileProperties {
     }
 }
 
-impl Mp4Properties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn bit_depth(&self) -> Option<u8> {
-        self.bit_depth
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn codec(&self) -> &Mp4Codec {
-        &self.codec
-    }
-
-    pub fn audio_object_type(&self) -> Option<AudioObjectType> {
-        self.extended_audio_object_type
-    }
-
-    pub fn is_drm_protected(&self) -> bool {
-        self.drm_protected
-    }
-}
-
 struct AudioTrak {
     mdhd: AtomInfo,
     minf: Option<AtomInfo>,

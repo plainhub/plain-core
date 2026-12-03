@@ -1,8 +1,5 @@
 pub struct Pool<T, F = fn() -> T>(std::boxed::Box<inner::Pool<T, F>>);
 impl<T, F> Pool<T, F> {
-    pub fn new(create: F) -> Pool<T, F> {
-        Pool(std::boxed::Box::new(inner::Pool::new(create)))
-    }
     pub fn with_capacity(capacity: usize, create: F) -> Pool<T, F> {
         Pool(std::boxed::Box::new(inner::Pool::with_capacity(
             capacity, create,

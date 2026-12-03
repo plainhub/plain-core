@@ -7,8 +7,7 @@ use crate::zip::format::flags::{ZipFileFlags, ZipFlags};
 use crate::zip::format::system::System;
 use crate::zip::result::{ZipError, ZipResult, invalid};
 use crate::zip::types::ZipFileData;
-use crate::indexmap::IndexMap;
-use std::io::{self, Read, Seek};
+use std::io::{self, Read};
 use std::sync::OnceLock;
 mod config;
 pub use config::{ArchiveOffset, Config};
@@ -70,41 +69,6 @@ impl<'a> TryFrom<&'a CentralDirectoryEndInfo> for CentralDirectoryInfo {
             disk_number,
             disk_with_central_directory,
         })
-    }
-}
-impl<R: Read + Seek> ZipArchive<R> {
-    pub(crate) fn merge_contents<W: std::io::Write + Seek>(
-        &mut self,
-        mut w: W,
-    ) -> ZipResult<IndexMap<Box<[u8]>, ZipFileData>> {
-        if self.shared.files.is_empty() {
-            return Ok(IndexMap::new());
-        }
-        let mut new_files = self.shared.files.clone();
-        let first_new_file_header_start = w.stream_position()?;
-        new_files.values_mut().try_for_each(|f| {
-            f.header_start = f
-                .header_start
-                .checked_add(first_new_file_header_start)
-                .ok_or(invalid!(
-                    "new header start from merge would have been too large"
-                ))?;
-            f.central_header_start = 0;
-            if let Some(old_data_start) = f.data_start.take() {
-                let new_data_start = old_data_start
-                    .checked_add(first_new_file_header_start)
-                    .ok_or(invalid!(
-                        "new data start from merge would have been too large"
-                    ))?;
-                f.data_start.get_or_init(|| new_data_start);
-            }
-            Ok::<_, ZipError>(())
-        })?;
-        self.reader.rewind()?;
-        let length_to_read = self.shared.dir_start;
-        let mut limited_raw = (&mut self.reader as &mut dyn Read).take(length_to_read);
-        io::copy(&mut limited_raw, &mut w)?;
-        Ok(new_files)
     }
 }
 #[inline]
@@ -275,21 +239,6 @@ pub(crate) struct HeaderConsistencyMetadata<T: AsRef<[u8]>, U: AsRef<[u8]> = T> 
     pub(crate) decoder_flags: u16,
     pub(crate) last_modified_time: Option<DateTime>,
     pub(crate) data: HeaderDataDescriptorMetadata,
-}
-impl HeaderConsistencyMetadata<&[u8]> {
-    pub(crate) fn into_owned(self) -> HeaderConsistencyMetadata<Box<[u8]>> {
-        HeaderConsistencyMetadata {
-            name: self.name.into(),
-            upath: self.upath.map(Into::into),
-            upath_crc32: self.upath_crc32,
-            compression_method: self.compression_method,
-            is_encrypted: self.is_encrypted,
-            is_using_data_descriptor: self.is_using_data_descriptor,
-            decoder_flags: self.decoder_flags,
-            last_modified_time: self.last_modified_time,
-            data: self.data,
-        }
-    }
 }
 impl<T: AsRef<[u8]>, U: AsRef<[u8]>> HeaderConsistencyMetadata<T, U> {
     pub(crate) fn validate_identity_matches<T2: AsRef<[u8]>, U2: AsRef<[u8]>>(

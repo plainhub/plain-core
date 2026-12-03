@@ -29,13 +29,6 @@ pub struct DFA {
     special: Special,
 }
 impl DFA {
-    pub fn new<I, P>(patterns: I) -> Result<DFA, BuildError>
-    where
-        I: IntoIterator<Item = P>,
-        P: AsRef<[u8]>,
-    {
-        DFA::builder().build(patterns)
-    }
     pub fn builder() -> Builder {
         Builder::new()
     }
@@ -440,20 +433,12 @@ impl Builder {
         self.noncontiguous.match_kind(kind);
         self
     }
-    pub fn ascii_case_insensitive(&mut self, yes: bool) -> &mut Builder {
-        self.noncontiguous.ascii_case_insensitive(yes);
-        self
-    }
     pub fn prefilter(&mut self, yes: bool) -> &mut Builder {
         self.noncontiguous.prefilter(yes);
         self
     }
     pub fn start_kind(&mut self, kind: StartKind) -> &mut Builder {
         self.start_kind = kind;
-        self
-    }
-    pub fn byte_classes(&mut self, yes: bool) -> &mut Builder {
-        self.byte_classes = yes;
         self
     }
 }

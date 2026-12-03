@@ -43,22 +43,6 @@ impl Extractor {
         self.kind = kind;
         self
     }
-    pub fn limit_class(&mut self, limit: usize) -> &mut Extractor {
-        self.limit_class = limit;
-        self
-    }
-    pub fn limit_repeat(&mut self, limit: usize) -> &mut Extractor {
-        self.limit_repeat = limit;
-        self
-    }
-    pub fn limit_literal_len(&mut self, limit: usize) -> &mut Extractor {
-        self.limit_literal_len = limit;
-        self
-    }
-    pub fn limit_total(&mut self, limit: usize) -> &mut Extractor {
-        self.limit_total = limit;
-        self
-    }
     fn extract_concat<'a, I: Iterator<Item = &'a Hir>>(&self, it: I) -> Seq {
         let mut seq = Seq::singleton(self::Literal::exact(vec![]));
         for hir in it {
@@ -240,11 +224,6 @@ pub enum ExtractKind {
     Prefix,
     Suffix,
 }
-impl ExtractKind {
-    pub fn is_prefix(&self) -> bool {
-        matches!(*self, ExtractKind::Prefix)
-    }
-}
 impl Default for ExtractKind {
     fn default() -> ExtractKind {
         ExtractKind::Prefix
@@ -270,14 +249,6 @@ impl Seq {
         Seq {
             literals: Some(vec![lit]),
         }
-    }
-    #[inline]
-    pub fn new<I, B>(it: I) -> Seq
-    where
-        I: IntoIterator<Item = B>,
-        B: AsRef<[u8]>,
-    {
-        it.into_iter().map(|b| Literal::exact(b.as_ref())).collect()
     }
     #[inline]
     pub fn literals(&self) -> Option<&[Literal]> {
@@ -442,10 +413,6 @@ impl Seq {
     #[inline]
     pub fn is_finite(&self) -> bool {
         self.literals.is_some()
-    }
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.len() == Some(0)
     }
     #[inline]
     pub fn len(&self) -> Option<usize> {
@@ -662,10 +629,6 @@ impl Literal {
         &self.bytes
     }
     #[inline]
-    pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
-    }
-    #[inline]
     pub fn len(&self) -> usize {
         self.as_bytes().len()
     }
@@ -680,10 +643,6 @@ impl Literal {
     #[inline]
     pub fn make_inexact(&mut self) {
         self.exact = false;
-    }
-    #[inline]
-    pub fn reverse(&mut self) {
-        self.bytes.reverse();
     }
     #[inline]
     pub fn extend(&mut self, lit: &Literal) {

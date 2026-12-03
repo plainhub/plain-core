@@ -207,8 +207,3 @@ impl<W> StoredOnlyCompressor<W> {
             + 6
     }
 }
-pub fn compress_to_vec(input: &[u8]) -> Vec<u8> {
-    let mut compressor = Compressor::new(Vec::with_capacity(input.len() / 4)).unwrap();
-    compressor.write_data(input).unwrap();
-    compressor.finish().unwrap()
-}

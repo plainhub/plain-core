@@ -4,7 +4,6 @@ use crate::audio_tags::macros::{decode_err, try_vec};
 use crate::audio_tags::properties::FileProperties;
 use crate::audio_tags::util::text::utf8_decode;
 
-use std::borrow::Cow;
 use std::io::Read;
 use std::time::Duration;
 
@@ -47,29 +46,6 @@ pub enum AiffCompressionType {
     },
 }
 
-impl AiffCompressionType {
-    pub fn compression_name(&self) -> Cow<'_, str> {
-        match self {
-            AiffCompressionType::None => Cow::Borrowed("not compressed"),
-            AiffCompressionType::ACE2 => Cow::Borrowed("ACE 2-to-1"),
-            AiffCompressionType::ACE8 => Cow::Borrowed("ACE 8-to-3"),
-            AiffCompressionType::MAC3 => Cow::Borrowed("MACE 3-to-1"),
-            AiffCompressionType::MAC6 => Cow::Borrowed("MACE 6-to-1"),
-            AiffCompressionType::sowt => Cow::Borrowed(""), // Has no compression name
-            AiffCompressionType::fl32 => Cow::Borrowed("32-bit floating point"),
-            AiffCompressionType::fl64 => Cow::Borrowed("64-bit floating point"),
-            AiffCompressionType::alaw => Cow::Borrowed("ALaw 2:1"),
-            AiffCompressionType::ulaw => Cow::Borrowed("µLaw 2:1"),
-            AiffCompressionType::ULAW => Cow::Borrowed("CCITT G.711 u-law"),
-            AiffCompressionType::ALAW => Cow::Borrowed("CCITT G.711 A-law"),
-            AiffCompressionType::FL32 => Cow::Borrowed("Float 32"),
-            AiffCompressionType::Other {
-                compression_name, ..
-            } => Cow::from(compression_name),
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Eq, Clone, Default)]
 #[non_exhaustive]
 pub struct AiffProperties {
@@ -93,36 +69,6 @@ impl From<AiffProperties> for FileProperties {
             channels: Some(value.channels as u8),
             channel_mask: None,
         }
-    }
-}
-
-impl AiffProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn sample_size(&self) -> u16 {
-        self.sample_size
-    }
-
-    pub fn channels(&self) -> u16 {
-        self.channels
-    }
-
-    pub fn compression_type(&self) -> Option<&AiffCompressionType> {
-        self.compression_type.as_ref()
     }
 }
 

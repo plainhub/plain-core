@@ -41,15 +41,8 @@ impl Directory {
         // BigTIFF the count is stored as 8-bit anyways.
         self.entries.len()
     }
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
     pub fn next(&self) -> Option<IfdPointer> {
         self.next_ifd.map(|n| IfdPointer(n.get()))
-    }
-
-    pub fn set_next(&mut self, next: Option<IfdPointer>) {
-        self.next_ifd = next.and_then(|n| NonZeroU64::new(n.0));
     }
 
     fn extend_inner(&mut self, iter: &mut dyn Iterator<Item = (Tag, Entry)>) {

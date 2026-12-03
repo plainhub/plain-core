@@ -130,17 +130,6 @@ where
         settings.set_initial_window_size(Some(size));
         self.inner.settings.send_settings(settings)
     }
-    pub(crate) fn set_enable_connect_protocol(&mut self) -> Result<(), UserError> {
-        let mut settings = frame::Settings::default();
-        settings.set_enable_connect_protocol(Some(1));
-        self.inner.settings.send_settings(settings)
-    }
-    pub(crate) fn max_send_streams(&self) -> usize {
-        self.inner.streams.max_send_streams()
-    }
-    pub(crate) fn max_recv_streams(&self) -> usize {
-        self.inner.streams.max_recv_streams()
-    }
     fn poll_ready(&mut self, cx: &mut Context) -> Poll<Result<(), Error>> {
         let _e = self.inner.span.enter();
         let span = tracing::trace_span!("poll_ready");
@@ -180,9 +169,6 @@ where
         if !self.inner.streams.has_streams_or_other_references() {
             self.inner.as_dyn().go_away_now(Reason::NO_ERROR);
         }
-    }
-    pub fn has_streams(&self) -> bool {
-        self.inner.streams.has_streams()
     }
     pub fn has_streams_or_other_references(&self) -> bool {
         self.inner.streams.has_streams_or_other_references()

@@ -318,18 +318,6 @@ impl Unigram {
             Ok(lattice.tokens())
         }
     }
-
-    pub fn iter(&self) -> UnigramIterator<'_> {
-        UnigramIterator { model: self, i: 0 }
-    }
-
-    pub fn clear_cache(&mut self) {
-        self.cache.clear();
-    }
-
-    pub fn resize_cache(&mut self, capacity: usize) {
-        self.cache.resize(capacity);
-    }
 }
 
 pub struct UnigramIterator<'a> {

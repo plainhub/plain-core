@@ -136,43 +136,6 @@ where
 }
 
 // Creates a tree of nested atoms
-pub(super) fn atom_tree<R>(
-    reader: &mut R,
-    mut len: u64,
-    up_to: &[u8],
-    parse_mode: ParsingMode,
-) -> Result<(usize, Vec<AtomInfo>)>
-where
-    R: Read + Seek,
-{
-    let mut found_idx: usize = 0;
-    let mut buf = Vec::new();
-
-    let mut i = 0;
-
-    while len > 8 {
-        let Some(atom) = AtomInfo::read(reader, len, parse_mode)? else {
-            break;
-        };
-
-        skip_atom(reader, atom.extended, atom.len)?;
-        len = len.saturating_sub(atom.len);
-
-        if let AtomIdent::Fourcc(ref fourcc) = atom.ident {
-            i += 1;
-
-            if fourcc == up_to {
-                found_idx = i;
-            }
-
-            buf.push(atom);
-        }
-    }
-
-    found_idx = found_idx.saturating_sub(1);
-
-    Ok((found_idx, buf))
-}
 
 pub(super) fn meta_is_full<R>(reader: &mut R) -> Result<bool>
 where

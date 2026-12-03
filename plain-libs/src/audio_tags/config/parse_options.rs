@@ -47,11 +47,6 @@ impl ParseOptions {
         *self
     }
 
-    pub fn max_junk_bytes(&mut self, max_junk_bytes: usize) -> Self {
-        self.max_junk_bytes = max_junk_bytes;
-        *self
-    }
-
     pub fn read_cover_art(&mut self, read_cover_art: bool) -> Self {
         self.read_cover_art = read_cover_art;
         *self

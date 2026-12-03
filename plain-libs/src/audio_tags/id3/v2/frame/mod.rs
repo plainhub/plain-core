@@ -3,21 +3,18 @@ mod conversion;
 pub(super) mod header;
 pub(super) mod read;
 
-use super::header::Id3v2Version;
 use super::items::{
     AttachedPictureFrame, BinaryFrame, CommentFrame, EventTimingCodesFrame, ExtendedTextFrame,
     ExtendedUrlFrame, KeyValueFrame, OwnershipFrame, PopularimeterFrame, PrivateFrame,
     RelativeVolumeAdjustmentFrame, TextInformationFrame, TimestampFrame, UniqueFileIdentifierFrame,
     UnsynchronizedTextFrame, UrlLinkFrame,
 };
-use crate::audio_tags::error::Result;
 use crate::audio_tags::id3::v2::FrameHeader;
 use crate::audio_tags::util::text::TextEncoding;
 use header::FrameId;
 
 use std::borrow::Cow;
 use std::hash::Hash;
-use std::ops::Deref;
 
 pub(super) const MUSICBRAINZ_UFID_OWNER: &str = "http://musicbrainz.org";
 
@@ -79,7 +76,6 @@ macro_rules! define_frames {
 }
 
 define_frames! {
-
     #[non_exhaustive]
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub enum Frame<'a> {
@@ -157,58 +153,6 @@ impl Frame<'_> {
             }
         };
         Some(is_empty)
-    }
-}
-
-impl Frame<'_> {
-    pub(super) fn as_bytes(&self, is_id3v23: bool) -> Result<Vec<u8>> {
-        Ok(match self {
-            Frame::Comment(comment) => comment.as_bytes(is_id3v23)?,
-            Frame::UnsynchronizedText(lf) => lf.as_bytes(is_id3v23)?,
-            Frame::Text(tif) => tif.as_bytes(is_id3v23),
-            Frame::UserText(content) => content.as_bytes(is_id3v23),
-            Frame::UserUrl(content) => content.as_bytes(is_id3v23),
-            Frame::Url(link) => link.as_bytes(),
-            Frame::Picture(attached_picture) => {
-                let version = if is_id3v23 {
-                    Id3v2Version::V3
-                } else {
-                    Id3v2Version::V4
-                };
-
-                attached_picture.as_bytes(version)?
-            }
-            Frame::Popularimeter(popularimeter) => popularimeter.as_bytes()?,
-            Frame::KeyValue(content) => content.as_bytes(is_id3v23),
-            Frame::RelativeVolumeAdjustment(frame) => frame.as_bytes(),
-            Frame::UniqueFileIdentifier(frame) => frame.as_bytes(),
-            Frame::Ownership(frame) => frame.as_bytes(is_id3v23)?,
-            Frame::EventTimingCodes(frame) => frame.as_bytes(),
-            Frame::Private(frame) => frame.as_bytes()?,
-            Frame::Timestamp(frame) => frame.as_bytes(is_id3v23)?,
-            Frame::Binary(frame) => frame.as_bytes(),
-        })
-    }
-
-    pub(super) fn name(&self) -> &'static str {
-        match self {
-            Frame::Comment(_) => "Comment",
-            Frame::UnsynchronizedText(_) => "UnsynchronizedText",
-            Frame::Text { .. } => "Text",
-            Frame::UserText(_) => "UserText",
-            Frame::Url(_) => "Url",
-            Frame::UserUrl(_) => "UserUrl",
-            Frame::Picture { .. } => "Picture",
-            Frame::Popularimeter(_) => "Popularimeter",
-            Frame::KeyValue(_) => "KeyValue",
-            Frame::UniqueFileIdentifier(_) => "UniqueFileIdentifier",
-            Frame::RelativeVolumeAdjustment(_) => "RelativeVolumeAdjustment",
-            Frame::Ownership(_) => "Ownership",
-            Frame::EventTimingCodes(_) => "EventTimingCodes",
-            Frame::Private(_) => "Private",
-            Frame::Timestamp(_) => "Timestamp",
-            Frame::Binary(_) => "Binary",
-        }
     }
 }
 
@@ -333,26 +277,5 @@ impl FrameFlags {
         }
 
         flags
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct FrameRef<'a>(pub(crate) Cow<'a, Frame<'a>>);
-
-impl<'a> Deref for FrameRef<'a> {
-    type Target = Frame<'a>;
-
-    fn deref(&self) -> &Self::Target {
-        self.0.as_ref()
-    }
-}
-
-impl<'a> Frame<'a> {
-    pub(crate) fn as_opt_ref(&'a self) -> Option<FrameRef<'a>> {
-        if let FrameId::Valid(_) = self.id() {
-            Some(FrameRef(Cow::Borrowed(self)))
-        } else {
-            None
-        }
     }
 }

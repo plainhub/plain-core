@@ -81,37 +81,6 @@ pub struct SynchronizedTextFrame<'a> {
 }
 
 impl SynchronizedTextFrame<'_> {
-    pub fn new(
-        encoding: TextEncoding,
-        language: [u8; 3],
-        timestamp_format: TimestampFormat,
-        content_type: SyncTextContentType,
-        description: Option<String>,
-        content: Vec<(u32, String)>,
-    ) -> Self {
-        let header = FrameHeader::new(FRAME_ID, FrameFlags::default());
-        Self {
-            header,
-            encoding,
-            language,
-            timestamp_format,
-            content_type,
-            description,
-            content,
-        }
-    }
-
-    pub fn id(&self) -> FrameId<'_> {
-        FRAME_ID
-    }
-
-    pub fn flags(&self) -> FrameFlags {
-        self.header.flags
-    }
-
-    pub fn set_flags(&mut self, flags: FrameFlags) {
-        self.header.flags = flags;
-    }
 
     // Infallible
     pub fn parse(data: &[u8], frame_flags: FrameFlags) -> Result<Self> {

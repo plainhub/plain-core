@@ -38,9 +38,6 @@ impl<R> Crc32Reader<R> {
         let computed_value = self.hasher.clone().finalize();
         self.check == computed_value
     }
-    pub fn inner(&self) -> &R {
-        &self.inner
-    }
     pub fn into_inner(self) -> R {
         self.inner
     }

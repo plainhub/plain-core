@@ -197,32 +197,6 @@ impl Recv {
             _ => unreachable!("server stream queue must start with Headers"),
         }
     }
-    pub fn poll_pushed(
-        &mut self,
-        cx: &Context,
-        stream: &mut store::Ptr,
-    ) -> Poll<Option<Result<(Request<()>, store::Key), proto::Error>>> {
-        use super::peer::PollMessage::*;
-        let mut ppp = stream.pending_push_promises.take();
-        let pushed = ppp.pop(stream.store_mut()).map(|mut pushed| {
-            match pushed.pending_recv.pop_front(&mut self.buffer) {
-                Some(Event::Headers(Server(headers))) => (headers, pushed.key()),
-                _ => panic!("Headers not set on pushed stream"),
-            }
-        });
-        stream.pending_push_promises = ppp;
-        if let Some(p) = pushed {
-            Poll::Ready(Some(Ok(p)))
-        } else {
-            let is_open = stream.state.ensure_recv_open()?;
-            if is_open {
-                stream.push_task = Some(cx.waker().clone());
-                Poll::Pending
-            } else {
-                Poll::Ready(None)
-            }
-        }
-    }
     pub fn poll_response(
         &mut self,
         cx: &Context,
@@ -252,35 +226,6 @@ impl Recv {
                     return Poll::Pending;
                 }
             }
-        }
-    }
-    pub fn poll_informational(
-        &mut self,
-        cx: &Context,
-        stream: &mut store::Ptr,
-    ) -> Poll<Option<Result<Response<()>, proto::Error>>> {
-        use super::peer::PollMessage::*;
-        if let Some(event) = stream.pending_recv.pop_front(&mut self.buffer) {
-            match event {
-                Event::Headers(Client(response)) => {
-                    stream
-                        .pending_recv
-                        .push_front(&mut self.buffer, Event::Headers(Client(response)));
-                    return Poll::Ready(None);
-                }
-                Event::InformationalHeaders(Client(response)) => {
-                    return Poll::Ready(Some(Ok(response)));
-                }
-                other => {
-                    stream.pending_recv.push_front(&mut self.buffer, other);
-                }
-            }
-        }
-        if stream.state.ensure_recv_open()? {
-            stream.recv_task = Some(cx.waker().clone());
-            Poll::Pending
-        } else {
-            Poll::Ready(None)
         }
     }
     pub fn recv_trailers(

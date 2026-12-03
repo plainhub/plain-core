@@ -106,14 +106,6 @@ impl LookSet {
         LookSet { bits: 0 }
     }
     #[inline]
-    pub fn full() -> LookSet {
-        LookSet { bits: !0 }
-    }
-    #[inline]
-    pub fn singleton(look: Look) -> LookSet {
-        LookSet::empty().insert(look)
-    }
-    #[inline]
     pub fn len(self) -> usize {
         usize::try_from(self.bits.count_ones()).unwrap()
     }
@@ -139,10 +131,6 @@ impl LookSet {
             || self.contains(Look::EndLF)
             || self.contains(Look::StartCRLF)
             || self.contains(Look::EndCRLF)
-    }
-    #[inline]
-    pub fn contains_anchor_lf(&self) -> bool {
-        self.contains(Look::StartLF) || self.contains(Look::EndLF)
     }
     #[inline]
     pub fn contains_anchor_crlf(&self) -> bool {
@@ -181,18 +169,10 @@ impl LookSet {
         }
     }
     #[inline]
-    pub fn set_insert(&mut self, look: Look) {
-        *self = self.insert(look);
-    }
-    #[inline]
     pub fn remove(self, look: Look) -> LookSet {
         LookSet {
             bits: self.bits & !look.as_repr(),
         }
-    }
-    #[inline]
-    pub fn set_remove(&mut self, look: Look) {
-        *self = self.remove(look);
     }
     #[inline]
     pub fn subtract(self, other: LookSet) -> LookSet {
@@ -201,28 +181,16 @@ impl LookSet {
         }
     }
     #[inline]
-    pub fn set_subtract(&mut self, other: LookSet) {
-        *self = self.subtract(other);
-    }
-    #[inline]
     pub fn union(self, other: LookSet) -> LookSet {
         LookSet {
             bits: self.bits | other.bits,
         }
     }
     #[inline]
-    pub fn set_union(&mut self, other: LookSet) {
-        *self = self.union(other);
-    }
-    #[inline]
     pub fn intersect(self, other: LookSet) -> LookSet {
         LookSet {
             bits: self.bits & other.bits,
         }
-    }
-    #[inline]
-    pub fn set_intersect(&mut self, other: LookSet) {
-        *self = self.intersect(other);
     }
     #[inline]
     pub fn read_repr(slice: &[u8]) -> LookSet {
@@ -288,10 +256,6 @@ impl LookMatcher {
     }
     pub fn get_line_terminator(&self) -> u8 {
         self.lineterm.0
-    }
-    #[inline]
-    pub fn matches(&self, look: Look, haystack: &[u8], at: usize) -> bool {
-        self.matches_inline(look, haystack, at)
     }
     #[cfg_attr(all(), inline(always))]
     pub(crate) fn matches_inline(&self, look: Look, haystack: &[u8], at: usize) -> bool {

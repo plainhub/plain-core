@@ -31,37 +31,14 @@ pub struct DFA {
     cache_capacity: usize,
 }
 impl DFA {
-    pub fn new(pattern: &str) -> Result<DFA, BuildError> {
-        DFA::builder().build(pattern)
-    }
-    pub fn new_many<P: AsRef<str>>(patterns: &[P]) -> Result<DFA, BuildError> {
-        DFA::builder().build_many(patterns)
-    }
-    pub fn always_match() -> Result<DFA, BuildError> {
-        let nfa = thompson::NFA::always_match();
-        Builder::new().build_from_nfa(nfa)
-    }
-    pub fn never_match() -> Result<DFA, BuildError> {
-        let nfa = thompson::NFA::never_match();
-        Builder::new().build_from_nfa(nfa)
-    }
-    pub fn config() -> Config {
-        Config::new()
-    }
     pub fn builder() -> Builder {
         Builder::new()
     }
     pub fn create_cache(&self) -> Cache {
         Cache::new(self)
     }
-    pub fn reset_cache(&self, cache: &mut Cache) {
-        Lazy::new(self, cache).reset_cache()
-    }
     pub fn pattern_len(&self) -> usize {
         self.nfa.pattern_len()
-    }
-    pub fn byte_classes(&self) -> &ByteClasses {
-        &self.classes
     }
     pub fn get_config(&self) -> &Config {
         &self.config
@@ -74,9 +51,6 @@ impl DFA {
     }
     fn stride(&self) -> usize {
         1 << self.stride2()
-    }
-    pub fn memory_usage(&self) -> usize {
-        0
     }
 }
 impl DFA {
@@ -128,23 +102,6 @@ impl DFA {
             Some(_) if !utf8empty => Ok(()),
             Some(_) => skip_empty_utf8_splits_overlapping(input, state, |input, state| {
                 search::find_overlapping_fwd(self, cache, input, state)
-            }),
-        }
-    }
-    #[inline]
-    pub fn try_search_overlapping_rev(
-        &self,
-        cache: &mut Cache,
-        input: &Input<'_>,
-        state: &mut OverlappingState,
-    ) -> Result<(), MatchError> {
-        let utf8empty = self.get_nfa().has_empty() && self.get_nfa().is_utf8();
-        search::find_overlapping_rev(self, cache, input, state)?;
-        match state.get_match() {
-            None => Ok(()),
-            Some(_) if !utf8empty => Ok(()),
-            Some(_) => skip_empty_utf8_splits_overlapping(input, state, |input, state| {
-                search::find_overlapping_rev(self, cache, input, state)
             }),
         }
     }
@@ -357,9 +314,6 @@ impl Cache {
     }
     pub fn search_total_len(&self) -> usize {
         self.bytes_searched + self.progress.as_ref().map_or(0, |p| p.len())
-    }
-    pub fn clear_count(&self) -> usize {
-        self.clear_count
     }
     pub fn memory_usage(&self) -> usize {
         const ID_SIZE: usize = size_of::<LazyStateID>();
@@ -836,23 +790,6 @@ impl Config {
         self.unicode_word_boundary = Some(yes);
         self
     }
-    pub fn quit(mut self, byte: u8, yes: bool) -> Config {
-        if self.get_unicode_word_boundary() && !byte.is_ascii() && !yes {
-            panic!(
-                "cannot set non-ASCII byte to be non-quit when \
-                 Unicode word boundaries are enabled"
-            );
-        }
-        if self.quitset.is_none() {
-            self.quitset = Some(ByteSet::empty());
-        }
-        if yes {
-            self.quitset.as_mut().unwrap().add(byte);
-        } else {
-            self.quitset.as_mut().unwrap().remove(byte);
-        }
-        self
-    }
     pub fn specialize_start_states(mut self, yes: bool) -> Config {
         self.specialize_start_states = Some(yes);
         self
@@ -887,9 +824,6 @@ impl Config {
     }
     pub fn get_unicode_word_boundary(&self) -> bool {
         self.unicode_word_boundary.unwrap_or(false)
-    }
-    pub fn get_quit(&self, byte: u8) -> bool {
-        self.quitset.map_or(false, |q| q.contains(byte))
     }
     pub fn get_specialize_start_states(&self) -> bool {
         self.specialize_start_states.unwrap_or(false)
@@ -965,18 +899,6 @@ impl Builder {
             thompson: thompson::Compiler::new(),
         }
     }
-    pub fn build(&self, pattern: &str) -> Result<DFA, BuildError> {
-        self.build_many(&[pattern])
-    }
-    pub fn build_many<P: AsRef<str>>(&self, patterns: &[P]) -> Result<DFA, BuildError> {
-        let nfa = self
-            .thompson
-            .clone()
-            .configure(thompson::Config::new().which_captures(thompson::WhichCaptures::None))
-            .build_many(patterns)
-            .map_err(BuildError::nfa)?;
-        self.build_from_nfa(nfa)
-    }
     pub fn build_from_nfa(&self, nfa: thompson::NFA) -> Result<DFA, BuildError> {
         let quitset = self.config.quit_set_from_nfa(&nfa)?;
         let classes = self.config.byte_classes_from_nfa(&nfa, &quitset);
@@ -1015,17 +937,6 @@ impl Builder {
     }
     pub fn configure(&mut self, config: Config) -> &mut Builder {
         self.config = self.config.overwrite(config);
-        self
-    }
-    pub fn syntax(
-        &mut self,
-        config: crate::regex_engine::automata::util::syntax::Config,
-    ) -> &mut Builder {
-        self.thompson.syntax(config);
-        self
-    }
-    pub fn thompson(&mut self, config: thompson::Config) -> &mut Builder {
-        self.thompson.configure(config);
         self
     }
 }

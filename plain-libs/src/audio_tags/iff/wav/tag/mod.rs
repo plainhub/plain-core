@@ -9,8 +9,6 @@ use crate::audio_tags::tag::{
 use std::borrow::Cow;
 use std::io::Write;
 
-
-
 #[derive(Default, Debug, PartialEq, Eq, Clone)]
 pub struct RiffInfoList {
     pub(crate) items: Vec<(String, String)>,
@@ -215,39 +213,6 @@ impl From<Tag> for RiffInfoList {
 
         riff_info
     }
-}
-
-pub(crate) struct RIFFInfoListRef<'a, I>
-where
-    I: Iterator<Item = (&'a str, &'a str)>,
-{
-    pub(crate) items: I,
-}
-
-impl<'a, I> RIFFInfoListRef<'a, I>
-where
-    I: Iterator<Item = (&'a str, &'a str)>,
-{
-    pub(crate) fn new(items: I) -> RIFFInfoListRef<'a, I> {
-        RIFFInfoListRef { items }
-    }
-}
-
-pub(crate) fn tagitems_into_riff<'a>(
-    items: impl IntoIterator<Item = &'a TagItem>,
-) -> impl Iterator<Item = (&'a str, &'a str)> {
-    items.into_iter().filter_map(|i| {
-        let item_key = i.key().map_key(TagType::RiffInfo, true);
-
-        match (item_key, i.value()) {
-            (Some(key), ItemValue::Text(val) | ItemValue::Locator(val))
-                if read::verify_key(key) =>
-            {
-                Some((key, val.as_str()))
-            }
-            _ => None,
-        }
-    })
 }
 
 #[cfg(test)]

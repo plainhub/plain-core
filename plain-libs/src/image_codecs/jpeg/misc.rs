@@ -54,29 +54,6 @@ impl Default for SOFMarkers {
         Self::BaselineDct
     }
 }
-impl SOFMarkers {
-    pub fn is_lossless(self) -> bool {
-        matches!(self, Self::LosslessHuffman | Self::LosslessArithmetic)
-    }
-    pub fn is_progressive(self) -> bool {
-        matches!(
-            self,
-            Self::ProgressiveDctHuffman | Self::ProgressiveDctArithmetic
-        )
-    }
-    pub fn from_int(int: u16) -> Option<SOFMarkers> {
-        match int {
-            START_OF_FRAME_BASE => Some(Self::BaselineDct),
-            START_OF_FRAME_PROG_DCT => Some(Self::ProgressiveDctHuffman),
-            START_OF_FRAME_PROG_DCT_AR => Some(Self::ProgressiveDctArithmetic),
-            START_OF_FRAME_LOS_SEQ => Some(Self::LosslessHuffman),
-            START_OF_FRAME_LOS_SEQ_AR => Some(Self::LosslessArithmetic),
-            START_OF_FRAME_EXT_SEQ => Some(Self::ExtendedSequentialHuffman),
-            START_OF_FRAME_EXT_AR => Some(Self::ExtendedSequentialDctArithmetic),
-            _ => None,
-        }
-    }
-}
 impl fmt::Debug for SOFMarkers {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match &self {

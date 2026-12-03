@@ -1,8 +1,5 @@
-use crate::tokenizer::pre_tokenizers::byte_level::{
-    ByteLevel as ByteLevelPreTokenizer, encode_bytes,
-};
+use crate::tokenizer::pre_tokenizers::byte_level::encode_bytes;
 use crate::tokenizer::tokenizer::{NormalizedString, Normalizer, Result};
-use std::collections::HashSet;
 
 impl_serde_type! {
     #[derive(Clone, Debug)]
@@ -18,10 +15,6 @@ impl Default for ByteLevel {
 impl ByteLevel {
     pub fn new() -> Self {
         Self {}
-    }
-
-    pub fn alphabet() -> HashSet<char> {
-        ByteLevelPreTokenizer::alphabet()
     }
 }
 

@@ -103,55 +103,6 @@ impl Delay {
     pub(crate) fn into_ratio(self) -> Ratio {
         self.ratio
     }
-    fn closest_bounded_fraction(denom_bound: u32, nom: u32, denom: u32) -> (u32, u32) {
-        use std::cmp::Ordering::*;
-        assert!(0 < denom);
-        assert!(0 < denom_bound);
-        assert!(nom < denom);
-        fn compare_fraction((an, ad): (u64, u64), (bn, bd): (u64, u64)) -> Ordering {
-            (an * bd).cmp(&(bn * ad))
-        }
-        fn abs_diff_nom((an, ad): (u64, u64), (bn, bd): (u64, u64)) -> u64 {
-            let c0 = an * bd;
-            let c1 = ad * bn;
-            let d0 = c0.max(c1);
-            let d1 = c0.min(c1);
-            d0 - d1
-        }
-        let exact = (u64::from(nom), u64::from(denom));
-        let mut lower = (0u64, 1u64);
-        let mut upper = (1u64, 1u64);
-        let mut guess = (u64::from(nom * 2 > denom), 1u64);
-        loop {
-            if compare_fraction(guess, exact) == Equal {
-                break;
-            }
-            if u64::from(denom_bound) - lower.1 < upper.1 {
-                break;
-            }
-            let next = (lower.0 + upper.0, lower.1 + upper.1);
-            if compare_fraction(exact, next) == Less {
-                upper = next;
-            } else {
-                lower = next;
-            }
-            let g_diff_nom = abs_diff_nom(guess, exact);
-            let n_diff_nom = abs_diff_nom(next, exact);
-            if match (n_diff_nom / next.1).cmp(&(g_diff_nom / guess.1)) {
-                Less => true,
-                Greater => false,
-                Equal => {
-                    compare_fraction(
-                        (n_diff_nom % next.1, next.1),
-                        (g_diff_nom % guess.1, guess.1),
-                    ) == Less
-                }
-            } {
-                guess = next;
-            }
-        }
-        (guess.0 as u32, guess.1 as u32)
-    }
 }
 impl From<Delay> for Duration {
     fn from(delay: Delay) -> Self {

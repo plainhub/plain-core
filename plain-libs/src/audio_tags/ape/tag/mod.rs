@@ -1,10 +1,9 @@
 pub(crate) mod item;
 pub(crate) mod read;
 
-use crate::audio_tags::ape::tag::item::{ApeItem, ApeItemRef};
+use crate::audio_tags::ape::tag::item::ApeItem;
 use crate::audio_tags::error::{LoftyError, Result};
-use crate::audio_tags::id3::v2::util::pairs::{NUMBER_PAIR_KEYS, format_number_pair, set_number};
-use crate::audio_tags::tag::item::ItemValueRef;
+use crate::audio_tags::id3::v2::util::pairs::{format_number_pair, set_number};
 use crate::audio_tags::tag::{
     Accessor, ItemKey, ItemValue, MergeTag, SplitTag, Tag, TagExt, TagItem, TagType, try_parse_year,
 };
@@ -13,7 +12,6 @@ use crate::audio_tags::util::flag_item;
 use std::borrow::Cow;
 use std::io::Write;
 use std::ops::Deref;
-
 
 macro_rules! impl_accessor {
 	($($name:ident, $set:ident, $remove:ident => $($key:literal)|+;)+) => {
@@ -369,50 +367,6 @@ impl From<Tag> for ApeTag {
     fn from(input: Tag) -> Self {
         SplitTagRemainder::default().merge_tag(input)
     }
-}
-
-pub(crate) struct ApeTagRef<'a, I>
-where
-    I: Iterator<Item = ApeItemRef<'a>>,
-{
-    pub(crate) read_only: bool,
-    pub(crate) items: I,
-}
-
-impl<'a, I> ApeTagRef<'a, I> where I: Iterator<Item = ApeItemRef<'a>> {}
-
-pub(crate) fn tagitems_into_ape(tag: &Tag) -> impl Iterator<Item = ApeItemRef<'_>> {
-    fn create_apeitemref_for_number_pair<'a>(
-        number: Option<&str>,
-        total: Option<&str>,
-        key: &'a str,
-    ) -> Option<ApeItemRef<'a>> {
-        format_number_pair(number, total).map(|value| ApeItemRef {
-            read_only: false,
-            key,
-            value: ItemValueRef::Text(Cow::Owned(value)),
-        })
-    }
-
-    tag.items()
-        .filter(|item| !NUMBER_PAIR_KEYS.contains(item.key()))
-        .filter_map(|i| {
-            i.key().map_key(TagType::Ape, true).map(|key| ApeItemRef {
-                read_only: false,
-                key,
-                value: (&i.item_value).into(),
-            })
-        })
-        .chain(create_apeitemref_for_number_pair(
-            tag.get_string(&ItemKey::TrackNumber),
-            tag.get_string(&ItemKey::TrackTotal),
-            "Track",
-        ))
-        .chain(create_apeitemref_for_number_pair(
-            tag.get_string(&ItemKey::DiscNumber),
-            tag.get_string(&ItemKey::DiscTotal),
-            "Disk",
-        ))
 }
 
 #[cfg(test)]

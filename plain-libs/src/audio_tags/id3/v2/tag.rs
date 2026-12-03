@@ -5,16 +5,16 @@ mod tests;
 use super::frame::{EMPTY_CONTENT_DESCRIPTOR, Frame};
 use super::header::{Id3v2TagFlags, Id3v2Version};
 use crate::audio_tags::config::global_options;
-use crate::audio_tags::error::{LoftyError, Result};
+use crate::audio_tags::error::LoftyError;
 use crate::audio_tags::id3::v1::GENRES;
-use crate::audio_tags::id3::v2::frame::{FrameRef, MUSICBRAINZ_UFID_OWNER};
+use crate::audio_tags::id3::v2::frame::MUSICBRAINZ_UFID_OWNER;
 use crate::audio_tags::id3::v2::items::{
     AttachedPictureFrame, CommentFrame, ExtendedTextFrame, ExtendedUrlFrame, TextInformationFrame,
     UniqueFileIdentifierFrame, UnsynchronizedTextFrame, UrlLinkFrame,
 };
 use crate::audio_tags::id3::v2::util::mappings::TIPL_MAPPINGS;
 use crate::audio_tags::id3::v2::util::pairs::{
-    NUMBER_PAIR_KEYS, NUMBER_PAIR_SEPARATOR, format_number_pair, set_number,
+    NUMBER_PAIR_SEPARATOR, format_number_pair, set_number,
 };
 use crate::audio_tags::id3::v2::{
     BinaryFrame, FrameHeader, FrameId, KeyValueFrame, TimestampFrame,
@@ -31,10 +31,8 @@ use crate::audio_tags::util::text::{TextDecodeOptions, TextEncoding, decode_text
 
 use std::borrow::Cow;
 use std::io::{Cursor, Write};
-use std::iter::Peekable;
 use std::ops::Deref;
 use std::str::FromStr;
-
 
 const INVOLVED_PEOPLE_LIST_ID: &str = "TIPL";
 
@@ -452,14 +450,6 @@ pub(super) fn new_user_text_frame(description: String, content: String) -> Frame
     ))
 }
 
-pub(super) fn new_user_url_frame(description: String, content: String) -> Frame<'static> {
-    Frame::UserUrl(ExtendedUrlFrame::new(
-        TextEncoding::UTF8,
-        description,
-        content,
-    ))
-}
-
 pub(super) fn new_comment_frame(content: String) -> Frame<'static> {
     Frame::Comment(CommentFrame::new(
         TextEncoding::UTF8,
@@ -482,15 +472,6 @@ pub(super) fn new_key_value_frame(
 
 pub(super) fn new_timestamp_frame(id: FrameId<'_>, timestamp: Timestamp) -> Frame<'_> {
     Frame::Timestamp(TimestampFrame::new(id, TextEncoding::UTF8, timestamp))
-}
-
-pub(super) fn new_unsync_text_frame(content: String) -> Frame<'static> {
-    Frame::UnsynchronizedText(UnsynchronizedTextFrame::new(
-        TextEncoding::UTF8,
-        UNKNOWN_LANGUAGE,
-        EMPTY_CONTENT_DESCRIPTOR,
-        content,
-    ))
 }
 
 pub(super) fn new_binary_frame(id: FrameId<'_>, data: Vec<u8>) -> Frame<'_> {
@@ -1346,90 +1327,3 @@ impl From<Tag> for Id3v2Tag {
         SplitTagRemainder::default().merge_tag(input)
     }
 }
-
-pub(crate) struct Id3v2TagRef<'a, I: Iterator<Item = FrameRef<'a>> + 'a> {
-    pub(crate) flags: Id3v2TagFlags,
-    pub(crate) frames: Peekable<I>,
-}
-
-impl<'a> Id3v2TagRef<'a, std::iter::Empty<FrameRef<'a>>> {
-    pub(crate) fn empty() -> Self {
-        Self {
-            flags: Id3v2TagFlags::default(),
-            frames: std::iter::empty().peekable(),
-        }
-    }
-}
-
-// Create an iterator of FrameRef from a Tag's items for Id3v2TagRef::new
-pub(crate) fn tag_frames(tag: &Tag) -> impl Iterator<Item = FrameRef<'_>> {
-    #[derive(Clone)]
-    enum CompanionTagIter<F, E> {
-        Filled(F),
-        Empty(E),
-    }
-
-    impl<'a, I> Iterator for CompanionTagIter<I, std::iter::Empty<Frame<'_>>>
-    where
-        I: Iterator<Item = FrameRef<'a>>,
-    {
-        type Item = FrameRef<'a>;
-
-        fn next(&mut self) -> Option<Self::Item> {
-            match self {
-                CompanionTagIter::Filled(iter) => iter.next(),
-                CompanionTagIter::Empty(_) => None,
-            }
-        }
-    }
-
-    fn create_frameref_for_number_pair<'a>(
-        number: Option<&str>,
-        total: Option<&str>,
-        id: &'a str,
-    ) -> Option<FrameRef<'a>> {
-        format_number_pair(number, total)
-            .map(|value| FrameRef(Cow::Owned(Frame::text(Cow::Borrowed(id), value))))
-    }
-
-    fn create_framerefs_for_companion_tag(
-        companion: Option<&CompanionTag>,
-    ) -> impl IntoIterator<Item = FrameRef<'_>> + Clone {
-        match companion {
-            Some(CompanionTag::Id3v2(companion)) => {
-                CompanionTagIter::Filled(companion.frames.iter().filter_map(Frame::as_opt_ref))
-            }
-            _ => CompanionTagIter::Empty(std::iter::empty()),
-        }
-    }
-
-    let items = tag
-        .items()
-        .filter(|item| !NUMBER_PAIR_KEYS.contains(item.key()))
-        .map(TryInto::<FrameRef<'_>>::try_into)
-        .filter_map(Result::ok)
-        .chain(create_frameref_for_number_pair(
-            tag.get_string(&ItemKey::TrackNumber),
-            tag.get_string(&ItemKey::TrackTotal),
-            "TRCK",
-        ))
-        .chain(create_frameref_for_number_pair(
-            tag.get_string(&ItemKey::DiscNumber),
-            tag.get_string(&ItemKey::DiscTotal),
-            "TPOS",
-        ))
-        .chain(create_framerefs_for_companion_tag(
-            tag.companion_tag.as_ref(),
-        ));
-
-    let pictures = tag.pictures().iter().map(|p| {
-        FrameRef(Cow::Owned(Frame::Picture(AttachedPictureFrame::new(
-            TextEncoding::UTF8,
-            p.clone(),
-        ))))
-    });
-
-    items.chain(pictures)
-}
-
-impl<'a, I: Iterator<Item = FrameRef<'a>> + 'a> Id3v2TagRef<'a, I> {}

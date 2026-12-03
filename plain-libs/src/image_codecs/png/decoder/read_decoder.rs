@@ -1,5 +1,5 @@
 use super::Limits;
-use super::stream::{DecodeOptions, Decoded, DecodingError, FormatErrorInner, StreamingDecoder};
+use super::stream::{Decoded, DecodingError, FormatErrorInner, StreamingDecoder};
 use super::zlib::UnfilterBuf;
 use crate::image_codecs::png::chunk;
 use crate::image_codecs::png::common::Info;
@@ -15,11 +15,6 @@ impl<R: BufRead + Seek> ReadDecoder<R> {
             decoder: StreamingDecoder::new(),
         }
     }
-    pub fn with_options(r: R, options: DecodeOptions) -> Self {
-        let mut decoder = StreamingDecoder::new_with_options(options);
-        decoder.limits = Limits::default();
-        Self { reader: r, decoder }
-    }
     pub fn set_limits(&mut self, limits: Limits) {
         self.decoder.limits = limits;
     }
@@ -28,13 +23,6 @@ impl<R: BufRead + Seek> ReadDecoder<R> {
     }
     pub fn set_ignore_text_chunk(&mut self, ignore_text_chunk: bool) {
         self.decoder.set_ignore_text_chunk(ignore_text_chunk);
-    }
-    pub fn set_ignore_iccp_chunk(&mut self, ignore_iccp_chunk: bool) {
-        self.decoder.set_ignore_iccp_chunk(ignore_iccp_chunk);
-    }
-    pub fn ignore_checksums(&mut self, ignore_checksums: bool) {
-        self.decoder.set_ignore_adler32(ignore_checksums);
-        self.decoder.set_ignore_crc(ignore_checksums);
     }
     fn decode_next(
         &mut self,
@@ -88,10 +76,6 @@ impl<R: BufRead + Seek> ReadDecoder<R> {
                 return Ok(());
             }
         }
-    }
-    pub fn read_until_end_of_input(&mut self) -> Result<(), DecodingError> {
-        while !matches!(self.decode_next(None)?, Decoded::ChunkComplete(chunk::IEND)) {}
-        Ok(())
     }
     pub fn info(&self) -> Option<&Info<'static>> {
         self.decoder.info.as_ref()

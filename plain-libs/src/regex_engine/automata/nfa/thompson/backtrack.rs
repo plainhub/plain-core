@@ -1,11 +1,10 @@
 use crate::regex_engine::automata::{
     nfa::thompson::{self, BuildError, NFA, State},
     util::{
-        captures::Captures,
-        empty, iter,
+        empty,
         prefilter::Prefilter,
         primitives::{NonMaxUsize, PatternID, SmallIndex, StateID},
-        search::{Anchored, HalfMatch, Input, Match, MatchError, Span},
+        search::{Anchored, HalfMatch, Input, MatchError, Span},
     },
 };
 use std::{vec, vec::Vec};
@@ -21,10 +20,6 @@ impl Config {
     }
     pub fn prefilter(mut self, pre: Option<Prefilter>) -> Config {
         self.pre = Some(pre);
-        self
-    }
-    pub fn visited_capacity(mut self, capacity: usize) -> Config {
-        self.visited_capacity = Some(capacity);
         self
     }
     pub fn get_prefilter(&self) -> Option<&Prefilter> {
@@ -53,16 +48,6 @@ impl Builder {
             thompson: thompson::Compiler::new(),
         }
     }
-    pub fn build(&self, pattern: &str) -> Result<BoundedBacktracker, BuildError> {
-        self.build_many(&[pattern])
-    }
-    pub fn build_many<P: AsRef<str>>(
-        &self,
-        patterns: &[P],
-    ) -> Result<BoundedBacktracker, BuildError> {
-        let nfa = self.thompson.build_many(patterns)?;
-        self.build_from_nfa(nfa)
-    }
     pub fn build_from_nfa(&self, nfa: NFA) -> Result<BoundedBacktracker, BuildError> {
         nfa.look_set_any().available().map_err(BuildError::word)?;
         Ok(BoundedBacktracker {
@@ -74,17 +59,6 @@ impl Builder {
         self.config = self.config.overwrite(config);
         self
     }
-    pub fn syntax(
-        &mut self,
-        config: crate::regex_engine::automata::util::syntax::Config,
-    ) -> &mut Builder {
-        self.thompson.syntax(config);
-        self
-    }
-    pub fn thompson(&mut self, config: thompson::Config) -> &mut Builder {
-        self.thompson.configure(config);
-        self
-    }
 }
 #[derive(Clone, Debug)]
 pub struct BoundedBacktracker {
@@ -92,40 +66,8 @@ pub struct BoundedBacktracker {
     nfa: NFA,
 }
 impl BoundedBacktracker {
-    pub fn new(pattern: &str) -> Result<BoundedBacktracker, BuildError> {
-        BoundedBacktracker::builder().build(pattern)
-    }
-    pub fn new_many<P: AsRef<str>>(patterns: &[P]) -> Result<BoundedBacktracker, BuildError> {
-        BoundedBacktracker::builder().build_many(patterns)
-    }
-    pub fn new_from_nfa(nfa: NFA) -> Result<BoundedBacktracker, BuildError> {
-        BoundedBacktracker::builder().build_from_nfa(nfa)
-    }
-    pub fn always_match() -> Result<BoundedBacktracker, BuildError> {
-        let nfa = thompson::NFA::always_match();
-        BoundedBacktracker::new_from_nfa(nfa)
-    }
-    pub fn never_match() -> Result<BoundedBacktracker, BuildError> {
-        let nfa = thompson::NFA::never_match();
-        BoundedBacktracker::new_from_nfa(nfa)
-    }
-    pub fn config() -> Config {
-        Config::new()
-    }
-    pub fn builder() -> Builder {
-        Builder::new()
-    }
     pub fn create_cache(&self) -> Cache {
         Cache::new(self)
-    }
-    pub fn create_captures(&self) -> Captures {
-        Captures::all(self.get_nfa().group_info().clone())
-    }
-    pub fn reset_cache(&self, cache: &mut Cache) {
-        cache.reset(self);
-    }
-    pub fn pattern_len(&self) -> usize {
-        self.nfa.pattern_len()
     }
     #[inline]
     pub fn get_config(&self) -> &Config {
@@ -154,76 +96,8 @@ impl BoundedBacktracker {
         self.try_search_slots(cache, &input, &mut [])
             .map(|pid| pid.is_some())
     }
-    #[inline]
-    pub fn try_find<'h, I: Into<Input<'h>>>(
-        &self,
-        cache: &mut Cache,
-        input: I,
-    ) -> Result<Option<Match>, MatchError> {
-        let input = input.into();
-        if self.get_nfa().pattern_len() == 1 {
-            let mut slots = [None, None];
-            let pid = match self.try_search_slots(cache, &input, &mut slots)? {
-                None => return Ok(None),
-                Some(pid) => pid,
-            };
-            let start = match slots[0] {
-                None => return Ok(None),
-                Some(s) => s.get(),
-            };
-            let end = match slots[1] {
-                None => return Ok(None),
-                Some(s) => s.get(),
-            };
-            return Ok(Some(Match::new(pid, Span { start, end })));
-        }
-        let ginfo = self.get_nfa().group_info();
-        let slots_len = ginfo.implicit_slot_len();
-        let mut slots = vec![None; slots_len];
-        let pid = match self.try_search_slots(cache, &input, &mut slots)? {
-            None => return Ok(None),
-            Some(pid) => pid,
-        };
-        let start = match slots[pid.as_usize() * 2] {
-            None => return Ok(None),
-            Some(s) => s.get(),
-        };
-        let end = match slots[pid.as_usize() * 2 + 1] {
-            None => return Ok(None),
-            Some(s) => s.get(),
-        };
-        Ok(Some(Match::new(pid, Span { start, end })))
-    }
-
-    #[inline]
-    pub fn try_find_iter<'r, 'c, 'h, I: Into<Input<'h>>>(
-        &'r self,
-        cache: &'c mut Cache,
-        input: I,
-    ) -> TryFindMatches<'r, 'c, 'h> {
-        let caps = Captures::matches(self.get_nfa().group_info().clone());
-        let it = iter::Searcher::new(input.into());
-        TryFindMatches {
-            re: self,
-            cache,
-            caps,
-            it,
-        }
-    }
 }
 impl BoundedBacktracker {
-    #[inline]
-    pub fn try_search(
-        &self,
-        cache: &mut Cache,
-        input: &Input<'_>,
-        caps: &mut Captures,
-    ) -> Result<(), MatchError> {
-        caps.set_pattern(None);
-        let pid = self.try_search_slots(cache, input, caps.slots_mut())?;
-        caps.set_pattern(pid);
-        Ok(())
-    }
     #[inline]
     pub fn try_search_slots(
         &self,
@@ -420,60 +294,6 @@ impl BoundedBacktracker {
                     return Some(HalfMatch::new(pattern_id, at));
                 }
             }
-        }
-    }
-}
-#[derive(Debug)]
-pub struct TryFindMatches<'r, 'c, 'h> {
-    re: &'r BoundedBacktracker,
-    cache: &'c mut Cache,
-    caps: Captures,
-    it: iter::Searcher<'h>,
-}
-impl<'r, 'c, 'h> Iterator for TryFindMatches<'r, 'c, 'h> {
-    type Item = Result<Match, MatchError>;
-    #[inline]
-    fn next(&mut self) -> Option<Result<Match, MatchError>> {
-        let TryFindMatches {
-            re,
-            ref mut cache,
-            ref mut caps,
-            ref mut it,
-        } = *self;
-        it.try_advance(|input| {
-            re.try_search(cache, input, caps)?;
-            Ok(caps.get_match())
-        })
-        .transpose()
-    }
-}
-#[derive(Debug)]
-pub struct TryCapturesMatches<'r, 'c, 'h> {
-    re: &'r BoundedBacktracker,
-    cache: &'c mut Cache,
-    caps: Captures,
-    it: iter::Searcher<'h>,
-}
-impl<'r, 'c, 'h> Iterator for TryCapturesMatches<'r, 'c, 'h> {
-    type Item = Result<Captures, MatchError>;
-    #[inline]
-    fn next(&mut self) -> Option<Result<Captures, MatchError>> {
-        let TryCapturesMatches {
-            re,
-            ref mut cache,
-            ref mut caps,
-            ref mut it,
-        } = *self;
-        let _ = it
-            .try_advance(|input| {
-                re.try_search(cache, input, caps)?;
-                Ok(caps.get_match())
-            })
-            .transpose()?;
-        if caps.is_match() {
-            Some(Ok(caps.clone()))
-        } else {
-            None
         }
     }
 }

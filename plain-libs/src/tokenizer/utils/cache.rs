@@ -52,23 +52,6 @@ where
         Self::new(self.capacity)
     }
 
-    pub(crate) fn clear(&self) {
-        self.map.write().unwrap().clear();
-    }
-
-    pub(crate) fn get_values<'a, I, Q>(&self, keys_iter: I) -> Option<Vec<Option<V>>>
-    where
-        I: Iterator<Item = &'a Q>,
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized + 'a,
-    {
-        if let Ok(ref mut cache) = self.map.try_read() {
-            Some(keys_iter.map(|k| cache.get(k).cloned()).collect())
-        } else {
-            None
-        }
-    }
-
     pub(crate) fn get<Q>(&self, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,
@@ -107,12 +90,5 @@ where
 
     pub(crate) fn set(&self, key: K, value: V) {
         self.set_values(std::iter::once((key, value)))
-    }
-
-    pub(crate) fn resize(&mut self, capacity: usize) {
-        self.capacity = capacity;
-        if let Ok(mut cache) = self.map.try_write() {
-            cache.shrink_to(capacity);
-        }
     }
 }

@@ -40,44 +40,6 @@ impl From<WavPackProperties> for FileProperties {
     }
 }
 
-impl WavPackProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn channels(&self) -> u16 {
-        self.channels
-    }
-
-    pub fn channel_mask(&self) -> ChannelMask {
-        self.channel_mask
-    }
-
-    pub fn version(&self) -> u16 {
-        self.version
-    }
-
-    pub fn bit_depth(&self) -> u8 {
-        self.bit_depth
-    }
-
-    pub fn is_lossless(&self) -> bool {
-        self.lossless
-    }
-}
-
 // Thanks MultimediaWiki :)
 
 // https://wiki.multimedia.cx/index.php?title=WavPack#Block_structure

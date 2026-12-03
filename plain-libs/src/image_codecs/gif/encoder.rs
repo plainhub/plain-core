@@ -285,16 +285,6 @@ impl<W: Write> Encoder<W> {
         tmp.write_le(0u8)?;
         Ok(tmp.finish(self.writer()?)?)
     }
-    pub fn get_ref(&self) -> &W {
-        self.w.as_ref().unwrap()
-    }
-    pub fn get_mut(&mut self) -> &mut W {
-        self.w.as_mut().unwrap()
-    }
-    pub fn into_inner(mut self) -> Result<W, EncodingError> {
-        self.write_trailer()?;
-        self.w.take().ok_or(EncodingError::WriterNotFound)
-    }
     fn write_trailer(&mut self) -> Result<(), EncodingError> {
         Ok(self.writer()?.write_le(Block::Trailer as u8)?)
     }
@@ -320,7 +310,6 @@ fn lzw_encode(data: &[u8], buffer: &mut Vec<u8>) {
     let len = enc.into_vec(buffer).encode_all(data).consumed_out;
     buffer.truncate(len + 1);
 }
-impl Frame<'_> {}
 pub struct Encoder<W: Write> {
     w: Option<W>,
     global_palette: bool,

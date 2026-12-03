@@ -237,24 +237,6 @@ pub enum PushPromiseHeaderError {
     NotSafeAndCacheable,
 }
 impl PushPromise {
-    pub fn new(
-        stream_id: StreamId,
-        promised_id: StreamId,
-        pseudo: Pseudo,
-        fields: HeaderMap,
-    ) -> Self {
-        PushPromise {
-            flags: PushPromiseFlag::default(),
-            header_block: HeaderBlock {
-                field_size: calculate_headermap_size(&fields),
-                fields,
-                is_over_size: false,
-                pseudo,
-            },
-            promised_id,
-            stream_id,
-        }
-    }
     pub fn validate_request(req: &Request<()>) -> Result<(), PushPromiseHeaderError> {
         use PushPromiseHeaderError::*;
         if let Some(content_length) = req.headers().get(header::CONTENT_LENGTH) {
@@ -270,9 +252,6 @@ impl PushPromise {
     }
     fn safe_and_cacheable(method: &Method) -> bool {
         method == Method::GET || method == Method::HEAD
-    }
-    pub fn fields(&self) -> &HeaderMap {
-        &self.header_block.fields
     }
     pub fn load(head: Head, mut src: BytesMut) -> Result<(Self, BytesMut), Error> {
         let flags = PushPromiseFlag(head.flag());

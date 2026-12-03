@@ -40,9 +40,6 @@ impl<'a> BitReader<'a> {
     pub fn more_rbsp_data(&self) -> bool {
         self.pos < self.stop_pos
     }
-    pub fn is_byte_aligned(&self) -> bool {
-        self.pos % 8 == 0
-    }
     pub fn align_to_byte(&mut self) -> Result<(), OutOfData> {
         while self.pos % 8 != 0 {
             self.read_bit()?;

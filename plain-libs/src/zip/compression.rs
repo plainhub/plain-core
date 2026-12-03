@@ -226,14 +226,4 @@ impl<R: BufRead> LazyDecompressor<R> {
             }),
         }
     }
-    pub fn inner(&self) -> Option<&R> {
-        match self {
-            LazyDecompressor::Initialized(decompressor) => Some(match decompressor {
-                Decompressor::Stored(r) => r,
-                Decompressor::Deflated(r) => r.get_ref(),
-            }),
-            LazyDecompressor::Uninitialized { inner, .. } => Some(inner),
-            LazyDecompressor::Failed(maybe_inner) => maybe_inner.as_ref(),
-        }
-    }
 }

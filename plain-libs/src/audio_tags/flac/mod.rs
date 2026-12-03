@@ -5,7 +5,6 @@ mod read;
 use crate::audio_tags::error::{LoftyError, Result};
 use crate::audio_tags::file::{FileType, TaggedFile};
 use crate::audio_tags::id3::v2::tag::Id3v2Tag;
-use crate::audio_tags::ogg::tag::VorbisCommentsRef;
 use crate::audio_tags::ogg::{OggPictureStorage, VorbisComments};
 use crate::audio_tags::picture::{Picture, PictureInformation};
 use crate::audio_tags::tag::TagExt;
@@ -23,8 +22,6 @@ pub struct FlacFile {
 
     pub(crate) properties: FlacProperties,
 }
-
-impl FlacFile {}
 
 impl OggPictureStorage for FlacFile {
     fn pictures(&self) -> &[(Picture, PictureInformation)] {
@@ -68,11 +65,3 @@ impl From<FlacFile> for TaggedFile {
 }
 
 crate::audio_tags::macros::impl_audio_file!(FlacFile, FlacProperties, read::read_from);
-impl FlacFile {
-    pub fn id3v2_mut(&mut self) -> Option<&mut Id3v2Tag> {
-        self.id3v2_tag.as_mut()
-    }
-    pub fn set_id3v2(&mut self, tag: Id3v2Tag) -> Option<Id3v2Tag> {
-        self.id3v2_tag.replace(tag)
-    }
-}

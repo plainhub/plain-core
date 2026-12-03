@@ -36,9 +36,6 @@ impl ZlibStream {
             false
         }
     }
-    pub(crate) fn ignore_adler32(&self) -> bool {
-        self.ignore_adler32
-    }
     pub(crate) fn decompress(
         &mut self,
         data: &[u8],
@@ -93,7 +90,6 @@ impl ZlibStream {
         ))
     }
 }
-impl UnfilterRegion {}
 impl UnfilterBuf<'_> {
     #[inline]
     fn decompress(

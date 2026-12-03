@@ -39,37 +39,6 @@ impl From<MpcSv4to6Properties> for FileProperties {
 }
 
 impl MpcSv4to6Properties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn average_bitrate(&self) -> u32 {
-        self.average_bitrate
-    }
-
-    pub fn mid_side_stereo(&self) -> bool {
-        self.mid_side_stereo
-    }
-
-    pub fn stream_version(&self) -> u16 {
-        self.stream_version
-    }
-
-    pub fn max_band(&self) -> u8 {
-        self.max_band
-    }
-
-    pub fn frame_count(&self) -> u32 {
-        self.frame_count
-    }
 
     pub(crate) fn read<R>(
         reader: &mut R,

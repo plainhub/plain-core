@@ -270,9 +270,6 @@ impl Builder {
     pub fn current_pattern_id(&self) -> PatternID {
         self.pattern_id.expect("must call 'start_pattern' first")
     }
-    pub fn pattern_len(&self) -> usize {
-        self.start_pattern.len()
-    }
     pub fn add_empty(&mut self) -> Result<StateID, BuildError> {
         self.add(State::Empty {
             next: StateID::ZERO,
@@ -393,27 +390,15 @@ impl Builder {
     pub fn set_utf8(&mut self, yes: bool) {
         self.utf8 = yes;
     }
-    pub fn get_utf8(&self) -> bool {
-        self.utf8
-    }
     pub fn set_reverse(&mut self, yes: bool) {
         self.reverse = yes;
-    }
-    pub fn get_reverse(&self) -> bool {
-        self.reverse
     }
     pub fn set_look_matcher(&mut self, m: LookMatcher) {
         self.look_matcher = m;
     }
-    pub fn get_look_matcher(&self) -> &LookMatcher {
-        &self.look_matcher
-    }
     pub fn set_size_limit(&mut self, limit: Option<usize>) -> Result<(), BuildError> {
         self.size_limit = limit;
         self.check_size_limit()
-    }
-    pub fn get_size_limit(&self) -> Option<usize> {
-        self.size_limit
     }
     pub fn memory_usage(&self) -> usize {
         self.states.len() * mem::size_of::<State>() + self.memory_states

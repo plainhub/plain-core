@@ -27,12 +27,6 @@ pub struct Mp4File {
     pub(crate) properties: Mp4Properties,
 }
 
-impl Mp4File {
-    pub fn ftyp(&self) -> &str {
-        self.ftyp.as_ref()
-    }
-}
-
 crate::audio_tags::macros::impl_audio_file!(Mp4File, Mp4Properties, read::read_from);
 impl From<Mp4File> for crate::audio_tags::file::TaggedFile {
     fn from(input: Mp4File) -> Self {

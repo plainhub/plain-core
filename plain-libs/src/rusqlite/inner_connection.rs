@@ -174,37 +174,6 @@ impl InnerConnection {
     pub fn cache_flush(&mut self) -> Result<()> {
         crate::rusqlite::error::check(unsafe { ffi::sqlite3_db_cacheflush(self.db()) })
     }
-    pub fn db_readonly<N: Name>(&self, db_name: N) -> Result<bool> {
-        let name = db_name.as_cstr()?;
-        let r = unsafe { ffi::sqlite3_db_readonly(self.db, name.as_ptr()) };
-        match r {
-            0 => Ok(false),
-            1 => Ok(true),
-            -1 => Err(err!(
-                ffi::SQLITE_MISUSE,
-                "{db_name:?} is not the name of a database"
-            )),
-            _ => Err(err!(r, "Unexpected result")),
-        }
-    }
-    pub fn txn_state<N: Name>(
-        &self,
-        db_name: Option<N>,
-    ) -> Result<super::transaction::TransactionState> {
-        let cs = db_name.as_ref().map(N::as_cstr).transpose()?;
-        let name = cs.as_ref().map_or(ptr::null(), |s| s.as_ptr());
-        let r = unsafe { ffi::sqlite3_txn_state(self.db, name) };
-        match r {
-            0 => Ok(super::transaction::TransactionState::None),
-            1 => Ok(super::transaction::TransactionState::Read),
-            2 => Ok(super::transaction::TransactionState::Write),
-            -1 => Err(err!(
-                ffi::SQLITE_MISUSE,
-                "{db_name:?} is not the name of a valid schema"
-            )),
-            _ => Err(err!(r, "Unexpected result")),
-        }
-    }
     #[inline]
     pub fn release_memory(&self) -> Result<()> {
         self.decode_result(unsafe { ffi::sqlite3_db_release_memory(self.db) })

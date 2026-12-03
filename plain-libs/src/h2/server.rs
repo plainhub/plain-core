@@ -1,5 +1,5 @@
-use crate::h2::codec::{Codec, UserError};
-use crate::h2::frame::{self, Pseudo, PushPromiseHeaderError, Reason, Settings, StreamId};
+use crate::h2::codec::Codec;
+use crate::h2::frame::{self, Pseudo, Reason, Settings, StreamId};
 use crate::h2::proto::{self, Config, Error, Prioritized};
 use crate::h2::{FlowControl, PingPong, RecvStream, SendStream};
 use crate::http::{HeaderMap, Method, Request, Response};
@@ -35,14 +35,6 @@ pub struct Builder {
 #[derive(Debug)]
 pub struct SendResponse<B: Buf> {
     inner: proto::StreamRef<B>,
-}
-pub struct SendPushedResponse<B: Buf> {
-    inner: SendResponse<B>,
-}
-impl<B: Buf + fmt::Debug> fmt::Debug for SendPushedResponse<B> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "SendPushedResponse {{ {:?} }}", self.inner)
-    }
 }
 enum Handshaking<T, B: Buf> {
     Flushing(Instrumented<Flush<T, Prioritized<B>>>),
@@ -123,10 +115,6 @@ where
         self.connection.set_initial_window_size(size)?;
         Ok(())
     }
-    pub fn enable_connect_protocol(&mut self) -> Result<(), crate::h2::Error> {
-        self.connection.set_enable_connect_protocol()?;
-        Ok(())
-    }
     pub fn poll_closed(&mut self, cx: &mut Context) -> Poll<Result<(), crate::h2::Error>> {
         self.connection.poll(cx).map_err(Into::into)
     }
@@ -138,15 +126,6 @@ where
     }
     pub fn ping_pong(&mut self) -> Option<PingPong> {
         self.connection.take_user_pings().map(PingPong::new)
-    }
-    pub fn has_streams(&self) -> bool {
-        self.connection.has_streams()
-    }
-    pub fn max_concurrent_send_streams(&self) -> usize {
-        self.connection.max_send_streams()
-    }
-    pub fn max_concurrent_recv_streams(&self) -> usize {
-        self.connection.max_recv_streams()
     }
 }
 impl<T, B> fmt::Debug for Connection<T, B>
@@ -197,10 +176,6 @@ impl Builder {
         self.settings.set_max_concurrent_streams(Some(max));
         self
     }
-    pub fn max_concurrent_reset_streams(&mut self, max: usize) -> &mut Self {
-        self.reset_stream_max = max;
-        self
-    }
     pub fn max_local_error_reset_streams(&mut self, max: Option<usize>) -> &mut Self {
         self.local_max_error_reset_streams = max;
         self
@@ -214,16 +189,8 @@ impl Builder {
         self.max_send_buffer_size = max;
         self
     }
-    pub fn reset_stream_duration(&mut self, dur: Duration) -> &mut Self {
-        self.reset_stream_duration = dur;
-        self
-    }
     pub fn enable_connect_protocol(&mut self) -> &mut Self {
         self.settings.set_enable_connect_protocol(Some(1));
-        self
-    }
-    pub fn data_frame_budget(&mut self, budget: usize) -> &mut Self {
-        self.data_frame_budget = proto::DataFrameBudget::Configured(budget);
         self
     }
     pub fn handshake<T, B>(&self, io: T) -> Handshake<T, B>
@@ -256,27 +223,6 @@ impl<B: Buf> SendResponse<B> {
     }
     pub fn poll_reset(&mut self, cx: &mut Context) -> Poll<Result<Reason, crate::h2::Error>> {
         self.inner.poll_reset(cx, proto::PollReset::AwaitingHeaders)
-    }
-    pub fn stream_id(&self) -> crate::h2::StreamId {
-        crate::h2::StreamId::from_internal(self.inner.stream_id())
-    }
-}
-impl<B: Buf> SendPushedResponse<B> {
-    pub fn send_response(
-        &mut self,
-        response: Response<()>,
-        end_of_stream: bool,
-    ) -> Result<SendStream<B>, crate::h2::Error> {
-        self.inner.send_response(response, end_of_stream)
-    }
-    pub fn send_reset(&mut self, reason: Reason) {
-        self.inner.send_reset(reason)
-    }
-    pub fn poll_reset(&mut self, cx: &mut Context) -> Poll<Result<Reason, crate::h2::Error>> {
-        self.inner.poll_reset(cx)
-    }
-    pub fn stream_id(&self) -> crate::h2::StreamId {
-        self.inner.stream_id()
     }
 }
 impl<T, B: Buf> Flush<T, B> {
@@ -427,45 +373,6 @@ impl Peer {
             frame.set_end_stream()
         }
         frame
-    }
-    pub fn convert_push_message(
-        stream_id: StreamId,
-        promised_id: StreamId,
-        request: Request<()>,
-    ) -> Result<frame::PushPromise, UserError> {
-        use crate::http::request::Parts;
-        if let Err(e) = frame::PushPromise::validate_request(&request) {
-            use PushPromiseHeaderError::*;
-            match e {
-                NotSafeAndCacheable => tracing::debug!(
-                    ?promised_id,
-                    "convert_push_message: method {} is not safe and cacheable",
-                    request.method(),
-                ),
-                InvalidContentLength(e) => tracing::debug!(
-                    ?promised_id,
-                    "convert_push_message; promised request has invalid content-length {:?}",
-                    e,
-                ),
-            }
-            return Err(UserError::MalformedHeaders);
-        }
-        let (
-            Parts {
-                method,
-                uri,
-                headers,
-                ..
-            },
-            _,
-        ) = request.into_parts();
-        let pseudo = Pseudo::request(method, uri, None);
-        Ok(frame::PushPromise::new(
-            stream_id,
-            promised_id,
-            pseudo,
-            headers,
-        ))
     }
 }
 impl proto::Peer for Peer {

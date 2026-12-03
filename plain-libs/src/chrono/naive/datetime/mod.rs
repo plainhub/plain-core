@@ -160,16 +160,6 @@ impl NaiveDateTime {
         NaiveDateTime { date, time }
     }
     #[must_use]
-    pub(crate) fn overflowing_sub_offset(self, rhs: FixedOffset) -> NaiveDateTime {
-        let (time, days) = self.time.overflowing_sub_offset(rhs);
-        let date = match days {
-            -1 => self.date.pred_opt().unwrap_or(NaiveDate::BEFORE_MIN),
-            1 => self.date.succ_opt().unwrap_or(NaiveDate::AFTER_MAX),
-            _ => self.date,
-        };
-        NaiveDateTime { date, time }
-    }
-    #[must_use]
     pub const fn checked_sub_signed(self, rhs: TimeDelta) -> Option<NaiveDateTime> {
         let (time, remainder) = self.time.overflowing_sub_signed(rhs);
         let remainder = try_opt!(TimeDelta::try_seconds(remainder));

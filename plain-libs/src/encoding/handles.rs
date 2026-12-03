@@ -262,10 +262,6 @@ where
         self.dest.write_upper_bmp(bmp);
         self.dest
     }
-    #[inline(always)]
-    pub fn commit(self) -> &'a mut Utf8Destination<'b> {
-        self.dest
-    }
 }
 impl<'a, 'b> Utf8AstralHandle<'a, 'b>
 where

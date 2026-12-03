@@ -4,7 +4,7 @@ use std::mem;
 use std::str;
 
 use super::stream::{ByteOrder, EndianReader};
-use crate::image_codecs::tiff::tags::{IfdPointer, Tag, Type, ValueBuffer};
+use crate::image_codecs::tiff::tags::{Tag, Type, ValueBuffer};
 use crate::image_codecs::tiff::{TiffError, TiffFormatError, TiffResult};
 
 use self::Value::{
@@ -73,16 +73,6 @@ impl Value {
         }
     }
 
-    pub fn into_i32(self) -> TiffResult<i32> {
-        match self {
-            SignedByte(val) => Ok(val.into()),
-            SignedShort(val) => Ok(val.into()),
-            Signed(val) => Ok(val),
-            SignedBig(val) => Ok(i32::try_from(val)?),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-
     pub fn into_u64(self) -> TiffResult<u64> {
         match self {
             Byte(val) => Ok(val.into()),
@@ -91,69 +81,6 @@ impl Value {
             UnsignedBig(val) => Ok(val),
             Ifd(val) => Ok(val.into()),
             IfdBig(val) => Ok(val),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-
-    pub fn into_i64(self) -> TiffResult<i64> {
-        match self {
-            SignedByte(val) => Ok(val.into()),
-            SignedShort(val) => Ok(val.into()),
-            Signed(val) => Ok(val.into()),
-            SignedBig(val) => Ok(val),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-
-    pub fn into_f32(self) -> TiffResult<f32> {
-        match self {
-            Float(val) => Ok(val),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-
-    pub fn into_f64(self) -> TiffResult<f64> {
-        match self {
-            Double(val) => Ok(val),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-    pub fn into_ifd_pointer(self) -> TiffResult<IfdPointer> {
-        match self {
-            Unsigned(val) | Ifd(val) => Ok(IfdPointer(val.into())),
-            IfdBig(val) => Ok(IfdPointer(val)),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-
-    pub fn into_string(self) -> TiffResult<String> {
-        match self {
-            Ascii(val) => Ok(val),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-
-    pub fn into_u32_vec(self) -> TiffResult<Vec<u32>> {
-        match self {
-            List(vec) => {
-                let mut new_vec = Vec::with_capacity(vec.len());
-                for v in vec {
-                    new_vec.push(v.into_u32()?)
-                }
-                Ok(new_vec)
-            }
-            Byte(val) => Ok(vec![val.into()]),
-            Short(val) => Ok(vec![val.into()]),
-            Unsigned(val) => Ok(vec![val]),
-            UnsignedBig(val) => Ok(vec![u32::try_from(val)?]),
-            Rational(numerator, denominator) => Ok(vec![numerator, denominator]),
-
-            Value::RationalBig(numerator, denominator) => {
-                Ok(vec![u32::try_from(numerator)?, u32::try_from(denominator)?])
-            }
-            Ifd(val) => Ok(vec![val]),
-            IfdBig(val) => Ok(vec![u32::try_from(val)?]),
-            Ascii(val) => Ok(val.chars().map(u32::from).collect()),
             _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
         }
     }
@@ -184,34 +111,6 @@ impl Value {
             }
             Byte(val) => Ok(vec![val.into()]),
             Short(val) => Ok(vec![val]),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-
-    pub fn into_f32_vec(self) -> TiffResult<Vec<f32>> {
-        match self {
-            List(vec) => {
-                let mut new_vec = Vec::with_capacity(vec.len());
-                for v in vec {
-                    new_vec.push(v.into_f32()?)
-                }
-                Ok(new_vec)
-            }
-            Float(val) => Ok(vec![val]),
-            _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
-        }
-    }
-
-    pub fn into_f64_vec(self) -> TiffResult<Vec<f64>> {
-        match self {
-            List(vec) => {
-                let mut new_vec = Vec::with_capacity(vec.len());
-                for v in vec {
-                    new_vec.push(v.into_f64()?)
-                }
-                Ok(new_vec)
-            }
-            Double(val) => Ok(vec![val]),
             _ => Err(TiffError::FormatError(TiffFormatError::InvalidTypeForTag)),
         }
     }
@@ -277,9 +176,6 @@ impl Entry {
         self.count
     }
 
-    pub(crate) fn offset(&self) -> &[u8] {
-        &self.offset
-    }
     pub(crate) fn offset_field_reader(
         &self,
         byte_order: ByteOrder,

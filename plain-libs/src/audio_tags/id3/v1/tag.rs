@@ -8,7 +8,6 @@ use std::borrow::Cow;
 use std::io::Write;
 use std::path::Path;
 
-
 macro_rules! impl_accessor {
 	($($name:ident, $set:ident, $remove:ident;)+) => {
 		$(
@@ -313,18 +312,6 @@ impl<'a> Into<Id3v1TagRef<'a>> for &'a Tag {
                 })
                 .and_then(|g| g),
         }
-    }
-}
-
-impl Id3v1TagRef<'_> {
-    pub(super) fn is_empty(&self) -> bool {
-        self.title.is_none()
-            && self.artist.is_none()
-            && self.album.is_none()
-            && self.year.is_none()
-            && self.comment.is_none()
-            && self.track_number.is_none()
-            && self.genre.is_none()
     }
 }
 

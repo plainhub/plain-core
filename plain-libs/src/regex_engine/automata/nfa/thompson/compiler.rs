@@ -127,9 +127,6 @@ impl Compiler {
             utf8_suffix: RefCell::new(Utf8SuffixMap::new(1000)),
         }
     }
-    pub fn build(&self, pattern: &str) -> Result<NFA, BuildError> {
-        self.build_many(&[pattern])
-    }
     pub fn build_many<P: AsRef<str>>(&self, patterns: &[P]) -> Result<NFA, BuildError> {
         let mut hirs = vec![];
         for p in patterns {
@@ -151,13 +148,6 @@ impl Compiler {
     }
     pub fn configure(&mut self, config: Config) -> &mut Compiler {
         self.config = self.config.overwrite(config);
-        self
-    }
-    pub fn syntax(
-        &mut self,
-        config: crate::regex_engine::automata::util::syntax::Config,
-    ) -> &mut Compiler {
-        config.apply(&mut self.parser);
         self
     }
 }

@@ -1,5 +1,5 @@
 use crate::regex_engine::aho::{
-    automaton::{self, Automaton, OverlappingState},
+    automaton::{self, Automaton},
     dfa,
     nfa::{contiguous, noncontiguous},
     util::{
@@ -13,7 +13,7 @@ use core::{
     fmt::Debug,
     panic::{RefUnwindSafe, UnwindSafe},
 };
-use std::{string::String, sync::Arc, vec::Vec};
+use std::sync::Arc;
 #[derive(Clone)]
 pub struct AhoCorasick {
     aut: Arc<dyn AcAutomaton>,
@@ -21,24 +21,11 @@ pub struct AhoCorasick {
     start_kind: StartKind,
 }
 impl AhoCorasick {
-    pub fn new<I, P>(patterns: I) -> Result<AhoCorasick, BuildError>
-    where
-        I: IntoIterator<Item = P>,
-        P: AsRef<[u8]>,
-    {
-        AhoCorasickBuilder::new().build(patterns)
-    }
     pub fn builder() -> AhoCorasickBuilder {
         AhoCorasickBuilder::new()
     }
 }
 impl AhoCorasick {
-    pub fn is_match<'h, I: Into<Input<'h>>>(&self, input: I) -> bool {
-        self.aut
-            .try_find(&input.into().earliest(true))
-            .expect("AhoCorasick::try_find is not expected to fail")
-            .is_some()
-    }
     pub fn find<'h, I: Into<Input<'h>>>(&self, input: I) -> Option<Match> {
         self.try_find(input)
             .expect("AhoCorasick::try_find is not expected to fail")
@@ -48,29 +35,12 @@ impl AhoCorasick {
         self.try_find_iter(input)
             .expect("AhoCorasick::try_find_iter is not expected to fail")
     }
-
-    pub fn replace_all<B>(&self, haystack: &str, replace_with: &[B]) -> String
-    where
-        B: AsRef<str>,
-    {
-        self.try_replace_all(haystack, replace_with)
-            .expect("AhoCorasick::try_replace_all is not expected to fail")
-    }
 }
 impl AhoCorasick {
     pub fn try_find<'h, I: Into<Input<'h>>>(&self, input: I) -> Result<Option<Match>, MatchError> {
         let input = input.into();
         enforce_anchored_consistency(self.start_kind, input.get_anchored())?;
         self.aut.try_find(&input)
-    }
-    pub fn try_find_overlapping<'h, I: Into<Input<'h>>>(
-        &self,
-        input: I,
-        state: &mut OverlappingState,
-    ) -> Result<(), MatchError> {
-        let input = input.into();
-        enforce_anchored_consistency(self.start_kind, input.get_anchored())?;
-        self.aut.try_find_overlapping(&input, state)
     }
     pub fn try_find_iter<'a, 'h, I: Into<Input<'h>>>(
         &'a self,
@@ -80,120 +50,8 @@ impl AhoCorasick {
         enforce_anchored_consistency(self.start_kind, input.get_anchored())?;
         Ok(FindIter(self.aut.try_find_iter(input)?))
     }
-    pub fn try_find_overlapping_iter<'a, 'h, I: Into<Input<'h>>>(
-        &'a self,
-        input: I,
-    ) -> Result<FindOverlappingIter<'a, 'h>, MatchError> {
-        let input = input.into();
-        enforce_anchored_consistency(self.start_kind, input.get_anchored())?;
-        Ok(FindOverlappingIter(
-            self.aut.try_find_overlapping_iter(input)?,
-        ))
-    }
-    pub fn try_replace_all<B>(
-        &self,
-        haystack: &str,
-        replace_with: &[B],
-    ) -> Result<String, MatchError>
-    where
-        B: AsRef<str>,
-    {
-        enforce_anchored_consistency(self.start_kind, Anchored::No)?;
-        self.aut.try_replace_all(haystack, replace_with)
-    }
-    pub fn try_replace_all_bytes<B>(
-        &self,
-        haystack: &[u8],
-        replace_with: &[B],
-    ) -> Result<Vec<u8>, MatchError>
-    where
-        B: AsRef<[u8]>,
-    {
-        enforce_anchored_consistency(self.start_kind, Anchored::No)?;
-        self.aut.try_replace_all_bytes(haystack, replace_with)
-    }
-    pub fn try_replace_all_with<F>(
-        &self,
-        haystack: &str,
-        dst: &mut String,
-        replace_with: F,
-    ) -> Result<(), MatchError>
-    where
-        F: FnMut(&Match, &str, &mut String) -> bool,
-    {
-        enforce_anchored_consistency(self.start_kind, Anchored::No)?;
-        self.aut.try_replace_all_with(haystack, dst, replace_with)
-    }
-    pub fn try_replace_all_with_bytes<F>(
-        &self,
-        haystack: &[u8],
-        dst: &mut Vec<u8>,
-        replace_with: F,
-    ) -> Result<(), MatchError>
-    where
-        F: FnMut(&Match, &[u8], &mut Vec<u8>) -> bool,
-    {
-        enforce_anchored_consistency(self.start_kind, Anchored::No)?;
-        self.aut
-            .try_replace_all_with_bytes(haystack, dst, replace_with)
-    }
-    pub fn try_stream_find_iter<'a, R: std::io::Read>(
-        &'a self,
-        rdr: R,
-    ) -> Result<StreamFindIter<'a, R>, MatchError> {
-        enforce_anchored_consistency(self.start_kind, Anchored::No)?;
-        self.aut.try_stream_find_iter(rdr).map(StreamFindIter)
-    }
-    pub fn try_stream_replace_all<R, W, B>(
-        &self,
-        rdr: R,
-        wtr: W,
-        replace_with: &[B],
-    ) -> Result<(), std::io::Error>
-    where
-        R: std::io::Read,
-        W: std::io::Write,
-        B: AsRef<[u8]>,
-    {
-        enforce_anchored_consistency(self.start_kind, Anchored::No)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-        self.aut.try_stream_replace_all(rdr, wtr, replace_with)
-    }
-    pub fn try_stream_replace_all_with<R, W, F>(
-        &self,
-        rdr: R,
-        wtr: W,
-        replace_with: F,
-    ) -> Result<(), std::io::Error>
-    where
-        R: std::io::Read,
-        W: std::io::Write,
-        F: FnMut(&Match, &[u8], &mut W) -> Result<(), std::io::Error>,
-    {
-        enforce_anchored_consistency(self.start_kind, Anchored::No)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-        self.aut.try_stream_replace_all_with(rdr, wtr, replace_with)
-    }
 }
 impl AhoCorasick {
-    pub fn kind(&self) -> AhoCorasickKind {
-        self.kind
-    }
-    pub fn start_kind(&self) -> StartKind {
-        self.start_kind
-    }
-    pub fn match_kind(&self) -> MatchKind {
-        self.aut.match_kind()
-    }
-    pub fn min_pattern_len(&self) -> usize {
-        self.aut.min_pattern_len()
-    }
-    pub fn max_pattern_len(&self) -> usize {
-        self.aut.max_pattern_len()
-    }
-    pub fn patterns_len(&self) -> usize {
-        self.aut.patterns_len()
-    }
     pub fn memory_usage(&self) -> usize {
         self.aut.memory_usage()
     }
@@ -209,25 +67,6 @@ impl<'a, 'h> Iterator for FindIter<'a, 'h> {
     type Item = Match;
     #[inline]
     fn next(&mut self) -> Option<Match> {
-        self.0.next()
-    }
-}
-#[derive(Debug)]
-pub struct FindOverlappingIter<'a, 'h>(
-    automaton::FindOverlappingIter<'a, 'h, Arc<dyn AcAutomaton>>,
-);
-impl<'a, 'h> Iterator for FindOverlappingIter<'a, 'h> {
-    type Item = Match;
-    #[inline]
-    fn next(&mut self) -> Option<Match> {
-        self.0.next()
-    }
-}
-#[derive(Debug)]
-pub struct StreamFindIter<'a, R>(automaton::StreamFindIter<'a, Arc<dyn AcAutomaton>, R>);
-impl<'a, R: std::io::Read> Iterator for StreamFindIter<'a, R> {
-    type Item = Result<Match, std::io::Error>;
-    fn next(&mut self) -> Option<Result<Match, std::io::Error>> {
         self.0.next()
     }
 }
@@ -322,12 +161,6 @@ impl AhoCorasickBuilder {
         self.start_kind = kind;
         self
     }
-    pub fn ascii_case_insensitive(&mut self, yes: bool) -> &mut AhoCorasickBuilder {
-        self.nfa_noncontiguous.ascii_case_insensitive(yes);
-        self.nfa_contiguous.ascii_case_insensitive(yes);
-        self.dfa.ascii_case_insensitive(yes);
-        self
-    }
     pub fn kind(&mut self, kind: Option<AhoCorasickKind>) -> &mut AhoCorasickBuilder {
         self.kind = kind;
         self
@@ -336,16 +169,6 @@ impl AhoCorasickBuilder {
         self.nfa_noncontiguous.prefilter(yes);
         self.nfa_contiguous.prefilter(yes);
         self.dfa.prefilter(yes);
-        self
-    }
-    pub fn dense_depth(&mut self, depth: usize) -> &mut AhoCorasickBuilder {
-        self.nfa_noncontiguous.dense_depth(depth);
-        self.nfa_contiguous.dense_depth(depth);
-        self
-    }
-    pub fn byte_classes(&mut self, yes: bool) -> &mut AhoCorasickBuilder {
-        self.nfa_contiguous.byte_classes(yes);
-        self.dfa.byte_classes(yes);
         self
     }
 }
@@ -426,14 +249,6 @@ unsafe impl Automaton for Arc<dyn AcAutomaton> {
     #[inline(always)]
     fn try_find(&self, input: &Input<'_>) -> Result<Option<Match>, MatchError> {
         (**self).try_find(input)
-    }
-    #[inline(always)]
-    fn try_find_overlapping(
-        &self,
-        input: &Input<'_>,
-        state: &mut OverlappingState,
-    ) -> Result<(), MatchError> {
-        (**self).try_find_overlapping(input, state)
     }
 }
 fn enforce_anchored_consistency(have: StartKind, want: Anchored) -> Result<(), MatchError> {

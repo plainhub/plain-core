@@ -5,10 +5,9 @@ pub(crate) mod transform;
 mod unfiltering_buffer;
 mod zlib;
 use self::read_decoder::{ImageDataCompletionStatus, ReadDecoder};
-use self::stream::{DecodeOptions, DecodingError, FormatErrorInner};
+use self::stream::{DecodingError, FormatErrorInner};
 use self::transform::{TransformFn, create_transform_fn};
 use self::unfiltering_buffer::UnfilteringBuffer;
-use crate::image_codecs::png::FrameControl;
 use crate::image_codecs::png::adam7::Adam7Info;
 use crate::image_codecs::png::common::{
     BitDepth, BytesPerPixel, ColorType, Info, ParameterErrorKind, Transformations,
@@ -25,11 +24,6 @@ pub struct OutputInfo {
     pub color_type: ColorType,
     pub bit_depth: BitDepth,
     pub line_size: usize,
-}
-impl OutputInfo {
-    pub fn buffer_size(&self) -> usize {
-        self.line_size * self.height as usize
-    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -61,27 +55,11 @@ pub struct InterlacedRow<'data> {
     data: &'data [u8],
     interlace: InterlaceInfo,
 }
-impl<'data> InterlacedRow<'data> {
-    pub fn data(&self) -> &'data [u8] {
-        self.data
-    }
-    pub fn interlace(&self) -> &InterlaceInfo {
-        &self.interlace
-    }
-}
 #[derive(Clone, Copy, Debug)]
 pub struct Row<'data> {
     data: &'data [u8],
 }
-impl<'data> Row<'data> {
-    pub fn data(&self) -> &'data [u8] {
-        self.data
-    }
-}
 impl<R: BufRead + Seek> Decoder<R> {
-    pub fn new(r: R) -> Decoder<R> {
-        Decoder::new_with_limits(r, Limits::default())
-    }
     pub fn new_with_limits(r: R, limits: Limits) -> Decoder<R> {
         let mut read_decoder = ReadDecoder::new(r);
         read_decoder.set_limits(limits);
@@ -89,17 +67,6 @@ impl<R: BufRead + Seek> Decoder<R> {
             read_decoder,
             transform: Transformations::IDENTITY,
         }
-    }
-    pub fn new_with_options(r: R, decode_options: DecodeOptions) -> Decoder<R> {
-        let mut read_decoder = ReadDecoder::with_options(r, decode_options);
-        read_decoder.set_limits(Limits::default());
-        Decoder {
-            read_decoder,
-            transform: Transformations::IDENTITY,
-        }
-    }
-    pub fn set_limits(&mut self, limits: Limits) {
-        self.read_decoder.set_limits(limits);
     }
     pub fn read_header_info(&mut self) -> Result<&Info<'static>, DecodingError> {
         self.read_decoder.read_header_info()
@@ -143,12 +110,6 @@ impl<R: BufRead + Seek> Decoder<R> {
     pub fn set_ignore_text_chunk(&mut self, ignore_text_chunk: bool) {
         self.read_decoder.set_ignore_text_chunk(ignore_text_chunk);
     }
-    pub fn set_ignore_iccp_chunk(&mut self, ignore_iccp_chunk: bool) {
-        self.read_decoder.set_ignore_iccp_chunk(ignore_iccp_chunk);
-    }
-    pub fn ignore_checksums(&mut self, ignore_checksums: bool) {
-        self.read_decoder.ignore_checksums(ignore_checksums);
-    }
 }
 pub struct Reader<R: BufRead + Seek> {
     decoder: ReadDecoder<R>,
@@ -170,24 +131,6 @@ struct SubframeInfo {
     consumed_and_flushed: bool,
 }
 impl<R: BufRead + Seek> Reader<R> {
-    pub fn next_frame_info(&mut self) -> Result<&FrameControl, DecodingError> {
-        let remaining_frames = if self.subframe.consumed_and_flushed {
-            self.remaining_frames
-        } else {
-            self.remaining_frames - 1
-        };
-        if remaining_frames == 0 {
-            return Err(DecodingError::Parameter(
-                ParameterErrorKind::PolledAfterEndOfImage.into(),
-            ));
-        }
-        if !self.subframe.consumed_and_flushed {
-            self.subframe.current_interlace_info = None;
-            self.finish_decoding()?;
-        }
-        self.read_until_image_data()?;
-        Ok(self.info().frame_control.as_ref().unwrap())
-    }
     fn read_until_image_data(&mut self) -> Result<(), DecodingError> {
         self.decoder.read_until_image_data()?;
         self.subframe = SubframeInfo::new(self.info());
@@ -334,17 +277,6 @@ impl<R: BufRead + Seek> Reader<R> {
             InterlaceInfo::Null(_) => self.subframe.width,
         };
         self.unguarded_output_line_size(width)
-    }
-    pub fn finish(&mut self) -> Result<(), DecodingError> {
-        if self.finished {
-            return Err(DecodingError::Parameter(
-                ParameterErrorKind::PolledAfterEndOfImage.into(),
-            ));
-        }
-        self.remaining_frames = 0;
-        self.decoder.read_until_end_of_input()?;
-        self.finished = true;
-        Ok(())
     }
     fn next_interlaced_row_impl(
         &mut self,

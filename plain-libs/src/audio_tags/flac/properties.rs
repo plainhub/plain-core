@@ -32,36 +32,6 @@ impl From<FlacProperties> for FileProperties {
     }
 }
 
-impl FlacProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn bit_depth(&self) -> u8 {
-        self.bit_depth
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn signature(&self) -> u128 {
-        self.signature
-    }
-}
-
 pub(crate) fn read_properties<R>(
     stream_info: &mut R,
     stream_length: u64,

@@ -24,10 +24,6 @@ impl SmallIndex {
         SmallIndex(index)
     }
     #[inline]
-    pub fn must(index: usize) -> SmallIndex {
-        SmallIndex::new(index).expect("invalid small index")
-    }
-    #[inline]
     pub const fn as_usize(&self) -> usize {
         self.0 as usize
     }
@@ -379,12 +375,6 @@ pub struct StateID(SmallIndex);
 index_type_impls!(PatternID, PatternIDError, PatternIDIter, WithPatternIDIter);
 index_type_impls!(StateID, StateIDError, StateIDIter, WithStateIDIter);
 pub(crate) trait IteratorIndexExt: Iterator {
-    fn with_pattern_ids(self) -> WithPatternIDIter<Self>
-    where
-        Self: Sized + ExactSizeIterator,
-    {
-        WithPatternIDIter::new(self)
-    }
     fn with_state_ids(self) -> WithStateIDIter<Self>
     where
         Self: Sized + ExactSizeIterator,

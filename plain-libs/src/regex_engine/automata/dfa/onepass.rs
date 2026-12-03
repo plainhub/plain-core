@@ -3,11 +3,10 @@ use crate::regex_engine::automata::{
     nfa::thompson::{self, NFA},
     util::{
         alphabet::ByteClasses,
-        captures::Captures,
         escape::DebugByte,
         look::{Look, LookSet, UnicodeWordBoundaryError},
         primitives::{NonMaxUsize, PatternID, StateID},
-        search::{Anchored, Input, Match, MatchError, MatchKind, Span},
+        search::{Anchored, Input, MatchError, MatchKind},
         sparse_set::SparseSet,
     },
 };
@@ -73,32 +72,11 @@ impl Builder {
             thompson: thompson::Compiler::new(),
         }
     }
-    pub fn build(&self, pattern: &str) -> Result<DFA, BuildError> {
-        self.build_many(&[pattern])
-    }
-    pub fn build_many<P: AsRef<str>>(&self, patterns: &[P]) -> Result<DFA, BuildError> {
-        let nfa = self
-            .thompson
-            .build_many(patterns)
-            .map_err(BuildError::nfa)?;
-        self.build_from_nfa(nfa)
-    }
     pub fn build_from_nfa(&self, nfa: NFA) -> Result<DFA, BuildError> {
         InternalBuilder::new(self.config.clone(), &nfa).build()
     }
     pub fn configure(&mut self, config: Config) -> &mut Builder {
         self.config = self.config.overwrite(config);
-        self
-    }
-    pub fn syntax(
-        &mut self,
-        config: crate::regex_engine::automata::util::syntax::Config,
-    ) -> &mut Builder {
-        self.thompson.syntax(config);
-        self
-    }
-    pub fn thompson(&mut self, config: thompson::Config) -> &mut Builder {
-        self.thompson.configure(config);
         self
     }
 }
@@ -349,47 +327,8 @@ pub struct DFA {
 }
 impl DFA {
     #[inline]
-    pub fn new(pattern: &str) -> Result<DFA, BuildError> {
-        DFA::builder().build(pattern)
-    }
-    #[inline]
-    pub fn new_many<P: AsRef<str>>(patterns: &[P]) -> Result<DFA, BuildError> {
-        DFA::builder().build_many(patterns)
-    }
-    pub fn new_from_nfa(nfa: NFA) -> Result<DFA, BuildError> {
-        DFA::builder().build_from_nfa(nfa)
-    }
-    pub fn always_match() -> Result<DFA, BuildError> {
-        let nfa = thompson::NFA::always_match();
-        Builder::new().build_from_nfa(nfa)
-    }
-    pub fn never_match() -> Result<DFA, BuildError> {
-        let nfa = thompson::NFA::never_match();
-        Builder::new().build_from_nfa(nfa)
-    }
-    #[inline]
-    pub fn config() -> Config {
-        Config::new()
-    }
-    #[inline]
-    pub fn builder() -> Builder {
-        Builder::new()
-    }
-    #[inline]
-    pub fn create_captures(&self) -> Captures {
-        Captures::all(self.nfa.group_info().clone())
-    }
-    #[inline]
     pub fn create_cache(&self) -> Cache {
         Cache::new(self)
-    }
-    #[inline]
-    pub fn reset_cache(&self, cache: &mut Cache) {
-        cache.reset(self);
-    }
-    #[inline]
-    pub fn get_config(&self) -> &Config {
-        &self.config
     }
     #[inline]
     pub fn get_nfa(&self) -> &NFA {
@@ -422,61 +361,6 @@ impl DFA {
     }
 }
 impl DFA {
-    #[inline]
-    pub fn is_match<'h, I: Into<Input<'h>>>(&self, cache: &mut Cache, input: I) -> bool {
-        let mut input = input.into().earliest(true);
-        if matches!(input.get_anchored(), Anchored::No) {
-            input.set_anchored(Anchored::Yes);
-        }
-        self.try_search_slots(cache, &input, &mut [])
-            .unwrap()
-            .is_some()
-    }
-    #[inline]
-    pub fn find<'h, I: Into<Input<'h>>>(&self, cache: &mut Cache, input: I) -> Option<Match> {
-        let mut input = input.into();
-        if matches!(input.get_anchored(), Anchored::No) {
-            input.set_anchored(Anchored::Yes);
-        }
-        if self.get_nfa().pattern_len() == 1 {
-            let mut slots = [None, None];
-            let pid = self.try_search_slots(cache, &input, &mut slots).unwrap()?;
-            let start = slots[0].unwrap().get();
-            let end = slots[1].unwrap().get();
-            return Some(Match::new(pid, Span { start, end }));
-        }
-        let ginfo = self.get_nfa().group_info();
-        let slots_len = ginfo.implicit_slot_len();
-        let mut slots = vec![None; slots_len];
-        let pid = self.try_search_slots(cache, &input, &mut slots).unwrap()?;
-        let start = slots[pid.as_usize() * 2].unwrap().get();
-        let end = slots[pid.as_usize() * 2 + 1].unwrap().get();
-        Some(Match::new(pid, Span { start, end }))
-    }
-    #[inline]
-    pub fn captures<'h, I: Into<Input<'h>>>(
-        &self,
-        cache: &mut Cache,
-        input: I,
-        caps: &mut Captures,
-    ) {
-        let mut input = input.into();
-        if matches!(input.get_anchored(), Anchored::No) {
-            input.set_anchored(Anchored::Yes);
-        }
-        self.try_search(cache, &input, caps).unwrap();
-    }
-    #[inline]
-    pub fn try_search(
-        &self,
-        cache: &mut Cache,
-        input: &Input<'_>,
-        caps: &mut Captures,
-    ) -> Result<(), MatchError> {
-        let pid = self.try_search_slots(cache, input, caps.slots_mut())?;
-        caps.set_pattern(pid);
-        Ok(())
-    }
     #[inline]
     pub fn try_search_slots(
         &self,
@@ -1057,11 +941,6 @@ enum BuildErrorKind {
     NotOnePass { msg: &'static str },
 }
 impl BuildError {
-    fn nfa(err: crate::regex_engine::automata::nfa::thompson::BuildError) -> BuildError {
-        BuildError {
-            kind: BuildErrorKind::NFA(err),
-        }
-    }
     fn word(err: UnicodeWordBoundaryError) -> BuildError {
         BuildError {
             kind: BuildErrorKind::Word(err),

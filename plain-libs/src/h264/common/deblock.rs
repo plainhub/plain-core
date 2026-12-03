@@ -1296,33 +1296,6 @@ pub fn filter_frame_rows_pre(
         info,
     )
 }
-pub fn filter_frame_rows(
-    y: &mut [u8],
-    u: &mut [u8],
-    v: &mut [u8],
-    mb_w: usize,
-    mb_h: usize,
-    rows: core::ops::Range<usize>,
-    mb_qp: &[u8],
-    chroma_qp_offset: i32,
-    offset_a: i32,
-    offset_b: i32,
-    info: &BlockInfo,
-) {
-    filter_frame_rows_impl::<false>(
-        y,
-        u,
-        v,
-        mb_w,
-        mb_h,
-        rows,
-        mb_qp,
-        chroma_qp_offset,
-        offset_a,
-        offset_b,
-        info,
-    )
-}
 fn filter_frame_rows_impl<const PRE: bool>(
     y: &mut [u8],
     u: &mut [u8],
@@ -1336,7 +1309,6 @@ fn filter_frame_rows_impl<const PRE: bool>(
     offset_b: i32,
     info: &BlockInfo,
 ) {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Deblock);
     let cw = mb_w * 16;
     let ccw = mb_w * 8;
     let qpc = |qpy_val: i32| {
@@ -1352,8 +1324,6 @@ fn filter_frame_rows_impl<const PRE: bool>(
         if !PRE && bs_packed_on() && info.bs.is_empty() && deblock_tile() {
             let mut buf = scratch;
             {
-                let _pg =
-                    crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DebPack);
                 pack_frame_into(info, mb_w, mb_h, &mut buf);
             }
             Some(buf)
@@ -1380,7 +1350,6 @@ fn filter_frame_rows_impl<const PRE: bool>(
             Some(&info.t8x8[row0..][..mb_w])
         };
         for mb_x in 0..mb_w {
-            let _dg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DebDerive);
             let precomputed = PRE || !info.bs.is_empty();
             let pre_bs = bs_row.map(|r| &r[mb_x]);
             if let Some(m) = pre_bs {
@@ -1419,7 +1388,6 @@ fn filter_frame_rows_impl<const PRE: bool>(
                     &mut bs_h,
                 )
             };
-            drop(_dg);
             let qp_cur = qp_row[mb_x] as i32;
             let mut qp_left: Option<i32> = None;
             let mut qp_up: Option<i32> = None;

@@ -34,36 +34,6 @@ impl From<ApeProperties> for FileProperties {
     }
 }
 
-impl ApeProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn bit_depth(&self) -> u8 {
-        self.bit_depth
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn version(&self) -> u16 {
-        self.version
-    }
-}
-
 pub(super) fn read_properties<R>(
     data: &mut R,
     stream_len: u64,

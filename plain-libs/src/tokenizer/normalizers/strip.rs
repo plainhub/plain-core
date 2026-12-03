@@ -10,15 +10,6 @@ pub struct Strip {
     pub strip_right: bool,
 }
 
-impl Strip {
-    pub fn new(strip_left: bool, strip_right: bool) -> Self {
-        Self {
-            strip_left,
-            strip_right,
-        }
-    }
-}
-
 impl Normalizer for Strip {
     fn normalize(&self, normalized: &mut NormalizedString) -> Result<()> {
         if self.strip_left && self.strip_right {

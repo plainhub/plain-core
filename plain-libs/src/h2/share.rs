@@ -66,14 +66,8 @@ impl<B: Buf> SendStream<B> {
     pub fn poll_reset(&mut self, cx: &mut Context) -> Poll<Result<Reason, crate::h2::Error>> {
         self.inner.poll_reset(cx, proto::PollReset::Streaming)
     }
-    pub fn stream_id(&self) -> StreamId {
-        StreamId::from_internal(self.inner.stream_id())
-    }
 }
 impl StreamId {
-    pub(crate) fn from_internal(id: crate::h2::frame::StreamId) -> Self {
-        StreamId(id.into())
-    }
     pub fn as_u32(&self) -> u32 {
         (*self).into()
     }
@@ -110,9 +104,6 @@ impl RecvStream {
     pub fn flow_control(&mut self) -> &mut FlowControl {
         &mut self.inner
     }
-    pub fn stream_id(&self) -> StreamId {
-        self.inner.stream_id()
-    }
 }
 impl fmt::Debug for RecvStream {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
@@ -130,9 +121,6 @@ impl FlowControl {
     pub(crate) fn new(inner: proto::OpaqueStreamRef) -> Self {
         FlowControl { inner }
     }
-    pub fn stream_id(&self) -> StreamId {
-        StreamId::from_internal(self.inner.stream_id())
-    }
 
     pub fn release_capacity(&mut self, sz: usize) -> Result<(), crate::h2::Error> {
         if sz > proto::MAX_WINDOW_SIZE as usize {
@@ -146,10 +134,6 @@ impl FlowControl {
 impl PingPong {
     pub(crate) fn new(inner: proto::UserPings) -> Self {
         PingPong { inner }
-    }
-    pub async fn ping(&mut self, ping: Ping) -> Result<Pong, crate::h2::Error> {
-        self.send_ping(ping)?;
-        std::future::poll_fn(|cx| self.poll_pong(cx)).await
     }
     pub fn send_ping(&mut self, ping: Ping) -> Result<(), crate::h2::Error> {
         let _ = ping;

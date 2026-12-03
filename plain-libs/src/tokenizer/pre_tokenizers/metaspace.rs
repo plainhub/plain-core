@@ -85,27 +85,6 @@ impl Metaspace {
         }
     }
 
-    pub fn get_replacement(&self) -> char {
-        self.replacement
-    }
-
-    pub fn set_replacement(&mut self, replacement: char) {
-        self.replacement = replacement;
-        self.str_rep = replacement.to_string();
-    }
-
-    pub fn get_split(&self) -> bool {
-        self.split
-    }
-
-    pub fn set_split(&mut self, split: bool) {
-        self.split = split;
-    }
-
-    pub fn get_prepend_scheme(&self) -> PrependScheme {
-        self.prepend_scheme
-    }
-
     pub fn set_prepend_scheme(&mut self, scheme: PrependScheme) {
         self.prepend_scheme = scheme;
     }

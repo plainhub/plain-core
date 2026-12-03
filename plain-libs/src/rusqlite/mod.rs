@@ -193,13 +193,6 @@ impl Connection {
         let mut stmt = self.prepare(sql)?;
         stmt.query_one(params, f)
     }
-    pub(crate) fn one_column<T, P>(&self, sql: &str, params: P) -> Result<T>
-    where
-        T: types::FromSql,
-        P: Params,
-    {
-        self.query_one(sql, params, |r| r.get(0))
-    }
 
     #[inline]
     pub fn prepare(&self, sql: &str) -> Result<Statement<'_>> {

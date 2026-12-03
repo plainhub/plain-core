@@ -22,36 +22,6 @@ pub struct GeneralEncapsulatedObject<'a> {
 }
 
 impl GeneralEncapsulatedObject<'_> {
-    pub fn new(
-        encoding: TextEncoding,
-        mime_type: Option<String>,
-        file_name: Option<String>,
-        descriptor: Option<String>,
-        data: Vec<u8>,
-    ) -> Self {
-        let header = FrameHeader::new(FRAME_ID, FrameFlags::default());
-        Self {
-            header,
-            encoding,
-            mime_type,
-            file_name,
-            descriptor,
-            data,
-        }
-    }
-
-    pub fn id(&self) -> FrameId<'_> {
-        FRAME_ID
-    }
-
-    pub fn flags(&self) -> FrameFlags {
-        self.header.flags
-    }
-
-    pub fn set_flags(&mut self, flags: FrameFlags) {
-        self.header.flags = flags;
-    }
-
     pub fn parse(data: &[u8], frame_flags: FrameFlags) -> Result<Self> {
         if data.len() < 4 {
             return Err(Id3v2Error::new(Id3v2ErrorKind::BadFrameLength).into());

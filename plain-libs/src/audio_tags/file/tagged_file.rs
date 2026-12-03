@@ -29,10 +29,6 @@ pub trait TaggedFileExt {
         self.tag(self.primary_tag_type())
     }
 
-    fn primary_tag_mut(&mut self) -> Option<&mut Tag> {
-        self.tag_mut(self.primary_tag_type())
-    }
-
     fn first_tag(&self) -> Option<&Tag> {
         self.tags().first()
     }
@@ -62,13 +58,6 @@ impl TaggedFile {
             properties,
             tags,
         }
-    }
-
-    pub fn change_file_type(&mut self, file_type: FileType) {
-        self.ty = file_type;
-        self.properties = FileProperties::default();
-        self.tags
-            .retain(|t| self.ty.supports_tag_type(t.tag_type()));
     }
 }
 

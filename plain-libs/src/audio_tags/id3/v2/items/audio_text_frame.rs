@@ -60,36 +60,6 @@ impl Hash for AudioTextFrame<'_> {
 }
 
 impl AudioTextFrame<'_> {
-    pub fn new(
-        encoding: TextEncoding,
-        mime_type: String,
-        flags: AudioTextFrameFlags,
-        equivalent_text: String,
-        audio_data: Vec<u8>,
-    ) -> Self {
-        let header = FrameHeader::new(FRAME_ID, FrameFlags::default());
-        Self {
-            header,
-            encoding,
-            mime_type,
-            flags,
-            equivalent_text,
-            audio_data,
-        }
-    }
-
-    pub fn id(&self) -> FrameId<'_> {
-        FRAME_ID
-    }
-
-    pub fn flags(&self) -> FrameFlags {
-        self.header.flags
-    }
-
-    pub fn set_flags(&mut self, flags: FrameFlags) {
-        self.header.flags = flags;
-    }
-
     pub fn parse(bytes: &[u8], frame_flags: FrameFlags) -> Result<Self> {
         if bytes.len() < 4 {
             return Err(Id3v2Error::new(Id3v2ErrorKind::BadFrameLength).into());
@@ -177,18 +147,6 @@ const SCRAMBLING_TABLE: [u8; 127] = {
 
     scrambling_table
 };
-
-pub fn scramble(audio_data: &mut [u8]) {
-    let mut idx = 0;
-    for b in audio_data.iter_mut() {
-        *b ^= SCRAMBLING_TABLE[idx];
-        if idx == 126 {
-            idx = 0;
-        } else {
-            idx += 1;
-        }
-    }
-}
 
 #[cfg(test)]
 #[path = "../../../../../../tests/plain-libs/unit/audio_tags/id3/v2/items/audio_text_frame/tests.rs"]

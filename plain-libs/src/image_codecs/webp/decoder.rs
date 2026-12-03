@@ -392,16 +392,6 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
         };
         Ok(())
     }
-    pub fn set_memory_limit(&mut self, limit: usize) {
-        self.memory_limit = limit;
-    }
-    pub fn background_color_hint(&self) -> Option<[u8; 4]> {
-        if let ImageKind::Extended(info) = &self.kind {
-            Some(info.background_color_hint)
-        } else {
-            None
-        }
-    }
     pub fn set_background_color(&mut self, color: [u8; 4]) -> Result<(), DecodingError> {
         if let ImageKind::Extended(info) = &mut self.kind {
             info.background_color = Some(color);
@@ -424,17 +414,11 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
             ImageKind::Extended(extended) => extended.animation,
         }
     }
-    pub fn is_lossy(&mut self) -> bool {
-        self.is_lossy
-    }
     pub fn num_frames(&self) -> u32 {
         self.num_frames
     }
     pub fn loop_count(&self) -> LoopCount {
         self.loop_count
-    }
-    pub fn loop_duration(&self) -> u64 {
-        self.loop_duration
     }
     fn read_chunk(
         &mut self,

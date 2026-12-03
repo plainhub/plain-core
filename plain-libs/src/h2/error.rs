@@ -40,22 +40,6 @@ impl Error {
             kind: Kind::Io(err),
         }
     }
-
-    pub fn is_reset(&self) -> bool {
-        matches!(self.kind, Kind::Reset(..))
-    }
-    pub fn is_remote(&self) -> bool {
-        matches!(
-            self.kind,
-            Kind::GoAway(_, _, Initiator::Remote) | Kind::Reset(_, _, Initiator::Remote)
-        )
-    }
-    pub fn is_library(&self) -> bool {
-        matches!(
-            self.kind,
-            Kind::GoAway(_, _, Initiator::Library) | Kind::Reset(_, _, Initiator::Library)
-        )
-    }
 }
 impl From<proto::Error> for Error {
     fn from(src: proto::Error) -> Error {

@@ -333,28 +333,8 @@ impl ValueBuffer {
         }
     }
 
-    pub fn byte_order(&self) -> ByteOrder {
-        self.byte_order
-    }
-
-    pub fn data_type(&self) -> Type {
-        self.ty
-    }
-    pub fn count(&self) -> u64 {
-        debug_assert!({
-            self.ty
-                .value_bytes(self.count)
-                .is_ok_and(|n| n <= self.bytes.len() as u64)
-        });
-
-        self.count
-    }
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.assumed_len_from_count()]
-    }
-    pub fn as_bytes_mut(&mut self) -> &mut [u8] {
-        let len = self.assumed_len_from_count();
-        &mut self.bytes[..len]
     }
     pub fn set_byte_order(&mut self, byte_order: ByteOrder) {
         let len = self.assumed_len_from_count();

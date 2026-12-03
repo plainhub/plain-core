@@ -202,13 +202,6 @@ impl<'a> Cabac<'a> {
         b
     }
     #[inline(always)]
-    pub fn decode_bypass(&mut self) -> u32 {
-        let mut e = self.eng;
-        let b = e.decode_bypass(self.data);
-        self.eng = e;
-        b
-    }
-    #[inline(always)]
     pub fn decode_terminate(&mut self) -> bool {
         let mut e = self.eng;
         let b = e.decode_terminate(self.data);

@@ -28,18 +28,6 @@ impl Special {
             max_start: DEAD,
         }
     }
-    pub(crate) fn remap(&self, map: impl Fn(StateID) -> StateID) -> Special {
-        Special {
-            max: map(self.max),
-            quit_id: map(self.quit_id),
-            min_match: map(self.min_match),
-            max_match: map(self.max_match),
-            min_accel: map(self.min_accel),
-            max_accel: map(self.max_accel),
-            min_start: map(self.min_start),
-            max_start: map(self.max_start),
-        }
-    }
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.min_match == DEAD && self.max_match != DEAD {
             err!("min_match is DEAD, but max_match is not");
@@ -146,14 +134,6 @@ impl Special {
     #[inline]
     pub(crate) fn is_start_state(&self, id: StateID) -> bool {
         !self.is_dead_state(id) && self.min_start <= id && id <= self.max_start
-    }
-    #[inline]
-    pub(crate) fn match_len(&self, stride: usize) -> usize {
-        if self.matches() {
-            (self.max_match.as_usize() - self.min_match.as_usize() + stride) / stride
-        } else {
-            0
-        }
     }
     #[inline]
     pub(crate) fn matches(&self) -> bool {

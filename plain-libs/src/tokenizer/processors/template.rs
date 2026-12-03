@@ -209,54 +209,24 @@ pub struct TemplateProcessing {
 
 impl TemplateProcessing {
     // Getter for `single`
-    pub fn get_single(&self) -> String {
-        format!("{:?}", self.single)
-    }
 
     // Setter for `single`
-    pub fn set_single(&mut self, single: Template) {
-        self.single = single;
-    }
 
     // Getter for `pair`
-    pub fn get_pair(&self) -> &Template {
-        &self.pair
-    }
 
     // Setter for `pair`
-    pub fn set_pair(&mut self, pair: Template) {
-        self.pair = pair;
-    }
 
     // Getter for `added_single`
-    pub fn get_added_single(&self) -> usize {
-        self.added_single
-    }
 
     // Setter for `added_single`
-    pub fn set_added_single(&mut self, added_single: usize) {
-        self.added_single = added_single;
-    }
 
     // Getter for `added_pair`
-    pub fn get_added_pair(&self) -> usize {
-        self.added_pair
-    }
 
     // Setter for `added_pair`
-    pub fn set_added_pair(&mut self, added_pair: usize) {
-        self.added_pair = added_pair;
-    }
 
     // Getter for `special_tokens`
-    pub fn get_special_tokens(&self) -> &Tokens {
-        &self.special_tokens
-    }
 
     // Setter for `special_tokens`
-    pub fn set_special_tokens(&mut self, special_tokens: Tokens) {
-        self.special_tokens = special_tokens;
-    }
 }
 
 #[derive(Deserialize)]

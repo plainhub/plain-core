@@ -38,44 +38,6 @@ impl From<SpeexProperties> for FileProperties {
     }
 }
 
-impl SpeexProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn version(&self) -> u32 {
-        self.version
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn mode(&self) -> u32 {
-        self.mode
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn vbr(&self) -> bool {
-        self.vbr
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn nominal_bitrate(&self) -> i32 {
-        self.nominal_bitrate
-    }
-}
-
 pub(in crate::audio_tags::ogg) fn read_properties<R>(
     data: &mut R,
     first_page_header: &PageHeader,

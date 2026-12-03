@@ -36,11 +36,6 @@ impl Error for ParseError {
         self.s()
     }
 }
-impl<'a> MimeIter<'a> {
-    pub fn new(s: &'a str) -> Self {
-        Self { pos: 0, source: s }
-    }
-}
 impl<'a> Iterator for MimeIter<'a> {
     type Item = Result<Mime, &'a str>;
     fn next(&mut self) -> Option<Self::Item> {

@@ -11,11 +11,6 @@ enum BuildErrorKind {
     Unsupported(&'static str),
 }
 impl BuildError {
-    pub(crate) fn nfa(err: nfa::thompson::BuildError) -> BuildError {
-        BuildError {
-            kind: BuildErrorKind::NFA(err),
-        }
-    }
     pub(crate) fn insufficient_cache_capacity(minimum: usize, given: usize) -> BuildError {
         BuildError {
             kind: BuildErrorKind::InsufficientCacheCapacity { minimum, given },

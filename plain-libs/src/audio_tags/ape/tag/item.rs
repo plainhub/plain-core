@@ -1,7 +1,6 @@
 use crate::audio_tags::ape::constants::INVALID_KEYS;
 use crate::audio_tags::error::{LoftyError, Result};
 use crate::audio_tags::macros::decode_err;
-use crate::audio_tags::tag::item::ItemValueRef;
 use crate::audio_tags::tag::{ItemValue, TagItem, TagType};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -62,21 +61,5 @@ impl TryFrom<TagItem> for ApeItem {
                 .to_string(),
             value.item_value,
         )
-    }
-}
-
-pub(crate) struct ApeItemRef<'a> {
-    pub read_only: bool,
-    pub key: &'a str,
-    pub value: ItemValueRef<'a>,
-}
-
-impl<'a> Into<ApeItemRef<'a>> for &'a ApeItem {
-    fn into(self) -> ApeItemRef<'a> {
-        ApeItemRef {
-            read_only: self.read_only,
-            key: self.key(),
-            value: (&self.value).into(),
-        }
     }
 }

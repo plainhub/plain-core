@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 pub use crate::regex_engine::syntax::{
     error::Error,
-    parser::{Parser, ParserBuilder, parse},
+    parser::ParserBuilder,
     unicode::UnicodeWordError,
 };
 use std::string::String;
@@ -48,9 +48,6 @@ pub fn is_escapeable_character(c: char) -> bool {
         '<' | '>' => false,
         _ => true,
     }
-}
-pub fn is_word_character(c: char) -> bool {
-    try_is_word_character(c).expect("unicode-perl feature must be enabled")
 }
 pub fn try_is_word_character(c: char) -> core::result::Result<bool, UnicodeWordError> {
     unicode::is_word_character(c)

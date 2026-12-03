@@ -22,25 +22,6 @@ fn fast_options() -> DecoderFlags {
         hvec_use_videotoolbox: true,
     }
 }
-fn cmd_options() -> DecoderFlags {
-    DecoderFlags {
-        inflate_confirm_adler: false,
-        png_confirm_crc: false,
-        jpg_error_on_non_conformance: false,
-        zune_use_unsafe: true,
-        zune_use_neon: true,
-        zune_use_avx: true,
-        zune_use_avx2: true,
-        zune_use_sse2: true,
-        zune_use_sse3: true,
-        zune_use_sse41: true,
-        png_add_alpha_channel: false,
-        png_strip_16_bit_to_8_bit: false,
-        png_decode_animated: true,
-        jxl_decode_animated: true,
-        hvec_use_videotoolbox: true,
-    }
-}
 #[derive(Copy, Debug, Clone, Default)]
 pub struct DecoderFlags {
     inflate_confirm_adler: bool,
@@ -94,10 +75,6 @@ impl DecoderOptions {
         self
     }
 
-    fn set_decoder_flags(mut self, flags: DecoderFlags) -> Self {
-        self.flags = flags;
-        self
-    }
     pub fn set_strict_mode(mut self, yes: bool) -> Self {
         self.flags.jpg_error_on_non_conformance = yes;
         self.flags.png_confirm_crc = yes;
@@ -105,14 +82,8 @@ impl DecoderOptions {
         self
     }
 
-    pub const fn num_threads(&self) -> u8 {
-        self.num_threads
-    }
 }
 impl DecoderOptions {
-    pub const fn png_decode_animated(&self) -> bool {
-        self.flags.png_decode_animated
-    }
 }
 impl DecoderOptions {
     pub const fn jpeg_get_max_scans(&self) -> usize {
@@ -157,14 +128,8 @@ impl DecoderOptions {
     }
 }
 impl DecoderOptions {
-    pub const fn jxl_decode_animated(&self) -> bool {
-        self.flags.jxl_decode_animated
-    }
 }
 impl DecoderOptions {
-    pub const fn hevc_max_mdat_size(&self) -> usize {
-        self.hevc_max_mdat_size
-    }
 }
 impl Default for DecoderOptions {
     fn default() -> Self {

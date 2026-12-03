@@ -1,20 +1,13 @@
 use crate::audio_tags::TextEncoding;
-use crate::audio_tags::error::{Id3v2Error, Id3v2ErrorKind, LoftyError, Result};
-use crate::audio_tags::id3::v2::frame::{
-    EMPTY_CONTENT_DESCRIPTOR, FrameRef, MUSICBRAINZ_UFID_OWNER,
-};
-use crate::audio_tags::id3::v2::tag::{
-    new_binary_frame, new_comment_frame, new_text_frame, new_unsync_text_frame, new_url_frame,
-    new_user_text_frame, new_user_url_frame,
-};
+use crate::audio_tags::error::Result;
+use crate::audio_tags::id3::v2::frame::MUSICBRAINZ_UFID_OWNER;
+use crate::audio_tags::id3::v2::tag::{new_binary_frame, new_text_frame, new_url_frame};
 use crate::audio_tags::id3::v2::{
-    ExtendedTextFrame, ExtendedUrlFrame, Frame, FrameFlags, FrameId, PopularimeterFrame,
+    ExtendedTextFrame, ExtendedUrlFrame, Frame, FrameId,
     UniqueFileIdentifierFrame,
 };
 use crate::audio_tags::macros::err;
 use crate::audio_tags::tag::{ItemKey, ItemValue, TagItem, TagType};
-
-use std::borrow::Cow;
 
 fn frame_from_unknown_item(id: FrameId<'_>, item_value: ItemValue) -> Result<Frame<'_>> {
     match item_value {
@@ -73,73 +66,5 @@ impl From<TagItem> for Option<Frame<'static>> {
         }
 
         Some(value)
-    }
-}
-
-impl<'a> TryFrom<&'a TagItem> for FrameRef<'a> {
-    type Error = LoftyError;
-
-    fn try_from(tag_item: &'a TagItem) -> std::result::Result<Self, Self::Error> {
-        let id: crate::audio_tags::error::Result<FrameId<'a>> = tag_item.key().try_into();
-        let value: Frame<'_>;
-        match id {
-            Ok(id) => {
-                let id_str = id.as_str();
-
-                match (id_str, tag_item.value()) {
-                    ("COMM", ItemValue::Text(text)) => {
-                        value = new_comment_frame(text.clone());
-                    }
-                    ("USLT", ItemValue::Text(text)) => {
-                        value = new_unsync_text_frame(text.clone());
-                    }
-                    ("WXXX", ItemValue::Locator(text) | ItemValue::Text(text)) => {
-                        value = new_user_url_frame(EMPTY_CONTENT_DESCRIPTOR, text.clone());
-                    }
-                    (locator_id, ItemValue::Locator(text)) if locator_id.len() > 4 => {
-                        value = new_user_url_frame(String::from(locator_id), text.clone());
-                    }
-                    ("TXXX", ItemValue::Text(text)) => {
-                        value = new_user_text_frame(EMPTY_CONTENT_DESCRIPTOR, text.clone());
-                    }
-                    (text_id, ItemValue::Text(text)) if text_id.len() > 4 => {
-                        value = new_user_text_frame(String::from(text_id), text.clone());
-                    }
-                    ("POPM", ItemValue::Binary(contents)) => {
-                        value = Frame::Popularimeter(PopularimeterFrame::parse(
-                            &mut &contents[..],
-                            FrameFlags::default(),
-                        )?);
-                    }
-                    (_, item_value) => value = frame_from_unknown_item(id, item_value.clone())?,
-                }
-            }
-            Err(_) => {
-                let item_key = tag_item.key();
-                let Some(desc) = item_key.map_key(TagType::Id3v2, true) else {
-                    return Err(Id3v2Error::new(Id3v2ErrorKind::UnsupportedFrameId(
-                        item_key.clone(),
-                    ))
-                    .into());
-                };
-
-                match tag_item.value() {
-                    ItemValue::Text(text) => {
-                        value = new_user_text_frame(String::from(desc), text.clone());
-                    }
-                    ItemValue::Locator(locator) => {
-                        value = new_user_url_frame(String::from(desc), locator.clone());
-                    }
-                    _ => {
-                        return Err(Id3v2Error::new(Id3v2ErrorKind::UnsupportedFrameId(
-                            item_key.clone(),
-                        ))
-                        .into());
-                    }
-                }
-            }
-        }
-
-        Ok(FrameRef(Cow::Owned(value)))
     }
 }

@@ -1015,37 +1015,6 @@ impl ReadoutLayout {
         Ok(data_row_bits.div_ceil(8).try_into()?)
     }
 
-    pub(crate) fn set_row_stride(&mut self, row_stride: usize) -> Result<(), TiffError> {
-        if row_stride < self.minimum_row_stride {
-            return Err(TiffError::UsageError(
-                UsageError::InsufficientOutputRowStride {
-                    needed: self.minimum_row_stride,
-                    requested: row_stride,
-                },
-            ));
-        }
-
-        let data_row_bytes = u64::try_from(row_stride)?;
-
-        let chunk_col_stride = data_row_bytes
-            .checked_mul(u64::from(self.tiff_chunk_dimensions.1))
-            .ok_or(TiffError::LimitsExceeded)?
-            .try_into()?;
-
-        let height = self.plane_stride.checked_div(self.row_stride);
-
-        let plane_stride = height
-            .and_then(|h| data_row_bytes.checked_mul(h as u64))
-            // If height was zero, or the previous stride was zero, there are no bytes in a plane
-            .unwrap_or(0)
-            .try_into()?;
-
-        self.row_stride = row_stride;
-        self.chunk_col_stride = chunk_col_stride;
-        self.plane_stride = plane_stride;
-
-        Ok(())
-    }
     pub(crate) fn to_plane_layout(&self) -> Result<PlaneLayout, TiffError> {
         let num_planes = self.color.num_samples() / self.samples_per_out_texel();
 

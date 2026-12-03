@@ -73,17 +73,6 @@ pub fn read_cbp_inter(r: &mut BitReader) -> Result<u32, OutOfData> {
 # [rustfmt :: skip] const CHROMA_DC_TOTAL_ZEROS_BITS : [[u8 ; 4] ; 3] = [[1 , 1 , 1 , 0] , [1 , 1 , 0 , 0] , [1 , 0 , 0 , 0] ,] ;
 # [rustfmt :: skip] const RUN_LEN : [[u8 ; 15] ; 7] = [[1 , 1 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [1 , 2 , 2 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [2 , 2 , 2 , 2 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [2 , 2 , 2 , 3 , 3 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [2 , 2 , 3 , 3 , 3 , 3 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [2 , 3 , 3 , 3 , 3 , 3 , 3 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [3 , 3 , 3 , 3 , 3 , 3 , 3 , 4 , 5 , 6 , 7 , 8 , 9 , 10 , 11] ,] ;
 # [rustfmt :: skip] const RUN_BITS : [[u8 ; 15] ; 7] = [[1 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [1 , 1 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [3 , 2 , 1 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [3 , 2 , 1 , 1 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [3 , 2 , 3 , 2 , 1 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [3 , 0 , 1 , 3 , 2 , 5 , 4 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] , [7 , 6 , 5 , 4 , 3 , 2 , 1 , 1 , 1 , 1 , 1 , 1 , 1 , 1 , 1] ,] ;
-fn coeff_token_table(nc: i32) -> usize {
-    if nc < 2 {
-        0
-    } else if nc < 4 {
-        1
-    } else if nc < 8 {
-        2
-    } else {
-        3
-    }
-}
 const NC_TABLE: [u8; 17] = [0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3];
 pub struct Lut {
     width: u32,
@@ -145,13 +134,6 @@ fn lut_read(l: &Lut, c: &mut Cursor) -> Result<usize, OutOfData> {
     c.skip(len)?;
     Ok((packed >> 5) as usize)
 }
-fn level_to_code(level: i32) -> i32 {
-    if level > 0 {
-        (level << 1) - 2
-    } else {
-        (-level << 1) - 1
-    }
-}
 #[inline(always)]
 fn read_level_prefix(c: &mut Cursor) -> Result<u32, OutOfData> {
     let window = c.peek24();
@@ -184,7 +166,6 @@ pub fn decode_residual_block_into<const MAX: usize, const N: usize>(
 ) -> Result<u8, OutOfData> {
     const { assert!(MAX == 16 || MAX == 15 || MAX == 4) };
     const { assert!((N == 16 || N == 4) && MAX <= N) };
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Entropy);
     let mut c = r.cursor();
     let win = c.peek24();
     let lut: &Lut = if MAX == 4 {
@@ -228,7 +209,6 @@ fn decode_coded_body<const MAX: usize, const N: usize>(
     if total_coeff > MAX {
         return Err(OutOfData);
     }
-    let _lg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::CavLvl);
     let mut levels = [0i32; N];
     let s3 = signs << (3 - trailing_ones);
     levels[0] = 1 - 2 * ((s3 >> 2) & 1) as i32;
@@ -279,8 +259,6 @@ fn decode_coded_body<const MAX: usize, const N: usize>(
             suffix_length += 1;
         }
     }
-    drop(_lg);
-    let _rg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::CavRun);
     let total_zeros = if total_coeff < MAX {
         let l = if MAX == 4 {
             &CDC_TOTAL_ZEROS_LUT[(total_coeff - 1).min(2)]

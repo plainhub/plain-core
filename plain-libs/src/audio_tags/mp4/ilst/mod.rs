@@ -3,7 +3,6 @@ pub(super) mod atom;
 pub(super) mod constants;
 pub(super) mod data_type;
 pub(super) mod read;
-mod r#ref;
 
 use super::AtomIdent;
 use crate::audio_tags::config::global_options;
@@ -22,7 +21,6 @@ use data_type::DataType;
 use std::borrow::Cow;
 use std::io::Write;
 use std::ops::Deref;
-
 
 const ARTIST: AtomIdent<'_> = AtomIdent::Fourcc(*b"\xa9ART");
 const TITLE: AtomIdent<'_> = AtomIdent::Fourcc(*b"\xa9nam");

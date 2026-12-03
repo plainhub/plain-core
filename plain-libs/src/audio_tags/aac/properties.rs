@@ -19,48 +19,6 @@ pub struct AACProperties {
     pub(crate) original: bool,
 }
 
-impl AACProperties {
-    pub fn version(&self) -> MpegVersion {
-        self.version
-    }
-
-    pub fn audio_object_type(&self) -> AudioObjectType {
-        self.audio_object_type
-    }
-
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn channel_mask(&self) -> Option<ChannelMask> {
-        self.channel_mask
-    }
-
-    pub fn copyright(&self) -> bool {
-        self.copyright
-    }
-
-    pub fn original(&self) -> bool {
-        self.original
-    }
-}
-
 impl From<AACProperties> for FileProperties {
     fn from(input: AACProperties) -> Self {
         FileProperties {

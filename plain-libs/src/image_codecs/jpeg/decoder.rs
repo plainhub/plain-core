@@ -124,13 +124,6 @@ where
         JpegDecoder::default(DecoderOptions::default(), stream)
     }
     #[must_use]
-    pub fn info(&self) -> Option<ImageInfo> {
-        if !self.headers_decoded {
-            return None;
-        }
-        return Some(self.info.clone());
-    }
-    #[must_use]
     pub fn output_buffer_size(&self) -> Option<usize> {
         return if self.headers_decoded {
             Some(
@@ -412,14 +405,6 @@ where
     #[must_use]
     pub fn iptc(&self) -> Option<&Vec<u8>> {
         return self.info.iptc_data.as_ref();
-    }
-    #[must_use]
-    pub fn output_colorspace(&self) -> Option<ColorSpace> {
-        return if self.headers_decoded {
-            Some(self.options.jpeg_get_out_colorspace())
-        } else {
-            None
-        };
     }
     pub fn decode_into(&mut self, out: &mut [u8]) -> Result<(), DecodeErrors> {
         self.decode_headers_internal()?;

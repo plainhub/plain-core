@@ -10,12 +10,6 @@ impl_serde_type! {
     }
 }
 
-impl FixedLength {
-    pub fn new(length: usize) -> Self {
-        Self { length }
-    }
-}
-
 fn default_length() -> usize {
     5
 }

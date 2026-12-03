@@ -13,8 +13,6 @@ macro_rules! cached_knob {
         $crate::h264::common::cached_knob!($ty, $init)
     }};
 }
-pub mod aligned;
-pub mod arms;
 pub mod bit_reader;
 pub mod cabac_tables;
 pub mod cavlc;
@@ -27,11 +25,10 @@ pub mod once {
     pub use std::sync::OnceLock;
 }
 
-pub mod prof;
 pub mod transform;
 pub mod types;
 pub use bit_reader::BitReader;
 pub use nal::NalUnitType;
-pub use types::{ChromaFormat, Profile, YuvFrame, YuvPlanes};
+pub use types::YuvFrame;
 
 pub(crate) use cached_knob;

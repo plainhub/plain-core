@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use crate::tokenizer::utils::SysRegex;
@@ -92,18 +91,6 @@ impl Default for ByteLevel {
 }
 
 impl ByteLevel {
-    pub fn new(add_prefix_space: bool, trim_offsets: bool, use_regex: bool) -> Self {
-        Self {
-            add_prefix_space,
-            trim_offsets,
-            use_regex,
-        }
-    }
-
-    pub fn alphabet() -> HashSet<char> {
-        BYTES_CHAR.values().copied().collect()
-    }
-
     #[must_use]
     pub fn add_prefix_space(mut self, v: bool) -> Self {
         self.add_prefix_space = v;

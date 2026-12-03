@@ -27,7 +27,7 @@ fn abl_deblock() -> bool {
     }
 }
 use crate::h264::common::bit_reader::OutOfData;
-use crate::h264::common::nal::{emulation_unprevent, split_annex_b};
+use crate::h264::common::nal::emulation_unprevent;
 use crate::h264::common::{BitReader, NalUnitType, YuvFrame};
 use mb16::{FrameDecoder, GridPool, WeightTable};
 use std::borrow::ToOwned;
@@ -267,18 +267,6 @@ impl RefFrame {
             live.meta.read().unwrap().long_term_idx
         } else {
             self.long_term_idx
-        }
-    }
-    pub(crate) fn set_long_term_marks(&self, long_term: bool, idx: u32) {
-        if let Some(live) = &self.live {
-            let mut m = live.meta.write().unwrap();
-            m.long_term = long_term;
-            m.long_term_idx = idx;
-        }
-    }
-    pub(crate) fn set_frame_num_live(&self, frame_num: u32) {
-        if let Some(live) = &self.live {
-            live.meta.write().unwrap().frame_num = frame_num;
         }
     }
     pub(crate) fn wait_motion_ready(&self) {
@@ -529,20 +517,11 @@ impl Decoder {
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn decode(&mut self, annex_b: &[u8]) -> Result<Option<YuvFrame>, DecodeError> {
-        let nals = {
-            let _s =
-                crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecNalSplit);
-            split_annex_b(annex_b)
-        };
-        self.decode_nals(nals)
-    }
 
     pub(crate) fn decode_nals<'a>(
         &mut self,
         nals: impl IntoIterator<Item = &'a [u8]>,
     ) -> Result<Option<YuvFrame>, DecodeError> {
-        let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Total);
         let mut frame = None;
         for nal in nals {
             if nal.is_empty() {
@@ -550,8 +529,6 @@ impl Decoder {
             }
             let nal_type = NalUnitType::from_id(nal[0]);
             let rbsp = {
-                let _s =
-                    crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecRbsp);
                 emulation_unprevent(&nal[1..])
             };
             match nal_type {
@@ -766,8 +743,6 @@ impl Decoder {
             if is_idr {
                 self.refs.clear();
             }
-            let _g_setup =
-                crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecSetup);
             let mut fd = FrameDecoder::with_pool(
                 sps.pic_width_in_mbs,
                 sps.pic_height_in_mbs,
@@ -945,12 +920,10 @@ impl Decoder {
             fd.deblock(filter_offset_a, filter_offset_b);
         }
         let reference = if is_reference {
-            let _dg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DpbClone);
             Some(fd.as_reference_pooled(&mut self.plane_pool))
         } else {
             None
         };
-        let _fg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Finalize);
         if let Some(mut reference) = reference {
             reference.frame_num = frame_num;
             reference.poc = poc;
@@ -1179,91 +1152,6 @@ impl Decoder {
         let out_fn = reference.frame_num;
         self.refs
             .insert(0, crate::h264::decoder::sync::Arc::new(reference));
-        let cap = max_refs.max(16);
-        if self.refs.len() > cap {
-            self.refs.truncate(cap);
-        }
-        out_fn
-    }
-    fn apply_ref_marking_arc(
-        &mut self,
-        mut reference: Ref,
-        ops: &[Mmco],
-        frame_num: u32,
-        log2_max_frame_num: u32,
-        max_refs: usize,
-    ) -> u32 {
-        let max = 1i64 << log2_max_frame_num;
-        let curr = frame_num as i64;
-        let pic_num = |rf: &RefFrame| -> i64 {
-            let f = rf.fn_num() as i64;
-            if f > curr { f - max } else { f }
-        };
-        if ops.is_empty() {
-            let out_fn = reference.fn_num();
-            self.refs.insert(0, reference);
-            while self.refs.len() > max_refs {
-                match self.refs.iter().rposition(|r| !r.is_long_term()) {
-                    Some(pos) => {
-                        let evicted = self.refs.remove(pos);
-                        self.retired.push(evicted);
-                    }
-                    None => break,
-                }
-            }
-            return out_fn;
-        }
-        for &op in ops {
-            match op {
-                Mmco::Unref(diff) => {
-                    let target = curr - (diff as i64 + 1);
-                    self.refs
-                        .retain(|r| r.is_long_term() || pic_num(r) != target);
-                }
-                Mmco::UnrefLong(ltpn) => {
-                    self.refs
-                        .retain(|r| !(r.is_long_term() && r.lt_idx() == ltpn));
-                }
-                Mmco::AssignLong(diff, idx) => {
-                    let target = curr - (diff as i64 + 1);
-                    self.refs
-                        .retain(|r| !(r.is_long_term() && r.lt_idx() == idx));
-                    for r in self.refs.iter_mut() {
-                        if !r.is_long_term() && pic_num(r) == target {
-                            if r.live.is_some() {
-                                r.set_long_term_marks(true, idx);
-                            } else {
-                                let r = crate::h264::decoder::sync::Arc::make_mut(r);
-                                r.long_term = true;
-                                r.long_term_idx = idx;
-                            }
-                        }
-                    }
-                }
-                Mmco::MaxLong(max_plus1) => {
-                    self.refs
-                        .retain(|r| !(r.is_long_term() && r.lt_idx() + 1 > max_plus1));
-                }
-                Mmco::Reset => {
-                    self.refs.clear();
-                    reference.set_frame_num_live(0);
-                    if let Some(r) = crate::h264::decoder::sync::Arc::get_mut(&mut reference) {
-                        r.frame_num = 0;
-                    }
-                }
-                Mmco::CurrentLong(idx) => {
-                    self.refs
-                        .retain(|r| !(r.is_long_term() && r.lt_idx() == idx));
-                    reference.set_long_term_marks(true, idx);
-                    if let Some(r) = crate::h264::decoder::sync::Arc::get_mut(&mut reference) {
-                        r.long_term = true;
-                        r.long_term_idx = idx;
-                    }
-                }
-            }
-        }
-        let out_fn = reference.fn_num();
-        self.refs.insert(0, reference);
         let cap = max_refs.max(16);
         if self.refs.len() > cap {
             self.refs.truncate(cap);

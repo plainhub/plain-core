@@ -57,56 +57,6 @@ impl From<MpegProperties> for FileProperties {
     }
 }
 
-impl MpegProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn version(&self) -> &MpegVersion {
-        &self.version
-    }
-
-    pub fn layer(&self) -> &Layer {
-        &self.layer
-    }
-
-    pub fn channel_mode(&self) -> &ChannelMode {
-        &self.channel_mode
-    }
-
-    pub fn mode_extension(&self) -> Option<u8> {
-        self.mode_extension
-    }
-
-    pub fn is_copyright(&self) -> bool {
-        self.copyright
-    }
-
-    pub fn is_original(&self) -> bool {
-        self.original
-    }
-
-    pub fn emphasis(&self) -> Option<Emphasis> {
-        self.emphasis
-    }
-}
-
 pub(super) fn read_properties<R>(
     properties: &mut MpegProperties,
     reader: &mut R,

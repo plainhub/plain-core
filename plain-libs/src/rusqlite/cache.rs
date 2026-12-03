@@ -61,10 +61,6 @@ impl StatementCache {
     pub fn with_capacity(capacity: usize) -> Self {
         Self(RefCell::new(LruCache::new(capacity)))
     }
-    #[inline]
-    fn set_capacity(&self, capacity: usize) {
-        self.0.borrow_mut().set_capacity(capacity);
-    }
     fn get<'conn>(
         &'conn self,
         conn: &'conn Connection,

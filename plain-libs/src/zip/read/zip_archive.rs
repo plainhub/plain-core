@@ -8,7 +8,7 @@ use crate::zip::read::magic_finder::MagicFinder;
 use crate::zip::read::readers::{ZipFileReader, ZipFileSeekReader};
 use crate::zip::read::zipfile::{ZipFileEntry, ZipFileEntryWithDataDescriptor};
 use crate::zip::read::{
-    ArchiveOffset, CentralDirectoryInfo, ZipFile, ZipFileSeek, ZipReadOptions,
+    CentralDirectoryInfo, ZipFile, ZipFileSeek, ZipReadOptions,
     central_header_to_zip_file_inner,
 };
 use crate::zip::result::{ZipError, ZipResult};
@@ -81,33 +81,6 @@ impl SharedBuilder {
 pub struct ZipArchive<R> {
     pub(super) reader: R,
     pub(crate) shared: Arc<ZipArchiveMetadata>,
-}
-impl<R> ZipArchive<R> {
-    pub(crate) fn from_finalized_writer(
-        files: IndexMap<Box<[u8]>, ZipFileData>,
-        comment: Box<[u8]>,
-        zip64_extensible_data_sector: Option<Box<[u8]>>,
-        reader: R,
-        central_start: u64,
-    ) -> Self {
-        let initial_offset = match files.first() {
-            Some((_, file)) => file.header_start,
-            None => central_start,
-        };
-        let raw_file_count = files.len();
-        let shared = Arc::new(ZipArchiveMetadata {
-            files,
-            raw_file_count,
-            offset: initial_offset,
-            dir_start: central_start,
-            config: Config {
-                archive_offset: ArchiveOffset::Known(initial_offset),
-            },
-            comment,
-            zip64_extensible_data_sector,
-        });
-        Self { reader, shared }
-    }
 }
 use crate::zip::result::invalid;
 #[derive(Debug, Clone)]

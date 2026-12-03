@@ -61,20 +61,6 @@ impl Default for BertNormalizer {
 }
 
 impl BertNormalizer {
-    pub fn new(
-        clean_text: bool,
-        handle_chinese_chars: bool,
-        strip_accents: Option<bool>,
-        lowercase: bool,
-    ) -> Self {
-        Self {
-            clean_text,
-            handle_chinese_chars,
-            strip_accents,
-            lowercase,
-        }
-    }
-
     fn do_clean_text(&self, normalized: &mut NormalizedString) {
         normalized
             .filter(|c| !(c as usize == 0 || c as usize == 0xfffd || is_control(c)))

@@ -20,10 +20,6 @@ impl<'a> FrameHeader<'a> {
     pub const fn new(id: FrameId<'a>, flags: FrameFlags) -> Self {
         Self { id, flags }
     }
-
-    pub const fn id(&'a self) -> &'a FrameId<'a> {
-        &self.id
-    }
 }
 
 #[derive(PartialEq, Clone, Debug, Eq, Hash)]

@@ -30,18 +30,6 @@ pub struct NFA {
     special: Special,
 }
 impl NFA {
-    pub fn new<I, P>(patterns: I) -> Result<NFA, BuildError>
-    where
-        I: IntoIterator<Item = P>,
-        P: AsRef<[u8]>,
-    {
-        NFA::builder().build(patterns)
-    }
-    pub fn builder() -> Builder {
-        Builder::new()
-    }
-}
-impl NFA {
     pub(crate) const DEAD: StateID = StateID::new_unchecked(0);
     pub(crate) const FAIL: StateID = StateID::new_unchecked(1);
     pub(crate) fn byte_classes(&self) -> &ByteClasses {
@@ -456,14 +444,6 @@ impl Builder {
     }
     pub fn match_kind(&mut self, kind: MatchKind) -> &mut Builder {
         self.match_kind = kind;
-        self
-    }
-    pub fn ascii_case_insensitive(&mut self, yes: bool) -> &mut Builder {
-        self.ascii_case_insensitive = yes;
-        self
-    }
-    pub fn dense_depth(&mut self, depth: usize) -> &mut Builder {
-        self.dense_depth = depth;
         self
     }
     pub fn prefilter(&mut self, yes: bool) -> &mut Builder {

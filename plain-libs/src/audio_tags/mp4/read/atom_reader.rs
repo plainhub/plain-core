@@ -81,10 +81,6 @@ where
 
         AtomInfo::read(self, self.remaining_size, self.parse_mode)
     }
-
-    pub(crate) fn into_inner(self) -> R {
-        self.reader
-    }
 }
 
 impl<R> Seek for AtomReader<R>

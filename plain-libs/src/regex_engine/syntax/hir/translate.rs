@@ -75,9 +75,6 @@ pub struct Translator {
     line_terminator: u8,
 }
 impl Translator {
-    pub fn new() -> Translator {
-        TranslatorBuilder::new().build()
-    }
     pub fn translate(&mut self, pattern: &str, ast: &Ast) -> Result<Hir> {
         ast::visit(ast, TranslatorI::new(self, pattern))
     }

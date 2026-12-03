@@ -4,7 +4,6 @@ use std::{
     path::Path,
 };
 
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 mod added_vocabulary;
@@ -317,11 +316,6 @@ where
         self
     }
 
-    pub fn with_added_vocabulary(mut self, added_vocabulary: AddedVocabulary) -> Self {
-        self.added_vocabulary = added_vocabulary;
-        self
-    }
-
     #[must_use]
     pub fn with_truncation(mut self, trunc: Option<TruncationParams>) -> Self {
         self.truncation = trunc;
@@ -347,21 +341,6 @@ pub struct Tokenizer(
 );
 
 impl Tokenizer {
-    pub fn new(model: impl Into<ModelWrapper>) -> Self {
-        Self(TokenizerImpl::new(model.into()))
-    }
-
-    pub fn into_inner(
-        self,
-    ) -> TokenizerImpl<
-        ModelWrapper,
-        NormalizerWrapper,
-        PreTokenizerWrapper,
-        PostProcessorWrapper,
-        DecoderWrapper,
-    > {
-        self.0
-    }
     pub fn from_file<P: AsRef<Path>>(file: P) -> Result<Self> {
         let content = read_to_string(file)?;
         let tokenizer = crate::serde_json::from_str(&content)?;
@@ -451,75 +430,6 @@ where
     PP: PostProcessor,
     D: Decoder,
 {
-    pub fn new(model: M) -> Self {
-        Self {
-            normalizer: None,
-            pre_tokenizer: None,
-            model,
-            post_processor: None,
-            decoder: None,
-
-            added_vocabulary: AddedVocabulary::new(),
-
-            truncation: None,
-            padding: None,
-        }
-    }
-
-    pub fn with_normalizer(&mut self, normalizer: Option<impl Into<N>>) -> &mut Self {
-        self.normalizer = normalizer.map(|norm| norm.into());
-        self
-    }
-
-    pub fn get_normalizer(&self) -> Option<&N> {
-        self.normalizer.as_ref()
-    }
-
-    pub fn with_pre_tokenizer(&mut self, pre_tokenizer: Option<impl Into<PT>>) -> &mut Self {
-        self.pre_tokenizer = pre_tokenizer.map(|tok| tok.into());
-        self
-    }
-
-    pub fn get_pre_tokenizer(&self) -> Option<&PT> {
-        self.pre_tokenizer.as_ref()
-    }
-
-    pub fn with_post_processor(&mut self, post_processor: Option<impl Into<PP>>) -> &mut Self {
-        self.post_processor = post_processor.map(|post_proc| post_proc.into());
-        self
-    }
-
-    pub fn get_post_processor(&self) -> Option<&PP> {
-        self.post_processor.as_ref()
-    }
-
-    pub fn with_decoder(&mut self, decoder: Option<impl Into<D>>) -> &mut Self {
-        self.decoder = decoder.map(|dec| dec.into());
-        self
-    }
-
-    pub fn get_decoder(&self) -> Option<&D> {
-        self.decoder.as_ref()
-    }
-
-    pub fn with_model(&mut self, model: impl Into<M>) -> &mut Self {
-        self.model = model.into();
-        self
-    }
-
-    pub fn get_model(&self) -> &M {
-        &self.model
-    }
-
-    pub fn with_added_vocabulary(&mut self, added_vocabulary: AddedVocabulary) -> &mut Self {
-        self.added_vocabulary = added_vocabulary;
-        self
-    }
-
-    pub fn get_added_vocabulary(&self) -> &AddedVocabulary {
-        &self.added_vocabulary
-    }
-
     pub fn with_truncation(&mut self, trunc: Option<TruncationParams>) -> Result<&mut Self> {
         if let Some(trunc_params) = &trunc {
             let n_added_tokens = self.get_n_added_tokens(false);
@@ -538,74 +448,15 @@ where
         Ok(self)
     }
 
-    pub fn get_truncation(&self) -> Option<&TruncationParams> {
-        self.truncation.as_ref()
-    }
-
-    pub fn get_truncation_mut(&mut self) -> Option<&mut TruncationParams> {
-        self.truncation.as_mut()
-    }
-
     pub fn with_padding(&mut self, padding: Option<PaddingParams>) -> &mut Self {
         self.padding = padding;
         self
     }
 
-    pub fn get_padding(&self) -> Option<&PaddingParams> {
-        self.padding.as_ref()
-    }
-
-    pub fn get_padding_mut(&mut self) -> Option<&mut PaddingParams> {
-        self.padding.as_mut()
-    }
-
     // Get the vocabulary as a plain HashMap for bindings compatibility
-    pub fn get_vocab(&self, with_added_tokens: bool) -> HashMap<String, u32> {
-        let mut final_vocab = self.model.get_vocab();
-
-        if with_added_tokens {
-            let added_vocab = self.added_vocabulary.get_vocab();
-            if !added_vocab.is_empty() {
-                final_vocab.reserve(added_vocab.len());
-                for (token, id) in added_vocab {
-                    final_vocab.insert(token.clone(), *id);
-                }
-            }
-        }
-
-        final_vocab
-    }
-
-    pub fn get_added_tokens_decoder(&self) -> HashMap<u32, AddedToken> {
-        self.added_vocabulary.get_added_tokens_decoder().clone()
-    }
-
-    pub fn get_vocab_size(&self, with_added_tokens: bool) -> usize {
-        // TODO ArthurZ THIS IS WRONG! We need to measure the length of the `set` because
-        // now some tokens can be both in the added_tokens_encoder and in the vocab
-        if with_added_tokens {
-            self.get_vocab(true).len()
-        } else {
-            self.model.get_vocab_size()
-        }
-    }
 
     pub fn token_to_id(&self, token: &str) -> Option<u32> {
         self.added_vocabulary.token_to_id(token, &self.model)
-    }
-
-    pub fn id_to_token(&self, id: u32) -> Option<String> {
-        self.added_vocabulary
-            .simple_id_to_token(id)
-            .or_else(|| self.model.id_to_token(id))
-    }
-
-    pub fn set_encode_special_tokens(&mut self, value: bool) {
-        self.added_vocabulary.set_encode_special_tokens(value);
-    }
-
-    pub fn get_encode_special_tokens(&self) -> bool {
-        self.added_vocabulary.get_encode_special_tokens()
     }
 
     fn encode_single_sequence(
@@ -653,26 +504,6 @@ where
         }
     }
 
-    pub fn encode_fast<'s, E>(&self, input: E, add_special_tokens: bool) -> Result<Encoding>
-    where
-        E: Into<EncodeInput<'s>>,
-    {
-        // Extract sequences from the EncodeInput
-        let (sequence, pair) = match input.into() {
-            EncodeInput::Single(s1) => (s1, None),
-            EncodeInput::Dual(s1, s2) => (s1, Some(s2)),
-        };
-
-        // Encode each sequence
-        let encoding = self.encode_single_sequence(sequence, 0, OffsetType::None)?;
-        let pair_encoding = pair
-            .map(|sequence| self.encode_single_sequence(sequence, 1, OffsetType::None))
-            .transpose()?;
-
-        // And finally post process
-        self.post_process(encoding, pair_encoding, add_special_tokens)
-    }
-
     pub fn encode<'s, E>(&self, input: E, add_special_tokens: bool) -> Result<Encoding>
     where
         E: Into<EncodeInput<'s>>,
@@ -691,46 +522,6 @@ where
 
         // And finally post process
         self.post_process(encoding, pair_encoding, add_special_tokens)
-    }
-
-    pub fn encode_char_offsets<'s, E>(&self, input: E, add_special_tokens: bool) -> Result<Encoding>
-    where
-        E: Into<EncodeInput<'s>>,
-    {
-        // Extract sequences from the EncodeInput
-        let (sequence, pair) = match input.into() {
-            EncodeInput::Single(s1) => (s1, None),
-            EncodeInput::Dual(s1, s2) => (s1, Some(s2)),
-        };
-
-        // Encode each sequence
-        let encoding = self.encode_single_sequence(sequence, 0, OffsetType::Char)?;
-        let pair_encoding = pair
-            .map(|sequence| self.encode_single_sequence(sequence, 1, OffsetType::Char))
-            .transpose()?;
-
-        // And finally post process
-        self.post_process(encoding, pair_encoding, add_special_tokens)
-    }
-
-    pub fn decode(&self, ids: &[u32], skip_special_tokens: bool) -> Result<String> {
-        let tokens = ids
-            .iter()
-            .filter_map(|id| {
-                self.added_vocabulary
-                    .simple_id_to_token(*id)
-                    .or_else(|| self.model.id_to_token(*id))
-                    .filter(|token| {
-                        !skip_special_tokens || !self.added_vocabulary.is_special_token(token)
-                    })
-            })
-            .collect::<Vec<_>>();
-
-        if let Some(decoder) = &self.decoder {
-            decoder.decode(tokens)
-        } else {
-            Ok(tokens.join(" "))
-        }
     }
 }
 
@@ -754,28 +545,8 @@ where
 impl<M, N, PT, PP, D> TokenizerImpl<M, N, PT, PP, D>
 where
     N: Normalizer,
-{
-    fn do_normalize<V: Into<NormalizedString>>(&self, normalized: V) -> Result<NormalizedString> {
-        let mut normalized: NormalizedString = normalized.into();
-
-        if let Some(ref normalizer) = self.normalizer {
-            normalizer.normalize(&mut normalized)?;
-        }
-
-        Ok(normalized)
-    }
-}
-
-impl<M, N, PT, PP, D> TokenizerImpl<M, N, PT, PP, D>
-where
-    N: Normalizer,
     M: Model,
 {
-    pub fn add_special_tokens(&mut self, tokens: &[AddedToken]) -> usize {
-        self.added_vocabulary
-            .add_special_tokens(tokens, &self.model, self.normalizer.as_ref())
-    }
-
     pub fn add_tokens(&mut self, tokens: &[AddedToken]) -> usize {
         self.added_vocabulary
             .add_tokens(tokens, &self.model, self.normalizer.as_ref())
@@ -866,16 +637,6 @@ where
     }
 }
 
-impl<M, N, PT, PP, D> TokenizerImpl<M, N, PT, PP, D>
-where
-    M: Model + Send + Sync,
-    N: Normalizer + Send + Sync,
-    PT: PreTokenizer + Send + Sync,
-    PP: PostProcessor + Send + Sync,
-    D: Decoder + Send + Sync,
-{
-}
-
 impl<M, N, PT, PP, D> std::str::FromStr for TokenizerImpl<M, N, PT, PP, D>
 where
     M: for<'de> Deserialize<'de> + Model,
@@ -888,47 +649,6 @@ where
 
     fn from_str(s: &str) -> Result<Self> {
         Ok(crate::serde_json::from_str(s)?)
-    }
-}
-
-impl<M, N, PT, PP, D> TokenizerImpl<M, N, PT, PP, D>
-where
-    M: DeserializeOwned + Model,
-    N: DeserializeOwned + Normalizer,
-    PT: DeserializeOwned + PreTokenizer,
-    PP: DeserializeOwned + PostProcessor,
-    D: DeserializeOwned + Decoder,
-{
-}
-
-impl<M, N, PT, PP, D> TokenizerImpl<M, N, PT, PP, D>
-where
-    M: DeserializeOwned + Model,
-    N: DeserializeOwned + Normalizer,
-    PT: DeserializeOwned + PreTokenizer,
-    PP: DeserializeOwned + PostProcessor,
-    D: DeserializeOwned + Decoder,
-{
-    pub fn from_bytes<P: AsRef<[u8]>>(bytes: P) -> Result<Self> {
-        let tokenizer = crate::serde_json::from_slice(bytes.as_ref())?;
-        Ok(tokenizer)
-    }
-}
-
-impl<M, N, PT, PP, D> TokenizerImpl<M, N, PT, PP, D>
-where
-    M: Serialize,
-    N: Serialize,
-    PT: Serialize,
-    PP: Serialize,
-    D: Serialize,
-{
-    pub fn to_string(&self, pretty: bool) -> Result<String> {
-        Ok(if pretty {
-            crate::serde_json::to_string_pretty(self)?
-        } else {
-            crate::serde_json::to_string(self)?
-        })
     }
 }
 

@@ -12,13 +12,6 @@ pub struct VectorResult {
     pub consumed_out: usize,
     pub status: Result<LzwStatus, LzwError>,
 }
-#[must_use = "Contains a status with potential error information"]
-#[derive(Debug)]
-pub struct StreamResult {
-    pub bytes_read: usize,
-    pub bytes_written: usize,
-    pub status: std::io::Result<()>,
-}
 #[derive(Debug, Clone, Copy)]
 pub enum LzwStatus {
     Ok,

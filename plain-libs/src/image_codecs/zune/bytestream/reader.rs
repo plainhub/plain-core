@@ -74,7 +74,6 @@ impl From<&'static str> for ZByteIoError {
         ZByteIoError::Generic(value)
     }
 }
-impl ZByteIoError {}
 pub struct ZReader<T> {
     inner: T,
     temp_buffer: Vec<u8>,
@@ -87,10 +86,6 @@ impl<T: ZByteReaderTrait> ZReader<T> {
         }
     }
     #[inline(always)]
-    pub fn consume(self) -> T {
-        self.inner
-    }
-    #[inline(always)]
     pub fn skip(&mut self, num: usize) -> Result<u64, ZByteIoError> {
         if num != 0 {
             self.inner.z_seek(ZSeekFrom::Current(num as i64))
@@ -101,10 +96,6 @@ impl<T: ZByteReaderTrait> ZReader<T> {
     #[inline(always)]
     pub fn rewind(&mut self, num: usize) -> Result<u64, ZByteIoError> {
         self.inner.z_seek(ZSeekFrom::Current(-(num as i64)))
-    }
-    #[inline(always)]
-    pub fn seek(&mut self, from: ZSeekFrom) -> Result<u64, ZByteIoError> {
-        self.inner.z_seek(from)
     }
     #[inline(always)]
     pub fn read_u8(&mut self) -> u8 {
@@ -148,11 +139,6 @@ impl<T: ZByteReaderTrait> ZReader<T> {
         }
     }
 
-    #[inline]
-    pub fn set_position(&mut self, position: usize) -> Result<(), ZByteIoError> {
-        self.seek(ZSeekFrom::Start(position as u64))?;
-        Ok(())
-    }
     #[inline(always)]
     pub fn eof(&mut self) -> Result<bool, ZByteIoError> {
         self.inner.is_eof()
@@ -166,9 +152,6 @@ impl<T: ZByteReaderTrait> ZReader<T> {
     }
     pub fn read_bytes(&mut self, buf: &mut [u8]) -> Result<usize, ZByteIoError> {
         self.inner.read_bytes(buf)
-    }
-    pub fn read_all(&mut self, buf: &mut std::vec::Vec<u8>) -> Result<usize, ZByteIoError> {
-        self.inner.read_remaining(buf)
     }
 }
 enum Mode {

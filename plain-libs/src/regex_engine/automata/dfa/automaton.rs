@@ -104,22 +104,6 @@ pub unsafe trait Automaton {
         }
     }
     #[inline]
-    fn try_search_overlapping_rev(
-        &self,
-        input: &Input<'_>,
-        state: &mut OverlappingState,
-    ) -> Result<(), MatchError> {
-        let utf8empty = self.has_empty() && self.is_utf8();
-        search::find_overlapping_rev(self, input, state)?;
-        match state.get_match() {
-            None => Ok(()),
-            Some(_) if !utf8empty => Ok(()),
-            Some(_) => skip_empty_utf8_splits_overlapping(input, state, |input, state| {
-                search::find_overlapping_rev(self, input, state)
-            }),
-        }
-    }
-    #[inline]
     fn try_which_overlapping_matches(
         &self,
         input: &Input<'_>,
@@ -238,14 +222,6 @@ unsafe impl<'a, A: Automaton + ?Sized> Automaton for &'a A {
         state: &mut OverlappingState,
     ) -> Result<(), MatchError> {
         (**self).try_search_overlapping_fwd(input, state)
-    }
-    #[inline]
-    fn try_search_overlapping_rev(
-        &self,
-        input: &Input<'_>,
-        state: &mut OverlappingState,
-    ) -> Result<(), MatchError> {
-        (**self).try_search_overlapping_rev(input, state)
     }
     #[inline]
     fn try_which_overlapping_matches(

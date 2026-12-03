@@ -118,10 +118,6 @@ impl Utf8Sequences {
             range_stack: vec![range],
         }
     }
-    pub fn reset(&mut self, start: char, end: char) {
-        self.range_stack.clear();
-        self.push(u32::from(start), u32::from(end));
-    }
     fn push(&mut self, start: u32, end: u32) {
         self.range_stack.push(ScalarRange { start, end });
     }

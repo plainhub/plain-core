@@ -206,14 +206,6 @@ impl Sender {
             unexpected => unreachable!("want_rx value: {}", unexpected),
         }
     }
-    pub(crate) async fn send_trailers(&mut self, trailers: HeaderMap) -> crate::hyper::Result<()> {
-        let tx = match self.trailers_tx.take() {
-            Some(tx) => tx,
-            None => return Err(crate::hyper::Error::new_closed()),
-        };
-        tx.send(trailers)
-            .map_err(|_| crate::hyper::Error::new_closed())
-    }
     pub(crate) fn try_send_data(&mut self, chunk: Bytes) -> Result<(), Bytes> {
         self.data_tx
             .try_send(Ok(chunk))

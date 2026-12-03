@@ -57,10 +57,6 @@ impl Config {
         }
         self
     }
-    pub fn minimize(mut self, yes: bool) -> Config {
-        self.minimize = Some(yes);
-        self
-    }
     pub fn match_kind(mut self, kind: MatchKind) -> Config {
         self.match_kind = Some(kind);
         self
@@ -79,23 +75,6 @@ impl Config {
     }
     pub fn unicode_word_boundary(mut self, yes: bool) -> Config {
         self.unicode_word_boundary = Some(yes);
-        self
-    }
-    pub fn quit(mut self, byte: u8, yes: bool) -> Config {
-        if self.get_unicode_word_boundary() && !byte.is_ascii() && !yes {
-            panic!(
-                "cannot set non-ASCII byte to be non-quit when \
-                 Unicode word boundaries are enabled"
-            );
-        }
-        if self.quitset.is_none() {
-            self.quitset = Some(ByteSet::empty());
-        }
-        if yes {
-            self.quitset.as_mut().unwrap().add(byte);
-        } else {
-            self.quitset.as_mut().unwrap().remove(byte);
-        }
         self
     }
     pub fn specialize_start_states(mut self, yes: bool) -> Config {
@@ -134,9 +113,6 @@ impl Config {
     pub fn get_unicode_word_boundary(&self) -> bool {
         self.unicode_word_boundary.unwrap_or(false)
     }
-    pub fn get_quit(&self, byte: u8) -> bool {
-        self.quitset.map_or(false, |q| q.contains(byte))
-    }
     pub fn get_specialize_start_states(&self) -> bool {
         self.specialize_start_states.unwrap_or(false)
     }
@@ -174,18 +150,6 @@ impl Builder {
             config: Config::default(),
             thompson: thompson::Compiler::new(),
         }
-    }
-    pub fn build(&self, pattern: &str) -> Result<OwnedDFA, BuildError> {
-        self.build_many(&[pattern])
-    }
-    pub fn build_many<P: AsRef<str>>(&self, patterns: &[P]) -> Result<OwnedDFA, BuildError> {
-        let nfa = self
-            .thompson
-            .clone()
-            .configure(thompson::Config::new().which_captures(thompson::WhichCaptures::None))
-            .build_many(patterns)
-            .map_err(BuildError::nfa)?;
-        self.build_from_nfa(&nfa)
     }
     pub fn build_from_nfa(&self, nfa: &thompson::NFA) -> Result<OwnedDFA, BuildError> {
         let mut quitset = self.config.quitset.unwrap_or(ByteSet::empty());
@@ -239,17 +203,6 @@ impl Builder {
         self.config = self.config.overwrite(config);
         self
     }
-    pub fn syntax(
-        &mut self,
-        config: crate::regex_engine::automata::util::syntax::Config,
-    ) -> &mut Builder {
-        self.thompson.syntax(config);
-        self
-    }
-    pub fn thompson(&mut self, config: thompson::Config) -> &mut Builder {
-        self.thompson.configure(config);
-        self
-    }
 }
 impl Default for Builder {
     fn default() -> Builder {
@@ -269,22 +222,6 @@ pub struct DFA<T> {
     flags: Flags,
 }
 impl OwnedDFA {
-    pub fn new(pattern: &str) -> Result<OwnedDFA, BuildError> {
-        Builder::new().build(pattern)
-    }
-    pub fn new_many<P: AsRef<str>>(patterns: &[P]) -> Result<OwnedDFA, BuildError> {
-        Builder::new().build_many(patterns)
-    }
-}
-impl OwnedDFA {
-    pub fn always_match() -> Result<OwnedDFA, BuildError> {
-        let nfa = thompson::NFA::always_match();
-        Builder::new().build_from_nfa(&nfa)
-    }
-    pub fn never_match() -> Result<OwnedDFA, BuildError> {
-        let nfa = thompson::NFA::never_match();
-        Builder::new().build_from_nfa(&nfa)
-    }
     fn initial(
         classes: ByteClasses,
         pattern_len: usize,
@@ -310,14 +247,6 @@ impl OwnedDFA {
             quitset,
             flags,
         })
-    }
-}
-impl DFA<&[u32]> {
-    pub fn config() -> Config {
-        Config::new()
-    }
-    pub fn builder() -> Builder {
-        Builder::new()
     }
 }
 impl<T: AsRef<[u32]>> DFA<T> {
@@ -346,7 +275,6 @@ impl<T: AsRef<[u32]>> DFA<T> {
             + self.accels.memory_usage()
     }
 }
-impl<T: AsRef<[u32]>> DFA<T> {}
 impl OwnedDFA {
     pub(crate) fn set_start_state(&mut self, anchored: Anchored, start: Start, id: StateID) {
         assert!(self.tt.is_valid(id), "invalid start state");
@@ -607,21 +535,11 @@ impl<T: AsRef<[u32]>> DFA<T> {
     pub(crate) fn special_mut(&mut self) -> &mut Special {
         &mut self.special
     }
-    pub(crate) fn quitset(&self) -> &ByteSet {
-        &self.quitset
-    }
-    pub(crate) fn flags(&self) -> &Flags {
-        &self.flags
-    }
     pub(crate) fn states(&self) -> StateIter<'_, T> {
         self.tt.states()
     }
     pub(crate) fn state_len(&self) -> usize {
         self.tt.len()
-    }
-    pub(crate) fn pattern_id_slice(&self, id: StateID) -> &[PatternID] {
-        assert!(self.is_match_state(id));
-        self.ms.pattern_id_slice(self.match_state_index(id))
     }
     pub(crate) fn match_pattern_len(&self, id: StateID) -> usize {
         assert!(self.is_match_state(id));
@@ -1324,11 +1242,6 @@ enum BuildErrorKind {
 impl BuildError {
     fn kind(&self) -> &BuildErrorKind {
         &self.kind
-    }
-    pub(crate) fn nfa(err: thompson::BuildError) -> BuildError {
-        BuildError {
-            kind: BuildErrorKind::NFA(err),
-        }
     }
     pub(crate) fn unsupported_dfa_word_boundary_unicode() -> BuildError {
         let msg = "cannot build DFAs for regexes with Unicode word \

@@ -14,8 +14,6 @@ use std::borrow::Cow;
 use std::io::Write;
 use std::ops::Deref;
 
-
-
 #[derive(Default, PartialEq, Eq, Debug, Clone)]
 pub struct VorbisComments {
     pub(crate) vendor: String,
@@ -373,47 +371,6 @@ impl From<Tag> for VorbisComments {
     fn from(input: Tag) -> Self {
         SplitTagRemainder::default().merge_tag(input)
     }
-}
-
-pub(crate) struct VorbisCommentsRef<'a, II, IP>
-where
-    II: Iterator<Item = (&'a str, &'a str)>,
-    IP: Iterator<Item = (&'a Picture, PictureInformation)>,
-{
-    pub vendor: Cow<'a, str>,
-    pub items: II,
-    pub pictures: IP,
-}
-
-impl<'a, II, IP> VorbisCommentsRef<'a, II, IP>
-where
-    II: Iterator<Item = (&'a str, &'a str)>,
-    IP: Iterator<Item = (&'a Picture, PictureInformation)>,
-{
-}
-
-pub(crate) fn create_vorbis_comments_ref(
-    tag: &Tag,
-) -> (
-    &str,
-    impl Iterator<Item = (&str, &str)>,
-    impl Iterator<Item = (&Picture, PictureInformation)>,
-) {
-    let vendor = tag.get_string(&ItemKey::EncoderSoftware).unwrap_or("");
-
-    let items = tag.items.iter().filter_map(|i| match i.value() {
-        ItemValue::Text(val) | ItemValue::Locator(val) => i
-            .key()
-            .map_key(TagType::VorbisComments, true)
-            .map(|key| (key, val.as_str())),
-        _ => None,
-    });
-
-    let pictures = tag
-        .pictures
-        .iter()
-        .map(|p| (p, PictureInformation::from_picture(p).unwrap_or_default()));
-    (vendor, items, pictures)
 }
 
 #[cfg(test)]

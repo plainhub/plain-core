@@ -6,7 +6,6 @@ use serde::de::value::MapDeserializer;
 use serde::de::{self, IntoDeserializer};
 use serde::forward_to_deserialize_any;
 use std::borrow::Cow;
-use std::io::Read;
 pub fn from_bytes<'de, T>(input: &'de [u8]) -> Result<T, Error>
 where
     T: de::Deserialize<'de>,
@@ -18,17 +17,6 @@ where
     T: de::Deserialize<'de>,
 {
     from_bytes(input.as_bytes())
-}
-pub fn from_reader<T, R>(mut reader: R) -> Result<T, Error>
-where
-    T: de::DeserializeOwned,
-    R: Read,
-{
-    let mut buf = vec![];
-    reader
-        .read_to_end(&mut buf)
-        .map_err(|e| de::Error::custom(format_args!("could not read input: {}", e)))?;
-    from_bytes(&buf)
 }
 pub struct Deserializer<'de> {
     inner: MapDeserializer<'de, PartIterator<'de>, Error>,

@@ -126,10 +126,6 @@ impl ParserBuilder {
         self.ignore_whitespace = yes;
         self
     }
-    pub fn empty_min_range(&mut self, yes: bool) -> &mut ParserBuilder {
-        self.empty_min_range = yes;
-        self
-    }
 }
 #[derive(Clone, Debug)]
 pub struct Parser {
@@ -172,14 +168,8 @@ enum ClassState {
     },
 }
 impl Parser {
-    pub fn new() -> Parser {
-        ParserBuilder::new().build()
-    }
     pub fn parse(&mut self, pattern: &str) -> Result<Ast> {
         ParserI::new(self, pattern).parse()
-    }
-    pub fn parse_with_comments(&mut self, pattern: &str) -> Result<ast::WithComments> {
-        ParserI::new(self, pattern).parse_with_comments()
     }
     fn reset(&self) {
         self.pos.set(Position {

@@ -63,12 +63,6 @@ impl BpeBuilder {
     }
 
     #[must_use]
-    pub fn cache_capacity(mut self, capacity: usize) -> Self {
-        self.config.cache_capacity = capacity;
-        self
-    }
-
-    #[must_use]
     pub fn dropout(mut self, dropout: f32) -> Self {
         self.config.dropout = Some(dropout);
         self
@@ -272,30 +266,6 @@ impl BPE {
             .vocab_and_merges(vocab, merges)
             .build()
             .unwrap()
-    }
-
-    pub fn clear_cache(&self) {
-        if let Some(ref cache) = self.cache {
-            cache.clear()
-        }
-    }
-
-    pub fn resize_cache(&mut self, capacity: usize) {
-        if let Some(ref mut cache) = self.cache {
-            cache.resize(capacity);
-        }
-    }
-
-    pub fn get_vocab(&self) -> HashMap<String, u32> {
-        self.vocab.clone().into_iter().collect()
-    }
-
-    pub fn get_unk_token(&self) -> &Option<String> {
-        &self.unk_token
-    }
-
-    pub fn get_continuing_subword_prefix(&self) -> &Option<String> {
-        &self.continuing_subword_prefix
     }
 
     fn merge_word(&self, w: &str) -> Result<Word> {

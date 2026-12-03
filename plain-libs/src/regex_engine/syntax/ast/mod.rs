@@ -248,9 +248,6 @@ impl Span {
     pub fn is_one_line(&self) -> bool {
         self.start.line == self.end.line
     }
-    pub fn is_empty(&self) -> bool {
-        self.start.offset == self.end.offset
-    }
 }
 impl Position {
     pub fn new(offset: usize, line: usize, column: usize) -> Position {
@@ -340,12 +337,6 @@ impl Ast {
             Ast::Group(ref x) => &x.span,
             Ast::Alternation(ref x) => &x.span,
             Ast::Concat(ref x) => &x.span,
-        }
-    }
-    pub fn is_empty(&self) -> bool {
-        match *self {
-            Ast::Empty(_) => true,
-            _ => false,
         }
     }
     fn has_subexprs(&self) -> bool {
@@ -550,14 +541,6 @@ pub enum ClassUnicodeOpKind {
     Colon,
     NotEqual,
 }
-impl ClassUnicodeOpKind {
-    pub fn is_equal(&self) -> bool {
-        match *self {
-            ClassUnicodeOpKind::Equal | ClassUnicodeOpKind::Colon => true,
-            _ => false,
-        }
-    }
-}
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct ClassBracketed {
@@ -736,14 +719,6 @@ impl Group {
             _ => None,
         }
     }
-
-    pub fn capture_index(&self) -> Option<u32> {
-        match self.kind {
-            GroupKind::CaptureIndex(i) => Some(i),
-            GroupKind::CaptureName { ref name, .. } => Some(name.index),
-            GroupKind::NonCapturing(_) => None,
-        }
-    }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(any(), derive(arbitrary::Arbitrary))]
@@ -811,7 +786,6 @@ pub enum FlagsItemKind {
     Negation,
     Flag(Flag),
 }
-impl FlagsItemKind {}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum Flag {

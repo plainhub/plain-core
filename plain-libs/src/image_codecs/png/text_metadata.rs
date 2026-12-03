@@ -53,12 +53,6 @@ fn decode_ascii(text: &[u8]) -> Result<&str, TextDecodingError> {
     }
 }
 impl TEXtChunk {
-    pub fn new(keyword: impl Into<String>, text: impl Into<String>) -> Self {
-        Self {
-            keyword: keyword.into(),
-            text: text.into(),
-        }
-    }
     pub(crate) fn decode(
         keyword_slice: &[u8],
         text_slice: &[u8],
@@ -94,12 +88,6 @@ enum OptCompressed {
     Uncompressed(String),
 }
 impl ZTXtChunk {
-    pub fn new(keyword: impl Into<String>, text: impl Into<String>) -> Self {
-        Self {
-            keyword: keyword.into(),
-            text: OptCompressed::Uncompressed(text.into()),
-        }
-    }
     pub(crate) fn decode(
         keyword_slice: &[u8],
         compression_method: u8,
@@ -150,24 +138,6 @@ impl ZTXtChunk {
             OptCompressed::Uncompressed(s) => Ok(s.clone()),
         }
     }
-    pub fn compress_text(&mut self) -> Result<(), EncodingError> {
-        match &self.text {
-            OptCompressed::Uncompressed(s) => {
-                let uncompressed_raw = encode_iso_8859_1(s)?;
-                let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-                encoder
-                    .write_all(&uncompressed_raw)
-                    .map_err(|_| EncodingError::from(TextEncodingError::CompressionError))?;
-                self.text = OptCompressed::Compressed(
-                    encoder
-                        .finish()
-                        .map_err(|_| EncodingError::from(TextEncodingError::CompressionError))?,
-                );
-            }
-            OptCompressed::Compressed(_) => {}
-        }
-        Ok(())
-    }
 }
 impl EncodableTextChunk for ZTXtChunk {
     fn encode<W: Write>(&self, w: &mut W) -> Result<(), EncodingError> {
@@ -204,15 +174,6 @@ pub struct ITXtChunk {
     text: OptCompressed,
 }
 impl ITXtChunk {
-    pub fn new(keyword: impl Into<String>, text: impl Into<String>) -> Self {
-        Self {
-            keyword: keyword.into(),
-            compressed: false,
-            language_tag: "".to_string(),
-            translated_keyword: "".to_string(),
-            text: OptCompressed::Uncompressed(text.into()),
-        }
-    }
     pub(crate) fn decode(
         keyword_slice: &[u8],
         compression_flag: u8,
@@ -290,24 +251,6 @@ impl ITXtChunk {
             }
             OptCompressed::Uncompressed(s) => Ok(s.clone()),
         }
-    }
-    pub fn compress_text(&mut self) -> Result<(), EncodingError> {
-        match &self.text {
-            OptCompressed::Uncompressed(s) => {
-                let uncompressed_raw = s.as_bytes();
-                let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-                encoder
-                    .write_all(uncompressed_raw)
-                    .map_err(|_| EncodingError::from(TextEncodingError::CompressionError))?;
-                self.text = OptCompressed::Compressed(
-                    encoder
-                        .finish()
-                        .map_err(|_| EncodingError::from(TextEncodingError::CompressionError))?,
-                );
-            }
-            OptCompressed::Compressed(_) => {}
-        }
-        Ok(())
     }
 }
 impl EncodableTextChunk for ITXtChunk {

@@ -40,36 +40,6 @@ impl From<OpusProperties> for FileProperties {
     }
 }
 
-impl OpusProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn channel_mask(&self) -> ChannelMask {
-        self.channel_mask
-    }
-
-    pub fn version(&self) -> u8 {
-        self.version
-    }
-
-    pub fn input_sample_rate(&self) -> u32 {
-        self.input_sample_rate
-    }
-}
-
 pub(in crate::audio_tags::ogg) fn read_properties<R>(
     data: &mut R,
     first_page_header: &PageHeader,

@@ -38,25 +38,6 @@ impl From<MpcSv8Properties> for FileProperties {
 }
 
 impl MpcSv8Properties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn average_bitrate(&self) -> u32 {
-        self.average_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.stream_header.sample_rate
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.stream_header.channels
-    }
-
-    pub fn version(&self) -> u8 {
-        self.stream_header.stream_version
-    }
 
     pub(crate) fn read<R: Read>(reader: &mut R, parse_mode: ParsingMode) -> Result<Self> {
         super::read::read_from(reader, parse_mode)

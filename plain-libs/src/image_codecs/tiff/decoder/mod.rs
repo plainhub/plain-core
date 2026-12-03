@@ -37,19 +37,6 @@ pub enum DecodingResult {
 }
 
 impl DecodingResult {
-    pub fn resize_to(
-        &mut self,
-        buffer: &BufferLayoutPreference,
-        limits: &Limits,
-    ) -> Result<(), TiffError> {
-        let sample_type = buffer.sample_type.ok_or(TiffError::UnsupportedError(
-            TiffUnsupportedError::UnknownInterpretation,
-        ))?;
-
-        let extent = sample_type.extent_for_bytes(buffer.complete_len);
-        self.resize_to_extent(extent, limits)
-    }
-
     fn resize_to_extent(
         &mut self,
         extent: DecodingExtent,
@@ -148,22 +135,6 @@ pub enum DecodingBuffer<'a> {
 }
 
 impl<'a> DecodingBuffer<'a> {
-    pub fn as_bytes(&self) -> &[u8] {
-        match self {
-            DecodingBuffer::U8(buf) => buf,
-            DecodingBuffer::I8(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::U16(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::I16(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::U32(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::I32(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::U64(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::I64(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::F16(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::F32(buf) => crate::byte_cast::cast_slice(buf),
-            DecodingBuffer::F64(buf) => crate::byte_cast::cast_slice(buf),
-        }
-    }
-
     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
         match self {
             DecodingBuffer::U8(buf) => buf,
@@ -178,10 +149,6 @@ impl<'a> DecodingBuffer<'a> {
             DecodingBuffer::F32(buf) => crate::byte_cast::cast_slice_mut(buf),
             DecodingBuffer::F64(buf) => crate::byte_cast::cast_slice_mut(buf),
         }
-    }
-
-    pub fn byte_len(&self) -> usize {
-        self.as_bytes().len()
     }
 }
 
@@ -413,16 +380,6 @@ pub struct Limits {
     pub decoding_buffer_size: usize,
     pub ifd_value_size: usize,
     pub intermediate_buffer_size: usize,
-}
-
-impl Limits {
-    pub fn unlimited() -> Limits {
-        Limits {
-            decoding_buffer_size: usize::MAX,
-            ifd_value_size: usize::MAX,
-            intermediate_buffer_size: usize::MAX,
-        }
-    }
 }
 
 impl Default for Limits {
@@ -803,11 +760,6 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(())
     }
 
-    pub fn with_limits(mut self, limits: Limits) -> Decoder<R> {
-        self.value_reader.limits = limits;
-        self
-    }
-
     pub fn dimensions(&mut self) -> TiffResult<(u32, u32)> {
         Ok((self.image().width, self.image().height))
     }
@@ -853,67 +805,13 @@ impl<R: Read + Seek> Decoder<R> {
         self.value_reader.reader.byte_order
     }
 
-    pub fn inner(&mut self) -> &mut R {
-        self.value_reader.reader.inner()
-    }
-    #[inline]
-    pub fn read_byte(&mut self) -> Result<u8, io::Error> {
-        let mut buf = [0; 1];
-        self.value_reader.reader.inner().read_exact(&mut buf)?;
-        Ok(buf[0])
-    }
-
-    #[inline]
-    pub fn read_long(&mut self) -> Result<u32, io::Error> {
-        self.value_reader.reader.read_u32()
-    }
-
-    #[inline]
-    pub fn read_long8(&mut self) -> Result<u64, io::Error> {
-        self.value_reader.reader.read_u64()
-    }
-
-    #[inline]
-    pub fn read_string(&mut self, length: usize) -> TiffResult<String> {
-        let mut out = vec![0; length];
-        self.value_reader.reader.inner().read_exact(&mut out)?;
-        // Strings may be null-terminated, so we trim anything downstream of the null byte
-        if let Some(first) = out.iter().position(|&b| b == 0) {
-            out.truncate(first);
-        }
-        Ok(String::from_utf8(out)?)
-    }
-
-    #[inline]
-    pub fn goto_offset(&mut self, offset: u32) -> io::Result<()> {
-        self.goto_offset_u64(offset.into())
-    }
-
     #[inline]
     pub fn goto_offset_u64(&mut self, offset: u64) -> io::Result<()> {
         self.value_reader.reader.goto_offset(offset)
     }
-    pub fn read_directory(&mut self, ptr: IfdPointer) -> TiffResult<Directory> {
-        self.value_reader.read_directory(ptr)
-    }
 
-    fn check_chunk_type(&self, expected: ChunkType) -> TiffResult<()> {
-        if expected != self.image().chunk_type {
-            return Err(TiffError::UsageError(UsageError::InvalidChunkType(
-                expected,
-                self.image().chunk_type,
-            )));
-        }
-
-        Ok(())
-    }
     pub fn get_chunk_type(&self) -> ChunkType {
         self.image().chunk_type
-    }
-
-    pub fn tile_count(&mut self) -> TiffResult<u32> {
-        self.check_chunk_type(ChunkType::Tile)?;
-        Ok(u32::try_from(self.image().chunk_offsets.len())?)
     }
 
     fn read_chunk_to_bytes(
@@ -955,19 +853,6 @@ impl<R: Read + Seek> Decoder<R> {
         })
     }
 
-    pub fn read_chunk(&mut self, chunk_index: u32) -> TiffResult<DecodingResult> {
-        let (width, height) = self.image().chunk_data_dimensions(chunk_index)?;
-
-        let readout = self.image().readout_for_size(width, height)?;
-
-        let mut result = readout
-            .result_extent_for_planes(0..1)?
-            .to_result_buffer(&self.value_reader.limits)?;
-
-        self.read_chunk_to_bytes(result.as_buffer(0).as_bytes_mut(), chunk_index, &readout)?;
-
-        Ok(result)
-    }
     pub fn read_chunk_bytes(&mut self, chunk_index: u32, buffer: &mut [u8]) -> TiffResult<()> {
         let (width, height) = self.image().chunk_data_dimensions(chunk_index)?;
 
@@ -982,23 +867,7 @@ impl<R: Read + Seek> Decoder<R> {
     pub fn chunk_dimensions(&self) -> (u32, u32) {
         self.image().chunk_dimensions().unwrap()
     }
-    pub fn chunk_data_dimensions(&self, chunk_index: u32) -> (u32, u32) {
-        self.image()
-            .chunk_data_dimensions(chunk_index)
-            .expect("invalid chunk_index")
-    }
 
-    pub fn read_image(&mut self) -> TiffResult<DecodingResult> {
-        let readout = self.image().readout_for_image()?;
-
-        let mut result = readout
-            .result_extent_for_planes(0..1)?
-            .to_result_buffer(&self.value_reader.limits)?;
-
-        self.read_image_bytes(result.as_buffer(0).as_bytes_mut())?;
-
-        Ok(result)
-    }
     pub fn read_image_to_buffer(
         &mut self,
         result: &mut DecodingResult,
@@ -1081,28 +950,8 @@ impl<R: Read + Seek> Decoder<R> {
     ) -> TiffResult<Option<Vec<T>>> {
         self.image_ifd().find_tag_unsigned_vec(tag)
     }
-    pub fn get_tag_unsigned<T: TryFrom<u64>>(&mut self, tag: Tag) -> TiffResult<T> {
-        self.image_ifd().get_tag_unsigned(tag)
-    }
     pub fn get_tag(&mut self, tag: Tag) -> TiffResult<ifd::Value> {
         self.image_ifd().get_tag(tag)
-    }
-
-    pub fn get_tag_u32(&mut self, tag: Tag) -> TiffResult<u32> {
-        self.get_tag(tag)?.into_u32()
-    }
-
-    pub fn get_tag_u64(&mut self, tag: Tag) -> TiffResult<u64> {
-        self.get_tag(tag)?.into_u64()
-    }
-    pub fn get_tag_f32(&mut self, tag: Tag) -> TiffResult<f32> {
-        self.get_tag(tag)?.into_f32()
-    }
-    pub fn get_tag_f64(&mut self, tag: Tag) -> TiffResult<f64> {
-        self.get_tag(tag)?.into_f64()
-    }
-    pub fn get_tag_u32_vec(&mut self, tag: Tag) -> TiffResult<Vec<u32>> {
-        self.get_tag(tag)?.into_u32_vec()
     }
 
     pub fn get_tag_u16_vec(&mut self, tag: Tag) -> TiffResult<Vec<u16>> {
@@ -1111,22 +960,6 @@ impl<R: Read + Seek> Decoder<R> {
 
     pub fn get_tag_u64_vec(&mut self, tag: Tag) -> TiffResult<Vec<u64>> {
         self.get_tag(tag)?.into_u64_vec()
-    }
-    pub fn get_tag_f32_vec(&mut self, tag: Tag) -> TiffResult<Vec<f32>> {
-        self.get_tag(tag)?.into_f32_vec()
-    }
-    pub fn get_tag_f64_vec(&mut self, tag: Tag) -> TiffResult<Vec<f64>> {
-        self.get_tag(tag)?.into_f64_vec()
-    }
-    pub fn get_tag_u8_vec(&mut self, tag: Tag) -> TiffResult<Vec<u8>> {
-        self.get_tag(tag)?.into_u8_vec()
-    }
-    pub fn get_tag_ascii_string(&mut self, tag: Tag) -> TiffResult<String> {
-        self.get_tag(tag)?.into_string()
-    }
-
-    pub fn tag_iter(&mut self) -> impl Iterator<Item = TiffResult<(Tag, ifd::Value)>> + '_ {
-        self.image_ifd().tag_iter()
     }
 }
 
@@ -1254,10 +1087,6 @@ impl IfdDecoder<'_> {
             })
             .transpose()
     }
-    pub fn get_tag_unsigned<T: TryFrom<u64>>(&mut self, tag: Tag) -> TiffResult<T> {
-        self.find_tag_unsigned(tag)?
-            .ok_or_else(|| TiffFormatError::RequiredTagNotFound(tag).into())
-    }
     pub fn get_tag(&mut self, tag: Tag) -> TiffResult<ifd::Value> {
         match self.find_tag(tag)? {
             Some(val) => Ok(val),
@@ -1265,57 +1094,6 @@ impl IfdDecoder<'_> {
                 TiffFormatError::RequiredTagNotFound(tag),
             )),
         }
-    }
-    pub fn get_tag_u32(&mut self, tag: Tag) -> TiffResult<u32> {
-        self.get_tag(tag)?.into_u32()
-    }
-
-    pub fn get_tag_u64(&mut self, tag: Tag) -> TiffResult<u64> {
-        self.get_tag(tag)?.into_u64()
-    }
-    pub fn get_tag_f32(&mut self, tag: Tag) -> TiffResult<f32> {
-        self.get_tag(tag)?.into_f32()
-    }
-    pub fn get_tag_f64(&mut self, tag: Tag) -> TiffResult<f64> {
-        self.get_tag(tag)?.into_f64()
-    }
-    pub fn get_tag_u32_vec(&mut self, tag: Tag) -> TiffResult<Vec<u32>> {
-        self.get_tag(tag)?.into_u32_vec()
-    }
-
-    pub fn get_tag_u16_vec(&mut self, tag: Tag) -> TiffResult<Vec<u16>> {
-        self.get_tag(tag)?.into_u16_vec()
-    }
-
-    pub fn get_tag_u64_vec(&mut self, tag: Tag) -> TiffResult<Vec<u64>> {
-        self.get_tag(tag)?.into_u64_vec()
-    }
-    pub fn get_tag_f32_vec(&mut self, tag: Tag) -> TiffResult<Vec<f32>> {
-        self.get_tag(tag)?.into_f32_vec()
-    }
-    pub fn get_tag_f64_vec(&mut self, tag: Tag) -> TiffResult<Vec<f64>> {
-        self.get_tag(tag)?.into_f64_vec()
-    }
-    pub fn get_tag_u8_vec(&mut self, tag: Tag) -> TiffResult<Vec<u8>> {
-        self.get_tag(tag)?.into_u8_vec()
-    }
-    pub fn get_tag_ascii_string(&mut self, tag: Tag) -> TiffResult<String> {
-        self.get_tag(tag)?.into_string()
-    }
-    pub fn directory(&self) -> &Directory {
-        self.inner.ifd
-    }
-}
-
-impl<'l> IfdDecoder<'l> {
-    pub fn tag_iter(self) -> impl Iterator<Item = TiffResult<(Tag, ifd::Value)>> + 'l {
-        self.inner
-            .ifd
-            .iter()
-            .map(|(tag, entry)| match self.inner.decoder.entry_val(entry) {
-                Ok(value) => Ok((tag, value)),
-                Err(err) => Err(err),
-            })
     }
 }
 

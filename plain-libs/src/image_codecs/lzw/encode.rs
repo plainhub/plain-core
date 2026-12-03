@@ -1,18 +1,8 @@
-use crate::image_codecs::lzw::error::StreamResult;
 use crate::image_codecs::lzw::error::{BufferResult, LzwError, LzwStatus, VectorResult};
-use crate::image_codecs::lzw::{
-    BitOrder, Code, MAX_CODESIZE, MAX_ENTRIES, STREAM_BUF_SIZE, StreamBuf,
-};
-use std::io::{self, BufRead, Write};
+use crate::image_codecs::lzw::{BitOrder, Code, MAX_CODESIZE, MAX_ENTRIES};
 use std::{boxed::Box, vec::Vec};
 pub struct Encoder {
     state: Box<dyn Stateful + Send + 'static>,
-}
-pub struct IntoStream<'d, W> {
-    encoder: &'d mut Encoder,
-    writer: W,
-    buffer: Option<StreamBuf<'d>>,
-    default_size: usize,
 }
 pub struct IntoVec<'d> {
     encoder: &'d mut Encoder,
@@ -138,14 +128,6 @@ impl Encoder {
         self.into_vec(&mut output).encode_all(data).status?;
         Ok(output)
     }
-    pub fn into_stream<W: Write>(&mut self, writer: W) -> IntoStream<'_, W> {
-        IntoStream {
-            encoder: self,
-            writer,
-            buffer: None,
-            default_size: STREAM_BUF_SIZE,
-        }
-    }
     pub fn into_vec<'lt>(&'lt mut self, vec: &'lt mut Vec<u8>) -> IntoVec<'lt> {
         IntoVec {
             encoder: self,
@@ -155,97 +137,8 @@ impl Encoder {
     pub fn finish(&mut self) {
         self.state.mark_ended();
     }
-    pub(crate) fn restart(&mut self) {
-        self.state.restart()
-    }
-    pub fn reset(&mut self) {
-        self.state.reset()
-    }
-}
-impl<'d, W: Write> IntoStream<'d, W> {
-    pub fn encode(&mut self, read: impl BufRead) -> StreamResult {
-        self.encode_part(read, false)
-    }
-    pub fn encode_all(mut self, read: impl BufRead) -> StreamResult {
-        self.encode_part(read, true)
-    }
-    pub fn set_buffer_size(&mut self, size: usize) {
-        assert_ne!(size, 0, "Attempted to set empty buffer");
-        self.default_size = size;
-    }
-    pub fn set_buffer(&mut self, buffer: &'d mut [u8]) {
-        assert_ne!(buffer.len(), 0, "Attempted to set empty buffer");
-        self.buffer = Some(StreamBuf::Borrowed(buffer));
-    }
-    fn encode_part(&mut self, mut read: impl BufRead, finish: bool) -> StreamResult {
-        let IntoStream {
-            encoder,
-            writer,
-            buffer,
-            default_size,
-        } = self;
-        enum Progress {
-            Ok,
-            Done,
-        }
-        let mut bytes_read = 0;
-        let mut bytes_written = 0;
-        let read_bytes = &mut bytes_read;
-        let write_bytes = &mut bytes_written;
-        let outbuf: &mut [u8] =
-            match { buffer.get_or_insert_with(|| StreamBuf::Owned(vec![0u8; *default_size])) } {
-                StreamBuf::Borrowed(slice) => &mut *slice,
-                StreamBuf::Owned(vec) => &mut *vec,
-            };
-        assert!(!outbuf.is_empty());
-        let once = move || {
-            let data = read.fill_buf()?;
-            if data.is_empty() {
-                if finish {
-                    encoder.finish();
-                } else {
-                    return Ok(Progress::Done);
-                }
-            }
-            let result = encoder.encode_bytes(data, &mut outbuf[..]);
-            *read_bytes += result.consumed_in;
-            *write_bytes += result.consumed_out;
-            read.consume(result.consumed_in);
-            let done = result.status.map_err(|err| {
-                io::Error::new(io::ErrorKind::InvalidData, &*format!("{:?}", err))
-            })?;
-            if let LzwStatus::Done = done {
-                writer.write_all(&outbuf[..result.consumed_out])?;
-                return Ok(Progress::Done);
-            }
-            if let LzwStatus::NoProgress = done {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "No more data but no end marker detected",
-                ));
-            }
-            writer.write_all(&outbuf[..result.consumed_out])?;
-            Ok(Progress::Ok)
-        };
-        let status = core::iter::repeat_with(once)
-            .scan((), |(), result| match result {
-                Ok(Progress::Ok) => Some(Ok(())),
-                Err(err) => Some(Err(err)),
-                Ok(Progress::Done) => None,
-            })
-            .fuse()
-            .collect();
-        StreamResult {
-            bytes_read,
-            bytes_written,
-            status,
-        }
-    }
 }
 impl IntoVec<'_> {
-    pub fn encode(&mut self, read: &[u8]) -> VectorResult {
-        self.encode_part(read, false)
-    }
     pub fn encode_all(mut self, read: &[u8]) -> VectorResult {
         self.encode_part(read, true)
     }

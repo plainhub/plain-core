@@ -1,26 +1,5 @@
-use crate::regex_engine::syntax::{
-    Error, ParserBuilder, ast,
-    hir::{self, Hir},
-};
-use std::{vec, vec::Vec};
-pub fn parse(pattern: &str) -> Result<Hir, Error> {
-    parse_with(pattern, &Config::default())
-}
+use crate::regex_engine::syntax::{ast, hir};
 
-pub fn parse_with(pattern: &str, config: &Config) -> Result<Hir, Error> {
-    let mut builder = ParserBuilder::new();
-    config.apply(&mut builder);
-    builder.build().parse(pattern)
-}
-pub fn parse_many_with<P: AsRef<str>>(patterns: &[P], config: &Config) -> Result<Vec<Hir>, Error> {
-    let mut builder = ParserBuilder::new();
-    config.apply(&mut builder);
-    let mut hirs = vec![];
-    for p in patterns.iter() {
-        hirs.push(builder.build().parse(p.as_ref())?);
-    }
-    Ok(hirs)
-}
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     case_insensitive: bool,
@@ -104,20 +83,6 @@ impl Config {
         self.utf8
     }
 
-    pub(crate) fn apply(&self, builder: &mut ParserBuilder) {
-        builder
-            .unicode(self.unicode)
-            .case_insensitive(self.case_insensitive)
-            .multi_line(self.multi_line)
-            .dot_matches_new_line(self.dot_matches_new_line)
-            .crlf(self.crlf)
-            .line_terminator(self.line_terminator)
-            .swap_greed(self.swap_greed)
-            .ignore_whitespace(self.ignore_whitespace)
-            .utf8(self.utf8)
-            .nest_limit(self.nest_limit)
-            .octal(self.octal);
-    }
     pub(crate) fn apply_ast(&self, builder: &mut ast::parse::ParserBuilder) {
         builder
             .ignore_whitespace(self.ignore_whitespace)

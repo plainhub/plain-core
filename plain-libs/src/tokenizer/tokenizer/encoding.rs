@@ -93,20 +93,8 @@ impl Encoding {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.ids.is_empty()
-    }
-
     pub fn len(&self) -> usize {
         self.ids.len()
-    }
-
-    pub fn n_sequences(&self) -> usize {
-        if self.sequence_ranges.is_empty() {
-            1
-        } else {
-            self.sequence_ranges.len()
-        }
     }
 
     pub fn set_sequence_id(&mut self, sequence_id: usize) {
@@ -119,20 +107,6 @@ impl Encoding {
 
     pub fn get_word_ids(&self) -> &[Option<u32>] {
         &self.words
-    }
-
-    pub fn get_word_ids_mut(&mut self) -> &mut [Option<u32>] {
-        &mut self.words
-    }
-
-    pub fn get_sequence_ids(&self) -> Vec<Option<usize>> {
-        let mut sequences = vec![None; self.len()];
-        for seq_id in 0..self.n_sequences() {
-            let range = self.sequence_range(seq_id);
-            let seq_len = range.len();
-            sequences.splice(range, std::iter::repeat_n(Some(seq_id), seq_len));
-        }
-        sequences
     }
 
     pub fn get_ids(&self) -> &[u32] {
@@ -151,20 +125,8 @@ impl Encoding {
         &self.offsets
     }
 
-    pub fn get_offsets_mut(&mut self) -> &mut [Offsets] {
-        &mut self.offsets
-    }
-
-    pub fn get_special_tokens_mask(&self) -> &[u32] {
-        &self.special_tokens_mask
-    }
-
     pub fn get_attention_mask(&self) -> &[u32] {
         &self.attention_mask
-    }
-
-    pub fn get_overflowing(&self) -> &Vec<Encoding> {
-        &self.overflowing
     }
 
     pub fn set_overflowing(&mut self, overflowing: Vec<Encoding>) {

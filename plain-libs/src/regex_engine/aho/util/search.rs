@@ -26,18 +26,8 @@ impl<'h> Input<'h> {
         self
     }
     #[inline]
-    pub fn range<R: RangeBounds<usize>>(mut self, range: R) -> Input<'h> {
-        self.set_range(range);
-        self
-    }
-    #[inline]
     pub fn anchored(mut self, mode: Anchored) -> Input<'h> {
         self.set_anchored(mode);
-        self
-    }
-    #[inline]
-    pub fn earliest(mut self, yes: bool) -> Input<'h> {
-        self.set_earliest(yes);
         self
     }
     #[inline]
@@ -52,21 +42,6 @@ impl<'h> Input<'h> {
         self.span = span;
     }
     #[inline]
-    pub fn set_range<R: RangeBounds<usize>>(&mut self, range: R) {
-        use core::ops::Bound;
-        let start = match range.start_bound() {
-            Bound::Included(&i) => i,
-            Bound::Excluded(&i) => i.checked_add(1).unwrap(),
-            Bound::Unbounded => 0,
-        };
-        let end = match range.end_bound() {
-            Bound::Included(&i) => i.checked_add(1).unwrap(),
-            Bound::Excluded(&i) => i,
-            Bound::Unbounded => self.haystack().len(),
-        };
-        self.set_span(Span { start, end });
-    }
-    #[inline]
     pub fn set_start(&mut self, start: usize) {
         self.set_span(Span {
             start,
@@ -74,19 +49,8 @@ impl<'h> Input<'h> {
         });
     }
     #[inline]
-    pub fn set_end(&mut self, end: usize) {
-        self.set_span(Span {
-            end,
-            ..self.get_span()
-        });
-    }
-    #[inline]
     pub fn set_anchored(&mut self, mode: Anchored) {
         self.anchored = mode;
-    }
-    #[inline]
-    pub fn set_earliest(&mut self, yes: bool) {
-        self.earliest = yes;
     }
     #[inline]
     pub fn haystack(&self) -> &[u8] {
@@ -103,10 +67,6 @@ impl<'h> Input<'h> {
     #[inline]
     pub fn get_span(&self) -> Span {
         self.span
-    }
-    #[inline]
-    pub fn get_range(&self) -> Range<usize> {
-        self.get_span().range()
     }
     #[inline]
     pub fn get_anchored(&self) -> Anchored {
@@ -253,10 +213,6 @@ impl Match {
         Match { pattern, span }
     }
     #[inline]
-    pub fn must<S: Into<Span>>(pattern: usize, span: S) -> Match {
-        Match::new(PatternID::must(pattern), span)
-    }
-    #[inline]
     pub fn pattern(&self) -> PatternID {
         self.pattern
     }
@@ -269,27 +225,12 @@ impl Match {
         self.span().end
     }
     #[inline]
-    pub fn range(&self) -> core::ops::Range<usize> {
-        self.span().range()
-    }
-    #[inline]
     pub fn span(&self) -> Span {
         self.span
     }
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.span().is_empty()
-    }
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.span().len()
-    }
-    #[inline]
-    pub fn offset(&self, offset: usize) -> Match {
-        Match {
-            pattern: self.pattern,
-            span: self.span.offset(offset),
-        }
     }
 }
 #[non_exhaustive]

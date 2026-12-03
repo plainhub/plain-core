@@ -54,26 +54,6 @@ fn inv_1d(d0: i32, d1: i32, d2: i32, d3: i32) -> (i32, i32, i32, i32) {
     (e0 + e3, e1 + e2, e1 - e2, e0 - e3)
 }
 
-pub fn dequantize(levels: &[i32; 16], qp: u8) -> [i32; 16] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Dequant);
-    let m = (qp % 6) as usize;
-    let shift = (qp / 6) as i32;
-    let ls = &LEVEL_SCALE_FLAT[m];
-    let mut out = [0i32; 16];
-    if qp >= 24 {
-        let sh = shift - 4;
-        for idx in 0..16 {
-            out[idx] = (levels[idx] * ls[idx]) << sh;
-        }
-    } else {
-        let add = 1 << (3 - shift);
-        let sh = 4 - shift;
-        for idx in 0..16 {
-            out[idx] = (levels[idx] * ls[idx] + add) >> sh;
-        }
-    }
-    out
-}
 pub const ZIG4: [usize; 16] = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15];
 
 #[inline]
@@ -247,7 +227,6 @@ fn inv_1d_8x8(d: &[i32; 8]) -> [i32; 8] {
     ]
 }
 pub fn inverse_core_8x8(coeffs: &[i32; 64]) -> [i32; 64] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Reconstruct);
     let mut m = *coeffs;
     for r in 0..8 {
         let row: [i32; 8] = core::array::from_fn(|k| m[r * 8 + k]);
@@ -267,27 +246,6 @@ pub fn inverse_core_8x8(coeffs: &[i32; 64]) -> [i32; 64] {
         *v = (*v + 32) >> 6;
     }
     m
-}
-pub fn dequantize_8x8(levels: &[i32; 64], qp: u8, weight: &[i32; 64]) -> [i32; 64] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Dequant);
-    let m = (qp % 6) as usize;
-    let shift = (qp / 6) as i32;
-    let mut out = [0i32; 64];
-    if qp >= 36 {
-        let sh = shift - 6;
-        for idx in 0..64 {
-            let ls = weight[idx] * NORM_ADJUST_8X8[m][POS_GROUP_8X8_FLAT[idx]];
-            out[idx] = (levels[idx] * ls) << sh;
-        }
-    } else {
-        let add = 1 << (5 - shift);
-        let sh = 6 - shift;
-        for idx in 0..64 {
-            let ls = weight[idx] * NORM_ADJUST_8X8[m][POS_GROUP_8X8_FLAT[idx]];
-            out[idx] = (levels[idx] * ls + add) >> sh;
-        }
-    }
-    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,7 +291,6 @@ pub const DQ8_FLAT: [Dequant8Qp; 52] = {
 };
 #[inline]
 pub fn dequantize_8x8_dq(levels: &[i32; 64], q: &Dequant8Qp) -> [i32; 64] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Dequant);
     core::array::from_fn(|i| (levels[i].wrapping_mul(q.ls[i]).wrapping_add(q.add)) >> q.sr)
 }
 #[inline]
@@ -364,7 +321,6 @@ pub fn hadamard_4x4(block: &[i32; 16]) -> [i32; 16] {
     m
 }
 pub fn inverse_quant_luma_dc(levels: &[i32; 16], qp: u8) -> [i32; 16] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Dequant);
     let g = hadamard_4x4(levels);
     let m = (qp % 6) as usize;
     let shift = (qp / 6) as i32;
@@ -395,7 +351,6 @@ pub fn inverse_quant_luma_dc_weighted(levels: &[i32; 16], qp: u8, w00: i32) -> [
     out
 }
 pub fn inverse_quant_luma_dc_scan(scan: &[i32; 16], qp: u8, w00: Option<i32>) -> [i32; 16] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Dequant);
     let m = (qp % 6) as usize;
     let shift = (qp / 6) as i32;
     let _ = (m, shift);
@@ -423,7 +378,6 @@ pub fn hadamard_2x2(dc: &[i32; 4]) -> [i32; 4] {
     [a + b + c + d, a - b + c - d, a + b - c - d, a - b - c + d]
 }
 pub fn inverse_quant_chroma_dc(levels: &[i32; 4], qp: u8) -> [i32; 4] {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Dequant);
     let g = hadamard_2x2(levels);
     let m = (qp % 6) as usize;
     let shift = (qp / 6) as i32;

@@ -3,11 +3,11 @@ use crate::hashbrown::{
     alloc::{Allocator, Global},
     control::Tag,
     raw::{
-        Bucket, FullBucketsIndices, RawDrain, RawExtractIf, RawIntoIter, RawIter, RawIterHash,
+        Bucket, RawDrain, RawExtractIf, RawIntoIter, RawIter, RawIterHash,
         RawIterHashIndices, RawTable,
     },
 };
-use core::{fmt, iter::FusedIterator, marker::PhantomData, ptr::NonNull};
+use core::{fmt, iter::FusedIterator, marker::PhantomData};
 pub struct HashTable<T, A = Global>
 where
     A: Allocator,
@@ -571,106 +571,6 @@ where
         f.debug_list().entries(self.iter()).finish()
     }
 }
-pub struct UnsafeIter<'a, T> {
-    inner: RawIter<T>,
-    marker: PhantomData<&'a ()>,
-}
-impl<'a, T> UnsafeIter<'a, T> {
-    pub fn iter(&self) -> Iter<'_, T> {
-        Iter {
-            inner: self.inner.clone(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<T> Default for UnsafeIter<'_, T> {
-    fn default() -> Self {
-        UnsafeIter {
-            inner: Default::default(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<'a, T> Iterator for UnsafeIter<'a, T> {
-    type Item = NonNull<T>;
-    fn next(&mut self) -> Option<Self::Item> {
-        match self.inner.next() {
-            Some(bucket) => Some(unsafe { NonNull::new_unchecked(bucket.as_ptr()) }),
-            None => None,
-        }
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
-    }
-    fn fold<B, F>(self, init: B, mut f: F) -> B
-    where
-        Self: Sized,
-        F: FnMut(B, Self::Item) -> B,
-    {
-        self.inner.fold(init, |acc, bucket| unsafe {
-            f(acc, NonNull::new_unchecked(bucket.as_ptr()))
-        })
-    }
-}
-impl<T> ExactSizeIterator for UnsafeIter<'_, T> {
-    fn len(&self) -> usize {
-        self.inner.len()
-    }
-}
-impl<T> FusedIterator for UnsafeIter<'_, T> {}
-impl<T> fmt::Debug for UnsafeIter<'_, T>
-where
-    T: fmt::Debug,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.iter()).finish()
-    }
-}
-pub struct IterBuckets<'a, T> {
-    inner: FullBucketsIndices,
-    marker: PhantomData<&'a T>,
-}
-impl<T> Clone for IterBuckets<'_, T> {
-    #[inline]
-    fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<T> Default for IterBuckets<'_, T> {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            inner: Default::default(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<T> Iterator for IterBuckets<'_, T> {
-    type Item = usize;
-    #[inline]
-    fn next(&mut self) -> Option<usize> {
-        self.inner.next()
-    }
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
-    }
-}
-impl<T> ExactSizeIterator for IterBuckets<'_, T> {
-    #[inline]
-    fn len(&self) -> usize {
-        self.inner.len()
-    }
-}
-impl<T> FusedIterator for IterBuckets<'_, T> {}
-impl<T> fmt::Debug for IterBuckets<'_, T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.clone()).finish()
-    }
-}
 pub struct IterHash<'a, T> {
     inner: RawIterHash<T>,
     marker: PhantomData<&'a T>,
@@ -715,49 +615,6 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.clone()).finish()
-    }
-}
-pub struct IterHashMut<'a, T> {
-    inner: RawIterHash<T>,
-    marker: PhantomData<&'a mut T>,
-}
-impl<T> Default for IterHashMut<'_, T> {
-    fn default() -> Self {
-        IterHashMut {
-            inner: Default::default(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<'a, T> Iterator for IterHashMut<'a, T> {
-    type Item = &'a mut T;
-    fn next(&mut self) -> Option<Self::Item> {
-        match self.inner.next() {
-            Some(bucket) => Some(unsafe { bucket.as_mut() }),
-            None => None,
-        }
-    }
-    fn fold<B, F>(self, init: B, mut f: F) -> B
-    where
-        Self: Sized,
-        F: FnMut(B, Self::Item) -> B,
-    {
-        self.inner
-            .fold(init, |acc, bucket| unsafe { f(acc, bucket.as_mut()) })
-    }
-}
-impl<T> FusedIterator for IterHashMut<'_, T> {}
-impl<T> fmt::Debug for IterHashMut<'_, T>
-where
-    T: fmt::Debug,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list()
-            .entries(IterHash {
-                inner: self.inner.clone(),
-                marker: PhantomData,
-            })
-            .finish()
     }
 }
 pub struct IterHashBuckets<'a, T> {

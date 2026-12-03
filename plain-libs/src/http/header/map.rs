@@ -477,24 +477,6 @@ impl<T> HeaderMap<T> {
         let entry = &mut self.entries[index];
         mem::replace(&mut entry.value, value)
     }
-    fn insert_occupied_mult(&mut self, index: usize, value: T) -> ValueDrain<'_, T> {
-        let old;
-        let links;
-        {
-            let entry = &mut self.entries[index];
-            old = mem::replace(&mut entry.value, value);
-            links = entry.links.take();
-        }
-        let raw_links = self.raw_links();
-        let extra_values = &mut self.extra_values;
-        let next =
-            links.map(|l| drain_all_extra_values(raw_links, extra_values, l.next).into_iter());
-        ValueDrain {
-            first: Some(old),
-            next,
-            lt: PhantomData,
-        }
-    }
     pub fn append<K>(&mut self, key: K, value: T) -> bool
     where
         K: IntoHeaderName,
@@ -847,23 +829,6 @@ fn remove_extra_value<T>(
         true
     });
     extra
-}
-fn drain_all_extra_values<T>(
-    raw_links: RawLinks<T>,
-    extra_values: &mut Vec<ExtraValue<T>>,
-    mut head: usize,
-) -> Vec<T> {
-    let mut vec = Vec::new();
-    loop {
-        let extra = remove_extra_value(raw_links, extra_values, head);
-        vec.push(extra.value);
-        if let Link::Extra(idx) = extra.next {
-            head = idx;
-        } else {
-            break;
-        }
-    }
-    vec
 }
 impl<'a, T> IntoIterator for &'a HeaderMap<T> {
     type Item = (&'a HeaderName, &'a T);

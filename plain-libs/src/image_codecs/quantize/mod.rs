@@ -77,11 +77,6 @@ impl NeuQuant {
         let (r, g, b, a) = (pixel[0], pixel[1], pixel[2], pixel[3]);
         self.search_netindex(b, g, r, a)
     }
-    pub fn lookup(&self, idx: usize) -> Option<[u8; 4]> {
-        self.colormap
-            .get(idx)
-            .map(|p| [p.r as u8, p.g as u8, p.b as u8, p.a as u8])
-    }
 
     pub fn color_map_rgb(&self) -> Vec<u8> {
         let mut map = Vec::with_capacity(self.netsize * 3);

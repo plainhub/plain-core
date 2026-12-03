@@ -6,7 +6,6 @@ use crate::image::flat::{FlatSamples, SampleLayout, ViewOfPixel};
 use crate::image::math::Rect;
 use crate::image::metadata::cicp::{CicpPixelCast, CicpRgb, ColorComponentForCicp};
 use crate::image::traits::{EncodableLayout, Pixel, PixelWithColorType};
-use crate::image::utils::expand_packed;
 use crate::image::{DynamicImage, GenericImage, GenericImageView, ImageEncoder, ImageFormat};
 use crate::image::{
     ImageError,
@@ -1003,22 +1002,9 @@ impl<P: Pixel> ImageBuffer<P, Vec<P::Subpixel>> {
         self.color = other.color;
     }
 }
-impl<S, Container> ImageBuffer<Rgb<S>, Container>
-where
-    Rgb<S>: PixelWithColorType<Subpixel = S>,
-    Container: DerefMut<Target = [S]>,
-{
-}
-impl<S, Container> ImageBuffer<Rgba<S>, Container>
-where
-    Rgba<S>: PixelWithColorType<Subpixel = S>,
-    Container: DerefMut<Target = [S]>,
-{
-}
 pub trait ConvertBuffer<T> {
     fn convert(&self) -> T;
 }
-impl GrayImage {}
 impl<Container, FromType: Pixel, ToType: Pixel>
     ConvertBuffer<ImageBuffer<ToType, Vec<ToType::Subpixel>>> for ImageBuffer<FromType, Container>
 where

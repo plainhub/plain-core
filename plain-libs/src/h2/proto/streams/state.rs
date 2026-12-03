@@ -147,15 +147,6 @@ impl State {
             }
         }
     }
-    pub fn reserve_local(&mut self) -> Result<(), UserError> {
-        match self.inner {
-            Idle => {
-                self.inner = ReservedLocal;
-                Ok(())
-            }
-            _ => Err(UserError::UnexpectedFrameType),
-        }
-    }
     pub fn recv_close(&mut self) -> Result<(), Error> {
         match self.inner {
             Open { local, .. } => {

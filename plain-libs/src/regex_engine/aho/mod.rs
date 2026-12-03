@@ -1,11 +1,7 @@
-pub use crate::regex_engine::aho::ahocorasick::StreamFindIter;
 pub use crate::regex_engine::aho::{
-    ahocorasick::{
-        AhoCorasick, AhoCorasickBuilder, AhoCorasickKind, FindIter, FindOverlappingIter,
-    },
+    ahocorasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind},
     util::{
-        error::{BuildError, MatchError, MatchErrorKind},
-        primitives::{PatternID, PatternIDError},
+        primitives::PatternID,
         search::{Anchored, Input, Match, MatchKind, Span, StartKind},
     },
 };

@@ -1,6 +1,5 @@
 #[cfg(doc)]
 use crate::image_codecs::png::decoder::Reader;
-use core::ops::RangeTo;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Adam7Info {
     pub(crate) pass: u8,
@@ -14,30 +13,8 @@ struct BitPostion {
     bit: u8,
 }
 impl Adam7Info {
-    pub fn new(pass: u8, line: u32, width: u32) -> Self {
-        assert!((1..=7).contains(&pass));
-        assert!(width > 0);
-        let info = PassConstants::PASSES[pass as usize - 1];
-        let samples = info.count_samples(width);
-        Self {
-            pass,
-            line,
-            width,
-            samples,
-        }
-    }
     fn pass_constants(&self) -> PassConstants {
         PassConstants::PASSES[self.pass as usize - 1]
-    }
-    fn splat_pixel_repeat(self, idx: usize) -> u8 {
-        let pass = self.pass_constants();
-        let x_pixel = idx as u32 * u32::from(pass.x_sampling) + u32::from(pass.x_offset);
-        (self.width - x_pixel).min(pass.splat_x_repeat().into()) as u8
-    }
-    fn splat_line_repeat(self, height: u32) -> u8 {
-        let pass = self.pass_constants();
-        let y_line = self.line * u32::from(pass.y_sampling) + u32::from(pass.y_offset);
-        (height - y_line).min(pass.splat_y_repeat().into()) as u8
     }
 }
 #[derive(Clone, Copy)]
@@ -48,12 +25,6 @@ pub(crate) struct PassConstants {
     y_offset: u8,
 }
 impl PassConstants {
-    const fn splat_x_repeat(self) -> u8 {
-        self.x_sampling - self.x_offset
-    }
-    const fn splat_y_repeat(self) -> u8 {
-        self.y_sampling - self.y_offset
-    }
     pub fn count_samples(self, width: u32) -> u32 {
         width
             .saturating_sub(u32::from(self.x_offset))
@@ -242,116 +213,6 @@ pub fn expand_pass(
             let byte_indices = expand_adam7_bytes(img_row_stride, interlace_info, bytes_pp);
             for (bytepos, px) in byte_indices.zip(interlaced_row.chunks(bytes_pp.into())) {
                 img[bytepos..][..px.len()].copy_from_slice(px);
-            }
-        }
-    }
-}
-pub fn expand_pass_splat(
-    img: &mut [u8],
-    img_row_stride: usize,
-    interlaced_row: &[u8],
-    interlace_info: &Adam7Info,
-    bits_per_pixel: u8,
-) {
-    fn expand_bits_to_img(
-        img: &mut [u8],
-        px: u8,
-        mut pos: BitPostion,
-        repeat: RangeTo<u8>,
-        bpp: u8,
-    ) {
-        let (mut into, mut tail) = img[pos.byte..].split_first_mut().unwrap();
-        let mask = (1u8 << bpp) - 1;
-        for _ in 0..repeat.end {
-            if pos.bit >= 8 {
-                pos.byte += 1;
-                pos.bit -= 8;
-                (into, tail) = tail.split_first_mut().unwrap();
-            }
-            let shift = 8 - bpp - pos.bit;
-            let pre = (*into >> shift) & mask;
-            *into ^= (pre ^ px) << shift;
-            pos.bit += bpp;
-        }
-    }
-    let height = (img.len() / img_row_stride) as u32;
-    let y_repeat = interlace_info.splat_line_repeat(height);
-    debug_assert!(y_repeat > 0);
-    match bits_per_pixel {
-        1 => {
-            const BIT_POS_1: [u8; 8] = [7, 6, 5, 4, 3, 2, 1, 0];
-            for offset in 0..y_repeat {
-                let bit_indices = expand_adam7_bits(img_row_stride, interlace_info, 1);
-                let line_offset = usize::from(offset) * img_row_stride;
-                for (idx, (mut pos, px)) in bit_indices
-                    .zip(subbyte_values(interlaced_row, BIT_POS_1, 0b1))
-                    .enumerate()
-                {
-                    let x_repeat = interlace_info.splat_pixel_repeat(idx);
-                    debug_assert!(x_repeat > 0);
-                    pos.byte += line_offset;
-                    expand_bits_to_img(img, px, pos, ..x_repeat, bits_per_pixel);
-                }
-            }
-        }
-        2 => {
-            const BIT_POS_2: [u8; 4] = [6, 4, 2, 0];
-            for offset in 0..y_repeat {
-                let bit_indices = expand_adam7_bits(img_row_stride, interlace_info, 2);
-                let line_offset = usize::from(offset) * img_row_stride;
-                for (idx, (mut pos, px)) in bit_indices
-                    .zip(subbyte_values(interlaced_row, BIT_POS_2, 0b11))
-                    .enumerate()
-                {
-                    let x_repeat = interlace_info.splat_pixel_repeat(idx);
-                    pos.byte += line_offset;
-                    expand_bits_to_img(img, px, pos, ..x_repeat, bits_per_pixel);
-                }
-            }
-        }
-        4 => {
-            const BIT_POS_4: [u8; 2] = [4, 0];
-            for offset in 0..y_repeat {
-                let bit_indices = expand_adam7_bits(img_row_stride, interlace_info, 4);
-                let line_offset = usize::from(offset) * img_row_stride;
-                for (idx, (mut pos, px)) in bit_indices
-                    .zip(subbyte_values(interlaced_row, BIT_POS_4, 0b1111))
-                    .enumerate()
-                {
-                    let x_repeat = interlace_info.splat_pixel_repeat(idx);
-                    pos.byte += line_offset;
-                    expand_bits_to_img(img, px, pos, ..x_repeat, bits_per_pixel);
-                }
-            }
-        }
-        8 => {
-            for offset in 0..y_repeat {
-                let byte_indices = expand_adam7_bytes(img_row_stride, interlace_info, 1);
-                let line_offset = usize::from(offset) * img_row_stride;
-                for (idx, (bytepos, px)) in byte_indices.zip(interlaced_row).enumerate() {
-                    let x_repeat = usize::from(interlace_info.splat_pixel_repeat(idx));
-                    debug_assert!(x_repeat > 0);
-                    img[line_offset + bytepos..][..x_repeat].fill(*px);
-                }
-            }
-        }
-        _ => {
-            debug_assert!(bits_per_pixel % 8 == 0);
-            let bytes = bits_per_pixel / 8;
-            let chunk = usize::from(bytes);
-            for offset in 0..y_repeat {
-                let byte_indices = expand_adam7_bytes(img_row_stride, interlace_info, bytes);
-                let line_offset = usize::from(offset) * img_row_stride;
-                for (idx, (bytepos, px)) in byte_indices
-                    .zip(interlaced_row.chunks_exact(chunk))
-                    .enumerate()
-                {
-                    let x_repeat = usize::from(interlace_info.splat_pixel_repeat(idx));
-                    let target = &mut img[line_offset + bytepos..][..chunk * x_repeat];
-                    for target in target.chunks_exact_mut(chunk) {
-                        target.copy_from_slice(px);
-                    }
-                }
             }
         }
     }

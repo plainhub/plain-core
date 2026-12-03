@@ -720,7 +720,6 @@ impl FrameDecoder {
         [a, b, c]
     }
     fn mv_neighbors_block(&self, pbx: isize, pby: isize, pwb: isize) -> [MvNeighbor; 3] {
-        let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Neighbors);
         self.mv_neighbors_block_grid(pbx, pby, pwb, 0)
     }
     fn skip_mv(&self, mb_x: usize, mb_y: usize) -> (i32, i32) {
@@ -780,7 +779,6 @@ impl FrameDecoder {
     }
     fn derive_bs_row(&mut self, r: usize) {
         self.span_flush();
-        let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DebDerive);
         use crate::h264::common::deblock::{
             BlockInfo, MbBs, MbKind, derive_mb_kind, derive_mb_records, pack_mb,
         };
@@ -932,8 +930,6 @@ impl FrameDecoder {
         debug_assert_eq!(mby, addr / self.mb_w, "row_hook: mby must be addr's row");
         let eager = rowhook_eager();
         if !rowdb_on() {
-            let _rh =
-                crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecRowHook);
             self.edc_flush();
             let done = mby;
             if done > self.bs_rows {
@@ -946,7 +942,6 @@ impl FrameDecoder {
         if !eager && done <= self.bs_rows {
             return;
         }
-        let _rh = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecRowHook);
         if done <= self.bs_rows {
             return;
         }
@@ -1335,8 +1330,6 @@ impl FrameDecoder {
         debug_assert_eq!(range, 510, "CABAC init range must be 510");
         let mbw = self.mb_w;
         let total = self.mb_w * self.mb_h;
-        let _alloc_g =
-            crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecSliceAlloc);
         let mut cat = refill(core::mem::take(&mut self.sc_cat), total, 255u8);
         let mut mb_cbp = refill(core::mem::take(&mut self.sc_cbp), total, 0u8);
         let mut cmode = refill(core::mem::take(&mut self.sc_cmode), total, -1i32);
@@ -1361,14 +1354,11 @@ impl FrameDecoder {
         } else {
             Vec::new()
         };
-        drop(_alloc_g);
         self.slice_first_mb = first_mb;
         self.slice_bounds.push((first_mb, self.cur_idc2));
         self.any_idc2 |= self.cur_idc2;
         let mut last_delta_qp = 0i32;
         let mut addr = first_mb;
-        let _mbloop_g =
-            crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecMbLoop);
         self.span_flush();
         let mbw_nz = mbw.max(1);
         let (mut mbx, mut mby) = (addr % mbw_nz, addr / mbw_nz);
@@ -1435,9 +1425,6 @@ impl FrameDecoder {
                     cab.commit(e);
                     self.span_flush();
                     if mbt <= 3 {
-                        let _gb = crate::h264::common::prof::scope(
-                            crate::h264::common::prof::Stage::DecMbP,
-                        );
                         let mut allow8 = true;
                         let mut mvdc = [[0i16; 2]; 30];
                         let mut refc = [-1i8; 30];
@@ -1803,14 +1790,10 @@ impl FrameDecoder {
                         if let Some(p) = cbf_dc.get_mut(addr) {
                             *p = cbfdc;
                         }
-                        let _sc = crate::h264::common::prof::scope(
-                            crate::h264::common::prof::Stage::DecStateCache,
-                        );
                         let mn = nnz_raster_from_z(&job.nnzs);
                         if let Some(p) = mb_nzc.get_mut(addr) {
                             *p = mn;
                         }
-                        drop(_sc);
                         if self.refs.is_empty() {
                             return Err(MbError::Unsupported("inter without reference"));
                         }
@@ -1891,8 +1874,6 @@ impl FrameDecoder {
                     if b_records {
                         self.edc_regions = Some(Vec::with_capacity(8));
                     }
-                    let _gb =
-                        crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecMbB);
                     let mut allow8 = true;
                     let (hl, ht) = (left.is_some(), top.is_some());
                     let sctx = 24
@@ -1930,9 +1911,6 @@ impl FrameDecoder {
                                 .copied()
                                 .unwrap_or(true)) as usize;
                     let bmt = {
-                        let _s = crate::h264::common::prof::scope(
-                            crate::h264::common::prof::Stage::BTypeParse,
-                        );
                         mb_type_b_eng(&mut e, data, ctx, 27, bci)
                     };
                     cab.commit(e);
@@ -1978,15 +1956,9 @@ impl FrameDecoder {
                             }};
                         }
                         {
-                            let _s = crate::h264::common::prof::scope(
-                                crate::h264::common::prof::Stage::BFillCache,
-                            );
                             fill!(mb_ref, mb_mvd, refc0, mvdc0);
                             fill!(mb_ref1, mb_mvd1, refc1, mvdc1);
                         }
-                        let mut _smv = Some(crate::h264::common::prof::scope(
-                            crate::h264::common::prof::Stage::BMvdParse,
-                        ));
                         let mut mmvd0 = [[0i16; 2]; 16];
                         let mut mref0 = [-1i8; 16];
                         let mut mmvd1 = [[0i16; 2]; 16];
@@ -2391,10 +2363,6 @@ impl FrameDecoder {
                         {
                             (*r1, *d1) = (mref1, mmvd1);
                         }
-                        _smv = None;
-                        let _sres = crate::h264::common::prof::scope(
-                            crate::h264::common::prof::Stage::BResid,
-                        );
                         let cbp = parse_cbp_cabac(
                             &mut cab,
                             top.and_then(|a| mb_cbp.get(a).copied()),
@@ -2524,14 +2492,10 @@ impl FrameDecoder {
                         if let Some(p) = cbf_dc.get_mut(addr) {
                             *p = cbfdc;
                         }
-                        let _sc = crate::h264::common::prof::scope(
-                            crate::h264::common::prof::Stage::DecStateCache,
-                        );
                         let mn = nnz_raster_from_z(&nnzs);
                         if let Some(p) = mb_nzc.get_mut(addr) {
                             *p = mn;
                         }
-                        drop(_sc);
                         if let Some(regions) = self.edc_regions.take() {
                             self.edc_giveback();
                             self.edc_commit_nnz(mbx, mby, t8, &nnzs, cbp_chroma);
@@ -2582,8 +2546,6 @@ impl FrameDecoder {
                 }
                 self.edc_intra_sync();
                 self.span_flush();
-                let _gi =
-                    crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecMbI);
                 if let Some(p) = self.mb_kind.get_mut(mby * self.mb_w + mbx) {
                     *p = crate::h264::common::deblock::MB_KIND_INTRA;
                 }
@@ -3065,7 +3027,6 @@ impl FrameDecoder {
     ) {
         let luma_scan = luma_scan.unwrap_or(&ZERO_LUMA_SCAN);
         let cac = cac.unwrap_or(&ZERO_CAC);
-        let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecResidAdd);
         let qp = self.cur_qp;
         let qpc = self.chroma_qp_for(qp);
         let (w4r, w2r) = (self.mb_w * 4, self.mb_w * 2);
@@ -3558,8 +3519,6 @@ impl FrameDecoder {
             self.row_hook_at(addr, mby);
             if is_p || self.is_b {
                 let skip_run = {
-                    let _g =
-                        crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Syntax);
                     r.read_ue()?
                 } as usize;
                 if skip_run > total - addr {
@@ -3662,7 +3621,6 @@ impl FrameDecoder {
     ) -> Result<(), MbError> {
         self.wait_refs_for_mb(mb_y);
         let mut mb_type = {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Syntax);
             r.read_ue()?
         };
         if is_p {
@@ -3684,7 +3642,6 @@ impl FrameDecoder {
         mb_y: usize,
         mb_type: u32,
     ) -> Result<(), MbError> {
-        let _gi = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecMbI);
         if let Some(p) = self.mb_kind.get_mut(mb_y * self.mb_w + mb_x) {
             *p = crate::h264::common::deblock::MB_KIND_INTRA;
         }
@@ -3742,7 +3699,6 @@ impl FrameDecoder {
         }
         let mut part_mv = [(0i32, (0i32, 0i32)); 4];
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::MvGrid);
             for (part, &(rx, ry, rw, rh)) in layout.iter().enumerate() {
                 let refi = ref_idxs[part];
                 let (pbx, pby) = ((mb_x * 4 + rx / 4) as isize, (mb_y * 4 + ry / 4) as isize);
@@ -3800,8 +3756,6 @@ impl FrameDecoder {
                     &mut tmp,
                 );
                 {
-                    let _g =
-                        crate::h264::common::prof::scope(crate::h264::common::prof::Stage::PredBuf);
                     restride(&mut pred_y, 16, rx, ry, &tmp, rw, rh);
                 }
                 let (crx, cry, crw, crh) = (rx / 2, ry / 2, rw / 2, rh / 2);
@@ -3827,9 +3781,6 @@ impl FrameDecoder {
                         &mut tc,
                     );
                     {
-                        let _g = crate::h264::common::prof::scope(
-                            crate::h264::common::prof::Stage::PredBuf,
-                        );
                         restride(&mut c_pred[cc], 8, crx, cry, &tc, crw, crh);
                     }
                 }
@@ -3850,7 +3801,6 @@ impl FrameDecoder {
     ) -> Result<(), MbError> {
         let w4 = self.mb_w * 4;
         let cbp = {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Syntax);
             read_cbp_inter(r)?
         };
         let cbp_luma = cbp & 15;
@@ -4261,7 +4211,6 @@ impl FrameDecoder {
         pred_y: &mut [u8; 256],
         c_pred: &mut [[u8; 64]; 2],
     ) {
-        let _gb = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBMc);
         let refi0 = if refi0 >= 0 {
             (refi0 as usize).min(self.refs.len().saturating_sub(1)) as i32
         } else {
@@ -4277,8 +4226,6 @@ impl FrameDecoder {
         }
         let (ch, cch) = (self.mb_h * 16, self.mb_h * 8);
         let weights = {
-            let _gw =
-                crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBWeights);
             self.implicit_weights(refi0, refi1)
         };
         let full = px == 0 && rw == 16;
@@ -4289,7 +4236,6 @@ impl FrameDecoder {
             && mv1.0 % 4 == 0
             && mv1.1 % 4 == 0
         {}
-        let _gl = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBLuma);
         let chroma_done = crate::h264::common::inter::with_mc_scratch(|scr| {
             match (refi0 >= 0, refi1 >= 0, full) {
                 (true, false, true) => {
@@ -4372,10 +4318,6 @@ impl FrameDecoder {
                         mv1.1,
                         &mut b[..rw * rh],
                     );
-                    drop(_gl);
-                    let _gbl = crate::h264::common::prof::scope(
-                        crate::h264::common::prof::Stage::DecBBlend,
-                    );
                     let dst = &mut pred_y[py * 16..py * 16 + rw * rh];
                     match weights {
                         None => {
@@ -4390,9 +4332,6 @@ impl FrameDecoder {
                             }
                         }
                     }
-                    let _gc = crate::h264::common::prof::scope(
-                        crate::h264::common::prof::Stage::DecBChroma,
-                    );
                     self.b_mc_chroma(
                         mb_x, mb_y, px, py, rw, rh, refi0, mv0, refi1, mv1, c_pred, weights, cch,
                     );
@@ -4440,10 +4379,6 @@ impl FrameDecoder {
                             &mut b[..rw * rh],
                         );
                     }
-                    drop(_gl);
-                    let _gbl = crate::h264::common::prof::scope(
-                        crate::h264::common::prof::Stage::DecBBlend,
-                    );
                     match (refi0 >= 0, refi1 >= 0) {
                         (true, true) => {
                             for dy in 0..rh {
@@ -4487,7 +4422,6 @@ impl FrameDecoder {
         if chroma_done {
             return;
         }
-        let _gc = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBChroma);
         self.b_mc_chroma(
             mb_x, mb_y, px, py, rw, rh, refi0, mv0, refi1, mv1, c_pred, weights, cch,
         );
@@ -4690,7 +4624,6 @@ impl FrameDecoder {
         refi1: i32,
         mv1: (i32, i32),
     ) {
-        let _gs = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBSet);
         let w4 = self.mb_w * 4;
         let mv0w = if refi0 >= 0 { mv0 } else { (0, 0) };
         let mv1w = if refi1 >= 0 { mv1 } else { (0, 0) };
@@ -4836,10 +4769,7 @@ impl FrameDecoder {
         n0: [MvNeighbor; 3],
         n1: [MvNeighbor; 3],
     ) {
-        let _gb = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBDirect);
-        let gd = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBDeriv);
         let derived = Self::b_direct_refs_mvs(&n0, &n1);
-        drop(gd);
         self.b_direct_region(mb_x, mb_y, px, py, rw, rh, pred_y, c_pred, derived);
     }
     fn b_direct_region(
@@ -5044,7 +4974,6 @@ impl FrameDecoder {
         }
     }
     fn bz_flush_slow(&mut self) {
-        let _sg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::BSpanRecon);
         let Some((row, x0, n, kind)) = self.bzspan.take() else {
             return;
         };
@@ -5105,7 +5034,6 @@ impl FrameDecoder {
         };
         let (l0st, l1st) = (rf0.lstride(), rf1.lstride());
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             let (ly0, ly1) = (rf0.luma_guard(rf0.ch), rf1.luma_guard(rf1.ch));
             for dy in 0..16 {
                 let y = row * 16 + dy;
@@ -5168,7 +5096,6 @@ impl FrameDecoder {
         let (dx, dy) = ((mv.0 / 4) as isize, (mv.1 / 4) as isize);
         let w = n * 16;
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             let ly = rf.luma_guard(rf.ch);
             for r in 0..16 {
                 let y = (row * 16 + r) as isize + dy;
@@ -5220,7 +5147,6 @@ impl FrameDecoder {
         };
         let w = n * 16;
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             let (ly0, ly1) = (rf0.luma_guard(rf0.ch), rf1.luma_guard(rf1.ch));
             for r in 0..16 {
                 let y = (row * 16 + r) as isize;
@@ -5329,7 +5255,6 @@ impl FrameDecoder {
         }
     }
     fn pz_flush_slow(&mut self) {
-        let _sg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::BSpanRecon);
         let Some((row, x0, n, recon)) = self.pzspan.take() else {
             return;
         };
@@ -5377,7 +5302,6 @@ impl FrameDecoder {
             return false;
         }
         self.route_skip_mbs += 1;
-        let _sg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::BSkipHot);
         self.bz_push(mb_x, mb_y, BzKind::ZeroBi);
         if let Some(b) = self.bzero.get_mut(addr) {
             *b = true;
@@ -5439,7 +5363,6 @@ impl FrameDecoder {
         Ok(())
     }
     fn decode_b_skip(&mut self, mb_x: usize, mb_y: usize) -> Result<(), MbError> {
-        let _sg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::BSkipCold);
         self.route_skip_mbs += 1;
         self.wait_refs_for_mb(mb_y);
         let (nref0, nref1) = (self.refs.len(), self.refs1.len());
@@ -6272,12 +6195,9 @@ impl FrameDecoder {
         let mut pred_y = [0u8; 256];
         let mut c_pred = [[0u8; 64]; 2];
         {
-            let _ms =
-                crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecMcStage);
             let (rh16, cch) = (self.mb_h * 16, self.mb_h * 8);
             let mut gmv = [(0i32, 0i32); 16];
             let mut gref = [0usize; 16];
-            let _gg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::MvGrid);
             let nrefs = self.refs.len() - 1;
             for by in 0..4usize {
                 let row = (mby * 4 + by) * w4r + mbx * 4;
@@ -6287,7 +6207,6 @@ impl FrameDecoder {
                     gref[by * 4 + bx] = (ridx[bx].max(0) as usize).min(nrefs);
                 }
             }
-            drop(_gg);
             let rect_eq = |x4: usize, y4: usize, w4: usize, h4: usize| -> bool {
                 let t = y4 * 4 + x4;
                 (0..h4).all(|dy| {
@@ -6348,8 +6267,6 @@ impl FrameDecoder {
                             &mut t[..w * h],
                         )
                     });
-                    let _pb =
-                        crate::h264::common::prof::scope(crate::h264::common::prof::Stage::PredBuf);
                     for dy in 0..h {
                         pred_y[(y4 * 4 + dy) * 16 + x4 * 4..][..w]
                             .copy_from_slice(&t[dy * w..dy * w + w]);
@@ -6397,8 +6314,6 @@ impl FrameDecoder {
                         &mut tu[..nc],
                         &mut tv[..nc],
                     );
-                    let _pb =
-                        crate::h264::common::prof::scope(crate::h264::common::prof::Stage::PredBuf);
                     for (cc, tc) in [(0usize, &tu), (1, &tv)] {
                         for dy in 0..ch4 {
                             c_pred[cc][(y4 * 2 + dy) * 8 + x4 * 2..][..cw4]
@@ -6542,7 +6457,6 @@ impl FrameDecoder {
                 return Ok(());
             }
         } else {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             if let Some(p) = self.mb_kind.get_mut(mb_y * self.mb_w + mb_x) {
                 *p = crate::h264::common::deblock::MB_KIND_SKIP;
             }
@@ -6582,7 +6496,6 @@ impl FrameDecoder {
         let Some(rf0) = self.refs.first() else { return };
         let lst = rf0.lstride();
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             let ly = rf0.luma_guard(rf0.ch);
             for dy in 0..16 {
                 let y = mby * 16 + dy;
@@ -6624,7 +6537,6 @@ impl FrameDecoder {
         };
         let (l0st, l1st) = (rf0.lstride(), rf1.lstride());
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             let (ly0, ly1) = (rf0.luma_guard(rf0.ch), rf1.luma_guard(rf1.ch));
             for dy in 0..16 {
                 let y = mby * 16 + dy;
@@ -6681,7 +6593,6 @@ impl FrameDecoder {
             if cx < 0 || cx + 16 > lst as isize || cy < 0 || cy + 16 > lrows {
                 return false;
             }
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             let (cw, sb) = (self.cw, cy as usize * lst + cx as usize);
             let db = (mby * 16) * cw + mbx * 16;
             let sw = &ly[sb..sb + 15 * lst + 16];
@@ -6785,7 +6696,6 @@ impl FrameDecoder {
             None => None,
         };
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             match (w0, w1) {
                 (Some((s0, l0)), Some((s1, l1))) => {
                     let Some(rf0) = r0.and_then(|i| self.refs.get(i)) else {
@@ -6893,7 +6803,6 @@ impl FrameDecoder {
             }
         }
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             let (cw, base) = (self.cw, (mb_y * 16) * self.cw + mb_x * 16);
             let win = &mut self.rec_y[base..base + 15 * cw + 16];
             for dy in 0..16 {
@@ -7714,7 +7623,6 @@ fn residual_block_eng<const RP: usize, const N: usize>(
     out: &mut [i32; N],
 ) -> u32 {
     const { assert!(N == 4 || N == 16 || N == 64) };
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Entropy);
     let is8 = RP == RP_LUMA_8X8;
     let is_dc = RP == RP_I16_DC || RP == RP_CHROMA_DC;
     let bit = RP + plane;
@@ -7733,7 +7641,6 @@ fn residual_block_eng<const RP: usize, const N: usize>(
         }
     }
     if !is8 {
-        let _sg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::EntCbf);
         let cbf = e.decode_decision(data, ctx, 85 + RES_CBF[RP] + (na + (nb << 1)) as usize);
         if cbf == 0 {
             if !is_dc {
@@ -7755,7 +7662,6 @@ fn residual_block_eng<const RP: usize, const N: usize>(
     };
     let mut sig = 0u64;
     let mut last_hit = false;
-    let _sg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::EntSig);
     for i in 0..maxpos {
         let (mi, li) = if is8 {
             (
@@ -7781,8 +7687,6 @@ fn residual_block_eng<const RP: usize, const N: usize>(
     let abs = one + 5;
     let maxc2 = RES_MAXC2[RP] as usize;
     let (mut c1, mut c2) = (1usize, 0usize);
-    drop(_sg);
-    let _lg = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::EntLvl);
     let mut m = sig;
     while m != 0 {
         let i = 63 - m.leading_zeros() as usize;
@@ -8134,8 +8038,6 @@ impl PixelCtx {
         let mut pred_y = [0u8; 256];
         let mut c_pred = [[0u8; 64]; 2];
         {
-            let _ms =
-                crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecMcStage);
             let (rh16, cch) = (self.mb_h * 16, self.mb_h * 8);
             let gmv = j.gmv;
             let mut gref = [0usize; 16];
@@ -8202,8 +8104,6 @@ impl PixelCtx {
                             &mut t[..w * h],
                         )
                     });
-                    let _pb =
-                        crate::h264::common::prof::scope(crate::h264::common::prof::Stage::PredBuf);
                     for dy in 0..h {
                         pred_y[(y4 * 4 + dy) * 16 + x4 * 4..][..w]
                             .copy_from_slice(&t[dy * w..dy * w + w]);
@@ -8251,8 +8151,6 @@ impl PixelCtx {
                         &mut tu[..nc],
                         &mut tv[..nc],
                     );
-                    let _pb =
-                        crate::h264::common::prof::scope(crate::h264::common::prof::Stage::PredBuf);
                     for (cc, tc) in [(0usize, &tu), (1, &tv)] {
                         for dy in 0..ch4 {
                             c_pred[cc][(y4 * 2 + dy) * 8 + x4 * 2..][..cw4]
@@ -8387,7 +8285,6 @@ impl PixelCtx {
             }
         }
         {
-            let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::SkipRecon);
             let (cw, base) = (self.cw, (mb_y * 16) * self.cw + mb_x * 16);
             let win = &mut self.rec_y[base..base + 15 * cw + 16];
             for dy in 0..16 {
@@ -8447,7 +8344,6 @@ impl PixelCtx {
     ) {
         let luma_scan = luma_scan.unwrap_or(&ZERO_LUMA_SCAN);
         let cac = cac.unwrap_or(&ZERO_CAC);
-        let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecResidAdd);
         let qp = self.cur_qp;
         let qpc = self.chroma_qp_for(qp);
         if let Some(l8) = luma8 {
@@ -8696,7 +8592,6 @@ impl PixelCtx {
         c_pred: &mut [[u8; 64]; 2],
         wparam: Option<(i32, i32)>,
     ) {
-        let _gb = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBMc);
         let refi0 = if refi0 >= 0 {
             (refi0 as usize).min(self.refs.len().saturating_sub(1)) as i32
         } else {
@@ -8713,7 +8608,6 @@ impl PixelCtx {
         let (ch, cch) = (self.mb_h * 16, self.mb_h * 8);
         let weights = wparam;
         let full = px == 0 && rw == 16;
-        let _gl = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBLuma);
         let chroma_done = crate::h264::common::inter::with_mc_scratch(|scr| {
             match (refi0 >= 0, refi1 >= 0, full) {
                 (true, false, true) => {
@@ -8796,10 +8690,6 @@ impl PixelCtx {
                         mv1.1,
                         &mut b[..rw * rh],
                     );
-                    drop(_gl);
-                    let _gbl = crate::h264::common::prof::scope(
-                        crate::h264::common::prof::Stage::DecBBlend,
-                    );
                     let dst = &mut pred_y[py * 16..py * 16 + rw * rh];
                     match weights {
                         None => {
@@ -8814,9 +8704,6 @@ impl PixelCtx {
                             }
                         }
                     }
-                    let _gc = crate::h264::common::prof::scope(
-                        crate::h264::common::prof::Stage::DecBChroma,
-                    );
                     self.b_mc_chroma(
                         mb_x, mb_y, px, py, rw, rh, refi0, mv0, refi1, mv1, c_pred, weights, cch,
                     );
@@ -8864,10 +8751,6 @@ impl PixelCtx {
                             &mut b[..rw * rh],
                         );
                     }
-                    drop(_gl);
-                    let _gbl = crate::h264::common::prof::scope(
-                        crate::h264::common::prof::Stage::DecBBlend,
-                    );
                     match (refi0 >= 0, refi1 >= 0) {
                         (true, true) => {
                             for dy in 0..rh {
@@ -8911,7 +8794,6 @@ impl PixelCtx {
         if chroma_done {
             return;
         }
-        let _gc = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecBChroma);
         self.b_mc_chroma(
             mb_x, mb_y, px, py, rw, rh, refi0, mv0, refi1, mv1, c_pred, weights, cch,
         );
@@ -9240,7 +9122,6 @@ fn coalesce_p_inter_mc(
     pred_y: &mut [u8; 256],
     c_pred: &mut [[u8; 64]; 2],
 ) {
-    let _ms = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::DecMcStage);
     let (rh16, cch) = (mb_h * 16, mb_h * 8);
     let rect_eq = |x4: usize, y4: usize, w4: usize, h4: usize| -> bool {
         let t = y4 * 4 + x4;
@@ -9295,7 +9176,6 @@ fn coalesce_p_inter_mc(
                     &mut t[..w * h],
                 )
             });
-            let _pb = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::PredBuf);
             for dy in 0..h {
                 pred_y[(y4 * 4 + dy) * 16 + x4 * 4..][..w].copy_from_slice(&t[dy * w..dy * w + w]);
             }
@@ -9342,7 +9222,6 @@ fn coalesce_p_inter_mc(
                 &mut tu[..nc],
                 &mut tv[..nc],
             );
-            let _pb = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::PredBuf);
             for (cc, tc) in [(0usize, &tu), (1, &tv)] {
                 for dy in 0..ch4 {
                     c_pred[cc][(y4 * 2 + dy) * 8 + x4 * 2..][..cw4]
@@ -9591,15 +9470,6 @@ fn intra_mb_type_eng(e: &mut Eng, data: &[u8], ctx: &mut Ctx, base: usize) -> u3
     t
 }
 
-#[inline]
-fn parse_mb_type_b_cabac(cab: &mut crate::h264::decoder::cabac::Cabac, ctx_inc: usize) -> u32 {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Syntax);
-    const B: usize = 27;
-    let (data, mut e, ctx) = cab.view();
-    let v = mb_type_b_eng(&mut e, data, ctx, B, ctx_inc);
-    cab.commit(e);
-    v
-}
 #[inline(always)]
 fn mb_type_b_eng(e: &mut Eng, data: &[u8], ctx: &mut Ctx, b: usize, ctx_inc: usize) -> u32 {
     if e.decode_decision(data, ctx, b + ctx_inc) == 0 {
@@ -9661,7 +9531,6 @@ fn parse_mvd_partition(
     mref: &mut [i8; 16],
     ref_idx: i8,
 ) -> (i32, i32) {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Syntax);
     let s = CACHE30[part_idx & 15].clamp(6, 29);
     let (av_b, av_a) = (refc[s - 6] >= 0, refc[s - 1] >= 0);
     let (nb, na) = (mvdc[s - 6], mvdc[s - 1]);
@@ -9758,7 +9627,6 @@ fn mvd_component(e: &mut Eng, data: &[u8], ctx: &mut Ctx, comp: usize, ctx_inc: 
 }
 #[inline(always)]
 fn mb_type_p_eng(e: &mut Eng, data: &[u8], ctx: &mut Ctx) -> u32 {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Syntax);
     const S: usize = 11;
     let v = 'v: {
         if e.decode_decision(data, ctx, S + 3) == 0 {
@@ -9849,7 +9717,6 @@ pub fn parse_cbp_cabac(
     top: Option<u8>,
     left: Option<u8>,
 ) -> u32 {
-    let _g = crate::h264::common::prof::scope(crate::h264::common::prof::Stage::Syntax);
     const CBP: usize = 73;
     let tz = top.map_or(0u32, |c| !(c as u32) & 0xF);
     let lz = left.map_or(0u32, |c| !(c as u32) & 0xF);

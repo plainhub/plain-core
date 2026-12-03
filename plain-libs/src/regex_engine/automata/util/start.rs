@@ -8,12 +8,6 @@ pub struct Config {
     anchored: Anchored,
 }
 impl Config {
-    pub fn new() -> Config {
-        Config {
-            anchored: Anchored::No,
-            look_behind: None,
-        }
-    }
     pub fn from_input_forward(input: &Input<'_>) -> Config {
         let look_behind = input
             .start()
@@ -30,14 +24,6 @@ impl Config {
             look_behind,
             anchored: input.get_anchored(),
         }
-    }
-    pub fn look_behind(mut self, byte: Option<u8>) -> Config {
-        self.look_behind = byte;
-        self
-    }
-    pub fn anchored(mut self, mode: Anchored) -> Config {
-        self.anchored = mode;
-        self
     }
     pub fn get_look_behind(&self) -> Option<u8> {
         self.look_behind

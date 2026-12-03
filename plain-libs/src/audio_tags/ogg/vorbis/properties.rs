@@ -37,44 +37,6 @@ impl From<VorbisProperties> for FileProperties {
     }
 }
 
-impl VorbisProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn audio_bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn version(&self) -> u32 {
-        self.version
-    }
-
-    pub fn bitrate_max(&self) -> i32 {
-        self.bitrate_maximum
-    }
-
-    pub fn bitrate_nominal(&self) -> i32 {
-        self.bitrate_nominal
-    }
-
-    pub fn bitrate_min(&self) -> i32 {
-        self.bitrate_minimum
-    }
-}
-
 pub(in crate::audio_tags::ogg) fn read_properties<R>(
     data: &mut R,
     first_page_header: &PageHeader,

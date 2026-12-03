@@ -26,18 +26,6 @@ pub struct NFA {
     special: Special,
 }
 impl NFA {
-    pub fn new<I, P>(patterns: I) -> Result<NFA, BuildError>
-    where
-        I: IntoIterator<Item = P>,
-        P: AsRef<[u8]>,
-    {
-        NFA::builder().build(patterns)
-    }
-    pub fn builder() -> Builder {
-        Builder::new()
-    }
-}
-impl NFA {
     const DEAD: StateID = StateID::new_unchecked(0);
     const FAIL: StateID = StateID::new_unchecked(1);
 }
@@ -500,17 +488,6 @@ impl Default for Builder {
     }
 }
 impl Builder {
-    pub fn new() -> Builder {
-        Builder::default()
-    }
-    pub fn build<I, P>(&self, patterns: I) -> Result<NFA, BuildError>
-    where
-        I: IntoIterator<Item = P>,
-        P: AsRef<[u8]>,
-    {
-        let nnfa = self.noncontiguous.build(patterns)?;
-        self.build_from_noncontiguous(&nnfa)
-    }
     pub fn build_from_noncontiguous(&self, nnfa: &noncontiguous::NFA) -> Result<NFA, BuildError> {
         debug!("building contiguous NFA");
         let byte_classes = if self.byte_classes {
@@ -576,20 +553,8 @@ impl Builder {
         self.noncontiguous.match_kind(kind);
         self
     }
-    pub fn ascii_case_insensitive(&mut self, yes: bool) -> &mut Builder {
-        self.noncontiguous.ascii_case_insensitive(yes);
-        self
-    }
     pub fn prefilter(&mut self, yes: bool) -> &mut Builder {
         self.noncontiguous.prefilter(yes);
-        self
-    }
-    pub fn dense_depth(&mut self, depth: usize) -> &mut Builder {
-        self.dense_depth = depth;
-        self
-    }
-    pub fn byte_classes(&mut self, yes: bool) -> &mut Builder {
-        self.byte_classes = yes;
         self
     }
 }

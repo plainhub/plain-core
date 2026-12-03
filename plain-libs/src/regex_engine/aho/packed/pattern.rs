@@ -61,9 +61,6 @@ impl Patterns {
     pub(crate) fn minimum_len(&self) -> usize {
         self.minimum_len
     }
-    pub(crate) fn match_kind(&self) -> &MatchKind {
-        &self.kind
-    }
     pub(crate) fn get(&self, id: PatternID) -> Pattern<'_> {
         Pattern(&self.by_id[id])
     }

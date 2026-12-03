@@ -50,18 +50,6 @@ impl AddedToken {
         self.rstrip = rstrip;
         self
     }
-
-    #[must_use]
-    pub fn normalized(mut self, normalized: bool) -> Self {
-        self.normalized = normalized;
-        self
-    }
-
-    #[must_use]
-    pub fn special(mut self, special: bool) -> Self {
-        self.special = special;
-        self
-    }
 }
 impl Default for AddedToken {
     fn default() -> Self {
@@ -158,10 +146,6 @@ impl AddedVocabulary {
         self.added_tokens_map.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.added_tokens_map.is_empty()
-    }
-
     pub fn get_vocab(&self) -> &HashMap<String, u32> {
         &self.added_tokens_map
     }
@@ -188,17 +172,9 @@ impl AddedVocabulary {
             .or_else(|| model.id_to_token(id))
     }
 
-    pub fn simple_id_to_token(&self, id: u32) -> Option<String> {
-        self.added_tokens_map_r.get(&id).map(|t| t.content.clone())
-    }
-
     //
     pub fn set_encode_special_tokens(&mut self, value: bool) {
         self.encode_special_tokens = value;
-    }
-
-    pub fn get_encode_special_tokens(&self) -> bool {
-        self.encode_special_tokens
     }
 
     pub fn is_special_token(&self, token: &str) -> bool {

@@ -83,12 +83,6 @@ impl std::fmt::Debug for WordLevel {
     }
 }
 
-impl WordLevel {
-    pub fn builder() -> WordLevelBuilder {
-        WordLevelBuilder::new()
-    }
-}
-
 impl Default for WordLevel {
     fn default() -> Self {
         Self {

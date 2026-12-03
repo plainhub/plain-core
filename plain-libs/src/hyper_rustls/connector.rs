@@ -19,21 +19,6 @@ pub struct HttpsConnector<T> {
     tls_config: Arc<rustls::ClientConfig>,
     server_name_resolver: Arc<dyn ResolveServerName + Sync + Send>,
 }
-impl<T> HttpsConnector<T> {
-    pub fn new(
-        http: T,
-        tls_config: impl Into<Arc<rustls::ClientConfig>>,
-        force_https: bool,
-        server_name_resolver: Arc<dyn ResolveServerName + Send + Sync>,
-    ) -> Self {
-        Self {
-            http,
-            tls_config: tls_config.into(),
-            force_https,
-            server_name_resolver,
-        }
-    }
-}
 impl<T> Service<Uri> for HttpsConnector<T>
 where
     T: Service<Uri>,
@@ -122,11 +107,6 @@ impl ResolveServerName for DefaultServerNameResolver {
 }
 pub struct FixedServerNameResolver {
     name: ServerName<'static>,
-}
-impl FixedServerNameResolver {
-    pub fn new(name: ServerName<'static>) -> Self {
-        Self { name }
-    }
 }
 impl ResolveServerName for FixedServerNameResolver {
     fn resolve(

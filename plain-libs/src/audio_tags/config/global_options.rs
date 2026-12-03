@@ -37,11 +37,6 @@ impl GlobalOptions {
         self.allocation_limit = allocation_limit;
         *self
     }
-
-    pub fn preserve_format_specific_items(&mut self, preserve_format_specific_items: bool) -> Self {
-        self.preserve_format_specific_items = preserve_format_specific_items;
-        *self
-    }
 }
 
 impl Default for GlobalOptions {

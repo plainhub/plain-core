@@ -50,20 +50,6 @@ impl Config {
         self.kind = kind;
         self
     }
-
-    pub fn only_teddy_fat(&mut self, yes: Option<bool>) -> &mut Config {
-        self.only_teddy_fat = yes;
-        self
-    }
-    pub fn only_teddy_256bit(&mut self, yes: Option<bool>) -> &mut Config {
-        self.only_teddy_256bit = yes;
-        self
-    }
-
-    pub fn heuristic_pattern_limits(&mut self, yes: bool) -> &mut Config {
-        self.heuristic_pattern_limits = yes;
-        self
-    }
 }
 #[derive(Clone, Debug)]
 pub struct Builder {
@@ -172,24 +158,6 @@ enum SearchKind {
     RabinKarp,
 }
 impl Searcher {
-    pub fn new<I, P>(patterns: I) -> Option<Searcher>
-    where
-        I: IntoIterator<Item = P>,
-        P: AsRef<[u8]>,
-    {
-        Builder::new().extend(patterns).build()
-    }
-    pub fn config() -> Config {
-        Config::new()
-    }
-    pub fn builder() -> Builder {
-        Builder::new()
-    }
-    #[inline]
-    pub fn find<B: AsRef<[u8]>>(&self, haystack: B) -> Option<Match> {
-        let haystack = haystack.as_ref();
-        self.find_in(haystack, Span::from(0..haystack.len()))
-    }
     #[inline]
     pub fn find_in<B: AsRef<[u8]>>(&self, haystack: B, span: Span) -> Option<Match> {
         let haystack = haystack.as_ref();
@@ -202,27 +170,6 @@ impl Searcher {
             }
             SearchKind::RabinKarp => self.rabinkarp.find_at(&haystack[..span.end], span.start),
         }
-    }
-    #[inline]
-    pub fn find_iter<'a, 'b, B: ?Sized + AsRef<[u8]>>(
-        &'a self,
-        haystack: &'b B,
-    ) -> FindIter<'a, 'b> {
-        let haystack = haystack.as_ref();
-        let span = Span::from(0..haystack.len());
-        FindIter {
-            searcher: self,
-            haystack,
-            span,
-        }
-    }
-    #[inline]
-    pub fn match_kind(&self) -> &MatchKind {
-        self.patterns.match_kind()
-    }
-    #[inline]
-    pub fn minimum_len(&self) -> usize {
-        self.minimum_len
     }
     #[inline]
     pub fn memory_usage(&self) -> usize {
@@ -239,27 +186,6 @@ impl SearchKind {
         match *self {
             SearchKind::Teddy(ref ted) => ted.memory_usage(),
             SearchKind::RabinKarp => 0,
-        }
-    }
-}
-#[derive(Debug)]
-pub struct FindIter<'s, 'h> {
-    searcher: &'s Searcher,
-    haystack: &'h [u8],
-    span: Span,
-}
-impl<'s, 'h> Iterator for FindIter<'s, 'h> {
-    type Item = Match;
-    fn next(&mut self) -> Option<Match> {
-        if self.span.start > self.span.end {
-            return None;
-        }
-        match self.searcher.find_in(self.haystack, self.span) {
-            None => None,
-            Some(m) => {
-                self.span.start = m.end();
-                Some(m)
-            }
         }
     }
 }

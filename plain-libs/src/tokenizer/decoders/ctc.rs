@@ -14,16 +14,6 @@ pub struct CTC {
     pub cleanup: bool,
 }
 
-impl CTC {
-    pub fn new(pad_token: String, word_delimiter_token: String, cleanup: bool) -> Self {
-        Self {
-            pad_token,
-            word_delimiter_token,
-            cleanup,
-        }
-    }
-}
-
 impl Default for CTC {
     fn default() -> Self {
         Self {

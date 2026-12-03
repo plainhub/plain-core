@@ -115,17 +115,6 @@ impl Default for WordPiece {
     }
 }
 
-impl WordPiece {
-    pub fn builder() -> WordPieceBuilder {
-        WordPieceBuilder::new()
-    }
-
-    pub fn from_bytes<P: AsRef<[u8]>>(bytes: P) -> Result<Self> {
-        let tokenizer = crate::serde_json::from_slice(bytes.as_ref())?;
-        Ok(tokenizer)
-    }
-}
-
 impl Model for WordPiece {
     fn get_vocab(&self) -> HashMap<String, u32> {
         self.vocab.clone().into_iter().collect()

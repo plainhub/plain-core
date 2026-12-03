@@ -198,14 +198,6 @@ impl AtomInfo {
             ident: atom_ident,
         }))
     }
-
-    pub(crate) fn header_size(&self) -> u64 {
-        if !self.extended {
-            return ATOM_HEADER_LEN;
-        }
-
-        ATOM_HEADER_LEN + 8
-    }
 }
 
 fn parse_freeform<R>(

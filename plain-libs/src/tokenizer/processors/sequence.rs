@@ -13,18 +13,6 @@ impl Sequence {
     pub fn new(processors: Vec<PostProcessorWrapper>) -> Self {
         Self { processors }
     }
-
-    pub fn get(&self, index: usize) -> Option<&PostProcessorWrapper> {
-        self.processors.get(index)
-    }
-
-    pub fn get_mut(&mut self, index: usize) -> Option<&mut PostProcessorWrapper> {
-        self.processors.get_mut(index)
-    }
-
-    pub fn set_mut(&mut self, index: usize, post_proc: PostProcessorWrapper) {
-        self.processors[index] = post_proc;
-    }
 }
 
 impl AsRef<[PostProcessorWrapper]> for Sequence {

@@ -776,12 +776,6 @@ where
     pub fn recv_eof(&mut self, clear_pending_accept: bool) -> Result<(), ()> {
         self.as_dyn().recv_eof(clear_pending_accept)
     }
-    pub(crate) fn max_send_streams(&self) -> usize {
-        self.inner.lock().unwrap().counts.max_send_streams()
-    }
-    pub(crate) fn max_recv_streams(&self) -> usize {
-        self.inner.lock().unwrap().counts.max_recv_streams()
-    }
     pub fn has_streams(&self) -> bool {
         let me = self.inner.lock().unwrap();
         me.counts.has_streams()
@@ -868,30 +862,6 @@ impl<B> StreamRef<B> {
             }
         }
     }
-    pub fn send_informational_headers(&mut self, frame: frame::Headers) -> Result<(), UserError> {
-        let mut me = self.opaque.inner.lock().unwrap();
-        let me = &mut *me;
-        let stream = me.store.resolve(self.opaque.key);
-        let actions = &mut me.actions;
-        let mut send_buffer = self.send_buffer.inner.lock().unwrap();
-        let send_buffer = &mut *send_buffer;
-        me.counts.transition(stream, |counts, stream| {
-            debug_assert!(
-                frame.is_informational(),
-                "Frame must be informational after conversion from informational response"
-            );
-            if frame.is_end_stream() {
-                return Err(UserError::UnexpectedFrameType);
-            }
-            actions.send.send_interim_informational_headers(
-                frame,
-                send_buffer,
-                stream,
-                counts,
-                &mut actions.task,
-            )
-        })
-    }
     pub fn send_response(
         &mut self,
         mut response: Response<()>,
@@ -909,52 +879,6 @@ impl<B> StreamRef<B> {
             actions
                 .send
                 .send_headers(frame, send_buffer, stream, counts, &mut actions.task)
-        })
-    }
-    pub fn send_push_promise(
-        &mut self,
-        mut request: Request<()>,
-    ) -> Result<StreamRef<B>, UserError> {
-        request.extensions_mut().clear();
-        let mut me = self.opaque.inner.lock().unwrap();
-        let me = &mut *me;
-        let mut send_buffer = self.send_buffer.inner.lock().unwrap();
-        let send_buffer = &mut *send_buffer;
-        let actions = &mut me.actions;
-        let promised_id = actions.send.reserve_local()?;
-        let child_key = {
-            let mut child_stream = me.store.insert(
-                promised_id,
-                Stream::new(
-                    promised_id,
-                    actions.send.init_window_sz(),
-                    actions.recv.init_window_sz(),
-                ),
-            );
-            child_stream.state.reserve_local()?;
-            child_stream.is_pending_push = true;
-            child_stream.key()
-        };
-        let pushed = {
-            let mut stream = me.store.resolve(self.opaque.key);
-            let frame =
-                crate::h2::server::Peer::convert_push_message(stream.id, promised_id, request)?;
-            actions
-                .send
-                .send_push_promise(frame, send_buffer, &mut stream, &mut actions.task)
-        };
-        if let Err(err) = pushed {
-            let mut child_stream = me.store.resolve(child_key);
-            child_stream.unlink();
-            child_stream.remove();
-            return Err(err);
-        }
-        me.refs += 1;
-        let opaque =
-            OpaqueStreamRef::new(self.opaque.inner.clone(), &mut me.store.resolve(child_key));
-        Ok(StreamRef {
-            opaque,
-            send_buffer: self.send_buffer.clone(),
         })
     }
     pub fn take_request(&self) -> Request<()> {
@@ -1000,9 +924,6 @@ impl<B> StreamRef<B> {
     pub fn clone_to_opaque(&self) -> OpaqueStreamRef {
         self.opaque.clone()
     }
-    pub fn stream_id(&self) -> StreamId {
-        self.opaque.stream_id()
-    }
 }
 impl<B> Clone for StreamRef<B> {
     fn clone(&self) -> Self {
@@ -1025,32 +946,6 @@ impl OpaqueStreamRef {
         let me = &mut *me;
         let mut stream = me.store.resolve(self.key);
         me.actions.recv.poll_response(cx, &mut stream)
-    }
-    pub fn poll_informational(
-        &mut self,
-        cx: &Context,
-    ) -> Poll<Option<Result<Response<()>, proto::Error>>> {
-        let mut me = self.inner.lock().unwrap();
-        let me = &mut *me;
-        let mut stream = me.store.resolve(self.key);
-        me.actions.recv.poll_informational(cx, &mut stream)
-    }
-    pub fn poll_pushed(
-        &mut self,
-        cx: &Context,
-    ) -> Poll<Option<Result<(Request<()>, OpaqueStreamRef), proto::Error>>> {
-        let mut me = self.inner.lock().unwrap();
-        let me = &mut *me;
-        let mut stream = me.store.resolve(self.key);
-        me.actions
-            .recv
-            .poll_pushed(cx, &mut stream)
-            .map_ok(|(h, key)| {
-                me.refs += 1;
-                let opaque_ref =
-                    OpaqueStreamRef::new(self.inner.clone(), &mut me.store.resolve(key));
-                (h, opaque_ref)
-            })
     }
     pub fn is_end_stream(&self) -> bool {
         let mut me = self.inner.lock().unwrap();
@@ -1082,18 +977,6 @@ impl OpaqueStreamRef {
         let mut stream = me.store.resolve(self.key);
         me.actions.recv.poll_trailers(cx, &mut stream)
     }
-    pub(crate) fn available_recv_capacity(&self) -> isize {
-        let me = self.inner.lock().unwrap();
-        let me = &*me;
-        let stream = &me.store[self.key];
-        stream.recv_flow.available().into()
-    }
-    pub(crate) fn used_recv_capacity(&self) -> WindowSize {
-        let me = self.inner.lock().unwrap();
-        let me = &*me;
-        let stream = &me.store[self.key];
-        stream.in_flight_recv_data
-    }
     pub fn release_capacity(&mut self, capacity: WindowSize) -> Result<(), UserError> {
         let mut me = self.inner.lock().unwrap();
         let me = &mut *me;
@@ -1110,9 +993,6 @@ impl OpaqueStreamRef {
         me.actions
             .recv
             .clear_recv_buffer(&mut stream, &mut me.actions.task, &mut me.counts);
-    }
-    pub fn stream_id(&self) -> StreamId {
-        self.inner.lock().unwrap().store[self.key].id
     }
 }
 impl fmt::Debug for OpaqueStreamRef {

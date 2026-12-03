@@ -1,48 +1,18 @@
-use crate::regex_engine::automata::nfa::thompson::{
-    compiler::{Compiler, Config},
-    error::BuildError,
-};
-use crate::regex_engine::automata::{
-    nfa::thompson::builder::Builder,
-    util::{
-        alphabet::{self, ByteClassSet, ByteClasses},
-        captures::{GroupInfo, GroupInfoError},
-        look::{Look, LookMatcher, LookSet},
-        primitives::{IteratorIndexExt, PatternID, PatternIDIter, SmallIndex, StateID},
-        sparse_set::SparseSet,
-    },
+use crate::regex_engine::automata::nfa::thompson::{compiler::Compiler, error::BuildError};
+use crate::regex_engine::automata::util::{
+    alphabet::{self, ByteClassSet, ByteClasses},
+    captures::{GroupInfo, GroupInfoError},
+    look::{Look, LookMatcher, LookSet},
+    primitives::{IteratorIndexExt, PatternID, PatternIDIter, SmallIndex, StateID},
+    sparse_set::SparseSet,
 };
 use core::{fmt, mem};
 use std::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 #[derive(Clone)]
 pub struct NFA(Arc<Inner>);
 impl NFA {
-    pub fn new(pattern: &str) -> Result<NFA, BuildError> {
-        NFA::compiler().build(pattern)
-    }
     pub fn new_many<P: AsRef<str>>(patterns: &[P]) -> Result<NFA, BuildError> {
         NFA::compiler().build_many(patterns)
-    }
-    pub fn always_match() -> NFA {
-        let mut builder = Builder::new();
-        let pid = builder.start_pattern().unwrap();
-        assert_eq!(pid.as_usize(), 0);
-        let start_id = builder.add_capture_start(StateID::ZERO, 0, None).unwrap();
-        let end_id = builder.add_capture_end(StateID::ZERO, 0).unwrap();
-        let match_id = builder.add_match().unwrap();
-        builder.patch(start_id, end_id).unwrap();
-        builder.patch(end_id, match_id).unwrap();
-        let pid = builder.finish_pattern(start_id).unwrap();
-        assert_eq!(pid.as_usize(), 0);
-        builder.build(start_id, start_id).unwrap()
-    }
-    pub fn never_match() -> NFA {
-        let mut builder = Builder::new();
-        let sid = builder.add_fail().unwrap();
-        builder.build(sid, sid).unwrap()
-    }
-    pub fn config() -> Config {
-        Config::new()
     }
     pub fn compiler() -> Compiler {
         Compiler::new()
@@ -88,10 +58,6 @@ impl NFA {
     #[inline]
     pub fn group_info(&self) -> &GroupInfo {
         &self.0.group_info()
-    }
-    #[inline]
-    pub fn has_capture(&self) -> bool {
-        self.0.has_capture
     }
     #[inline]
     pub fn has_empty(&self) -> bool {

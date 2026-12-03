@@ -3,7 +3,7 @@ mod compress;
 mod decompress;
 mod huffman;
 mod tables;
-pub use compress::{Compressor, StoredOnlyCompressor, compress_to_vec};
+pub use compress::{Compressor, StoredOnlyCompressor};
 pub use decompress::{
     BoundedDecompressionError, DecompressionError, Decompressor, decompress_to_vec,
     decompress_to_vec_bounded,

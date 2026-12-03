@@ -3,7 +3,7 @@ use crate::zip::extra_fields::ExtraFields;
 use crate::zip::format::aes::{AesMode, AesVendorVersion};
 use crate::zip::format::blocks::{FixedSizeBlock, ZipLocalEntryBlock};
 use crate::zip::format::data_descriptor::{
-    Zip64DataDescriptorBlock, ZipDataDescriptor, ZipDataDescriptorBlock,
+    Zip64DataDescriptorBlock, ZipDataDescriptorBlock,
 };
 use crate::zip::format::ffi;
 use crate::zip::format::flags::ZipFileFlags;
@@ -14,7 +14,7 @@ use crate::zip::format::functions::{
 use crate::zip::format::magic::Magic;
 use crate::zip::format::system::System;
 use crate::zip::format::{ZIP64_BYTES_THR, ZIP64_BYTES_THR_U32};
-use crate::zip::path::{enclosed_name, file_name_sanitized};
+use crate::zip::path::enclosed_name;
 use crate::zip::read::readers::{SeekableTake, ZipFileReader, make_crypto_reader, make_reader};
 use crate::zip::read::{HeaderConsistencyMetadata, HeaderDataDescriptorMetadata};
 use crate::zip::result::{ZipError, ZipResult, invalid};
@@ -235,13 +235,6 @@ impl ZipFileData {
     pub(crate) fn is_dir(&self, file_name: &[u8]) -> bool {
         is_dir(file_name)
     }
-    pub(crate) fn file_name_sanitized(&self, file_name: &str) -> PathBuf {
-        let no_null_filename = match file_name.find('\0') {
-            Some(index) => &file_name[0..index],
-            None => file_name,
-        };
-        file_name_sanitized(no_null_filename)
-    }
     pub(crate) fn enclosed_name(&self, file_name: &str) -> Option<PathBuf> {
         if file_name.contains('\0') {
             return None;
@@ -439,62 +432,6 @@ impl ZipFileData {
             crc32: self.crc32,
             compressed_size: self.compressed_size,
             uncompressed_size: self.uncompressed_size,
-        }
-    }
-    pub(crate) fn get_data_descriptor<R: Read + Seek>(
-        &self,
-        mut reader: &mut R,
-    ) -> ZipResult<Option<ZipDataDescriptor>> {
-        if !self.is_using_data_descriptor() {
-            return Ok(None);
-        }
-        let current = reader.stream_position()?;
-        match self.data_start(&mut reader) {
-            Ok(data_start) => {
-                let is_zip64 = self.compressed_size >= ZIP64_BYTES_THR
-                    || self.uncompressed_size >= ZIP64_BYTES_THR
-                    || self
-                        .extra_fields
-                        .inner
-                        .iter()
-                        .any(|e| matches!(e, ExtraField::Zip64ExtendedInformation(_)));
-                let desc_start = data_start.checked_add(self.compressed_size).ok_or(
-                    ZipError::InvalidArchive(Cow::Borrowed("Data descriptor offset overflows u64")),
-                )?;
-                reader.seek(SeekFrom::Start(desc_start))?;
-                let res = if is_zip64 {
-                    let mut buff: [u8; 24] = [0; Zip64DataDescriptorBlock::SIZE];
-                    if let Err(err) = reader.read_exact(&mut buff) {
-                        Err(err)
-                    } else {
-                        Ok(ZipDataDescriptor::Zip64DataDescriptorBlock(
-                            Zip64DataDescriptorBlock::parse(&buff)
-                                .map_err(|s| ZipError::InvalidArchive(Cow::Borrowed(s)))?,
-                        ))
-                    }
-                } else {
-                    let mut buff: [u8; 16] = [0; ZipDataDescriptorBlock::SIZE];
-                    if let Err(err) = reader.read_exact(&mut buff) {
-                        Err(err)
-                    } else {
-                        Ok(ZipDataDescriptor::ZipDataDescriptorBlock(
-                            ZipDataDescriptorBlock::parse(&buff)
-                                .map_err(|s| ZipError::InvalidArchive(Cow::Borrowed(s)))?,
-                        ))
-                    }
-                };
-                match res {
-                    Ok(data_desc) => {
-                        reader.seek(SeekFrom::Start(current))?;
-                        Ok(Some(data_desc))
-                    }
-                    Err(err) => {
-                        reader.seek(SeekFrom::Start(current))?;
-                        Err(err.into())
-                    }
-                }
-            }
-            Err(_err) => Ok(None),
         }
     }
 }

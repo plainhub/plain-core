@@ -61,40 +61,6 @@ impl From<WavProperties> for FileProperties {
     }
 }
 
-impl WavProperties {
-    pub fn duration(&self) -> Duration {
-        self.duration
-    }
-
-    pub fn overall_bitrate(&self) -> u32 {
-        self.overall_bitrate
-    }
-
-    pub fn bitrate(&self) -> u32 {
-        self.audio_bitrate
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    pub fn bit_depth(&self) -> u8 {
-        self.bit_depth
-    }
-
-    pub fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    pub fn channel_mask(&self) -> Option<ChannelMask> {
-        self.channel_mask
-    }
-
-    pub fn format(&self) -> &WavFormat {
-        &self.format
-    }
-}
-
 #[derive(Copy, Clone, Debug)]
 struct ExtensibleFmtChunk {
     valid_bits_per_sample: u16,

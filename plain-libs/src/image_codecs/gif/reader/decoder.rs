@@ -142,45 +142,6 @@ pub struct FrameDecoder {
     pixel_converter: PixelConverter,
     memory_limit: MemoryLimit,
 }
-impl FrameDecoder {
-    #[inline]
-    #[must_use]
-    pub fn new(options: DecodeOptions) -> Self {
-        Self {
-            lzw_reader: LzwReader::new(options.check_for_end_code),
-            pixel_converter: PixelConverter::new(options.color_output),
-            memory_limit: options.memory_limit.clone(),
-        }
-    }
-    #[inline]
-    pub fn set_global_palette(&mut self, palette: Vec<u8>) {
-        self.pixel_converter.set_global_palette(palette);
-    }
-
-    pub fn decode_lzw_encoded_frame_into_buffer(
-        &mut self,
-        frame: &Frame<'_>,
-        buf: &mut [u8],
-    ) -> Result<(), DecodingError> {
-        let (&min_code_size, mut data) = frame.buffer.split_first().unwrap_or((&2, &[]));
-        self.lzw_reader.reset(min_code_size)?;
-        let lzw_reader = &mut self.lzw_reader;
-        self.pixel_converter
-            .read_into_buffer(frame, buf, &mut move |out| loop {
-                let (bytes_read, bytes_written, status) = lzw_reader.decode_bytes(data, out)?;
-                data = data.get(bytes_read..).unwrap_or_default();
-                if bytes_written > 0 || matches!(status, LzwStatus::NoProgress) {
-                    return Ok(bytes_written);
-                }
-            })?;
-        Ok(())
-    }
-    #[inline]
-    #[must_use]
-    pub fn buffer_size(&self, frame: &Frame<'_>) -> usize {
-        self.pixel_converter.buffer_size(frame).unwrap()
-    }
-}
 struct LzwReader {
     decoder: Option<LzwDecoder>,
     min_code_size: u8,
@@ -309,11 +270,6 @@ impl OutputBuffer<'_> {
     }
 }
 impl StreamingDecoder {
-    #[must_use]
-    pub fn new() -> Self {
-        let options = DecodeOptions::new();
-        Self::with_options(&options)
-    }
     pub(crate) fn with_options(options: &DecodeOptions) -> Self {
         Self {
             internal_buffer: [0; 9],
@@ -363,11 +319,6 @@ impl StreamingDecoder {
     pub fn current_frame_mut(&mut self) -> &mut Frame<'static> {
         self.current.as_mut().unwrap()
     }
-    #[track_caller]
-    #[must_use]
-    pub fn current_frame(&self) -> &Frame<'static> {
-        self.current.as_ref().unwrap()
-    }
     #[inline(always)]
     fn try_current_frame(&mut self) -> Result<&mut Frame<'static>, DecodingError> {
         self.current
@@ -381,10 +332,6 @@ impl StreamingDecoder {
     #[must_use]
     pub fn height(&self) -> u16 {
         self.height
-    }
-    #[must_use]
-    pub fn version(&self) -> Version {
-        self.version
     }
     #[inline]
     fn next_state(

@@ -10,12 +10,6 @@ pub struct Sequence {
     normalizers: Vec<NormalizerWrapper>,
 }
 
-impl Sequence {
-    pub fn new(normalizers: Vec<NormalizerWrapper>) -> Self {
-        Self { normalizers }
-    }
-}
-
 impl AsRef<[NormalizerWrapper]> for Sequence {
     fn as_ref(&self) -> &[NormalizerWrapper] {
         &self.normalizers

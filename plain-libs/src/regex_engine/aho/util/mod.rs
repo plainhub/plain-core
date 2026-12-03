@@ -1,5 +1,4 @@
 pub(crate) mod alphabet;
-pub(crate) mod buffer;
 pub(crate) mod byte_frequencies;
 pub(crate) mod debug;
 pub(crate) mod error;

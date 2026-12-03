@@ -96,19 +96,7 @@ impl DecodeOptions {
     pub fn set_color_output(&mut self, color: ColorOutput) {
         self.color_output = color;
     }
-    pub fn set_memory_limit(&mut self, limit: MemoryLimit) {
-        self.memory_limit = limit;
-    }
-    pub fn check_frame_consistency(&mut self, check: bool) {
-        self.check_frame_consistency = check;
-    }
-    pub fn skip_frame_decoding(&mut self, skip: bool) {
-        self.skip_frame_decoding = skip;
-    }
 
-    pub fn allow_unknown_blocks(&mut self, check: bool) {
-        self.allow_unknown_blocks = check;
-    }
     pub fn read_info<R: Read>(self, r: R) -> Result<Decoder<R>, DecodingError> {
         Decoder::with_no_init(r, StreamingDecoder::with_options(&self), self).init()
     }
@@ -142,9 +130,6 @@ impl<R: Read> ReadDecoder<R> {
             }
         }
         Ok(None)
-    }
-    fn into_inner(self) -> io::BufReader<R> {
-        self.reader
     }
     fn decode_next_bytes(&mut self, out: &mut OutputBuffer<'_>) -> Result<usize, DecodingError> {
         match self.decode_next(out)? {
@@ -180,15 +165,6 @@ impl<R> Decoder<R>
 where
     R: Read,
 {
-    #[inline]
-    pub fn new(reader: R) -> Result<Self, DecodingError> {
-        DecodeOptions::new().read_info(reader)
-    }
-    #[must_use]
-    #[inline]
-    pub fn build() -> DecodeOptions {
-        DecodeOptions::new()
-    }
     fn with_no_init(reader: R, decoder: StreamingDecoder, options: DecodeOptions) -> Self {
         Self {
             decoder: ReadDecoder {
@@ -382,28 +358,10 @@ where
             }
         }
     }
-    pub fn fill_buffer(&mut self, buf: &mut [u8]) -> Result<bool, DecodingError> {
-        self.pixel_converter
-            .fill_buffer(&self.current_frame, buf, &mut |out| {
-                self.decoder.decode_next_bytes(out)
-            })
-    }
     pub fn buffer_size(&self) -> usize {
         self.pixel_converter
             .buffer_size(&self.current_frame)
             .unwrap()
-    }
-    pub fn line_length(&self) -> usize {
-        self.pixel_converter.line_length(&self.current_frame)
-    }
-    #[inline]
-    pub fn palette(&self) -> Result<&[u8], DecodingError> {
-        Ok(match self.current_frame.palette {
-            Some(ref table) => table,
-            None => self.global_palette().ok_or_else(|| {
-                DecodingError::format("no color table available for current frame")
-            })?,
-        })
     }
     pub fn global_palette(&self) -> Option<&[u8]> {
         self.pixel_converter.global_palette()
@@ -426,12 +384,6 @@ where
     pub fn icc_profile(&self) -> Option<&[u8]> {
         self.icc_profile.as_deref()
     }
-    pub fn into_inner(self) -> io::BufReader<R> {
-        self.decoder.into_inner()
-    }
-    pub fn bg_color(&self) -> Option<usize> {
-        self.bg_color.map(|v| v as usize)
-    }
     #[inline]
     pub fn repeat(&self) -> Repeat {
         self.repeat
@@ -451,11 +403,6 @@ impl<R: Read> IntoIterator for Decoder<R> {
 pub struct DecoderIter<R: Read> {
     inner: Decoder<R>,
     ended: bool,
-}
-impl<R: Read> DecoderIter<R> {
-    pub fn into_inner(self) -> io::BufReader<R> {
-        self.inner.into_inner()
-    }
 }
 impl<R: Read> FusedIterator for DecoderIter<R> {}
 impl<R: Read> Iterator for DecoderIter<R> {

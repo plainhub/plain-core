@@ -31,46 +31,6 @@ pub const ROOT_STREAM_ID: u32 = 0;
 pub const MAX_REGULAR_STREAM_ID: u32 = 0xfffffffa;
 pub const NO_STREAM: u32 = 0xffffffff;
 
-pub(crate) fn prettify(sectors: &[u32]) -> Vec<Sector> {
-    let mut fmt = Vec::new();
-    for s in sectors.iter() {
-        match *s {
-            END_OF_CHAIN => fmt.push(Sector::End),
-            FREE_SECTOR => {
-                if let Some(Sector::Free(i)) = fmt.last_mut() {
-                    *i += 1;
-                    continue;
-                }
-                fmt.push(Sector::Free(1));
-            }
-            DIFAT_SECTOR => {
-                if let Some(Sector::Difat(i)) = fmt.last_mut() {
-                    *i += 1;
-                    continue;
-                }
-                fmt.push(Sector::Difat(1));
-            }
-            FAT_SECTOR => {
-                if let Some(Sector::Fat(i)) = fmt.last_mut() {
-                    *i += 1;
-                    continue;
-                }
-                fmt.push(Sector::Fat(1));
-            }
-            i => {
-                if let Some(Sector::Range(_, end)) = fmt.last_mut() {
-                    if *end + 1 == i {
-                        *end += 1;
-                        continue;
-                    }
-                }
-                fmt.push(Sector::Range(i, i));
-            }
-        };
-    }
-    fmt
-}
-
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Sector {
     // number of contiguous free sectors
@@ -81,18 +41,6 @@ pub(crate) enum Sector {
     // number of contiguous difat sectors
     Difat(usize),
     Range(u32, u32),
-}
-
-impl Sector {
-    pub(crate) fn new(i: u32) -> Sector {
-        match i {
-            END_OF_CHAIN => Sector::End,
-            FREE_SECTOR => Sector::Free(1),
-            DIFAT_SECTOR => Sector::Difat(1),
-            FAT_SECTOR => Sector::Fat(1),
-            i => Sector::Range(i, i),
-        }
-    }
 }
 
 impl std::fmt::Debug for Sector {

@@ -71,18 +71,6 @@ pub struct Sps {
     pub transform_bypass: bool,
 }
 impl Sps {
-    pub fn coded_width(&self) -> usize {
-        self.pic_width_in_mbs * 16
-    }
-    pub fn coded_height(&self) -> usize {
-        self.pic_height_in_mbs * 16
-    }
-    pub fn display_width(&self) -> usize {
-        self.coded_width() - 2 * (self.frame_crop_left + self.frame_crop_right) as usize
-    }
-    pub fn display_height(&self) -> usize {
-        self.coded_height() - 2 * (self.frame_crop_top + self.frame_crop_bottom) as usize
-    }
     pub fn parse(rbsp: &[u8]) -> Result<Self, DecodeError> {
         let mut r = BitReader::new(rbsp);
         let profile_idc = r.read_bits(8)? as u8;

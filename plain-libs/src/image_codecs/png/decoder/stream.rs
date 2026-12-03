@@ -342,21 +342,8 @@ impl Default for DecodeOptions {
     }
 }
 impl DecodeOptions {
-    pub fn set_ignore_adler32(&mut self, ignore_adler32: bool) {
-        self.ignore_adler32 = ignore_adler32;
-    }
-    pub fn set_ignore_crc(&mut self, ignore_crc: bool) {
-        self.ignore_crc = ignore_crc;
-    }
-
     pub fn set_ignore_text_chunk(&mut self, ignore_text_chunk: bool) {
         self.ignore_text_chunk = ignore_text_chunk;
-    }
-    pub fn set_ignore_iccp_chunk(&mut self, ignore_iccp_chunk: bool) {
-        self.ignore_iccp_chunk = ignore_iccp_chunk;
-    }
-    pub fn set_skip_ancillary_crc_failures(&mut self, skip_ancillary_crc_failures: bool) {
-        self.skip_ancillary_crc_failures = skip_ancillary_crc_failures;
     }
 }
 pub struct StreamingDecoder {
@@ -412,37 +399,8 @@ impl StreamingDecoder {
             limits: Limits { bytes: usize::MAX },
         }
     }
-    pub fn reset(&mut self) {
-        self.state = Some(State::new_u32(U32ValueKind::Signature1stU32));
-        self.current_chunk.crc = Crc32::new();
-        self.current_chunk.remaining = 0;
-        self.current_chunk.raw_bytes.clear();
-        self.inflater.reset();
-        self.info = None;
-        self.current_seq_no = None;
-        self.have_idat = false;
-    }
-    pub fn info(&self) -> Option<&Info<'static>> {
-        self.info.as_ref()
-    }
     pub fn set_ignore_text_chunk(&mut self, ignore_text_chunk: bool) {
         self.decode_options.set_ignore_text_chunk(ignore_text_chunk);
-    }
-    pub fn set_ignore_iccp_chunk(&mut self, ignore_iccp_chunk: bool) {
-        self.decode_options.set_ignore_iccp_chunk(ignore_iccp_chunk);
-    }
-    pub fn ignore_adler32(&self) -> bool {
-        self.inflater.ignore_adler32()
-    }
-    pub fn set_ignore_adler32(&mut self, ignore_adler32: bool) -> bool {
-        self.inflater.set_ignore_adler32(ignore_adler32)
-    }
-    pub fn set_ignore_crc(&mut self, ignore_crc: bool) {
-        self.decode_options.set_ignore_crc(ignore_crc)
-    }
-    pub fn set_skip_ancillary_crc_failures(&mut self, skip_ancillary_crc_failures: bool) {
-        self.decode_options
-            .set_skip_ancillary_crc_failures(skip_ancillary_crc_failures)
     }
     pub fn update(
         &mut self,

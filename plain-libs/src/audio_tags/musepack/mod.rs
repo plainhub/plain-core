@@ -58,12 +58,6 @@ pub struct MpcFile {
     pub(crate) properties: MpcProperties,
 }
 
-impl MpcFile {
-    pub fn stream_version(&self) -> MpcStreamVersion {
-        self.stream_version
-    }
-}
-
 crate::audio_tags::macros::impl_audio_file!(MpcFile, MpcProperties, read::read_from);
 impl From<MpcFile> for crate::audio_tags::file::TaggedFile {
     fn from(input: MpcFile) -> Self {
@@ -82,13 +76,5 @@ impl From<MpcFile> for crate::audio_tags::file::TaggedFile {
             input.properties.into(),
             tags,
         )
-    }
-}
-impl MpcFile {
-    pub fn id3v2_mut(&mut self) -> Option<&mut Id3v2Tag> {
-        self.id3v2_tag.as_mut()
-    }
-    pub fn set_id3v2(&mut self, tag: Id3v2Tag) -> Option<Id3v2Tag> {
-        self.id3v2_tag.replace(tag)
     }
 }

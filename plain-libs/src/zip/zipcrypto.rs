@@ -39,13 +39,6 @@ impl ZipCryptoKeys {
             key_2: Wrapping(Self::INITIAL_KEY_2),
         }
     }
-    pub const fn of(key_0: u32, key_1: u32, key_2: u32) -> ZipCryptoKeys {
-        ZipCryptoKeys {
-            key_0: Wrapping(key_0),
-            key_1: Wrapping(key_1),
-            key_2: Wrapping(key_2),
-        }
-    }
     fn update(&mut self, input: u8) {
         self.key_0 = ZipCryptoKeys::crc32(self.key_0, input);
         self.key_1 =
@@ -168,9 +161,6 @@ impl<R: std::io::Read> std::io::Read for ZipCryptoReaderValid<R> {
 impl<R: std::io::Read> ZipCryptoReaderValid<R> {
     pub fn into_inner(self) -> R {
         self.reader.file
-    }
-    pub fn inner(&self) -> &R {
-        &self.reader.file
     }
 }
 static CRC_TABLE: [u32; 256] = [

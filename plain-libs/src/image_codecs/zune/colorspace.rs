@@ -27,9 +27,6 @@ impl ColorSpace {
             Self::MultiBand(n) => n.get() as usize,
         }
     }
-    pub const fn has_alpha(&self) -> bool {
-        matches!(self, Self::RGBA | Self::LumaA | Self::BGRA | Self::ARGB)
-    }
 }
 pub static ALL_COLORSPACES: [ColorSpace; 12] = [
     ColorSpace::RGB,
