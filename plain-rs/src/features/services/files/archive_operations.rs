@@ -443,6 +443,7 @@ pub async fn pack(
     .await
     .map_err(|error| error.to_string())??;
     let (path, files) = output.keep();
+    platform.invalidate_mount_size(&path);
     platform
         .scan(&files)
         .await
@@ -472,6 +473,7 @@ pub async fn unpack(
     .await
     .map_err(|error| error.to_string())??;
     let (path, files) = output.keep();
+    platform.invalidate_mount_size(&path);
     platform
         .scan(&files)
         .await

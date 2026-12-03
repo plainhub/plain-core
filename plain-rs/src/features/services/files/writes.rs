@@ -17,6 +17,7 @@ pub async fn execute(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
+    platform.invalidate_mount_size(std::path::Path::new(&path));
     platform
         .scan(std::slice::from_ref(&path))
         .await

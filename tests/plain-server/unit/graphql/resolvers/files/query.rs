@@ -420,6 +420,11 @@ async fn remote_home_stats_without_files_permission_skip_mount_reads() {
     ).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(response.data.into_json().unwrap(), json!({"noteCount":0, "mounts":[]}));
+    let refresh = schema.execute(
+        plain_graphql::Request::new("mutation { refreshMountSizes }")
+            .data(crate::graphql::executor::RequestOrigin::Remote),
+    ).await;
+    assert!(!refresh.errors.is_empty());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 

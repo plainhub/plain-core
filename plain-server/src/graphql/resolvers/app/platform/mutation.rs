@@ -21,6 +21,15 @@ impl PlatformMutation {
         .await?)
     }
 
+    async fn refresh_mount_sizes(&self, ctx: &Context<'_>) -> Result<bool> {
+        let state = ctx.data::<ServerState>()?;
+        crate::http::auth::public_gate::require(ctx, &state.prefs, &[AccessFeature::Files])?;
+        state.file_platform.mounts_with_sizes(
+            plain_rs::features::services::files::mounts::SizeRequest::Refresh(&state.events),
+        ).await?;
+        Ok(true)
+    }
+
     async fn set_mount_alias(
         &self,
         ctx: &Context<'_>,

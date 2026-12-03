@@ -346,6 +346,7 @@ pub(crate) async fn upload(State(state): State<ServerState>, request: Request) -
                         format!("Failed to move uploaded file into place: {error}"),
                     );
                 }
+                state.file_platform.invalidate_mount_size(&destination);
                 let _ = state.events.send(plain_rs::infrastructure::events::WsEvent::mounts_changed());
                 if let Err(error) = state
                     .file_platform

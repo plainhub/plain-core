@@ -19,6 +19,7 @@ pub struct FilePlatform {
     pub(super) db: Arc<Db>,
     pub recent_files: Arc<crate::features::recent_files::RecentFiles>,
     directory: PathBuf,
+    pub(super) mount_sizes: Arc<std::sync::Mutex<super::mounts::Sizes>>,
     protected_files: ExcludedPaths,
     cache: PathBuf,
     pub(super) private_roots: std::result::Result<[PathBuf; 2], String>,
@@ -89,6 +90,7 @@ impl FilePlatform {
         protected_files.sort_unstable();
         protected_files.dedup();
         Self {
+            mount_sizes: Default::default(),
             protected_files: ExcludedPaths::new(
                 protected_files.into(),
                 private_roots

@@ -13,6 +13,7 @@ use plain_rs::features::access::AccessFeature;
 use plain_rs::features::prefs::Prefs;
 use plain_rs::features::prefs::settings::FileSortBy;
 use plain_rs::features::services::files::browse as file_reads;
+use plain_rs::features::services::files::mounts::SizeRequest;
 use plain_rs::features::services::files::platform::FilePlatform;
 use plain_rs::infrastructure::db::Db;
 use plain_rs::infrastructure::types::{Instant, Long};
@@ -67,7 +68,7 @@ impl FilesQuery {
     }
 
     async fn mounts(&self, ctx: &Context<'_>) -> plain_graphql::Result<Vec<Mount>> {
-        mounts_snapshot(public_gate::is_local(ctx), prefs(ctx), ctx.data::<Arc<FilePlatform>>()?).await
+        mounts_snapshot(public_gate::is_local(ctx), prefs(ctx), ctx.data::<Arc<FilePlatform>>()?, SizeRequest::Cached).await
     }
 
     /// Recently-opened files. Reading them is a storage read, so this one
@@ -364,11 +365,12 @@ pub(crate) async fn mounts_snapshot(
     local: bool,
     prefs: &Prefs,
     platform: &FilePlatform,
+    sizes: SizeRequest<'_>,
 ) -> plain_graphql::Result<Vec<Mount>> {
     if !local && !plain_rs::features::services::device::access::is_enabled(prefs, &[STORAGE]) {
         return Ok(Vec::new());
     }
-    Ok(rows(&platform.mounts().await?, mount))
+    Ok(rows(&platform.mounts_with_sizes(sizes).await?, mount))
 }
 
 fn mount(item: &Value) -> Mount {

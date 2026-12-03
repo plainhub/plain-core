@@ -5,14 +5,19 @@ use plain_libs::serde_json::{Value, json};
 async fn mount_alias_snapshot_starts_current_and_tracks_committed_changes() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let source = directory.path().join("source");
-    std::fs::create_dir(&source).unwrap();
+    std::fs::create_dir_all(source.join("nested")).unwrap();
+    std::fs::write(source.join("nested/test"), b"abc").unwrap();
+    std::fs::write(source.join(".hidden"), b"de").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&source, source.join("loop")).unwrap();
     let server = ContentServer::open(&directory.path().join("core")).unwrap();
     let state = server.runtime_state();
+    let bookmark = state.db.save_volume_bookmark(None, source.to_str().unwrap(), b"fixture").unwrap();
     state.file_platform.use_sdk_for_test();
     let host = state.host.clone();
     let (generation, mut incoming) = host.connect();
     let (reported, facts) = tokio::sync::watch::channel(json!([
-        {"id":"fixture-mount","name":"Folder","path":source}
+        {"bookmarkId":bookmark.id,"name":"Folder","path":source,"driveType":"INTERNAL_STORAGE"}
     ]));
     let provider = tokio::spawn(async move {
         while let Some(request) = incoming.recv().await {
@@ -27,9 +32,10 @@ async fn mount_alias_snapshot_starts_current_and_tracks_committed_changes() {
     let executor = server.native_graphql().unwrap();
     let handle = executor.open_subscriptions(Default::default()).unwrap();
     let session = executor.subscription_session(handle).unwrap();
-    session.send(&json!({"type":"subscribe","id":"mounts","payload":{
+    let subscribe = |id: &str| session.send(&json!({"type":"subscribe","id":id,"payload":{
         "query":"subscription { mountsChanged { id name totalBytes usedBytes } }"
     }}).to_string()).unwrap();
+    subscribe("mounts");
     let next_mounts = || async {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
@@ -42,13 +48,29 @@ async fn mount_alias_snapshot_starts_current_and_tracks_committed_changes() {
             }
         }).await.unwrap()
     };
-    assert_eq!(next_mounts().await, json!([{"id":"fixture-mount","name":"Folder","totalBytes":null,"usedBytes":null}]));
-    let renamed = executor.execute(r#"mutation { setMountAlias(id:"fixture-mount", alias:"New title") }"#.into()).await;
+    assert_eq!(next_mounts().await, json!([{"id":bookmark.id,"name":"Folder","totalBytes":null,"usedBytes":null}]));
+    assert_eq!(next_mounts().await[0]["usedBytes"], 5);
+    std::fs::write(source.join("nested/test"), b"changed").unwrap();
+    let rename = |alias: &str| plain_graphql::Request::new(
+        "mutation($id:ID!, $alias:String!) { setMountAlias(id:$id, alias:$alias) }"
+    ).variables(plain_graphql::Variables::from_json(json!({"id":bookmark.id,"alias":alias})));
+    let renamed = executor.execute(rename("New title")).await;
     assert!(renamed.errors.is_empty(), "{:?}", renamed.errors);
-    assert_eq!(next_mounts().await, json!([{"id":"fixture-mount","name":"New title","totalBytes":null,"usedBytes":null}]));
-    let reset = executor.execute(r#"mutation { setMountAlias(id:"fixture-mount", alias:"") }"#.into()).await;
+    assert_eq!(next_mounts().await, json!([{"id":bookmark.id,"name":"New title","totalBytes":null,"usedBytes":5}]));
+    let reset = executor.execute(rename("")).await;
     assert!(reset.errors.is_empty(), "{:?}", reset.errors);
-    assert_eq!(next_mounts().await, json!([{"id":"fixture-mount","name":"Folder","totalBytes":null,"usedBytes":null}]));
+    assert_eq!(next_mounts().await, json!([{"id":bookmark.id,"name":"Folder","totalBytes":null,"usedBytes":5}]));
+    let refresh = executor.execute("mutation { refreshMountSizes }".into()).await;
+    assert!(refresh.errors.is_empty(), "{:?}", refresh.errors);
+    assert_eq!(next_mounts().await[0]["usedBytes"], 9);
+    let query = executor.execute("{ mounts { usedBytes } }".into()).await;
+    assert_eq!(query.data.into_json().unwrap()["mounts"][0]["usedBytes"], 9);
+    state.files.delete(source.join(".hidden").to_string_lossy().into_owned()).await.unwrap();
+    assert_eq!(next_mounts().await[0]["usedBytes"], 9);
+    session.send(r#"{"type":"complete","id":"mounts"}"#).unwrap();
+    subscribe("reopened");
+    assert_eq!(next_mounts().await[0]["usedBytes"], 9);
+    assert_eq!(next_mounts().await[0]["usedBytes"], 7);
     reported.send_replace(json!([]));
     state.events.send(plain_rs::infrastructure::events::WsEvent::broadcast("ACCESS_UPDATED", "true".into())).unwrap();
     assert_eq!(next_mounts().await, json!([]));

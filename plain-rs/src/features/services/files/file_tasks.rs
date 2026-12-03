@@ -482,6 +482,10 @@ impl NativeHooks {
     fn scan_completed<'a>(&'a self, kind: FileTaskType, op: &'a CompletedOp) -> HookResult<'a> {
         Box::pin(async move {
             let root = PathBuf::from(&op.dst);
+            self.platform.invalidate_mount_size(&root);
+            if kind == FileTaskType::Move {
+                self.platform.invalidate_mount_size(Path::new(&op.src));
+            }
             let mut walker = if self.platform.host.uses_system_media_catalog() {
                 crate::features::services::files::file_task_walk::FileWalker::new(&root)
             } else {

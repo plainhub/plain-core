@@ -162,6 +162,7 @@ impl FileTasks {
             require_absent(path)?;
         }
         if !outcome.paths.is_empty() {
+            self.hooks.platform.invalidate_mount_size(Path::new(&path));
             let _ = self.events.send(WsEvent::mounts_changed());
             let items = crate::features::services::files::file_task_media::deleted_items(
                 &snapshot,

@@ -95,7 +95,7 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
         state.sms_sends.replay().map_err(|error| plain_graphql::Error::from(error))?;
         state.mms.replay().map_err(|error| plain_graphql::Error::from(error))?;
     }
-    let snapshot_value = snapshot(&state, name, origin).await?;
+    let snapshot_value = snapshot(&state, name, origin, true).await?;
     let has_snapshot = snapshot_value.is_some();
     initial.extend(snapshot_value);
     if let Some(ready) = ctx.data_opt::<super::session::SubscriptionReady>() {
@@ -128,7 +128,7 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
                     continue;
                 }
                 if has_snapshot {
-                    match snapshot(&state, name, origin).await {
+                    match snapshot(&state, name, origin, false).await {
                         Ok(Some(snapshot)) => snapshot,
                         Ok(None) => unreachable!("subscription snapshot kind changed"),
                         Err(error) => return Some((Err(error), (receiver, state, client, stop, initial, true))),
@@ -146,7 +146,7 @@ pub(super) async fn stream<T: DeserializeOwned + Send + 'static>(
     }).boxed())
 }
 
-async fn snapshot(state: &ServerState, name: &str, origin: RequestOrigin) -> Result<Option<String>> {
+async fn snapshot(state: &ServerState, name: &str, origin: RequestOrigin, initial: bool) -> Result<Option<String>> {
     let value = match name {
         "SCREEN_MIRRORING" | "SCREEN_MIRROR_VIDEO_CODEC" => {
             return mirror_snapshot(state, name).await.map(Some);
@@ -158,8 +158,10 @@ async fn snapshot(state: &ServerState, name: &str, origin: RequestOrigin) -> Res
                 .map_err(|error| plain_graphql::Error::from(error))?
         }
         plain_rs::infrastructure::events::MOUNTS_CHANGED => {
+            use plain_rs::features::services::files::mounts::SizeRequest;
             let mounts = crate::graphql::resolvers::files::query::mounts_snapshot(
                 origin == RequestOrigin::Local, &state.prefs, &state.file_platform,
+                if initial { SizeRequest::Open(&state.events) } else { SizeRequest::Update(&state.events) },
             ).await?;
             plain_libs::serde_json::to_string(&mounts).map_err(plain_graphql::Error::from)?
         }

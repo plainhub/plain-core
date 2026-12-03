@@ -91,7 +91,7 @@ impl FileTasks {
             if provider && metadata.is_file() {
                 files.push(root.clone());
             }
-            roots.push(root);
+            roots.push((root, path));
         }
         let mut identities = std::collections::HashMap::new();
         for batch in files.chunks(128) {
@@ -106,19 +106,24 @@ impl FileTasks {
         }
         let trash = Trash::new(self.hooks.platform.db.clone());
         let mut count = 0;
-        for root in roots {
-            if let Some(identity) = identities.get(&root) {
+        for (root, path) in roots {
+            let identity = identities.get(&root);
+            if let Some(identity) = identity {
                 let kind = DataType::from_kind(identity.media_type)
                     .ok_or_else(|| anyhow!("Unknown media type"))?;
                 self.media_actions
-                    .apply_file(kind, Action::Trash, identity.file_id.clone(), root)
+                    .apply_file(kind, Action::Trash, identity.file_id.clone(), root.clone())
                     .await?;
-                count += 1;
+            } else {
+                trash
+                    .trash_paths_with_media_type(vec![root.clone()], media_type)
+                    .await?;
+            }
+            self.hooks.platform.invalidate_mount_size(Path::new(&path));
+            count += 1;
+            if identity.is_some() {
                 continue;
             }
-            trash
-                .trash_paths_with_media_type(vec![root.clone()], media_type)
-                .await?;
             self.hooks
                 .duration_cache
                 .invalidate_paths(&[], &[root.clone()])?;
@@ -149,7 +154,6 @@ impl FileTasks {
                 })
                 .await
                 .map_err(|error| anyhow!(error.to_string()))?;
-            count += 1;
         }
         if count > 0 {
             let _ = self.events.send(WsEvent::mounts_changed());
