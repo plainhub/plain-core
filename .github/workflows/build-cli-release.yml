@@ -36,7 +36,7 @@ jobs:
         shell: bash
         env:
           RUST_TARGET: ${{ matrix.target }}
-        run: rustup toolchain install 1.99.0 --profile minimal --target "$RUST_TARGET"
+        run: rustup toolchain install --no-self-update --target "$RUST_TARGET"
 
       - name: Build plainapp with the committed Web UI
         run: |

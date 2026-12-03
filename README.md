@@ -113,7 +113,7 @@ GraphQL resolver modules use query.rs and mutation.rs for operation roots. Share
 
 ## Build
 
-Requires Rust 1.99+ and a C compiler. AI image search uses a portable Rust
+Requires Rust 1.100.1 or newer and a C compiler. AI image search uses a portable Rust
 module derived from Tract 0.23.10 to run ONNX encoders. It is included in
 standard PlainApp builds. Users still choose when to enable it.
 

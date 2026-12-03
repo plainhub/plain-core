@@ -6,14 +6,13 @@ members = ["plain-libs/codecs/undoc", "plain-libs", "plain-rs", "plain-server", 
 [profile.dev]
 debug = "line-tables-only"
 opt-level = 1
-incremental = true
+incremental = false
 
 [profile.dev.package."*"]
 debug = false
 opt-level = 3
 
 [profile.dev.package.plain-libs]
-incremental = false
 opt-level = 3
 debug = false
 
@@ -32,12 +31,10 @@ debug = "line-tables-only"
 [profile.dev.package.plain-graphql-macros]
 opt-level = 3
 debug = false
-incremental = false
 
 [profile.dev.package.plain-graphql]
 opt-level = 3
 debug = false
-incremental = false
 
 [profile.dev.package.rav1d]
 opt-level = 3
