@@ -139,6 +139,27 @@ fn id3v1_gbk_requires_filename_confirmation_and_preserves_western_tags() {
             "歌手",
         ),
         (
+            "山谷 - 清晨小路.mp3",
+            b"03.\xc7\xe5\xb3\xbf\xd0\xa1\xc2\xb7",
+            b"\xc9\xbd\xb9\xc8",
+            "03.清晨小路",
+            "山谷",
+        ),
+        (
+            "山谷 - 清晨小路.mp3",
+            b"A.\xc7\xe5\xb3\xbf\xd0\xa1\xc2\xb7",
+            b"\xc9\xbd\xb9\xc8",
+            "A.Çå³¿Ð¡Â·",
+            "É½¹È",
+        ),
+        (
+            "合唱 - 清晨小路.mp3",
+            b"03.\xc7\xe5\xb3\xbf\xd0\xa1\xc2\xb7",
+            b"\xc9\xbd\xb9\xc8",
+            "03.Çå³¿Ð¡Â·",
+            "É½¹È",
+        ),
+        (
             "western.mp3",
             &b"Caf\xe9"[..],
             &b"Andr\xe9"[..],
@@ -307,6 +328,14 @@ fn id3v2_gbk_requires_single_byte_frames_and_filename_confirmation() {
             artist.as_slice(),
             "歌曲",
             "歌手",
+        ),
+        (
+            "山谷 - 清晨小路.mp3",
+            0,
+            b"03.\xc7\xe5\xb3\xbf\xd0\xa1\xc2\xb7".as_slice(),
+            b"\xc9\xbd\xb9\xc8".as_slice(),
+            "03.清晨小路",
+            "山谷",
         ),
         (
             "unrelated.mp3",

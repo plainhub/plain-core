@@ -224,8 +224,14 @@ fn tag_strings(
                 .find_map(|encoding| {
                     let title = decode_legacy(&title, encoding)?;
                     let artist = decode_legacy(&artist, encoding)?;
-                    (file_artist.trim() == artist && file_title.trim() == title)
-                        .then_some((title, artist))
+                    let file_title = file_title.trim();
+                    let title_matches = file_title == title
+                        || title.split_once('.').is_some_and(|(number, title)| {
+                            !number.is_empty()
+                                && number.bytes().all(|byte| byte.is_ascii_digit())
+                                && title.trim_start() == file_title
+                        });
+                    (file_artist.trim() == artist && title_matches).then_some((title, artist))
                 })
             })
             .flatten();
