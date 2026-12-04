@@ -36,6 +36,8 @@ fn refresh_is_atomic_preserves_message_state_and_clears_removed_expiry() {
         None,
     )
     .unwrap();
+    assert_eq!(card.peer_info.ip, expected.peer_info.ip);
+    assert_eq!(card.peer_info.port, 2443);
     assert_eq!(card.expires_at, None);
     assert_eq!(card.item_count, 3);
     assert_eq!(card.total_size, 42);

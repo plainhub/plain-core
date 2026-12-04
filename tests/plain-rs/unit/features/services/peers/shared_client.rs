@@ -180,6 +180,32 @@ async fn discovery_retry_rereads_peer_address_and_late_response_cannot_replace_c
     tls.abort();
 }
 #[tokio::test]
+async fn browsing_own_share_keeps_the_advertised_address_on_the_chat_card() {
+    let (_dir, server, _) = root();
+    let state = server.runtime_state();
+    let (port, tls, count, _, _) = tls().await;
+    state.prefs.set("https_port", port).unwrap();
+    let mut expected = card(8443);
+    expected.peer_info.id = state.native_client_id().unwrap();
+    expected.peer_info.ip = "192.0.2.1".into();
+    let row = save_card(&state, &expected);
+
+    let result = browse(&state, &row.id, &expected, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert_eq!(result.link.host, "127.0.0.1");
+    assert_eq!(result.card.peer_info.ip, expected.peer_info.ip);
+    assert_eq!(result.card.peer_info.port, port);
+    assert_eq!(result.card.name, "current");
+    assert_eq!(result.card.expires_at, None);
+    share_card::current(&state.db, &row.id, &result.card).unwrap();
+    server.shutdown().await;
+    tls.abort();
+}
+
+#[tokio::test]
 async fn root_candidates_preserve_foreign_self_unbound_and_deduplicated_endpoint_cases() {
     let (_dir, server, _) = root();
     let state = server.runtime_state();

@@ -72,7 +72,13 @@ pub fn refresh(
         let (mut content, current) = parse(&row)?;
         ensure!(current == *expected, "Share card changed");
         let mut fresh = current.clone();
-        fresh.peer_info.ip = host.into();
+        if !host.eq_ignore_ascii_case("localhost")
+            && !host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+        {
+            fresh.peer_info.ip = host.into();
+        }
         fresh.peer_info.port = port;
         if !name.is_empty() {
             fresh.name = name.into();

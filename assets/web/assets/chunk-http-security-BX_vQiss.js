@@ -1,0 +1,1 @@
+function e(e,t){return!t&&e===`http:`}function t(e,t){if(typeof t!=`number`||!Number.isInteger(t)||t<1||t>65535)return``;let n=new URL(e);return n.protocol!==`http:`&&n.protocol!==`https:`?``:(n.protocol=`https:`,n.port=String(t),n.username=``,n.password=``,n.href)}export{e as n,t};
