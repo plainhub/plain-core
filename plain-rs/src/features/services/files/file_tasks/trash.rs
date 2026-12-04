@@ -156,7 +156,7 @@ impl FileTasks {
                 .map_err(|error| anyhow!(error.to_string()))?;
         }
         if count > 0 {
-            let _ = self.events.send(WsEvent::mounts_changed());
+            let _ = self.events.send(WsEvent::volume_changed());
         }
         Ok(count)
     }
@@ -242,7 +242,7 @@ impl FileTasks {
             count += 1;
         }
         if count > 0 {
-            let _ = self.events.send(WsEvent::mounts_changed());
+            let _ = self.events.send(WsEvent::volume_changed());
         }
         Ok(count)
     }

@@ -35,7 +35,7 @@ async fn mount_change_refreshes_the_active_index_scope() {
 
     assert_eq!(
         std::iter::from_fn(|| events.try_recv().ok())
-            .filter(|event| event.event_type == plain_rs::infrastructure::events::MOUNTS_CHANGED)
+            .filter(|event| event.event_type == plain_rs::infrastructure::events::VOLUME_CHANGED)
             .count(),
         1
     );

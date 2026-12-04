@@ -14,6 +14,8 @@ use plain_rs::features::services::files::provider_query as provider_plan;
 use plain_rs::features::services::files::provider_query::Provider;
 use plain_rs::infrastructure::db::Db;
 use std::sync::Arc;
+use plain_rs::infrastructure::events::WsEvent;
+use tokio::sync::broadcast::Sender;
 
 #[derive(Default)]
 pub struct FileOpsMutation;
@@ -30,15 +32,22 @@ impl FileOpsMutation {
         bookmark: String,
     ) -> plain_graphql::Result<VolumeBookmark> {
         let bookmark = base64_decode_checked(&bookmark)?;
-        Ok(ctx.data::<Arc<Db>>()?
-            .save_volume_bookmark(id.as_ref().map(|id| id.as_str()), &path, &bookmark)?
-            .into())
+        let events = ctx.data::<Sender<WsEvent>>()?;
+        let saved = ctx.data::<Arc<Db>>()?
+            .save_volume_bookmark(id.as_ref().map(|id| id.as_str()), &path, &bookmark)?;
+        let _ = events.send(WsEvent::volume_changed());
+        Ok(saved.into())
     }
 
     /// Remove a local folder access bookmark.
     #[graphql(guard = "crate::http::auth::public_gate::LocalOwner")]
     fn delete_volume_bookmark(&self, ctx: &Context<'_>, id: ID) -> plain_graphql::Result<bool> {
-        Ok(ctx.data::<Arc<Db>>()?.delete_volume_bookmark(id.as_str())?)
+        let events = ctx.data::<Sender<WsEvent>>()?;
+        let removed = ctx.data::<Arc<Db>>()?.delete_volume_bookmark(id.as_str())?;
+        if removed {
+            let _ = events.send(WsEvent::volume_changed());
+        }
+        Ok(removed)
     }
 
     async fn create_file(&self, ctx: &Context<'_>, path: String) -> plain_graphql::Result<File> {

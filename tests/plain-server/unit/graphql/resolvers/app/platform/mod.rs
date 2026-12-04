@@ -127,7 +127,7 @@ async fn public_disk_commands_reach_the_registered_provider() {
 }
 
 #[tokio::test]
-async fn public_mount_alias_is_database_owned_and_ignores_retired_preferences() {
+async fn public_volume_name_is_database_owned_and_ignores_retired_preferences() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     std::fs::write(
         directory.path().join("prefs.json"),
@@ -160,17 +160,17 @@ async fn public_mount_alias_is_database_owned_and_ignores_retired_preferences() 
     let prefs_path = directory.path().join("prefs.json");
     let before = std::fs::read(&prefs_path).unwrap();
     let executor = core.native_graphql().unwrap();
-    let query = executor.execute("{ mounts { id name } }".into()).await;
+    let query = executor.execute("{ volumes { id name } }".into()).await;
     assert!(query.errors.is_empty(), "{:?}", query.errors);
-    assert_eq!(query.data.into_json().unwrap()["mounts"][0]["name"], "Fixture volume");
+    assert_eq!(query.data.into_json().unwrap()["volumes"][0]["name"], "Fixture volume");
     for (input, expected) in [(" Photos ", "Photos"), ("", "")] {
         let response = executor
             .execute(
                 plain_graphql::Request::new(
-                    r#"mutation($alias:String!){setMountAlias(id:"fixture-mount",alias:$alias)}"#,
+                    r#"mutation($name:String!){setVolumeName(id:"fixture-mount",name:$name)}"#,
                 )
                 .variables(plain_graphql::Variables::from_json(
-                    plain_libs::serde_json::json!({"alias":input}),
+                    plain_libs::serde_json::json!({"name":input}),
                 )),
             )
             .await;
@@ -186,7 +186,7 @@ async fn public_mount_alias_is_database_owned_and_ignores_retired_preferences() 
             .into_iter()
             .find(|volume| std::path::Path::new(&source).starts_with(&volume.path))
             .unwrap();
-        let alias: String = state
+        let saved_name: String = state
             .db
             .with_conn(|conn| {
                 conn.query_row(
@@ -196,16 +196,16 @@ async fn public_mount_alias_is_database_owned_and_ignores_retired_preferences() 
                 )
             })
             .unwrap();
-        assert_eq!(alias, expected);
-        let query = executor.execute("{ mounts { id name } }".into()).await;
+        assert_eq!(saved_name, expected);
+        let query = executor.execute("{ volumes { id name } }".into()).await;
         assert!(query.errors.is_empty(), "{:?}", query.errors);
         assert_eq!(
-            query.data.into_json().unwrap()["mounts"][0]["name"],
+            query.data.into_json().unwrap()["volumes"][0]["name"],
             if expected.is_empty() { "Fixture volume" } else { expected }
         );
     }
     let rejected = executor
-        .execute(r#"mutation { setMountAlias(id:"missing-volume",alias:"Rejected") }"#.into())
+        .execute(r#"mutation { setVolumeName(id:"missing-volume",name:"Rejected") }"#.into())
         .await;
     assert!(!rejected.errors.is_empty());
     assert!(std::fs::read(&prefs_path).unwrap() == before);
@@ -214,7 +214,7 @@ async fn public_mount_alias_is_database_owned_and_ignores_retired_preferences() 
 }
 
 #[tokio::test]
-async fn mount_alias_bookmarks_use_the_exact_grant_on_a_shared_filesystem() {
+async fn volume_names_for_bookmarks_use_the_exact_grant_on_a_shared_filesystem() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let first = directory.path().join("first");
     let second = directory.path().join("second");
@@ -247,15 +247,15 @@ async fn mount_alias_bookmarks_use_the_exact_grant_on_a_shared_filesystem() {
         }
     });
     let executor = core.native_graphql().unwrap();
-    let initial = executor.execute("{ mounts { id name } }".into()).await;
+    let initial = executor.execute("{ volumes { id name } }".into()).await;
     assert!(initial.errors.is_empty(), "{:?}", initial.errors);
-    assert_eq!(initial.data.into_json().unwrap()["mounts"], plain_libs::serde_json::json!([
+    assert_eq!(initial.data.into_json().unwrap()["volumes"], plain_libs::serde_json::json!([
         {"id":first_bookmark.id,"name":"First alias"},
         {"id":second_bookmark.id,"name":"Second"},
         {"id":"disk","name":"Disk alias"}
     ]));
     let remote_rename = || plain_graphql::Request::new(
-        "mutation($id: ID!) { setMountAlias(id:$id, alias:\" Second alias \") }"
+        "mutation($id: ID!) { setVolumeName(id:$id, name:\" Second alias \") }"
     ).variables(plain_graphql::Variables::from_json(
         plain_libs::serde_json::json!({"id":second_bookmark.id})
     )).data(crate::graphql::executor::RequestOrigin::Remote).data(state.clone());
@@ -265,24 +265,24 @@ async fn mount_alias_bookmarks_use_the_exact_grant_on_a_shared_filesystem() {
     state.prefs.set("api_permissions", plain_libs::serde_json::json!(["FILES"])).unwrap();
     let rename = state.public.execute(remote_rename()).await;
     assert!(rename.errors.is_empty(), "{:?}", rename.errors);
-    let response = executor.execute("{ mounts { id name } }".into()).await;
+    let response = executor.execute("{ volumes { id name } }".into()).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(response.data.into_json().unwrap()["mounts"], plain_libs::serde_json::json!([
+    assert_eq!(response.data.into_json().unwrap()["volumes"], plain_libs::serde_json::json!([
         {"id":first_bookmark.id,"name":"First alias"},
         {"id":second_bookmark.id,"name":"Second alias"},
         {"id":"disk","name":"Disk alias"}
     ]));
-    let rejected = executor.execute(r#"mutation { setMountAlias(id:"removed",alias:"Rejected") }"#.into()).await;
+    let rejected = executor.execute(r#"mutation { setVolumeName(id:"removed",name:"Rejected") }"#.into()).await;
     assert!(!rejected.errors.is_empty());
     let reset = executor.execute(plain_graphql::Request::new(
-        "mutation($id: ID!) { setMountAlias(id:$id, alias:\"  \") }"
+        "mutation($id: ID!) { setVolumeName(id:$id, name:\"  \") }"
     ).variables(plain_graphql::Variables::from_json(
         plain_libs::serde_json::json!({"id":second_bookmark.id})
     ))).await;
     assert!(reset.errors.is_empty(), "{:?}", reset.errors);
-    let response = executor.execute("{ mounts { id name } }".into()).await;
+    let response = executor.execute("{ volumes { id name } }".into()).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(response.data.into_json().unwrap()["mounts"][1]["name"], "Second");
+    assert_eq!(response.data.into_json().unwrap()["volumes"][1]["name"], "Second");
     core.stop_core().await;
     provider.abort();
 }

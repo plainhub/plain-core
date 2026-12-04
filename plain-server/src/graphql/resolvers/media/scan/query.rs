@@ -81,7 +81,7 @@ impl FileIndexScanQuery {
                             )
                         })
                         .collect(),
-                    mount_ids: discovered
+                    volume_ids: discovered
                         .mount_ids
                         .remove(&volume.id)
                         .unwrap_or_default()

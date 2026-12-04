@@ -36,10 +36,10 @@ async fn volume_bookmark_operations_require_local_owner() {
         crate::graphql::subscriptions::Subscription::default(),
     )
     .data(db.clone())
+    .data(tokio::sync::broadcast::channel::<plain_rs::infrastructure::events::WsEvent>(4).0)
     .finish();
     let path = plain_libs::serde_json::to_string(&directory.path().join("Documents")).unwrap();
     let save = format!(r#"mutation {{ saveVolumeBookmark(path:{path},bookmark:"AAj/") {{ id }} }}"#);
-    let list = "query { volumeBookmarks { id path bookmark } }";
     let response = schema.execute(Request::new(&save).data(RequestOrigin::Local)).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let entries = db.volume_bookmarks().unwrap();
@@ -47,17 +47,13 @@ async fn volume_bookmark_operations_require_local_owner() {
     let id = &entries[0].id;
     let remove = format!("mutation {{ deleteVolumeBookmark(id:\"{id}\") }}");
 
-    for operation in [save.as_str(), list, &remove] {
+    for operation in [save.as_str(), &remove] {
         let result = schema.execute(Request::new(operation).data(RequestOrigin::Remote)).await;
         assert_eq!(result.errors.len(), 1);
         assert_eq!(result.errors[0].message, "NO_PERMISSION");
     }
     assert_eq!(db.volume_bookmarks().unwrap(), entries);
 
-    let result = schema.execute(Request::new(list).data(RequestOrigin::Local)).await;
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    let json = result.data.into_json().unwrap();
-    assert_eq!(json["volumeBookmarks"][0]["bookmark"], "AAj/");
     let result = schema.execute(Request::new(remove).data(RequestOrigin::Local)).await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     assert!(db.volume_bookmarks().unwrap().is_empty());

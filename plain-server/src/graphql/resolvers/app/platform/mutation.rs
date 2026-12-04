@@ -21,7 +21,7 @@ impl PlatformMutation {
         .await?)
     }
 
-    async fn refresh_mount_sizes(&self, ctx: &Context<'_>) -> Result<bool> {
+    async fn refresh_volume_sizes(&self, ctx: &Context<'_>) -> Result<bool> {
         let state = ctx.data::<ServerState>()?;
         crate::http::auth::public_gate::require(ctx, &state.prefs, &[AccessFeature::Files])?;
         state.file_platform.mounts_with_sizes(
@@ -30,11 +30,11 @@ impl PlatformMutation {
         Ok(true)
     }
 
-    async fn set_mount_alias(
+    async fn set_volume_name(
         &self,
         ctx: &Context<'_>,
         id: plain_graphql::ID,
-        alias: String,
+        name: String,
     ) -> Result<bool> {
         if !crate::http::auth::public_gate::require_granted(ctx, &[AccessFeature::Files]).await? {
             return Err(AccessErrorCode::NoPermission.into());
@@ -42,9 +42,9 @@ impl PlatformMutation {
         let state = ctx.data::<ServerState>()?;
         state
             .file_platform
-            .set_mount_alias(id.to_string(), alias)
+            .set_volume_name(id.to_string(), name, crate::http::auth::public_gate::is_local(ctx))
             .await?;
-        let _ = state.events.send(WsEvent::mounts_changed());
+        let _ = state.events.send(WsEvent::volume_changed());
         Ok(true)
     }
 }

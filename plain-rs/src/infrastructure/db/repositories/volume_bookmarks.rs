@@ -9,6 +9,7 @@ pub struct VolumeBookmark {
     pub id: String,
     pub path: String,
     pub bookmark: Vec<u8>,
+    pub alias: String,
 }
 
 impl VolumeBookmark {
@@ -17,6 +18,7 @@ impl VolumeBookmark {
             id: row.get(0)?,
             path: row.get(1)?,
             bookmark: row.get(2)?,
+            alias: row.get(3)?,
         })
     }
 }
@@ -24,7 +26,7 @@ impl VolumeBookmark {
 impl Db {
     pub fn volume_bookmarks(&self) -> Result<Vec<VolumeBookmark>> {
         self.with_conn(|conn| {
-            conn.prepare("SELECT id,path,bookmark FROM volumes WHERE bookmark IS NOT NULL ORDER BY rowid")?
+            conn.prepare("SELECT id,path,bookmark,alias FROM volumes WHERE bookmark IS NOT NULL ORDER BY rowid")?
                 .query_map([], VolumeBookmark::from_row)?
                 .collect()
         })
@@ -56,7 +58,7 @@ impl Db {
             let saved = if let Some(id) = existing {
                 tx.query_row(
                     "UPDATE volumes SET path=?1,bookmark=?2,is_available=1 WHERE id=?3 AND bookmark IS NOT NULL
-                     RETURNING id,path,bookmark",
+                     RETURNING id,path,bookmark,alias",
                     params![path, bookmark, id],
                     VolumeBookmark::from_row,
                 )?
@@ -64,7 +66,7 @@ impl Db {
                 let id = record_id::generate();
                 tx.query_row(
                     "INSERT INTO volumes(id,identity,path,is_available,bookmark) VALUES(?1,?2,?3,1,?4)
-                     RETURNING id,path,bookmark",
+                     RETURNING id,path,bookmark,alias",
                     params![id, format!("bookmark:{id}"), path, bookmark],
                     VolumeBookmark::from_row,
                 )?

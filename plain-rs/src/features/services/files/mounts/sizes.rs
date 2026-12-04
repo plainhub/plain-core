@@ -101,7 +101,7 @@ fn run(sizes: Arc<Mutex<Sizes>>, excluded: ExcludedPaths, events: Sender<WsEvent
         match result {
             Ok(bytes) => {
                 size.bytes = Some(bytes);
-                let _ = events.send(WsEvent::mounts_changed());
+                let _ = events.send(WsEvent::volume_changed());
             }
             Err(error) => {
                 size.dirty = true;

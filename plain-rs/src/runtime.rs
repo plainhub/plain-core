@@ -299,7 +299,7 @@ impl Runtime {
             move |path| {
                 let platform = platform.clone();
                 platform.invalidate_mount_size(&path);
-                let _ = events.send(crate::infrastructure::events::WsEvent::mounts_changed());
+                let _ = events.send(crate::infrastructure::events::WsEvent::volume_changed());
                 Box::pin(async move {
                     platform
                         .scan(&[path.to_string_lossy().into_owned()])

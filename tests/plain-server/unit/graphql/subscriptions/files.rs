@@ -2,7 +2,7 @@ use crate::server::ContentServer;
 use plain_libs::serde_json::{Value, json};
 
 #[tokio::test]
-async fn mount_alias_snapshot_starts_current_and_tracks_committed_changes() {
+async fn volume_snapshot_starts_current_and_tracks_committed_changes() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let source = directory.path().join("source");
     std::fs::create_dir_all(source.join("nested")).unwrap();
@@ -33,47 +33,47 @@ async fn mount_alias_snapshot_starts_current_and_tracks_committed_changes() {
     let handle = executor.open_subscriptions(Default::default()).unwrap();
     let session = executor.subscription_session(handle).unwrap();
     let subscribe = |id: &str| session.send(&json!({"type":"subscribe","id":id,"payload":{
-        "query":"subscription { mountsChanged { id name totalBytes usedBytes } }"
+        "query":"subscription { volumeChanged { id name totalBytes usedBytes } }"
     }}).to_string()).unwrap();
-    subscribe("mounts");
-    let next_mounts = || async {
+    subscribe("volumes");
+    let next_volumes = || async {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let message: Value = plain_libs::serde_json::from_str(&session.read().await.unwrap()).unwrap();
                 assert_eq!(message["type"], "next", "{message}");
                 if message["payload"]["extensions"]["subscriptionReady"] != true {
                     assert!(message["payload"]["errors"].is_null(), "{message}");
-                    return message["payload"]["data"]["mountsChanged"].clone();
+                    return message["payload"]["data"]["volumeChanged"].clone();
                 }
             }
         }).await.unwrap()
     };
-    assert_eq!(next_mounts().await, json!([{"id":bookmark.id,"name":"Folder","totalBytes":null,"usedBytes":null}]));
-    assert_eq!(next_mounts().await[0]["usedBytes"], 5);
+    assert_eq!(next_volumes().await, json!([{"id":bookmark.id,"name":"Folder","totalBytes":null,"usedBytes":null}]));
+    assert_eq!(next_volumes().await[0]["usedBytes"], 5);
     std::fs::write(source.join("nested/test"), b"changed").unwrap();
-    let rename = |alias: &str| plain_graphql::Request::new(
-        "mutation($id:ID!, $alias:String!) { setMountAlias(id:$id, alias:$alias) }"
-    ).variables(plain_graphql::Variables::from_json(json!({"id":bookmark.id,"alias":alias})));
+    let rename = |name: &str| plain_graphql::Request::new(
+        "mutation($id:ID!, $name:String!) { setVolumeName(id:$id, name:$name) }"
+    ).variables(plain_graphql::Variables::from_json(json!({"id":bookmark.id,"name":name})));
     let renamed = executor.execute(rename("New title")).await;
     assert!(renamed.errors.is_empty(), "{:?}", renamed.errors);
-    assert_eq!(next_mounts().await, json!([{"id":bookmark.id,"name":"New title","totalBytes":null,"usedBytes":5}]));
+    assert_eq!(next_volumes().await, json!([{"id":bookmark.id,"name":"New title","totalBytes":null,"usedBytes":5}]));
     let reset = executor.execute(rename("")).await;
     assert!(reset.errors.is_empty(), "{:?}", reset.errors);
-    assert_eq!(next_mounts().await, json!([{"id":bookmark.id,"name":"Folder","totalBytes":null,"usedBytes":5}]));
-    let refresh = executor.execute("mutation { refreshMountSizes }".into()).await;
+    assert_eq!(next_volumes().await, json!([{"id":bookmark.id,"name":"Folder","totalBytes":null,"usedBytes":5}]));
+    let refresh = executor.execute("mutation { refreshVolumeSizes }".into()).await;
     assert!(refresh.errors.is_empty(), "{:?}", refresh.errors);
-    assert_eq!(next_mounts().await[0]["usedBytes"], 9);
-    let query = executor.execute("{ mounts { usedBytes } }".into()).await;
-    assert_eq!(query.data.into_json().unwrap()["mounts"][0]["usedBytes"], 9);
+    assert_eq!(next_volumes().await[0]["usedBytes"], 9);
+    let query = executor.execute("{ volumes { usedBytes } }".into()).await;
+    assert_eq!(query.data.into_json().unwrap()["volumes"][0]["usedBytes"], 9);
     state.files.delete(source.join(".hidden").to_string_lossy().into_owned()).await.unwrap();
-    assert_eq!(next_mounts().await[0]["usedBytes"], 9);
-    session.send(r#"{"type":"complete","id":"mounts"}"#).unwrap();
+    assert_eq!(next_volumes().await[0]["usedBytes"], 9);
+    session.send(r#"{"type":"complete","id":"volumes"}"#).unwrap();
     subscribe("reopened");
-    assert_eq!(next_mounts().await[0]["usedBytes"], 9);
-    assert_eq!(next_mounts().await[0]["usedBytes"], 7);
+    assert_eq!(next_volumes().await[0]["usedBytes"], 9);
+    assert_eq!(next_volumes().await[0]["usedBytes"], 7);
     reported.send_replace(json!([]));
     state.events.send(plain_rs::infrastructure::events::WsEvent::broadcast("ACCESS_UPDATED", "true".into())).unwrap();
-    assert_eq!(next_mounts().await, json!([]));
+    assert_eq!(next_volumes().await, json!([{"id":bookmark.id,"name":"source","totalBytes":null,"usedBytes":null}]));
     executor.close_subscriptions(handle);
     server.shutdown().await;
     provider.abort();

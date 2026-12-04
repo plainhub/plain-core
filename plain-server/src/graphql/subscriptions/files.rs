@@ -1,6 +1,6 @@
 use super::events;
 use crate::graphql::executor::RequestOrigin;
-use crate::graphql::resolvers::files::types::{File, Mount};
+use crate::graphql::resolvers::files::types::{File, Volume};
 use crate::server::ServerState;
 use futures_util::{
     StreamExt,
@@ -37,8 +37,8 @@ pub struct FileSubscriptions;
 
 #[Subscription]
 impl FileSubscriptions {
-    async fn mounts_changed(&self, ctx: &Context<'_>) -> Result<BoxStream<'static, Result<Vec<Mount>>>> {
-        events::stream(ctx, plain_rs::infrastructure::events::MOUNTS_CHANGED).await
+    async fn volume_changed(&self, ctx: &Context<'_>) -> Result<BoxStream<'static, Result<Vec<Volume>>>> {
+        events::stream(ctx, plain_rs::infrastructure::events::VOLUME_CHANGED).await
     }
 
     async fn file_search_results(

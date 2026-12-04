@@ -371,11 +371,11 @@ async fn index_volumes_link_current_sidebar_mounts_without_matching_directory_pa
     for visible in [true, false] {
         include_photos.store(visible, Ordering::Relaxed);
         let response = native.execute(Request::new(
-            "{ mounts { id mountPoint driveType } fileIndexVolumes { id mountIds path isAvailable } }",
+            "{ volumes { id mountPoint driveType } fileIndexVolumes { id volumeIds path isAvailable } }",
         )).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         let data = response.data.into_json().unwrap();
-        let ids = data["mounts"]
+        let ids = data["volumes"]
             .as_array()
             .unwrap()
             .iter()
@@ -387,8 +387,8 @@ async fn index_volumes_link_current_sidebar_mounts_without_matching_directory_pa
         assert_eq!(volumes.len(), 1);
         let volume = &volumes[0];
         assert_eq!(volume["isAvailable"], true);
-        assert_eq!(volume["mountIds"], json!(ids));
-        for mount in data["mounts"].as_array().unwrap() {
+        assert_eq!(volume["volumeIds"], json!(ids));
+        for mount in data["volumes"].as_array().unwrap() {
             assert_ne!(volume["path"], mount["mountPoint"]);
         }
         if let Some(id) = volume_id.replace(volume["id"].clone()) {

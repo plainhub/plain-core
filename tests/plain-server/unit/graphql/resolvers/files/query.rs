@@ -1,5 +1,4 @@
 use crate::graphql::resolvers::files::types::File;
-use crate::graphql::resolvers::files::types::Mount;
 use plain_rs::features::prefs::settings::FileSortBy;
 use std::path::Path;
 use super::*;
@@ -11,6 +10,37 @@ use plain_libs::serde_json::{Value, json};
 use std::{fs, sync::Arc};
 
 const GRANTED: &str = r#"["FILES"]"#;
+
+#[tokio::test]
+async fn volumes_preserve_saved_grants_before_ios_can_mount_them() {
+    let (dir, schema) = fixture_with(GRANTED, |method, _| match method {
+        "systemMountFacts" => json!([{
+            "id": "physical", "path": "/storage", "name": "Internal",
+        }]),
+        other => panic!("unexpected host call {other}"),
+    });
+    schema.data::<Arc<FilePlatform>>().unwrap().use_sdk_for_test();
+    let db = schema.data::<Arc<Db>>().unwrap();
+    let path = dir.path().join("granted");
+    let grant = db.save_volume_bookmark(None, path.to_str().unwrap(), &[0, 8, 255]).unwrap();
+    db.set_volume_alias(&grant.id, "Photos", true).unwrap();
+    let document = "{ volumes { id name path mountPoint isAvailable totalBytes usedBytes bookmark } }";
+    let execute = |origin| plain_graphql::Request::new(document).data(origin);
+    use crate::graphql::executor::RequestOrigin;
+    let local = schema.execute(execute(RequestOrigin::Local)).await;
+    assert!(local.errors.is_empty(), "{:?}", local.errors);
+    let data = local.data.into_json().unwrap();
+    let volumes = data["volumes"].as_array().unwrap();
+    assert_eq!(volumes.iter().find(|row| row["id"] == grant.id).unwrap(), &json!({
+        "id": grant.id, "name": "Photos", "path": path, "mountPoint": null,
+        "isAvailable": false, "totalBytes": null, "usedBytes": null, "bookmark": "AAj/",
+    }));
+    let remote = schema.execute(execute(RequestOrigin::Remote)).await;
+    assert!(remote.errors.is_empty(), "{:?}", remote.errors);
+    let data = remote.data.into_json().unwrap();
+    let volumes = data["volumes"].as_array().unwrap();
+    assert!(volumes.iter().all(|row| row["id"] != grant.id && row["bookmark"].is_null()));
+}
 
 #[tokio::test]
 async fn file_classification_is_available_in_the_main_file_contract_without_hiding_entries() {
@@ -396,7 +426,7 @@ async fn a_denied_path_is_never_probed_for_media() {
 }
 
 #[tokio::test]
-async fn remote_home_stats_without_files_permission_skip_mount_reads() {
+async fn remote_home_stats_without_files_permission_skip_volume_reads() {
     let (_dir, schema) = fixture("[]");
     schema
         .data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()
@@ -415,13 +445,13 @@ async fn remote_home_stats_without_files_permission_skip_mount_reads() {
         }
     });
     let response = schema.execute(
-        plain_graphql::Request::new(r#"query homeStats { noteCount(query: "") mounts { id } }"#)
+        plain_graphql::Request::new(r#"query homeStats { noteCount(query: "") volumes { id } }"#)
             .data(crate::graphql::executor::RequestOrigin::Remote),
     ).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(response.data.into_json().unwrap(), json!({"noteCount":0, "mounts":[]}));
+    assert_eq!(response.data.into_json().unwrap(), json!({"noteCount":0, "volumes":[]}));
     let refresh = schema.execute(
-        plain_graphql::Request::new("mutation { refreshMountSizes }")
+        plain_graphql::Request::new("mutation { refreshVolumeSizes }")
             .data(crate::graphql::executor::RequestOrigin::Remote),
     ).await;
     assert!(!refresh.errors.is_empty());
@@ -429,7 +459,7 @@ async fn remote_home_stats_without_files_permission_skip_mount_reads() {
 }
 
 #[tokio::test]
-async fn remote_mounts_with_files_permission_return_volume_facts() {
+async fn remote_volumes_with_files_permission_return_volume_facts() {
     let (_dir, schema) = fixture_with(GRANTED, |method, _| match method {
         "systemMountFacts" => json!([
             {"id":"path:/storage","name":"Internal","path":"/storage","mountPoint":"/storage",
@@ -450,13 +480,13 @@ async fn remote_mounts_with_files_permission_return_volume_facts() {
         .use_sdk_for_test();
     let response = schema
         .execute(
-            r#"query { mounts { id name mountPoint fsType totalBytes usedBytes
+            r#"query { volumes { id name mountPoint fsType totalBytes usedBytes
                                 remote driveType diskId } }"#,
         )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let mounts = response.data.into_json().unwrap();
-    let mounts = mounts["mounts"].as_array().unwrap();
+    let mounts = mounts["volumes"].as_array().unwrap();
     assert_eq!(mounts[0]["driveType"], "INTERNAL_STORAGE");
     assert_eq!(mounts[0]["totalBytes"], 100);
     assert_eq!(mounts[0]["usedBytes"], 40);
@@ -988,7 +1018,7 @@ async fn file_queries_resolve_shared_references_and_preserve_the_requested_path(
 }
 
 #[tokio::test]
-async fn native_mounts_do_not_request_a_host_or_storage_permission() {
+async fn native_volumes_do_not_request_a_host_or_storage_permission() {
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = calls.clone();
     let (_dir, schema) = fixture_with("[]", move |_, _| {
@@ -996,33 +1026,33 @@ async fn native_mounts_do_not_request_a_host_or_storage_permission() {
         json!([])
     });
     let response = schema
-        .execute(plain_graphql::Request::new("{ mounts { id path mountPoint totalBytes usedBytes } }")
+        .execute(plain_graphql::Request::new("{ volumes { id path mountPoint totalBytes usedBytes } }")
             .data(crate::graphql::executor::RequestOrigin::Local))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert!(response.data.into_json().unwrap()["mounts"].is_array());
+    assert!(response.data.into_json().unwrap()["volumes"].is_array());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[test]
-fn mount_projection_preserves_stable_ids_and_explicit_statistics() {
-    let partition = mount(&json!({"id":"part:disk:1", "path":null,"mountPoint":null,
+fn volume_projection_preserves_stable_ids_and_explicit_statistics() {
+    let partition = volume(&json!({"id":"part:disk:1", "path":null,"mountPoint":null,
         "totalBytes":100,"usedBytes":null,"freeBytes":null}));
     assert_eq!(partition.id.as_str(), "part:disk:1");
     assert!(partition.path.is_empty());
-    assert!(partition.mount_point.is_empty());
+    assert!(partition.mount_point.is_none());
     assert_eq!(partition.total_bytes, Some(Long(100)));
     assert_eq!(partition.used_bytes, None);
-    let volume = mount(
+    let mounted = volume(
         &json!({"id":"fsuuid:volume", "path":"/volume", "mountPoint":"/mounted",
         "totalBytes":100,"usedBytes":35,"freeBytes":60}),
     );
-    assert_eq!(volume.id.as_str(), "fsuuid:volume");
-    assert_eq!(volume.mount_point, "/mounted");
-    assert_eq!(volume.used_bytes, Some(Long(35)));
-    let sdk = mount(&json!({"path":"/storage", "totalBytes":100,"freeBytes":60}));
+    assert_eq!(mounted.id.as_str(), "fsuuid:volume");
+    assert_eq!(mounted.mount_point.as_deref(), Some("/mounted"));
+    assert_eq!(mounted.used_bytes, Some(Long(35)));
+    let sdk = volume(&json!({"path":"/storage", "totalBytes":100,"freeBytes":60}));
     assert_eq!(sdk.id.as_str(), "path:/storage");
-    assert_eq!(sdk.mount_point, "/storage");
+    assert_eq!(sdk.mount_point.as_deref(), Some("/storage"));
     assert_eq!(sdk.used_bytes, Some(Long(40)));
 }
 
@@ -1105,10 +1135,10 @@ async fn audio_duration_selection_preserves_permission_and_probe_errors() {
 }
 
 #[tokio::test]
-async fn mount_schema_exposes_one_name_used_capacity_and_disk_reference() {
+async fn volume_schema_exposes_one_name_used_capacity_and_disk_reference() {
     let (_directory, schema) = fixture(GRANTED);
     let response = schema
-        .execute("{mount:__type(name:\"Mount\"){fields{name}} disk:__type(name:\"Disk\"){fields{name}}}")
+        .execute("{mount:__type(name:\"Volume\"){fields{name}} disk:__type(name:\"Disk\"){fields{name}}}")
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let data = response.data.into_json().unwrap();

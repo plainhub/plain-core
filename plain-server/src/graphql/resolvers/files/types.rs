@@ -24,12 +24,12 @@ impl DriveType {
 }
 
 #[derive(SimpleObject, Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct Mount {
+pub struct Volume {
     pub id: ID,
     pub name: String,
     pub path: String,
     #[graphql(name = "mountPoint")]
-    pub mount_point: String,
+    pub mount_point: Option<String>,
     #[graphql(name = "fsType")]
     pub fs_type: String,
     #[graphql(name = "totalBytes")]
@@ -40,7 +40,9 @@ pub struct Mount {
     #[graphql(name = "driveType")]
     pub drive_type: DriveType,
     #[graphql(name = "diskId")]
-    pub disk_id: String,
+    pub disk_id: ID,
+    pub is_available: bool,
+    pub bookmark: Option<String>,
 }
 
 #[derive(SimpleObject)]

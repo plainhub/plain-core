@@ -157,13 +157,13 @@ async fn snapshot(state: &ServerState, name: &str, origin: RequestOrigin, initia
             plain_libs::serde_json::to_string(&crate::graphql::resolvers::app::http_server::snapshot(state).await?)
                 .map_err(|error| plain_graphql::Error::from(error))?
         }
-        plain_rs::infrastructure::events::MOUNTS_CHANGED => {
+        plain_rs::infrastructure::events::VOLUME_CHANGED => {
             use plain_rs::features::services::files::mounts::SizeRequest;
-            let mounts = crate::graphql::resolvers::files::query::mounts_snapshot(
-                origin == RequestOrigin::Local, &state.prefs, &state.file_platform,
+            let volumes = crate::graphql::resolvers::files::query::volumes_snapshot(
+                origin == RequestOrigin::Local, &state.prefs, &state.db, &state.file_platform,
                 if initial { SizeRequest::Open(&state.events) } else { SizeRequest::Update(&state.events) },
             ).await?;
-            plain_libs::serde_json::to_string(&mounts).map_err(plain_graphql::Error::from)?
+            plain_libs::serde_json::to_string(&volumes).map_err(plain_graphql::Error::from)?
         }
         "IMAGE_MODELS_UPDATED" => state.image_models.snapshot().event().payload,
         _ => return Ok(None),

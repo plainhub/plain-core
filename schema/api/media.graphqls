@@ -63,9 +63,9 @@ enum FileIndexScanStatus {
 type FileIndexVolume {
 	id: ID!
 	"""
-	IDs of current storage mounts that share this index volume.
+	IDs of current storage volumes that share this index volume.
 	"""
-	mountIds: [ID!]!
+	volumeIds: [ID!]!
 	path: String!
 	isAvailable: Boolean!
 	indexMode: FileIndexMode!

@@ -210,10 +210,18 @@ impl FilePlatform {
             .map_err(plain_libs::anyhow::Error::msg)
     }
 
-    pub async fn set_mount_alias(&self, id: String, alias: String) -> Result<()> {
+    pub async fn set_volume_name(&self, id: String, name: String, local: bool) -> Result<()> {
+        let db = self.db.clone();
+        if local {
+            let id = id.clone();
+            let name = name.clone();
+            if tokio::task::spawn_blocking(move || db.set_volume_alias(&id, &name, true)).await?? {
+                return Ok(());
+            }
+        }
         let facts = self.mount_facts().await?;
         let db = self.db.clone();
-        tokio::task::spawn_blocking(move || super::mounts::set_alias(&db, &facts, &id, &alias))
+        tokio::task::spawn_blocking(move || super::mounts::set_alias(&db, &facts, &id, &name))
             .await?
             .map_err(plain_libs::anyhow::Error::msg)
     }

@@ -249,7 +249,7 @@ type Subscription {
 	bookmarksUpdated: [Bookmark!]!
 	feedsFetched: FeedSyncChange!
 	uploadMergeResult: UploadMergeResult!
-	mountsChanged: [Mount!]!
+	volumeChanged: [Volume!]!
 	fileSearchResults(root: String!, query: String!, offset: Int!, limit: Int!, sortBy: FileSortBy!): FileSearchResults!
 	smsChanged: SmsProviderChange
 	smsSendResult: SmsSendResult!

@@ -153,9 +153,9 @@ type VolumeFailedEventData {
 type Mutation {
 	clearAppCache: Boolean!
 	formatDisk(path: String!): Boolean!
-	refreshMountSizes: Boolean!
+	refreshVolumeSizes: Boolean!
 	restartHttpServer(httpPort: Int, httpsPort: Int): HttpServerState!
-	setMountAlias(id: ID!, alias: String!): Boolean!
+	setVolumeName(id: ID!, name: String!): Boolean!
 }
 
 type Query {

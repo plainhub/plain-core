@@ -1,6 +1,6 @@
 use crate::graphql::resolvers::files::types::{
-    AudioFileInfo, DriveType, File, FileInfo, ImageFileInfo, Location, MediaFileInfo, Mount,
-    VideoFileInfo, VolumeBookmark,
+    AudioFileInfo, DriveType, File, FileInfo, ImageFileInfo, Location, MediaFileInfo, Volume,
+    VideoFileInfo,
 };
 use crate::graphql::types::facts::{flag, integer, list, rows, text};
 use crate::http::auth::public_gate;
@@ -27,12 +27,6 @@ pub struct FilesQuery;
 
 #[Object]
 impl FilesQuery {
-    /// List local folder access bookmarks in selection order.
-    #[graphql(guard = "crate::http::auth::public_gate::LocalOwner")]
-    fn volume_bookmarks(&self, ctx: &Context<'_>) -> plain_graphql::Result<Vec<VolumeBookmark>> {
-        Ok(ctx.data::<Arc<Db>>()?.volume_bookmarks()?.into_iter().map(Into::into).collect())
-    }
-
     async fn indexed_files(
         &self,
         ctx: &Context<'_>,
@@ -67,8 +61,14 @@ impl FilesQuery {
         Ok(Long(count.as_i64().ok_or("invalid indexed file count")?))
     }
 
-    async fn mounts(&self, ctx: &Context<'_>) -> plain_graphql::Result<Vec<Mount>> {
-        mounts_snapshot(public_gate::is_local(ctx), prefs(ctx), ctx.data::<Arc<FilePlatform>>()?, SizeRequest::Cached).await
+    async fn volumes(&self, ctx: &Context<'_>) -> plain_graphql::Result<Vec<Volume>> {
+        volumes_snapshot(
+            public_gate::is_local(ctx),
+            prefs(ctx),
+            ctx.data::<Arc<Db>>()?,
+            ctx.data::<Arc<FilePlatform>>()?,
+            SizeRequest::Cached,
+        ).await
     }
 
     /// Recently-opened files. Reading them is a storage read, so this one
@@ -361,38 +361,85 @@ fn file(item: &Value) -> File {
     }
 }
 
-pub(crate) async fn mounts_snapshot(
+pub(crate) async fn volumes_snapshot(
     local: bool,
     prefs: &Prefs,
+    db: &Arc<Db>,
     platform: &FilePlatform,
     sizes: SizeRequest<'_>,
-) -> plain_graphql::Result<Vec<Mount>> {
+) -> plain_graphql::Result<Vec<Volume>> {
     if !local && !plain_rs::features::services::device::access::is_enabled(prefs, &[STORAGE]) {
         return Ok(Vec::new());
     }
-    Ok(rows(&platform.mounts_with_sizes(sizes).await?, mount))
+
+    let facts = platform.mounts_with_sizes(sizes).await?;
+    if !local {
+        return Ok(rows(&facts, volume));
+    }
+
+    let db = db.clone();
+    let bookmarks = tokio::task::spawn_blocking(move || db.volume_bookmarks()).await
+        .map_err(plain_graphql::Error::from)??;
+    let mut active_bookmarks = std::collections::HashMap::new();
+    let mut volumes = Vec::new();
+    let mut bookmark_start = None;
+    for item in facts.as_array().expect("mount volume facts are an array") {
+        let entry = volume(item);
+        if item["bookmarkId"].is_string() {
+            bookmark_start.get_or_insert(volumes.len());
+            active_bookmarks.insert(entry.id.clone(), entry);
+        } else {
+            if entry.drive_type == DriveType::App {
+                bookmark_start.get_or_insert(volumes.len());
+            }
+            volumes.push(entry);
+        }
+    }
+    let start = bookmark_start.unwrap_or(volumes.len());
+    volumes.splice(start..start, bookmarks.into_iter().map(|saved| {
+        let id = plain_graphql::ID(saved.id);
+        let mut entry = active_bookmarks.remove(&id).unwrap_or_else(|| {
+            let name = if saved.alias.is_empty() {
+                Path::new(&saved.path).file_name().and_then(|name| name.to_str())
+                    .unwrap_or(&saved.path).to_owned()
+            } else {
+                saved.alias
+            };
+            Volume {
+                id, name, path: saved.path, mount_point: None, fs_type: String::new(),
+                total_bytes: None, used_bytes: None, remote: false, drive_type: DriveType::InternalStorage,
+                disk_id: plain_graphql::ID(String::new()), is_available: false, bookmark: None,
+            }
+        });
+        entry.bookmark = Some(plain_libs::utils::base64::base64_encode(&saved.bookmark));
+        entry
+    }));
+    Ok(volumes)
 }
 
-fn mount(item: &Value) -> Mount {
+fn volume(item: &Value) -> Volume {
     let total_bytes = item["totalBytes"].as_i64();
     let used_bytes = item["usedBytes"].as_i64().or_else(|| {
         Some(total_bytes?.saturating_sub(item["freeBytes"].as_i64()?).max(0))
     });
-    Mount {
+    let mount_point = item.get("mountPoint")
+        .unwrap_or(&item["path"])
+        .as_str()
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned);
+    Volume {
         id: plain_graphql::ID(plain_rs::features::services::files::mounts::mount_id(item)),
         name: text(item, "name"),
         path: text(item, "path"),
-        mount_point: item
-            .get("mountPoint")
-            .and_then(Value::as_str)
-            .unwrap_or_else(|| item.get("path").and_then(Value::as_str).unwrap_or_default())
-            .to_owned(),
+        is_available: mount_point.is_some(),
+        mount_point,
         fs_type: text(item, "fsType"),
         total_bytes: total_bytes.map(Long),
         used_bytes: used_bytes.map(Long),
         remote: flag(item, "remote"),
         drive_type: DriveType::parse(&text(item, "driveType")),
-        disk_id: text(item, "diskId"),
+        disk_id: plain_graphql::ID(text(item, "diskId")),
+        bookmark: None,
     }
 }
 

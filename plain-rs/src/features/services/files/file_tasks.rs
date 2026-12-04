@@ -355,7 +355,7 @@ impl Events for Changes {
                 .events
                 .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
             if !task.completed_ops.is_empty() {
-                let _ = self.events.send(WsEvent::mounts_changed());
+                let _ = self.events.send(WsEvent::volume_changed());
             }
             self.completion.notify_waiters();
         }
