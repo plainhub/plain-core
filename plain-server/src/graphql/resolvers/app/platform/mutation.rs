@@ -1,6 +1,6 @@
 use super::require_capability;
 use crate::server::ServerState;
-use plain_graphql::{Context, Object, Result};
+use plain_graphql::{Context, ID, Object, Result};
 use plain_rs::features::access::AccessFeature;
 use plain_rs::features::access_error::AccessErrorCode;
 use plain_rs::features::capability::Capability;
@@ -11,12 +11,12 @@ pub struct PlatformMutation;
 
 #[Object]
 impl PlatformMutation {
-    async fn format_disk(&self, ctx: &Context<'_>, path: String) -> Result<bool> {
+    async fn format_disk(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         require_capability(ctx, Capability::DiskManager).await?;
         Ok(plain_rs::features::services::disks::format(
             ctx.data::<ServerState>()?,
             ctx.data::<String>()?,
-            path,
+            id.0,
         )
         .await?)
     }

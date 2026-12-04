@@ -152,7 +152,7 @@ type VolumeFailedEventData {
 
 type Mutation {
 	clearAppCache: Boolean!
-	formatDisk(path: String!): Boolean!
+	formatDisk(id: ID!): Boolean!
 	refreshVolumeSizes: Boolean!
 	restartHttpServer(httpPort: Int, httpsPort: Int): HttpServerState!
 	setVolumeName(id: ID!, name: String!): Boolean!

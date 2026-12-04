@@ -1,25 +1,65 @@
 use super::*;
 
 #[test]
-fn first_partition_sata() {
-    assert_eq!(first_partition_path("/dev/sda"), "/dev/sda1");
-    assert_eq!(first_partition_path("/dev/sdb"), "/dev/sdb1");
+fn stale_disk_link_must_match_the_udev_registration_for_the_resolved_device() {
+    let links = "disk/by-diskseq/12 disk/by-id/virtio-generated-neighbor disk/by-path/virtio-generated";
+    assert!(has_registered_disk_link(links, "virtio-generated-neighbor"));
+    assert!(!has_registered_disk_link(links, "virtio-generated"));
+    assert!(!has_registered_disk_link("", "virtio-generated"));
 }
 
 #[test]
-fn first_partition_nvme() {
-    assert_eq!(first_partition_path("/dev/nvme0n1"), "/dev/nvme0n1p1");
-    assert_eq!(first_partition_path("/dev/nvme1n2"), "/dev/nvme1n2p1");
+fn reused_device_node_cannot_pass_identity_check() {
+    let original = DiskIdentity {
+        path: "/dev/generated".into(),
+        sequence: NonZeroU64::new(11).unwrap(),
+    };
+    assert!(original.require_same(DiskIdentity {
+        path: original.path.clone(),
+        sequence: original.sequence,
+    }).is_ok());
+    assert!(original.require_same(DiskIdentity {
+        path: original.path.clone(),
+        sequence: NonZeroU64::new(12).unwrap(),
+    }).is_err());
+    assert!(original.require_same(DiskIdentity {
+        path: "/dev/other".into(),
+        sequence: original.sequence,
+    }).is_err());
 }
 
 #[test]
-fn first_partition_mmc() {
-    assert_eq!(first_partition_path("/dev/mmcblk0"), "/dev/mmcblk0p1");
+fn selected_disk_must_be_unique_and_have_no_system_mount() {
+    let identity = DiskIdentity {
+        path: "/dev/generated".into(),
+        sequence: NonZeroU64::new(11).unwrap(),
+    };
+    let mut disk = LsblkDevice {
+        name: "generated".into(), path: "/dev/generated".into(), kind: "disk".into(), ..Default::default()
+    };
+    assert!(identity.disk(std::slice::from_ref(&disk)).is_ok());
+    assert!(identity.disk(&[disk.clone(), disk.clone()]).is_err());
+    assert!(identity.disk(&[]).is_err());
+    disk.children.push(LsblkDevice {
+        kind: "part".into(),
+        mountpoints: Some(vec![Some("/mnt/other".into()), Some("/".into())]),
+        ..Default::default()
+    });
+    assert!(identity.disk(&[disk]).unwrap_err().to_string().contains("system disk"));
 }
 
 #[test]
-fn first_partition_empty() {
-    assert_eq!(first_partition_path(""), "");
+fn partition_must_belong_to_the_selected_disk() {
+    let disk = LsblkDevice {
+        children: vec![
+            LsblkDevice { kind: "part".into(), partn: Some(1), path: "/dev/generated1".into(), ..Default::default() },
+            LsblkDevice { kind: "part".into(), partn: Some(2), path: "/dev/generated2".into(), ..Default::default() },
+        ],
+        ..Default::default()
+    };
+    assert!(verified_partition(&disk, Path::new("/dev/generated1")).is_ok());
+    assert!(verified_partition(&disk, Path::new("/dev/generated2")).is_err());
+    assert!(verified_partition(&disk, Path::new("/dev/other1")).is_err());
 }
 
 #[test]

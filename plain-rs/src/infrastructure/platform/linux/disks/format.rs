@@ -1,8 +1,13 @@
-use plain_libs::anyhow::{Result, anyhow};
-use plain_libs::platform::linux::disks::blockdev::LsblkDevice;
-use plain_libs::platform::linux::disks::blockdev::run_lsblk;
+use crate::features::audit_events::EventDisk;
+use crate::infrastructure::types::Long;
+use plain_libs::anyhow::{Context, Result, anyhow};
+use plain_libs::platform::linux::disks::blockdev::{
+    LsblkDevice, disk_id_from_name, is_user_visible_disk_name, run_lsblk,
+};
 use std::io::Write;
-use std::path::Path;
+use std::num::NonZeroU64;
+use std::os::unix::fs::FileTypeExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -26,47 +31,76 @@ fn one_line(s: &str) -> String {
     s.replace(['\n', '\r'], " ").trim().to_string()
 }
 
-pub fn first_partition_path(disk_path: &str) -> String {
-    let base = disk_path.trim();
-    if base.is_empty() {
-        return String::new();
+#[derive(Debug, PartialEq, Eq)]
+struct DiskIdentity {
+    path: PathBuf,
+    sequence: NonZeroU64,
+}
+
+impl DiskIdentity {
+    fn read(link: &Path) -> Result<Self> {
+        let path = block_target(link)?;
+        let name = path.file_name().ok_or_else(|| anyhow!("Cannot verify disk identity"))?;
+        let sequence = std::fs::read_to_string(Path::new("/sys/class/block").join(name).join("diskseq"))
+            .context("Cannot verify disk identity")?
+            .trim()
+            .parse::<NonZeroU64>()
+            .context("Cannot verify disk identity")?;
+        Ok(Self { path, sequence })
     }
-    let last = base.chars().last().unwrap();
-    if last.is_ascii_digit() {
-        format!("{base}p1")
-    } else {
-        format!("{base}1")
+
+    fn require_same(&self, current: Self) -> Result<()> {
+        if current != *self {
+            return Err(anyhow!("Cannot verify disk identity"));
+        }
+        Ok(())
+    }
+
+    fn disk<'a>(&self, devices: &'a [LsblkDevice]) -> Result<&'a LsblkDevice> {
+        let mut matches = devices.iter().filter(|device| {
+            device.kind == "disk"
+                && is_user_visible_disk_name(&device.name)
+                && Path::new(&device.path) == self.path
+        });
+        let disk = matches.next().filter(|_| matches.next().is_none())
+            .ok_or_else(|| anyhow!("Cannot verify disk identity"))?;
+        if has_mountpoint(disk, "/") {
+            return Err(anyhow!("refusing to format system disk: {}", self.path.display()));
+        }
+        Ok(disk)
     }
 }
 
-fn find_lsblk_disk<'a>(devs: &'a [LsblkDevice], path: &str) -> Option<&'a LsblkDevice> {
-    fn walk<'a>(d: &'a LsblkDevice, path: &str, out: &mut Option<&'a LsblkDevice>) {
-        if out.is_some() {
-            return;
-        }
-        let p = d.path.trim();
-        let n = d.name.trim();
-        let full = std::path::Path::new("/dev").join(n);
-        if p == path || (p.is_empty() && !n.is_empty() && full.to_string_lossy() == path) {
-            *out = Some(d);
-            return;
-        }
-        for c in &d.children {
-            walk(c, path, out);
-        }
+fn block_target(link: &Path) -> Result<PathBuf> {
+    if !link.symlink_metadata().context("Cannot verify disk identity")?.is_symlink() {
+        return Err(anyhow!("Cannot verify disk identity"));
     }
-    let mut found = None;
-    for d in devs {
-        walk(d, path, &mut found);
-        if found.is_some() {
-            break;
-        }
+    let target = link.canonicalize().context("Cannot verify disk identity")?;
+    if target.parent() != Some(Path::new("/dev"))
+        || !target.metadata().context("Cannot verify disk identity")?.file_type().is_block_device()
+    {
+        return Err(anyhow!("Cannot verify disk identity"));
     }
-    found
+    Ok(target)
+}
+
+fn has_registered_disk_link(links: &str, name: &str) -> bool {
+    links
+        .split_ascii_whitespace()
+        .any(|link| link.strip_prefix("disk/by-id/") == Some(name))
+}
+
+fn verified_partition(disk: &LsblkDevice, path: &Path) -> Result<()> {
+    if disk.children.iter().any(|child| {
+        child.kind == "part" && child.partn == Some(1) && Path::new(&child.path) == path
+    }) {
+        return Ok(());
+    }
+    Err(anyhow!("Cannot verify disk partition identity"))
 }
 
 fn has_mountpoint(d: &LsblkDevice, m: &str) -> bool {
-    if d.mountpoint.as_deref().map(str::trim) == Some(m) {
+    if d.mountpoints.iter().flatten().flatten().any(|path| path == m) {
         return true;
     }
     d.children.iter().any(|c| has_mountpoint(c, m))
@@ -74,9 +108,10 @@ fn has_mountpoint(d: &LsblkDevice, m: &str) -> bool {
 
 fn list_mounted(d: &LsblkDevice) -> Vec<String> {
     fn walk(d: &LsblkDevice, out: &mut Vec<String>) {
-        let mp = d.mountpoint.as_deref().unwrap_or("").trim();
-        if !mp.is_empty() && !out.iter().any(|s| s == mp) {
-            out.push(mp.to_string());
+        for path in d.mountpoints.iter().flatten().flatten().filter(|path| !path.is_empty()) {
+            if !out.contains(path) {
+                out.push(path.clone());
+            }
         }
         for c in &d.children {
             walk(c, out);
@@ -88,7 +123,7 @@ fn list_mounted(d: &LsblkDevice) -> Vec<String> {
 }
 
 fn lsblk() -> Result<Vec<LsblkDevice>> {
-    run_lsblk(&["NAME", "PATH", "TYPE", "MOUNTPOINT"])
+    run_lsblk(&["NAME", "PATH", "TYPE", "MOUNTPOINTS", "SIZE", "PARTN"])
 }
 
 fn which(prog: &str) -> bool {
@@ -108,18 +143,15 @@ fn require_tool(prog: &str) -> Result<()> {
     }
 }
 
-fn wait_for_path(path: &str, timeout: Duration) -> Result<()> {
-    if path.trim().is_empty() {
-        return Err(anyhow!("path is empty"));
-    }
+fn wait_for_path(path: &Path, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if Path::new(path).exists() {
+        if path.exists() {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(80));
     }
-    Err(anyhow!("timeout waiting for {path}"))
+    Err(anyhow!("timeout waiting for {}", path.display()))
 }
 
 fn unmount_volumes(
@@ -147,16 +179,28 @@ fn unmount_volumes(
 
 pub fn format_disk_single_partition(
     store: &std::sync::Arc<plain_libs::kv::Db>,
-    disk_path: &str,
+    disk_id: &str,
     events: &crate::infrastructure::platform::linux::mounts::automount::EventSink,
-) -> Result<()> {
-    let p = disk_path.trim();
-    if p.is_empty() {
-        return Err(anyhow!("disk path is required"));
+) -> Result<EventDisk> {
+    let name = plain_libs::platform::stable_disk_name(disk_id)
+        .ok_or_else(|| anyhow!("Cannot verify disk identity"))?;
+    let disk_link = Path::new("/dev/disk/by-id").join(name);
+    let identity = DiskIdentity::read(&disk_link)?;
+    let verify_identity = || identity.require_same(DiskIdentity::read(&disk_link)?);
+    let parsed = lsblk()?;
+    let disk = identity.disk(&parsed)?;
+    let device_path = identity.path.to_str().context("Cannot verify disk identity")?;
+    let links = run_cmd("udevadm", &["info", "--query=symlink", "--name", device_path])
+        .context("Cannot verify disk identity")?;
+    if !has_registered_disk_link(&links, name) || disk_id_from_name(&disk.name) != disk_id {
+        return Err(anyhow!("Cannot verify disk identity"));
     }
-    if !p.starts_with("/dev/") {
-        return Err(anyhow!("invalid disk path: {p:?}"));
-    }
+    let formatted = EventDisk {
+        id: Some(disk_id.into()),
+        name: Some(disk.name.clone()),
+        path: disk.path.clone(),
+        size_bytes: disk.size.map(Long),
+    };
 
     let release_auto_mount = crate::infrastructure::platform::linux::mounts::automount::inhibit();
 
@@ -164,18 +208,9 @@ pub fn format_disk_single_partition(
         require_tool(t)?;
     }
     let has_partprobe = which("partprobe");
-    let has_udevadm = which("udevadm");
 
-    let parsed = lsblk()?;
-    let disk = find_lsblk_disk(&parsed, p).ok_or_else(|| anyhow!("disk not found: {p}"))?;
-    if disk.kind.trim() != "disk" {
-        return Err(anyhow!("device is not a disk: {p}"));
-    }
-    if has_mountpoint(disk, "/") {
-        return Err(anyhow!("refusing to format system disk: {p}"));
-    }
-
-    let mut mps = list_mounted(disk);
+    verify_identity()?;
+    let mps = list_mounted(disk);
     if !mps.is_empty() {
         use crate::infrastructure::platform::linux::mounts::list::{MountUsage, list_mounts};
         let mounts = list_mounts(MountUsage::DiskAudit);
@@ -197,25 +232,25 @@ pub fn format_disk_single_partition(
             .collect();
         unmount_volumes(
             volumes,
-            |path| run_cmd("umount", &[path]).map(|_| ()),
+            |path| {
+                verify_identity()?;
+                run_cmd("umount", &[path]).map(|_| ())
+            },
             events,
         )?;
-
-        let parsed2 = lsblk()?;
-        let disk2 = find_lsblk_disk(&parsed2, p).ok_or_else(|| anyhow!("disk not found: {p}"))?;
-        if has_mountpoint(disk2, "/") {
-            return Err(anyhow!("refusing to format system disk: {p}"));
-        }
-        mps = list_mounted(disk2);
-        if !mps.is_empty() {
-            return Err(anyhow!(
-                "failed to unmount disk {p} (still mounted: {})",
-                mps.join(", ")
-            ));
-        }
     }
 
-    run_cmd("wipefs", &["-a", p])?;
+    let parsed = lsblk()?;
+    let remaining = list_mounted(identity.disk(&parsed)?);
+    if !remaining.is_empty() {
+        return Err(anyhow!(
+            "failed to unmount disk {device_path} (still mounted: {})",
+            remaining.join(", ")
+        ));
+    }
+    verify_identity()?;
+    run_cmd("wipefs", &["-a", device_path])?;
+    verify_identity()?;
 
     let script = "label: gpt\nsize=+, type=linux\n";
     let sfdisk = Command::new("sfdisk")
@@ -225,7 +260,7 @@ pub fn format_disk_single_partition(
             "--wipe-partitions",
             "always",
             "--force",
-            p,
+            device_path,
         ])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -251,24 +286,27 @@ pub fn format_disk_single_partition(
         ));
     }
 
+    verify_identity()?;
     if has_partprobe {
-        let _ = Command::new("partprobe").arg(p).output();
+        let _ = Command::new("partprobe").arg(device_path).output();
     }
-    if has_udevadm {
-        let _ = Command::new("udevadm").arg("settle").output();
-    }
+    let _ = Command::new("udevadm").arg("settle").output();
 
-    let part_path = first_partition_path(p);
-    wait_for_path(&part_path, Duration::from_secs(3))?;
-
-    run_cmd("mkfs.ext4", &["-F", "-L", "plainapp", &part_path])?;
+    let part_link = disk_link.with_file_name(format!("{name}-part1"));
+    wait_for_path(&part_link, Duration::from_secs(3))?;
+    let parsed = lsblk()?;
+    let partition = block_target(&part_link)?;
+    verified_partition(identity.disk(&parsed)?, &partition)?;
+    let partition_path = partition.to_str().context("Cannot verify disk partition identity")?;
+    verify_identity()?;
+    run_cmd("mkfs.ext4", &["-F", "-L", "plainapp", partition_path])?;
 
     drop(release_auto_mount);
     crate::infrastructure::platform::linux::mounts::automount::ensure_mounted_usb_volumes(
         store, events,
     )?;
 
-    Ok(())
+    Ok(formatted)
 }
 
 #[cfg(test)]

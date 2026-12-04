@@ -36,12 +36,11 @@ pub(super) async fn dispatch(
                 let result =
                     plain_rs::infrastructure::platform::linux::disks::format::format_disk_single_partition(
                         &store,
-                        &request.path,
+                        &request.disk_id,
                         &events,
                     );
-                result
-                    .map(|_| Value::Bool(true))
-                    .map_err(|error| error.to_string())
+                let disk = result.map_err(|error| error.to_string())?;
+                plain_libs::serde_json::to_value(disk).map_err(|error| error.to_string())
             })
             .await
             .map_err(|error| error.to_string())?

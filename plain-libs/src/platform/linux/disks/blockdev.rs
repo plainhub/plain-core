@@ -26,6 +26,8 @@ pub struct LsblkDevice {
     pub size: Option<i64>,
     #[serde(default)]
     pub mountpoint: Option<String>,
+    #[serde(default)]
+    pub mountpoints: Option<Vec<Option<String>>>,
     #[serde(default, deserialize_with = "empty_string_if_null")]
     pub pkname: String,
     #[serde(default, deserialize_with = "empty_string_if_null")]
@@ -185,7 +187,6 @@ pub fn is_device_removable(src: &str) -> bool {
 }
 
 const DISK_ID_PREFIX: &str = "disk:";
-const DISK_ID_BY_ID_PREFIX: &str = "diskbyid:";
 
 pub fn disk_id_from_name(name: &str) -> String {
     let name = name.trim();
@@ -194,7 +195,7 @@ pub fn disk_id_from_name(name: &str) -> String {
     }
     let dev_path = format!("/dev/{name}");
     if let Some(by_id) = best_by_id_name_for_dev_path(&dev_path) {
-        return format!("{DISK_ID_BY_ID_PREFIX}{by_id}");
+        return format!("{}{by_id}", crate::platform::DISK_BY_ID_PREFIX);
     }
     format!("{DISK_ID_PREFIX}{name}")
 }
@@ -242,7 +243,7 @@ pub fn best_by_id_name_for_dev_path(dev_path: &str) -> Option<String> {
             continue;
         }
         let score = score_by_id_name(&name);
-        if best.as_ref().map(|(_, s)| score > *s).unwrap_or(true) {
+        if best.as_ref().is_none_or(|(current, rank)| score > *rank || (score == *rank && name < *current)) {
             best = Some((name, score));
         }
     }

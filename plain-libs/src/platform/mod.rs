@@ -1,3 +1,14 @@
+const DISK_BY_ID_PREFIX: &str = "diskbyid:";
+
+pub fn stable_disk_name(disk_id: &str) -> Option<&str> {
+    let name = disk_id.strip_prefix(DISK_BY_ID_PREFIX)?;
+    (!name.is_empty()
+        && !matches!(name, "." | "..")
+        && !name.contains(['/', '\0'])
+        && !name.contains("-part"))
+        .then_some(name)
+}
+
 #[cfg(any(
     all(feature = "apple-video", any(target_os = "ios", target_os = "macos")),
     all(feature = "native-watch", target_os = "macos")

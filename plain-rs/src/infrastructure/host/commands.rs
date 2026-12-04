@@ -5,6 +5,6 @@ pub const SYSTEM_DISK_FORMAT: &str = "systemDiskFormat";
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiskFormatRequest {
-    pub path: String,
+    pub disk_id: String,
     pub client_id: String,
 }

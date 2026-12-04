@@ -80,6 +80,34 @@ async fn public_events_read_the_core_database_without_host_or_legacy_store() {
 }
 
 #[tokio::test]
+async fn format_disk_rejects_an_unstable_id_before_dispatch() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::server::ContentServer::open(directory.path()).unwrap();
+    let state = core.runtime_state();
+    let host = state.host.clone();
+    let (generation, mut requests) = host.connect();
+    let provider = tokio::spawn(async move {
+        let request = requests.recv().await.expect("disk capability check");
+        assert_eq!(request["method"], "systemCapabilities");
+        host.reply(
+            generation,
+            plain_libs::serde_json::json!({"id":request["id"],"result":["DISK_MANAGER"]}),
+        ).unwrap();
+        requests
+    });
+    let response = core.native_graphql().unwrap()
+        .execute(r#"mutation { formatDisk(id:"disk:example") }"#.into()).await;
+    assert_eq!(response.errors[0].message, "Cannot verify disk identity");
+    let mut requests = provider.await.unwrap();
+    assert!(requests.try_recv().is_err());
+    state.audit_events.flush().await.unwrap();
+    let rows = state.db.audit_events(0, 10, None).unwrap();
+    assert!(matches!(&rows[0].data, EventData::DiskFormatFailed(data)
+        if data.disk.id.as_deref() == Some("disk:example")));
+    core.stop_core().await;
+}
+
+#[tokio::test]
 async fn public_disk_commands_reach_the_registered_provider() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let core = crate::server::ContentServer::open(directory.path()).unwrap();
@@ -99,7 +127,8 @@ async fn public_disk_commands_reach_the_registered_provider() {
             request["method"],
             plain_rs::infrastructure::host::commands::SYSTEM_DISK_FORMAT
         );
-        assert_eq!(request["params"]["path"], "/dev/example");
+        assert_eq!(request["params"]["disk_id"], "diskbyid:virtio-example");
+        assert!(request["params"].get("path").is_none());
         host.reply(
             generation,
             plain_libs::serde_json::json!({"id":request["id"],"error":"format refused"}),
@@ -108,7 +137,7 @@ async fn public_disk_commands_reach_the_registered_provider() {
     });
     let executor = core.native_graphql().unwrap();
     let result = executor
-        .execute("mutation { formatDisk(path:\"/dev/example\") }".into())
+        .execute("mutation { formatDisk(id:\"diskbyid:virtio-example\") }".into())
         .await;
     assert_eq!(result.errors[0].message, "format refused");
     state.audit_events.flush().await.unwrap();
@@ -120,7 +149,7 @@ async fn public_disk_commands_reach_the_registered_provider() {
         Some(state.native_client_id().unwrap().as_str())
     );
     assert!(
-        matches!(&events[0].data, EventData::DiskFormatFailed(data) if data.disk.path == "/dev/example" && data.file_system == "ext4" && data.failure.reason == DiskFormatErrorCode::FormatDiskFailed)
+        matches!(&events[0].data, EventData::DiskFormatFailed(data) if data.disk.id.as_deref() == Some("diskbyid:virtio-example") && data.file_system == "ext4" && data.failure.reason == DiskFormatErrorCode::FormatDiskFailed)
     );
     provider.await.unwrap();
     core.stop_core().await;
@@ -292,7 +321,7 @@ async fn unsupported_platform_operations_only_read_capabilities_and_leave_state_
     for (query, capability) in [
         ("{ disks { id } }", "DISK_MANAGER"),
         (
-            r#"mutation { formatDisk(path:"/dev/example") }"#,
+            r#"mutation { formatDisk(id:"diskbyid:virtio-example") }"#,
             "DISK_MANAGER",
         ),
         ("{ appUpdate { currentVersion } }", "APP_UPDATES"),
@@ -395,8 +424,14 @@ async fn successful_format_records_one_success_event_without_waiting_for_the_wri
             let value = match request["method"].as_str().unwrap() {
                 "systemCapabilities" => plain_libs::serde_json::json!(["DISK_MANAGER"]),
                 "systemDiskFormat" => {
-                    assert_eq!(request["params"]["path"], "/dev/generated-disk");
-                    plain_libs::serde_json::json!(true)
+                    assert_eq!(request["params"]["disk_id"], "diskbyid:virtio-generated");
+                    assert!(request["params"].get("path").is_none());
+                    plain_libs::serde_json::json!({
+                        "id":"diskbyid:virtio-generated",
+                        "name":"generated-disk",
+                        "path":"/dev/generated-disk",
+                        "sizeBytes":null
+                    })
                 }
                 method => panic!("unexpected {method}"),
             };
@@ -413,7 +448,7 @@ async fn successful_format_records_one_success_event_without_waiting_for_the_wri
     let response = core
         .native_graphql()
         .unwrap()
-        .execute("mutation { formatDisk(path:\"/dev/generated-disk\") }".into())
+        .execute("mutation { formatDisk(id:\"diskbyid:virtio-generated\") }".into())
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(response.data.into_json().unwrap()["formatDisk"], true);
@@ -423,7 +458,7 @@ async fn successful_format_records_one_success_event_without_waiting_for_the_wri
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].r#type, EventType::FormatDisk);
     assert!(
-        matches!(&rows[0].data, EventData::DiskFormat(data) if data.disk.path == "/dev/generated-disk" && data.file_system == "ext4")
+        matches!(&rows[0].data, EventData::DiskFormat(data) if data.disk.id.as_deref() == Some("diskbyid:virtio-generated") && data.disk.path == "/dev/generated-disk" && data.file_system == "ext4")
     );
     core.stop_core().await;
 }

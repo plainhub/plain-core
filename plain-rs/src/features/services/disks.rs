@@ -6,21 +6,23 @@ use crate::infrastructure::host::commands::{DiskFormatRequest, SYSTEM_DISK_FORMA
 use crate::infrastructure::types::Long;
 use crate::runtime::Runtime;
 use plain_libs::anyhow::{Result, anyhow};
-use plain_libs::serde_json::Value;
 
-pub async fn format(state: &Runtime, client_id: &str, path: String) -> Result<bool> {
+pub async fn format(state: &Runtime, client_id: &str, disk_id: String) -> Result<bool> {
     let actor = super::audit_events::client(state, client_id)?;
     let mut disk = EventDisk {
-        id: None,
+        id: Some(disk_id.clone()),
         name: None,
-        path: path.clone(),
+        path: String::new(),
         size_bytes: None,
     };
     let result = async {
+        if plain_libs::platform::stable_disk_name(&disk_id).is_none() {
+            return Err(anyhow!("Cannot verify disk identity"));
+        }
         let disks = tokio::task::spawn_blocking(crate::infrastructure::platform::disks::list)
             .await?
             .map_err(plain_libs::anyhow::Error::msg)?;
-        if let Some(found) = disks.into_iter().find(|disk| disk.path == path) {
+        if let Some(found) = disks.into_iter().find(|disk| disk.id == disk_id) {
             disk = EventDisk {
                 id: Some(found.id),
                 name: Some(found.name),
@@ -29,7 +31,7 @@ pub async fn format(state: &Runtime, client_id: &str, path: String) -> Result<bo
             };
         }
         let request = DiskFormatRequest {
-            path,
+            disk_id,
             client_id: client_id.to_owned(),
         };
         let value = state
@@ -40,11 +42,12 @@ pub async fn format(state: &Runtime, client_id: &str, path: String) -> Result<bo
             )
             .await
             .map_err(plain_libs::anyhow::Error::msg)?;
-        if value == Value::Bool(true) {
-            Ok(true)
-        } else {
-            Err(anyhow!("Disk format failed"))
+        let formatted = plain_libs::serde_json::from_value::<EventDisk>(value)?;
+        if formatted.id != disk.id {
+            return Err(anyhow!("Cannot verify disk identity"));
         }
+        disk = formatted;
+        Ok(true)
     }
     .await;
     let event = match &result {
