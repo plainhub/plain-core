@@ -210,3 +210,44 @@ fn literal_posix_backslash_is_not_a_separator() {
     add_full_path(&db, "/synthetic", path).unwrap();
     assert_eq!(full_path_of(&list(&db).unwrap()[0]), path);
 }
+
+#[test]
+fn network_share_favorites_keep_their_root_through_storage_and_lookup() {
+    let db = test_db("favorite_network_share");
+    let root = "//server/share";
+    let path = "//server/share/Photos";
+    add_full_path(&db, root, path).unwrap();
+    let saved = list(&db).unwrap().pop().unwrap();
+    assert_eq!(saved.root_path, root);
+    assert_eq!(full_path_of(&saved), path);
+    assert_eq!(find_by_full_path(&db, path).unwrap(), Some(saved));
+    assert!(split_full_path("/", path).is_err());
+    assert!(split_full_path(root, "//server/share-old/Photos").is_err());
+    assert!(split_full_path(root, "//server/share/../Other").is_err());
+}
+
+#[test]
+fn volume_root_lookup_preserves_the_root_separator() {
+    let db = test_db("favorite_volume_root");
+    let root = if cfg!(windows) { "D:/" } else { "/" };
+    let saved = add_full_path(&db, root, root).unwrap();
+    assert_eq!(find_by_full_path(&db, root).unwrap(), Some(saved));
+}
+
+#[test]
+#[cfg(windows)]
+fn native_share_and_drive_favorites_match_forward_slash_paths() {
+    let db = test_db("favorite_native_windows");
+    for (root, full, expected) in [
+        (
+            r"\\server\share\",
+            r"\\server\share\Photos",
+            "//server/share/Photos",
+        ),
+        (r"D:\", r"D:\Photos", "D:/Photos"),
+    ] {
+        let saved = add_full_path(&db, root, full).unwrap();
+        assert_eq!(full_path_of(&saved), expected);
+        assert_eq!(find_by_full_path(&db, full).unwrap(), Some(saved));
+    }
+}

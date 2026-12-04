@@ -41,10 +41,6 @@ fn normalize_args(root_path: &str, relative_path: &str) -> (String, String) {
     (root, rel)
 }
 
-/// Equivalent of `filepath.Clean` for our purposes:
-/// - strip trailing slashes (except keep a single "/" for the root case)
-/// - collapse runs of "/" into one
-/// - preserve the leading "/" for absolute paths
 fn clean_path(p: &str) -> String {
     let value = to_slash(p);
     let absolute = value.starts_with('/');
@@ -56,7 +52,9 @@ fn clean_path(p: &str) -> String {
         return if absolute { "/".into() } else { String::new() };
     }
     let mut result = parts.join("/");
-    if absolute {
+    if parts.len() >= 2 && value.starts_with("//") && !value.starts_with("///") {
+        result.insert_str(0, "//");
+    } else if absolute {
         result.insert(0, '/');
     }
     if cfg!(windows) && parts.len() == 1 && parts[0].ends_with(':') && value.ends_with('/') {
@@ -179,6 +177,7 @@ pub fn split_full_path(root: &str, full: &str) -> DomainResult<(String, String)>
     let prefix = format!("{}/", root.trim_end_matches('/'));
     let relative = full
         .strip_prefix(&prefix)
+        .filter(|relative| !relative.starts_with('/'))
         .ok_or_else(|| {
             crate::infrastructure::error::DomainError::Other("favorite path is outside root".into())
         })?
@@ -224,7 +223,7 @@ pub fn add_full_path(db: &Db, root: &str, full: &str) -> DomainResult<FavoriteFo
 /// Find the stored favorite whose joined full path equals `full`
 /// (trailing-slash-insensitive).
 pub fn find_by_full_path(db: &Db, full: &str) -> DomainResult<Option<FavoriteFolder>> {
-    let target = full.trim_end_matches('/');
+    let target = clean_path(full);
     Ok(list(db)?.into_iter().find(|f| full_path_of(f) == target))
 }
 
