@@ -9,21 +9,39 @@ fn stale_disk_link_must_match_the_udev_registration_for_the_resolved_device() {
 }
 
 #[test]
+fn substituted_device_node_must_match_the_kernel_device_number() {
+    let selected = libc::makedev(252, 16) as u64;
+    let neighbor = libc::makedev(252, 32) as u64;
+    assert!(matches_device_number(selected, "252:16\n"));
+    assert!(!matches_device_number(neighbor, "252:16\n"));
+    assert!(!matches_device_number(selected, "252:invalid"));
+}
+
+#[test]
 fn reused_device_node_cannot_pass_identity_check() {
     let original = DiskIdentity {
         path: "/dev/generated".into(),
+        device_number: 8,
         sequence: NonZeroU64::new(11).unwrap(),
     };
     assert!(original.require_same(DiskIdentity {
         path: original.path.clone(),
+        device_number: original.device_number,
         sequence: original.sequence,
     }).is_ok());
     assert!(original.require_same(DiskIdentity {
         path: original.path.clone(),
+        device_number: original.device_number,
         sequence: NonZeroU64::new(12).unwrap(),
     }).is_err());
     assert!(original.require_same(DiskIdentity {
         path: "/dev/other".into(),
+        device_number: original.device_number,
+        sequence: original.sequence,
+    }).is_err());
+    assert!(original.require_same(DiskIdentity {
+        path: original.path.clone(),
+        device_number: 9,
         sequence: original.sequence,
     }).is_err());
 }
@@ -32,6 +50,7 @@ fn reused_device_node_cannot_pass_identity_check() {
 fn selected_disk_must_be_unique_and_have_no_system_mount() {
     let identity = DiskIdentity {
         path: "/dev/generated".into(),
+        device_number: 8,
         sequence: NonZeroU64::new(11).unwrap(),
     };
     let mut disk = LsblkDevice {
@@ -49,17 +68,123 @@ fn selected_disk_must_be_unique_and_have_no_system_mount() {
 }
 
 #[test]
-fn partition_must_belong_to_the_selected_disk() {
-    let disk = LsblkDevice {
-        children: vec![
-            LsblkDevice { kind: "part".into(), partn: Some(1), path: "/dev/generated1".into(), ..Default::default() },
-            LsblkDevice { kind: "part".into(), partn: Some(2), path: "/dev/generated2".into(), ..Default::default() },
-        ],
-        ..Default::default()
+fn formatting_keeps_writing_to_the_opened_devices_after_both_names_are_reused() {
+    use std::fs::{self, OpenOptions};
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let disk_path = directory.path().join("disk");
+    let partition_path = directory.path().join("partition");
+    let original_disk = directory.path().join("original-disk");
+    let original_partition = directory.path().join("original-partition");
+    let open = |path: &Path| {
+        OpenOptions::new().create_new(true).append(true).read(true).open(path).unwrap()
     };
-    assert!(verified_partition(&disk, Path::new("/dev/generated1")).is_ok());
-    assert!(verified_partition(&disk, Path::new("/dev/generated2")).is_err());
-    assert!(verified_partition(&disk, Path::new("/dev/other1")).is_err());
+    let disk = open(&disk_path);
+    let partition = open(&partition_path);
+    let disk_descriptor = format!("/proc/{}/fd/{}", std::process::id(), disk.as_raw_fd());
+    let partition_descriptor = format!("/proc/{}/fd/{}", std::process::id(), partition.as_raw_fd());
+    let mut calls = Vec::new();
+
+    format_selected_device(
+        &disk,
+        || Ok(()),
+        || Ok(partition),
+        |tool, args, input| {
+            if calls.is_empty() {
+                fs::rename(&disk_path, &original_disk)?;
+                fs::rename(&partition_path, &original_partition)?;
+                fs::write(&disk_path, b"neighbor disk")?;
+                fs::write(&partition_path, b"neighbor partition")?;
+            }
+            let target = args.last().unwrap();
+            let fd = target.strip_prefix(&format!("/proc/{}/fd/", std::process::id())).unwrap();
+            let mut writer = OpenOptions::new().append(true).open(format!("/dev/fd/{fd}"))?;
+            writer.write_all(tool.as_bytes())?;
+            calls.push((
+                tool.to_owned(),
+                args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>(),
+                input.map(str::to_owned),
+            ));
+            Ok(String::new())
+        },
+    )
+    .unwrap();
+
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].0, "wipefs");
+    assert_eq!(calls[0].1, ["-a", &disk_descriptor]);
+    assert_eq!(calls[0].2, None);
+    assert_eq!(calls[1].0, "sfdisk");
+    assert_eq!(
+        calls[1].1,
+        [
+            "--wipe", "always", "--wipe-partitions", "always", "--force",
+            "--no-reread", "--no-tell-kernel", &disk_descriptor,
+        ]
+    );
+    assert_eq!(calls[1].2.as_deref(), Some("label: gpt\nsize=+, type=linux\n"));
+    assert_eq!(calls[2].0, "mkfs.ext4");
+    assert_eq!(calls[2].1, ["-F", "-L", "plainapp", &partition_descriptor]);
+    assert_eq!(calls[2].2, None);
+    assert_eq!(fs::read(original_disk).unwrap(), b"wipefssfdisk");
+    assert_eq!(fs::read(original_partition).unwrap(), b"mkfs.ext4");
+    assert_eq!(fs::read(disk_path).unwrap(), b"neighbor disk");
+    assert_eq!(fs::read(partition_path).unwrap(), b"neighbor partition");
+}
+
+#[test]
+fn disk_identity_change_stops_writes_at_each_boundary() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let disk = File::create(directory.path().join("disk")).unwrap();
+    let partition = File::create(directory.path().join("partition")).unwrap();
+    let identity = DiskIdentity {
+        path: "/dev/selected".into(),
+        device_number: 8,
+        sequence: NonZeroU64::new(11).unwrap(),
+    };
+    for (changed_at, expected_writes) in [(1, 0), (2, 1), (3, 2), (4, 2)] {
+        let mut checks = 0;
+        let mut calls = Vec::new();
+        let result = format_selected_device(
+            &disk,
+            || {
+                checks += 1;
+                identity.require_same(DiskIdentity {
+                    path: identity.path.clone(),
+                    device_number: identity.device_number,
+                    sequence: NonZeroU64::new(if checks == changed_at { 12 } else { 11 }).unwrap(),
+                })
+            },
+            || Ok(partition.try_clone()?),
+            |tool, _, _| {
+                calls.push(tool.to_owned());
+                Ok(String::new())
+            },
+        );
+        assert_eq!(result.unwrap_err().to_string(), "Cannot verify disk identity");
+        assert_eq!(checks, changed_at);
+        assert_eq!(calls, ["wipefs", "sfdisk"][..expected_writes]);
+    }
+}
+
+#[test]
+fn an_unverified_partition_never_reaches_the_filesystem_writer() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let disk = File::create(directory.path().join("disk")).unwrap();
+    let mut calls = Vec::new();
+    let result = format_selected_device(
+        &disk,
+        || Ok(()),
+        || Err(anyhow!("Cannot verify disk partition identity")),
+        |tool, _, _| {
+            calls.push(tool.to_owned());
+            Ok(String::new())
+        },
+    );
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Cannot verify disk partition identity"
+    );
+    assert_eq!(calls, ["wipefs", "sfdisk"]);
 }
 
 #[test]
