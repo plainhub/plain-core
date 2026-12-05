@@ -44,8 +44,8 @@ fn open_file_request(
 ) {
     use plain_rs::infrastructure::protocols::ble::{HttpRequest, file};
     let wire = plain_libs::utils::base64::base64_decode(params["request"].as_str().unwrap());
-    let (request, key) = file::open_request(prefs, &wire).unwrap();
-    (HttpRequest::decode(&request).unwrap(), key)
+    let (request, key) = file::decode_request(prefs, &wire).unwrap();
+    (HttpRequest::decode(request).unwrap(), key)
 }
 
 fn file_reply(

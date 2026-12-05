@@ -1,11 +1,11 @@
-//! Protect the file reference, range and complete reply before BLE fragmentation.
+//! Negotiate a reply key without encrypting the HTTP request.
 use super::MAX_MESSAGE;
 use plain_libs::anyhow::{Result, anyhow, ensure};
 use plain_libs::crypto::{hpke, xchacha_decrypt_raw, xchacha_encrypt_raw};
 
-const SEALED: u8 = 0x80;
-const REQUEST: &[u8] = b"plainapp/ble-file/request/v1";
-const REPLY: &[u8] = b"plainapp/ble-file/reply/v1";
+const FILE: u8 = 0x81;
+const REQUEST_OVERHEAD: usize = 1 + 32;
+const REPLY: &[u8] = b"plainapp/ble-file/reply/v2";
 
 pub struct ReplyKey([u8; 32]);
 
@@ -24,54 +24,48 @@ impl ReplyKey {
     }
 }
 
-pub fn seal_request(public_key: &[u8; 32], request: &[u8]) -> Result<(Vec<u8>, ReplyKey)> {
+pub fn encode_request(public_key: &[u8; 32], request: &[u8]) -> Result<(Vec<u8>, ReplyKey)> {
     ensure!(
-        request.len() <= MAX_MESSAGE - 49,
+        request.len() <= MAX_MESSAGE - REQUEST_OVERHEAD,
         "BLE file request exceeds limit"
     );
-    let (ephemeral, context) = hpke::setup_sender(public_key, REQUEST)
+    let (ephemeral, context) = hpke::setup_sender(public_key, request)
         .ok_or_else(|| anyhow!("Invalid BLE file recipient key"))?;
-    let key = ReplyKey(*context.export(REPLY));
-    let ciphertext = context
-        .seal(&[], request)
-        .ok_or_else(|| anyhow!("Cannot encrypt BLE file request"))?;
-    let mut wire = Vec::with_capacity(1 + ephemeral.len() + ciphertext.len());
-    wire.push(SEALED);
+    let mut wire = Vec::with_capacity(REQUEST_OVERHEAD + request.len());
+    wire.push(FILE);
     wire.extend_from_slice(&ephemeral);
-    wire.extend_from_slice(&ciphertext);
-    Ok((wire, key))
+    wire.extend_from_slice(request);
+    Ok((wire, ReplyKey(*context.export(REPLY))))
 }
 
-pub fn is_sealed(request: &[u8]) -> bool {
-    request.first() == Some(&SEALED)
+pub fn is_file_request(request: &[u8]) -> bool {
+    request.first() == Some(&FILE)
 }
 
 #[cfg(feature = "prefs")]
-pub fn open_request(
+pub fn decode_request<'a>(
     prefs: &crate::features::prefs::Prefs,
-    wire: &[u8],
-) -> Result<(Vec<u8>, ReplyKey)> {
-    open_request_with_key(
+    wire: &'a [u8],
+) -> Result<(&'a [u8], ReplyKey)> {
+    decode_request_with_key(
         &crate::features::prefs::security::encryption_private_key(prefs)?,
         wire,
     )
 }
 
-fn open_request_with_key(secret: &[u8; 32], wire: &[u8]) -> Result<(Vec<u8>, ReplyKey)> {
+#[cfg(any(feature = "prefs", test))]
+fn decode_request_with_key<'a>(secret: &[u8; 32], wire: &'a [u8]) -> Result<(&'a [u8], ReplyKey)> {
     ensure!(
-        is_sealed(wire) && wire.len() <= MAX_MESSAGE,
-        "Invalid BLE file envelope"
+        is_file_request(wire) && wire.len() <= MAX_MESSAGE,
+        "Invalid BLE file request"
     );
-    let (ephemeral, ciphertext) = wire[1..]
+    let (ephemeral, request) = wire[1..]
         .split_first_chunk::<32>()
-        .ok_or_else(|| anyhow!("Truncated BLE file envelope"))?;
-    let context = hpke::setup_recipient(secret, ephemeral, REQUEST)
+        .ok_or_else(|| anyhow!("Truncated BLE file request"))?;
+    // The plaintext request is bound to the reply key without adding bytes.
+    let context = hpke::setup_recipient(secret, ephemeral, request)
         .ok_or_else(|| anyhow!("Invalid BLE file request key"))?;
-    let key = ReplyKey(*context.export(REPLY));
-    let plaintext = context
-        .open(&[], ciphertext)
-        .ok_or_else(|| anyhow!("Invalid encrypted BLE file request"))?;
-    Ok((plaintext, key))
+    Ok((request, ReplyKey(*context.export(REPLY))))
 }
 
 #[cfg(test)]

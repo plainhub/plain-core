@@ -118,7 +118,7 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
     let public_key = plain_rs::features::prefs::security::encryption_public_key(&state.prefs).unwrap();
     assert!(dispatch(state.clone(), &request).await.is_err());
     for limit in [20, 128, 512] {
-        let (wire, key) = ble::file::seal_request(&public_key, &request).unwrap();
+        let (wire, key) = ble::file::encode_request(&public_key, &request).unwrap();
         let ciphertext = incoming_exchange(
             &server,
             ble::HTTP_CHAR_UUID,
@@ -142,7 +142,7 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
         ("action=PREVIEW&size=SM&v=123&unexpected=1", 400),
     ] {
         let request = HttpRequest::new("GET", format!("/fs?id=DEMO&{query}"), Vec::new());
-        let (wire, key) = ble::file::seal_request(&public_key, &request.encode().unwrap()).unwrap();
+        let (wire, key) = ble::file::encode_request(&public_key, &request.encode().unwrap()).unwrap();
         let bytes = key.open(&dispatch(state.clone(), &wire).await.unwrap()).unwrap();
         assert_eq!(HttpResponse::decode(&bytes).unwrap().status, status);
     }

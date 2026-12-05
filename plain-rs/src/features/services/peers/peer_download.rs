@@ -150,7 +150,7 @@ pub async fn run(
                     let request = crate::infrastructure::protocols::ble::HttpRequest::new(
                         "GET", path.as_str(), Vec::new(),
                     ).header("range", format!("bytes={offset}-{end}"));
-                    let (wire, key) = crate::infrastructure::protocols::ble::file::seal_request(
+                    let (wire, key) = crate::infrastructure::protocols::ble::file::encode_request(
                         public_key, &request.encode()?,
                     )?;
                     let response = state.ble_transport.exchange(state, &peer, wire).await?;

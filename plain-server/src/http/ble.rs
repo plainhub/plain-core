@@ -32,12 +32,12 @@ pub(crate) async fn dispatch_incoming(
 pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>> {
     use plain_libs::tower::ServiceExt;
 
-    let protected = if ble::file::is_sealed(data) {
-        Some(ble::file::open_request(&state.prefs, data)?)
+    let protected = if ble::file::is_file_request(data) {
+        Some(ble::file::decode_request(&state.prefs, data)?)
     } else {
         None
     };
-    let incoming = HttpRequest::decode(protected.as_ref().map_or(data, |(request, _)| request))?;
+    let incoming = HttpRequest::decode(protected.as_ref().map_or(data, |&(request, _)| request))?;
     let mut request = Request::builder()
         .method(incoming.method.as_str())
         .uri(incoming.target.as_str())
@@ -46,7 +46,7 @@ pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>>
     // Only expose the bounded exchanges for which BLE has callers or an agreed
     // API contract. Use the public router, not the local/native entry point.
     let file = request.uri().path() == "/fs";
-    ensure!(file == protected.is_some(), "BLE file requests must use the encrypted envelope");
+    ensure!(file == protected.is_some(), "BLE file requests need a reply key");
     let allowed = match (request.method().as_str(), request.uri().path()) {
         ("GET" | "HEAD", "/fs") => true,
         ("POST", "/init" | "/graphql" | "/peer_graphql" | "/guest_graphql") => true,
