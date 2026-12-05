@@ -5,7 +5,6 @@ use crate::infrastructure::db::PEER_COLS;
 use crate::infrastructure::db::row_to_peer;
 use plain_libs::crypto::ed25519_verify;
 use plain_libs::rusqlite::OptionalExtension;
-use plain_libs::utils::base64::base64_decode;
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) const GRAPHQL_WINDOW_MS: u64 = 60_000;
 
@@ -97,12 +96,20 @@ pub fn authenticate(
     channel_id: &str,
     body: &[u8],
 ) -> Result<AuthenticatedPeer, AuthError> {
+    authenticate_bound(db, prefs, client_id, channel_id, body, &super::channel_request::graphql_info())
+}
+
+#[cfg(feature = "prefs")]
+pub(crate) fn authenticate_bound(
+    db: &Db, prefs: &crate::features::prefs::Prefs, client_id: &str, channel_id: &str,
+    body: &[u8], info: &[u8],
+) -> Result<AuthenticatedPeer, AuthError> {
     let recipient_id = prefs
         .get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)
         .map_err(|_| AuthError::Storage)?
         .filter(|id| !id.is_empty())
         .ok_or(AuthError::Storage)?;
-    authenticate_for(db, client_id, &recipient_id, channel_id, body, || {
+    authenticate_for(db, client_id, &recipient_id, channel_id, body, info, || {
         crate::features::prefs::security::encryption_private_key(prefs)
             .map_err(|_| AuthError::Storage)
     })
@@ -114,22 +121,23 @@ fn authenticate_for(
     recipient_id: &str,
     channel_id: &str,
     body: &[u8],
+    info: &[u8],
     channel_key: impl FnOnce() -> Result<[u8; 32], AuthError>,
 ) -> Result<AuthenticatedPeer, AuthError> {
     let peer = peer(db, client_id)?;
     let channel = (!channel_id.is_empty()).then_some(channel_id);
     let (plaintext, key) = if let Some(channel) = channel {
-        let (plaintext, key) = super::channel_request::open(&channel_key()?, channel, body)
+        let (plaintext, key) = super::channel_request::open(&channel_key()?, channel, info, body)
             .ok_or(AuthError::DecryptFailed)?;
         (plaintext, key.to_vec())
     } else {
         if !peer.is_paired() {
             return Err(AuthError::NotPaired);
         }
-        let key = base64_decode(&peer.key);
+        let key = peer.chat_key().map_err(|_| AuthError::DecryptFailed)?;
         let plaintext = super::http_request::decrypt_raw(&key, "POST", "/peer_graphql", body)
             .ok_or(AuthError::DecryptFailed)?;
-        (plaintext, key)
+        (plaintext, key.to_vec())
     };
     let envelope = verify(&peer.public_key, channel, recipient_id, &plaintext)?;
     admit(db, peer, channel_id, key, envelope)

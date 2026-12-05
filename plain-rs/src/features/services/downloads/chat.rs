@@ -32,7 +32,7 @@ pub(super) async fn execute(
     else {
         unreachable!()
     };
-    let entries = files(state, message_id, peer_id, file_ids, &run.completed)?;
+    let (channel_id, entries) = files(state, message_id, peer_id, file_ids, &run.completed)?;
     for file in &entries {
         if run.completed.contains_key(&file.id) {
             continue;
@@ -88,6 +88,7 @@ pub(super) async fn execute(
                     .expect("Remote attachment validated")
                     .into(),
                 peer,
+                channel_id: channel_id.as_deref().unwrap_or_default().to_owned(),
                 total: u64::try_from(size)?,
                 generation: run.generation.clone(),
             };

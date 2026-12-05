@@ -246,3 +246,14 @@ fn nearby_rejects_invalid_length_prefixes() {
         assert!(nearby_parts(invalid).is_err(), "{invalid:02x?}");
     }
 }
+
+#[test]
+fn http_head_and_body_use_the_same_wire_encoding_for_reads() {
+    for method in ["GET", "HEAD"] {
+        let request = HttpRequest::new(method, "/fs?id=demo&action=DOWNLOAD", vec![7; 100])
+            .header("c-id", "actor").header("c-cid", "channel").header("range", "bytes=0-9");
+        let wire = request.encode().unwrap();
+        assert_eq!(wire, [request.encode_head().unwrap(), request.body.clone()].concat());
+        assert_eq!(HttpRequest::decode(&wire).unwrap(), request);
+    }
+}

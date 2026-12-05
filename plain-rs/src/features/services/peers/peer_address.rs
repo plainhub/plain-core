@@ -30,13 +30,12 @@ pub fn same_identity(peer: &DPeer, expected: &DPeer) -> bool {
         && peer.status == expected.status
 }
 pub fn download_url(peer: &DPeer, file_id: &str) -> plain_libs::anyhow::Result<String> {
-    let mut url = http_client::Url::parse(&format!(
-        "{}/fs",
-        peer.base_url()
-            .ok_or_else(|| plain_libs::anyhow::anyhow!("No peer address"))?
-    ))?;
-    url.set_query(Some(&download_query(file_id)));
-    Ok(url.to_string())
+    let base = peer.base_url().ok_or_else(|| plain_libs::anyhow::anyhow!("No peer address"))?;
+    Ok(http_client::Url::parse(&base)?.join(&download_target(file_id))?.to_string())
+}
+
+pub fn download_target(file_id: &str) -> String {
+    format!("/fs?{}", download_query(file_id))
 }
 
 pub fn download_query(file_id: &str) -> String {

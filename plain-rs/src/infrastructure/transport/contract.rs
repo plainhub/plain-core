@@ -25,14 +25,24 @@ pub struct PeerDispatch<'a> {
 
 impl PeerDispatch<'_> {
     pub(crate) fn seal(&self, payload: &str) -> Result<(Vec<u8>, [u8; 32]), String> {
+        let request = serde_json::from_str(payload).map_err(|e: serde_json::Error| e.to_string())?;
+        self.seal_signed(request, &super::channel_request::graphql_info())
+    }
+
+    #[cfg(feature = "runtime")]
+    pub(crate) fn channel_proof(&self, http_head: &[u8]) -> Result<(Vec<u8>, [u8; 32]), String> {
+        // The HTTP method, target and headers are already carried in the request.
+        self.seal_signed(request("", json!({}))?, http_head)
+    }
+
+    fn seal_signed(&self, mut request: SignedEnvelope, info: &[u8]) -> Result<(Vec<u8>, [u8; 32]), String> {
         let key: &[u8; 32] = self.key.try_into().map_err(|_| "Invalid peer encryption key")?;
         let channel = (!self.channel_id.is_empty()).then_some(self.channel_id);
-        let mut request: SignedEnvelope = serde_json::from_str(payload).map_err(|e| e.to_string())?;
         request.message_id = self.message_id.map(ToOwned::to_owned);
         request.sign(self.signing_key, channel, &self.peer.id)?;
         let bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         let sealed = if let Some(channel) = channel {
-            super::channel_request::seal(key, channel, &bytes)
+            super::channel_request::seal(key, channel, info, &bytes)
         } else {
             super::http_request::encrypt_raw(key, "POST", "/peer_graphql", &bytes)
                 .map(|body| (body, *key))

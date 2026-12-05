@@ -36,6 +36,14 @@ impl HttpRequest {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
+        self.encode_with_body(&self.body)
+    }
+
+    pub fn encode_head(&self) -> Result<Vec<u8>> {
+        self.encode_with_body(&[])
+    }
+
+    fn encode_with_body(&self, body: &[u8]) -> Result<Vec<u8>> {
         let method = METHODS
             .iter()
             .position(|&m| m == self.method)
@@ -43,7 +51,7 @@ impl HttpRequest {
         check_target(&self.target)?;
         let mut out = vec![method as u8];
         write_field(&mut out, self.target.as_bytes())?;
-        finish(out, &self.headers, &self.body)
+        finish(out, &self.headers, body)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {

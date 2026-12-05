@@ -32,21 +32,15 @@ pub(crate) async fn dispatch_incoming(
 pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>> {
     use plain_libs::tower::ServiceExt;
 
-    let protected = if ble::file::is_file_request(data) {
-        Some(ble::file::decode_request(&state.prefs, data)?)
-    } else {
-        None
-    };
-    let incoming = HttpRequest::decode(protected.as_ref().map_or(data, |&(request, _)| request))?;
+    let incoming = HttpRequest::decode(data)?;
     let mut request = Request::builder()
         .method(incoming.method.as_str())
         .uri(incoming.target.as_str())
-        .body(Body::from(incoming.body))?;
+        .body(Body::empty())?;
 
     // Only expose the bounded exchanges for which BLE has callers or an agreed
     // API contract. Use the public router, not the local/native entry point.
     let file = request.uri().path() == "/fs";
-    ensure!(file == protected.is_some(), "BLE file requests need a reply key");
     let allowed = match (request.method().as_str(), request.uri().path()) {
         ("GET" | "HEAD", "/fs") => true,
         ("POST", "/init" | "/graphql" | "/peer_graphql" | "/guest_graphql") => true,
@@ -61,7 +55,7 @@ pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>>
         .encode();
     }
 
-    for (key, value) in incoming.headers {
+    for (key, value) in &incoming.headers {
         let repeated = key == "accept";
         ensure!(
             repeated
@@ -79,8 +73,10 @@ pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>>
             repeated || !headers.contains_key(&name),
             "Repeated BLE HTTP header"
         );
-        headers.append(name, header::HeaderValue::from_bytes(&value)?);
+        headers.append(name, header::HeaderValue::from_bytes(value)?);
     }
+    let reply_key = file.then(|| plain_rs::features::services::peers::peer_http::reply_key(&state, &incoming)).transpose()?;
+    *request.body_mut() = Body::from(incoming.body);
     let stop = state.stop.clone();
     let response = crate::http::router::build_router(state, stop)
         .oneshot(request)
@@ -111,8 +107,13 @@ pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>>
         body: &body,
     }
     .encode()?;
-    match protected {
-        Some((_, key)) => key.seal(&reply),
+    match reply_key {
+        Some(key) => {
+            let sealed = plain_rs::infrastructure::transport::http_response::Context::new(data)
+                .encrypt_with_aad(&key, &reply).ok_or_else(|| plain_libs::anyhow::anyhow!("Cannot encrypt HTTP reply"))?;
+            ensure!(sealed.len() <= ble::MAX_MESSAGE, "BLE HTTP reply exceeds limit");
+            Ok(sealed)
+        }
         None => Ok(reply),
     }
 }

@@ -21,6 +21,21 @@ pub enum Action {
     Accept,
 }
 
+pub fn require_joined(db: &Db, cid: &str, client_id: &str, target: &str) -> Result<()> {
+    let channel = channels::get(db, cid)?
+        .ok_or_else(|| plain_libs::anyhow::anyhow!("Channel unavailable during delivery"))?;
+    let members: Vec<ChannelMember> = plain_libs::serde_json::from_str(&channel.members)?;
+    if channel.status != ChannelStatus::Joined
+        || !members
+            .iter()
+            .any(|m| m.peer_id == client_id && m.is_joined())
+        || !members.iter().any(|m| m.peer_id == target && m.is_joined())
+    {
+        bail!("Channel membership changed during delivery");
+    }
+    Ok(())
+}
+
 pub fn pending_invitation(
     db: &Db,
     actor: &str,

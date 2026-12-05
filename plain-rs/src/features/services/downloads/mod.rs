@@ -97,7 +97,7 @@ pub async fn create(
                 crate::infrastructure::db::chat_store::peers::get(&state.db, peer_id)?
                     .ok_or_else(|| plain_libs::anyhow::anyhow!("Peer unavailable"))?,
             );
-            let files = chat::files(state, message_id, peer_id, file_ids, &Default::default())?;
+            let (_, files) = chat::files(state, message_id, peer_id, file_ids, &Default::default())?;
             let title = files[0].name.clone();
             attachments = files;
             (

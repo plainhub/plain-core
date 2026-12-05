@@ -4,13 +4,13 @@ use crate::infrastructure::transport::router::TransportType;
 use crate::runtime::Runtime as CoreRuntime;
 use futures_util::StreamExt;
 use plain_libs::anyhow::{Result, ensure};
-use plain_libs::protocols::http_client;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 pub struct Task {
     pub id: String,
     pub file_id: String,
+    pub channel_id: String,
     pub peer: crate::infrastructure::db::DPeer,
     pub total: u64,
     pub generation: String,
@@ -51,11 +51,7 @@ pub async fn run(
         ticket,
     };
     let permit = state.lan.capacity.clone().acquire_owned().await?;
-    let actor = state
-        .prefs
-        .get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)?
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| plain_libs::anyhow::anyhow!("Missing peer actor"))?;
+    let actor = state.native_client_id().map_err(plain_libs::anyhow::Error::msg)?;
     let mut file = open_ticket(path).await?;
     let mut bytes = 0;
     loop {
@@ -67,9 +63,13 @@ pub async fn run(
             TransportType::Lan => {
                 let url =
                     crate::features::services::peers::peer_address::download_url(&peer, file_id)?;
+                let mut request = state.lan.client.get(url);
+                for (name, value) in super::peer_http::identity_headers(&actor, &task.channel_id) {
+                    request = request.header(name, value);
+                }
                 let response = tokio::time::timeout(
                     Duration::from_secs(10),
-                    state.lan.client.get(url).header("c-id", &actor).send(),
+                    request.send(),
                 )
                 .await;
                 match response {
@@ -91,10 +91,7 @@ pub async fn run(
                 }
             }
             TransportType::Aware => {
-                let url =
-                    crate::features::services::peers::peer_address::download_url(&peer, file_id)?;
-                let url = http_client::Url::parse(&url)?;
-                let path = format!("{}?{}", url.path(), url.query().unwrap_or_default());
+                let path = super::peer_address::download_target(file_id);
                 let response = tokio::time::timeout(
                     Duration::from_secs(15),
                     crate::features::services::peers::peer_sdk::aware(
@@ -102,7 +99,7 @@ pub async fn run(
                         &peer,
                         "GET",
                         &path,
-                        "",
+                        &task.channel_id,
                         vec![],
                     ),
                 )
@@ -136,10 +133,7 @@ pub async fn run(
             }
             TransportType::Ble => {
                 const CHUNK_BYTES: u64 = 8192;
-                let query = crate::features::services::peers::peer_address::download_query(file_id);
-                let path = format!("/fs?{query}");
-                let public_key = peer.encryption_public_key
-                    .as_ref().ok_or_else(|| plain_libs::anyhow::anyhow!("Missing BLE file recipient key"))?;
+                let path = super::peer_address::download_target(file_id);
                 let mut offset = 0u64;
                 loop {
                     crate::features::services::peers::peer_address::current_identity(
@@ -150,11 +144,11 @@ pub async fn run(
                     let request = crate::infrastructure::protocols::ble::HttpRequest::new(
                         "GET", path.as_str(), Vec::new(),
                     ).header("range", format!("bytes={offset}-{end}"));
-                    let (wire, key) = crate::infrastructure::protocols::ble::file::encode_request(
-                        public_key, &request.encode()?,
-                    )?;
+                    let (wire, key) = super::peer_http::prepare(state, &peer, &actor, &task.channel_id, request)?;
+                    let binding = crate::infrastructure::transport::http_response::Context::new(&wire);
                     let response = state.ble_transport.exchange(state, &peer, wire).await?;
-                    let plaintext = key.open(&response)?;
+                    let plaintext = binding.decrypt_with_aad(&key, &response)
+                        .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid encrypted HTTP reply"))?;
                     let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&plaintext)?;
                     let (status, chunk) = (reply.status, reply.body);
                     if status == 416 {

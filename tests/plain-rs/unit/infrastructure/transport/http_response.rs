@@ -94,3 +94,14 @@ fn responses_require_the_exact_request_key_and_response_purpose() {
         assert!(context.decrypt(&key, &response[..length]).is_none());
     }
 }
+
+#[test]
+fn associated_data_binds_the_reply_without_adding_fields() {
+    let token = [41; 32];
+    let binding = Context::new(b"first range");
+    let reply = binding.encrypt_with_aad(&token, b"123").unwrap();
+    assert_eq!(reply.len(), 24 + 3 + 16);
+    assert_eq!(binding.decrypt_with_aad(&token, &reply).as_deref(), Some(&b"123"[..]));
+    assert!(binding.decrypt_with_aad(&[42; 32], &reply).is_none());
+    assert!(Context::new(b"second range").decrypt_with_aad(&token, &reply).is_none());
+}

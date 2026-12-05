@@ -57,7 +57,7 @@ fn seed_paired_peer(db: &Db) -> (String, [u8; 32], [u8; 64]) {
 const RECIPIENT: &str = "recipient";
 
 fn authenticate(db: &Db, sender: &str, channel: &str, body: &[u8]) -> Result<AuthenticatedPeer, AuthError> {
-    authenticate_for(db, sender, RECIPIENT, channel, body, || Ok([41; 32]))
+    authenticate_for(db, sender, RECIPIENT, channel, body, &super::super::channel_request::graphql_info(), || Ok([41; 32]))
 }
 
 const NONCE: &str = "ad3d447d-9eb5-4f25-a415-726b887159ca";
@@ -191,7 +191,7 @@ fn authenticate_channel_decrypts_the_binary_body_and_checks_the_inner_signature(
         request.message_id = Some("message-id".into());
         request.sign(&kp, Some("channel"), intended).unwrap();
         let plaintext = plain_libs::serde_json::to_vec(&request).unwrap();
-        super::super::channel_request::seal(key, "channel", &plaintext).unwrap()
+        super::super::channel_request::seal(key, "channel", &super::super::channel_request::graphql_info(), &plaintext).unwrap()
     };
     let (body, response_key) = seal(&recipient, "recipient");
     assert!(plain_libs::serde_json::from_slice::<plain_libs::serde_json::Value>(&body).is_err());
@@ -513,7 +513,7 @@ fn peer_verification_requires_the_local_recipient_and_an_unambiguous_sender_key(
     let (sender, key, kp) = seed_paired_peer(&db);
     let body = build_body(&kp, &key, "{}", now_ms());
     assert!(matches!(
-        authenticate_for(&db, &sender, "other", "", &body, || unreachable!()),
+        authenticate_for(&db, &sender, "other", "", &body, &super::super::channel_request::graphql_info(), || unreachable!()),
         Err(AuthError::BadSignature)
     ));
     let mut alias = peer(&db, &sender).unwrap();

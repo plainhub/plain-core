@@ -115,10 +115,18 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
         format!("/fs?{}", plain_rs::features::services::peers::peer_address::download_query(&id)),
         vec![],
     ).header("range", "bytes=0-8191").encode().unwrap();
-    let public_key = plain_rs::features::prefs::security::encryption_public_key(&state.prefs).unwrap();
+    use plain_rs::infrastructure::transport::http_response::Context;
+    use plain_rs::features::chat::enums::{DeviceType, PeerStatus};
+    use plain_rs::infrastructure::db::{DPeer, chat_store::{SaveMode, peers}};
+    let token = [83; 32];
+    let mut peer = DPeer::new("reader", "Reader", "", None, DeviceType::Phone);
+    peer.status = PeerStatus::Paired;
+    peer.key = plain_libs::utils::base64::base64_encode(&token);
+    peers::save(&state.db, &[peer], SaveMode::Insert).unwrap();
     assert!(dispatch(state.clone(), &request).await.is_err());
+    let wire = HttpRequest::decode(&request).unwrap().header("c-id", "reader").encode().unwrap();
     for limit in [20, 128, 512] {
-        let (wire, key) = ble::file::encode_request(&public_key, &request).unwrap();
+        assert_eq!(reassemble_file_frames(&wire, limit), wire);
         let ciphertext = incoming_exchange(
             &server,
             ble::HTTP_CHAR_UUID,
@@ -128,7 +136,7 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
         .await
         .unwrap();
         assert!(ciphertext.len() > limit, "the reply must span multiple frames");
-        let bytes = key.open(&reassemble_file_frames(&ciphertext, limit)).unwrap();
+        let bytes = Context::new(&wire).decrypt_with_aad(&token, &reassemble_file_frames(&ciphertext, limit)).unwrap();
         assert_eq!(ciphertext.len(), bytes.len() + 40);
         let reply = HttpResponse::decode(&bytes).unwrap();
         assert_eq!(reply.status, 206);
@@ -142,8 +150,8 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
         ("action=PREVIEW&size=SM&v=123&unexpected=1", 400),
     ] {
         let request = HttpRequest::new("GET", format!("/fs?id=DEMO&{query}"), Vec::new());
-        let (wire, key) = ble::file::encode_request(&public_key, &request.encode().unwrap()).unwrap();
-        let bytes = key.open(&dispatch(state.clone(), &wire).await.unwrap()).unwrap();
+        let wire = request.header("c-id", "reader").encode().unwrap();
+        let bytes = Context::new(&wire).decrypt_with_aad(&token, &dispatch(state.clone(), &wire).await.unwrap()).unwrap();
         assert_eq!(HttpResponse::decode(&bytes).unwrap().status, status);
     }
     assert!(!state.host.connected());

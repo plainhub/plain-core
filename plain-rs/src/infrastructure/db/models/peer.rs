@@ -47,6 +47,22 @@ impl DPeer {
         self.status == PeerStatus::Paired
     }
 
+    pub fn chat_key(&self) -> Result<[u8; 32], &'static str> {
+        if !self.is_paired() {
+            return Err("peer unpaired");
+        }
+        plain_libs::utils::base64::base64_decode(&self.key)
+            .try_into().map_err(|_| "Invalid peer transport key")
+    }
+
+    pub(crate) fn outgoing_key(&self, channel: &str) -> Result<[u8; 32], &'static str> {
+        if channel.is_empty() {
+            self.chat_key()
+        } else {
+            self.encryption_public_key.ok_or("Channel member encryption key unavailable")
+        }
+    }
+
     pub fn base_url(&self) -> Option<String> {
         let port = self.port.filter(|port| *port > 0)?;
         (!self.ip.is_empty()).then(|| build_url("https", &self.ip, port, ""))

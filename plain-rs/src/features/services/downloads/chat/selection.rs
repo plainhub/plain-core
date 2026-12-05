@@ -12,7 +12,7 @@ pub(crate) fn files(
     peer_id: &str,
     ids: &[String],
     completed: &HashMap<String, i64>,
-) -> Result<Vec<Attachment>> {
+) -> Result<(Option<String>, Vec<Attachment>)> {
     let row = crate::infrastructure::db::chat_store::messages::get(&state.db, message_id)?
         .ok_or_else(|| plain_libs::anyhow::anyhow!("Message unavailable"))?;
     ensure!(
@@ -27,7 +27,7 @@ pub(crate) fn files(
     let entries = content["value"]["items"]
         .as_array()
         .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid message attachments"))?;
-    ids.iter()
+    let files = ids.iter()
         .map(|id| {
             let mut matches = entries
                 .iter()
@@ -52,7 +52,8 @@ pub(crate) fn files(
             }
             Ok(file)
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((row.channel_id, files))
 }
 
 pub async fn received(

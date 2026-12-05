@@ -215,6 +215,9 @@ async fn ble_incoming_file_uses_root_encrypted_fid_and_eof_without_native_http_b
         )),
     )
     .unwrap();
+    let reader = peer("706c6169-89f1-81c6-8bc7-6b67c2ffa178", 443, &[8; 32], "");
+    let key = reader.chat_key().unwrap();
+    peers::save(&state.db, std::slice::from_ref(&reader), SaveMode::Insert).unwrap();
     for (offset, length, expected_status, expected) in [
         (0, 6, 206, b"actual".as_slice()),
         (6, 8192, 206, b" bytes".as_slice()),
@@ -222,13 +225,15 @@ async fn ble_incoming_file_uses_root_encrypted_fid_and_eof_without_native_http_b
     ] {
         let query = plain_rs::features::services::peers::peer_address::download_query(&encrypted);
         let request = plain_rs::infrastructure::protocols::ble::HttpRequest::new("GET", format!("/fs?{query}"), vec![])
-            .header("c-id", "706c6169-89f1-81c6-8bc7-6b67c2ffa178")
+            .header("c-id", &reader.id)
             .header("range", format!("bytes={offset}-{}", offset + length - 1))
         .encode()
         .unwrap();
         let bytes = crate::http::ble::dispatch(state.clone(), &request)
             .await
             .unwrap();
+        let bytes = plain_rs::infrastructure::transport::http_response::Context::new(&request)
+            .decrypt_with_aad(&key, &bytes).unwrap();
         let reply = plain_rs::infrastructure::protocols::ble::HttpResponse::decode(&bytes).unwrap();
         let (status, body) = (reply.status, reply.body);
         assert_eq!(status, expected_status);

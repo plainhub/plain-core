@@ -17,13 +17,15 @@ fn fixture() -> (
     )
     .unwrap();
     let state = server.runtime_state();
-    let peer = crate::infrastructure::db::DPeer::new(
+    let mut peer = crate::infrastructure::db::DPeer::new(
         "peer",
         "fixture",
         "",
         Some(443),
         crate::features::chat::enums::DeviceType::Phone,
     );
+    peer.status = crate::features::chat::enums::PeerStatus::Paired;
+    peer.key = plain_libs::utils::base64::base64_encode(&[7; 32]);
     crate::infrastructure::db::chat_store::peers::save(
         &state.db,
         &[peer],
@@ -60,7 +62,8 @@ async fn paused_generation_and_shutdown_reject_late_bytes_and_release_transfer_f
         .host
         .reply(generation, json!({"id":caps["id"],"result":["BLE"]}))
         .unwrap();
-    let old = requests.recv().await.unwrap();
+    let old = tokio::time::timeout(std::time::Duration::from_secs(5), requests.recv())
+        .await.expect("BLE download started").unwrap();
     state
         .download_runtime
         .control(
@@ -80,7 +83,12 @@ async fn paused_generation_and_shutdown_reject_late_bytes_and_release_transfer_f
             .count(),
         0
     );
-    let _late_reply = state.host.reply(generation,json!({"id":old["id"],"result":json!({"s":200,"b":plain_libs::utils::base64::base64_encode(&vec![1;8192])}).to_string()}));
+    let wire = plain_libs::utils::base64::base64_decode(old["params"]["request"].as_str().unwrap());
+    let binding = crate::infrastructure::transport::http_response::Context::new(&wire);
+    let bytes = crate::features::services::peers::ble_transport::test_response(206, &[1;8192]).unwrap();
+    let cipher = binding.encrypt_with_aad(&[7;32], &bytes).unwrap();
+    let reply = state.ble_transport.reply_for_test(&old["params"], cipher);
+    let _late_reply = state.host.reply(generation, json!({"id":old["id"],"result":reply}));
     assert_eq!(state.downloads.snapshot()[0].downloaded_bytes, 0);
     state
         .download_runtime
@@ -96,7 +104,8 @@ async fn paused_generation_and_shutdown_reject_late_bytes_and_release_transfer_f
         .host
         .reply(generation, json!({"id":caps["id"],"result":["BLE"]}))
         .unwrap();
-    let _exchange = requests.recv().await.unwrap();
+    let _exchange = tokio::time::timeout(std::time::Duration::from_secs(5), requests.recv())
+        .await.expect("BLE download resumed").unwrap();
     state.host.disconnect(generation);
     server.shutdown().await;
     assert!(state.transport.active().is_empty());

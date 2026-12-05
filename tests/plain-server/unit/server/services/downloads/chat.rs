@@ -26,7 +26,8 @@ fn fixture() -> (
         Some(443),
         plain_rs::features::chat::enums::DeviceType::Phone,
     );
-    peer.encryption_public_key = Some(plain_rs::features::prefs::security::encryption_public_key(&state.prefs).unwrap());
+    peer.key = plain_libs::utils::base64::base64_encode(&[7; 32]);
+    peer.status = plain_rs::features::chat::enums::PeerStatus::Paired;
     plain_rs::infrastructure::db::chat_store::peers::save(
         &state.db,
         &[peer],
@@ -35,26 +36,19 @@ fn fixture() -> (
     .unwrap();
     (dir, server, state)
 }
-fn open_file_request(
-    prefs: &plain_rs::features::prefs::Prefs,
-    params: &Value,
-) -> (
-    plain_rs::infrastructure::protocols::ble::HttpRequest,
-    plain_rs::infrastructure::protocols::ble::file::ReplyKey,
-) {
-    use plain_rs::infrastructure::protocols::ble::{HttpRequest, file};
+use plain_rs::infrastructure::transport::http_response::Context as ResponseContext;
+
+fn open_file_request(params: &Value) -> (plain_rs::infrastructure::protocols::ble::HttpRequest, ResponseContext) {
     let wire = plain_libs::utils::base64::base64_decode(params["request"].as_str().unwrap());
-    let (request, key) = file::decode_request(prefs, &wire).unwrap();
-    (HttpRequest::decode(request).unwrap(), key)
+    let request = plain_rs::infrastructure::protocols::ble::HttpRequest::decode(&wire).unwrap();
+    assert!(request.header_value("c-id").is_some());
+    assert!(request.body.is_empty());
+    (request, ResponseContext::new(&wire))
 }
 
-fn file_reply(
-    key: plain_rs::infrastructure::protocols::ble::file::ReplyKey,
-    status: u16,
-    bytes: &[u8],
-) -> Value {
+fn file_reply(binding: ResponseContext, status: u16, bytes: &[u8], token: &[u8; 32]) -> Value {
     let reply = plain_rs::features::services::peers::ble_transport::test_response(status, bytes).unwrap();
-    json!({"response": plain_libs::utils::base64::base64_encode(&key.seal(&reply).unwrap())})
+    json!({"response": plain_libs::utils::base64::base64_encode(&binding.encrypt_with_aad(token, &reply).unwrap())})
 }
 
 fn seed_chat(state: &ServerState, id: &str, size: usize) {
@@ -98,18 +92,18 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
     let (generation, mut requests) = crate::test_support::HostRequests::connect(&state.host);
     let host = state.host.clone();
     let data = payload.clone();
-    let prefs = state.prefs.clone();
+
     let responder = tokio::spawn(async move {
         while let Some(request) = requests.recv().await {
             let result = match request["method"].as_str().unwrap() {
                 "peerTransportCapabilities" => json!(["BLE"]),
                 "bleHttpExchange" => {
-                    let (file_request, key) = open_file_request(&prefs, &request["params"]);
+                    let (file_request, key) = open_file_request(&request["params"]);
                     let (file_id, offset, length) = file_exchange_fields(&file_request);
                     assert_eq!(length, 8192);
                     let offset = offset as usize;
                     let id = file_id.as_str();
-                    let bytes = if id == "sql-failure" {
+                    let bytes = if id == "sql-failure" || id == "wrong-key" {
                         b"new".as_slice()
                     } else if id == "short" {
                         b"short".as_slice()
@@ -119,7 +113,7 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
                         &data[offset..data.len().min(offset + 8192)]
                     };
                     let status = if bytes.is_empty() { 416 } else { 206 };
-                    file_reply(key, status, bytes)
+                    file_reply(key, status, bytes, if id == "wrong-key" { &[9; 32] } else { &[7; 32] })
                 }
                 "peerTransportSocketCloseAll" => json!(true),
                 _ => panic!("{request}"),
@@ -194,11 +188,15 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
         std::fs::read(dir.path().join(record.real_path)).unwrap(),
         *payload
     );
-    for (id, size) in [("short", 20), ("overlong", 3)] {
+    for (id, size) in [("wrong-key", 3), ("short", 20), ("overlong", 3)] {
         seed_chat(&state, id, size);
         enqueue(&server, id, &[id]).await;
         let row = terminal(&state, id).await.unwrap();
         assert_eq!(row["status"], "FAILED");
+        if id == "wrong-key" {
+            assert_eq!(row["downloadedBytes"], 0);
+            assert!(row["error"].as_str().unwrap().contains("Invalid encrypted HTTP reply"));
+        }
         assert_eq!(
             std::fs::read_dir(dir.path().join("attachment-transfers"))
                 .unwrap()
@@ -269,7 +267,7 @@ async fn explicit_download_retry_roots_probe_open_transport_and_commit_exact_byt
         }
         let (generation, mut requests) = crate::test_support::HostRequests::connect(&state.host);
         let host = state.host.clone();
-        let prefs = state.prefs.clone();
+
         let exchanges = Arc::new(AtomicUsize::new(0));
         let count = exchanges.clone();
         let response_bytes = payload.clone();
@@ -278,12 +276,12 @@ async fn explicit_download_retry_roots_probe_open_transport_and_commit_exact_byt
                 let result = match request["method"].as_str().unwrap() {
                     "peerTransportCapabilities" => json!(["BLE"]),
                     "bleHttpExchange" => {
-                        let (file_request, key) = open_file_request(&prefs, &request["params"]);
+                        let (file_request, key) = open_file_request(&request["params"]);
                         let (file_id, offset, _) = file_exchange_fields(&file_request);
                         assert_eq!(file_id, "retry");
                         assert_eq!(offset, 0);
                         count.fetch_add(1, Ordering::SeqCst);
-                        file_reply(key, 206, &response_bytes)
+                        file_reply(key, 206, &response_bytes, &[7; 32])
                     }
                     "peerTransportSocketCloseAll" => json!(true),
                     _ => panic!("{request}"),
@@ -362,14 +360,14 @@ async fn grouped_files_and_images_retry_only_failed_attachments_and_preserve_com
         let observed = calls.clone();
         let (generation, mut requests) = crate::test_support::HostRequests::connect(&state.host);
         let host = state.host.clone();
-        let prefs = state.prefs.clone();
+
         let responder = tokio::spawn(async move {
             let mut fail_second = true;
             while let Some(request) = requests.recv().await {
                 let result = match request["method"].as_str().unwrap() {
                     "peerTransportCapabilities" => json!(["BLE"]),
                     "bleHttpExchange" => {
-                        let (file_request, key) = open_file_request(&prefs, &request["params"]);
+                        let (file_request, key) = open_file_request(&request["params"]);
                         let (file_id, offset, _) = file_exchange_fields(&file_request);
                         assert_eq!(offset, 0);
                         observed.lock().unwrap().push(file_id.clone());
@@ -382,7 +380,7 @@ async fn grouped_files_and_images_retry_only_failed_attachments_and_preserve_com
                             "second" => b"two",
                             _ => panic!("Unexpected attachment {file_id}"),
                         };
-                        file_reply(key, 206, bytes)
+                        file_reply(key, 206, bytes, &[7; 32])
                     }
                     "peerTransportSocketCloseAll" => json!(true),
                     _ => panic!("{request}"),
@@ -466,3 +464,6 @@ fn file_exchange_fields(request: &plain_rs::infrastructure::protocols::ble::Http
     let last: u64 = last.parse().unwrap();
     (query["id"].to_string(), first, last - first + 1)
 }
+
+#[path = "chat_channel.rs"]
+mod channel;

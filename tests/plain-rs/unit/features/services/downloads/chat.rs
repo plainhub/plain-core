@@ -25,7 +25,7 @@ async fn both_attachment_kinds_recheck_message_peer_and_uri_before_execution() {
         assert_eq!(
             files(&state, &row.id, "peer", &["file".into()], &HashMap::new())
                 .unwrap()
-                .len(),
+                .1.len(),
             1
         );
         assert!(

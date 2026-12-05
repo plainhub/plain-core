@@ -92,7 +92,7 @@ pub fn test_channel_wire(
     body: &[u8], key: &[u8; 32], channel: &str, to: &str, public_key: &str,
 ) -> (String, [u8; 32]) {
     use crate::infrastructure::transport::{channel_request, graphql_request::SignedEnvelope};
-    let (plain, response_key) = channel_request::open(key, channel, body).unwrap();
+    let (plain, response_key) = channel_request::open(key, channel, &channel_request::graphql_info(), body).unwrap();
     let request: SignedEnvelope = plain_libs::serde_json::from_slice(&plain).unwrap();
     assert!(plain_libs::crypto::ed25519_verify(
         public_key, &request.signing_bytes(Some(channel), to), &request.signature,

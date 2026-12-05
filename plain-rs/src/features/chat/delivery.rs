@@ -246,20 +246,10 @@ impl Delivery {
             return Ok(result(Some("Peer not found in database".into())));
         };
         let cid = chat.channel_id.as_deref().unwrap_or_default();
-        let key = if cid.is_empty() {
-            if !peer.is_paired() {
-                return Ok(result(Some("peer unpaired".into())));
-            }
-            plain_libs::utils::base64::base64_decode(&peer.key)
-        } else {
-            let Some(key) = peer.encryption_public_key else {
-                return Ok(result(Some("Channel member encryption key unavailable".into())));
-            };
-            key.to_vec()
+        let key = match peer.outgoing_key(cid) {
+            Ok(key) => key,
+            Err(error) => return Ok(result(Some(error.into()))),
         };
-        if key.len() != 32 {
-            return Ok(result(Some("Invalid peer transport key".into())));
-        }
         let dispatch = PeerDispatch {
             peer: &peer, client_id, channel_id: cid, key: &key, signing_key, message_id: Some(&chat.id),
         };
@@ -267,7 +257,7 @@ impl Delivery {
         let error = transport
             .queued_message(&dispatch, || {
                 if !cid.is_empty() {
-                    self.require_joined(cid, client_id, target)
+                    super::channels::state::require_joined(&self.db, cid, client_id, target)
                         .map_err(|e| e.to_string())?;
                 }
                 if let Some((request, issued)) = queued_request.get() {
@@ -289,20 +279,6 @@ impl Delivery {
         Ok(result(error))
     }
 
-    fn require_joined(&self, cid: &str, client_id: &str, target: &str) -> Result<()> {
-        let channel = channels::get(&self.db, cid)?
-            .ok_or_else(|| plain_libs::anyhow::anyhow!("Channel unavailable during delivery"))?;
-        let members: Vec<ChannelMember> = plain_libs::serde_json::from_str(&channel.members)?;
-        if channel.status != ChannelStatus::Joined
-            || !members
-                .iter()
-                .any(|m| m.peer_id == client_id && m.is_joined())
-            || !members.iter().any(|m| m.peer_id == target && m.is_joined())
-        {
-            bail!("Channel membership changed during delivery");
-        }
-        Ok(())
-    }
     fn finish(
         &self,
         chat: &DChat,
