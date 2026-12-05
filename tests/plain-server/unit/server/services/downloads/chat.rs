@@ -80,16 +80,8 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
         while let Some(request) = requests.recv().await {
             let result = match request["method"].as_str().unwrap() {
                 "peerTransportCapabilities" => json!(["BLE"]),
-                "peerTransportBleExchange" => {
-                    let plain_rs::infrastructure::protocols::ble::Request::FileChunk {
-                        file_id,
-                        offset,
-                        length,
-                        ..
-                    } = ble.request_for_test(&request["params"])
-                    else {
-                        panic!("Expected file request")
-                    };
+                "bleHttpExchange" => {
+                    let (file_id, offset, length) = file_exchange_fields(&ble.request_for_test(&request["params"]));
                     assert_eq!(length, 8192);
                     let offset = offset as usize;
                     let id = file_id.as_str();
@@ -105,7 +97,7 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
                     let status = if bytes.is_empty() { 416 } else { 206 };
                     ble.reply_for_test(
                         &request["params"],
-                        plain_rs::infrastructure::protocols::ble::response(status, bytes).unwrap(),
+                        plain_rs::features::services::peers::ble_transport::test_response(status, bytes).unwrap(),
                     )
                 }
                 "peerTransportSocketCloseAll" => json!(true),
@@ -264,21 +256,14 @@ async fn explicit_download_retry_roots_probe_open_transport_and_commit_exact_byt
             while let Some(request) = requests.recv().await {
                 let result = match request["method"].as_str().unwrap() {
                     "peerTransportCapabilities" => json!(["BLE"]),
-                    "peerTransportBleExchange" => {
-                        let plain_rs::infrastructure::protocols::ble::Request::FileChunk {
-                            file_id,
-                            offset,
-                            ..
-                        } = ble.request_for_test(&request["params"])
-                        else {
-                            panic!("Expected file request")
-                        };
+                    "bleHttpExchange" => {
+                        let (file_id, offset, _) = file_exchange_fields(&ble.request_for_test(&request["params"]));
                         assert_eq!(file_id, "retry");
                         assert_eq!(offset, 0);
                         count.fetch_add(1, Ordering::SeqCst);
                         ble.reply_for_test(
                             &request["params"],
-                            plain_rs::infrastructure::protocols::ble::response(
+                            plain_rs::features::services::peers::ble_transport::test_response(
                                 206,
                                 &response_bytes,
                             )
@@ -368,15 +353,8 @@ async fn grouped_files_and_images_retry_only_failed_attachments_and_preserve_com
             while let Some(request) = requests.recv().await {
                 let result = match request["method"].as_str().unwrap() {
                     "peerTransportCapabilities" => json!(["BLE"]),
-                    "peerTransportBleExchange" => {
-                        let plain_rs::infrastructure::protocols::ble::Request::FileChunk {
-                            file_id,
-                            offset,
-                            ..
-                        } = ble.request_for_test(&request["params"])
-                        else {
-                            panic!("Expected attachment request")
-                        };
+                    "bleHttpExchange" => {
+                        let (file_id, offset, _) = file_exchange_fields(&ble.request_for_test(&request["params"]));
                         assert_eq!(offset, 0);
                         observed.lock().unwrap().push(file_id.clone());
                         let bytes: &[u8] = match file_id.as_str() {
@@ -390,7 +368,7 @@ async fn grouped_files_and_images_retry_only_failed_attachments_and_preserve_com
                         };
                         ble.reply_for_test(
                             &request["params"],
-                            plain_rs::infrastructure::protocols::ble::response(206, bytes).unwrap(),
+                            plain_rs::features::services::peers::ble_transport::test_response(206, bytes).unwrap(),
                         )
                     }
                     "peerTransportSocketCloseAll" => json!(true),
@@ -461,4 +439,17 @@ async fn grouped_files_and_images_retry_only_failed_attachments_and_preserve_com
         state.host.disconnect(generation);
         responder.abort();
     }
+}
+
+fn file_exchange_fields(request: &plain_rs::infrastructure::protocols::ble::HttpRequest) -> (String, u64, u64) {
+    assert_eq!(request.method, "GET");
+    let target = plain_libs::protocols::http_client::Url::parse(&format!("http://localhost{}", request.target)).unwrap();
+    assert_eq!(target.path(), "/fs");
+    let query: std::collections::HashMap<_, _> = target.query_pairs().collect();
+    assert_eq!(query.get("action").unwrap(), "DOWNLOAD");
+    let range = std::str::from_utf8(request.header_value("range").unwrap()).unwrap();
+    let (first, last) = range.strip_prefix("bytes=").unwrap().split_once('-').unwrap();
+    let first: u64 = first.parse().unwrap();
+    let last: u64 = last.parse().unwrap();
+    (query["id"].to_string(), first, last - first + 1)
 }

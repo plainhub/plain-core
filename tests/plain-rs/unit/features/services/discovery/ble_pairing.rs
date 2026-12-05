@@ -81,7 +81,7 @@ async fn ble_initiator_signs_filters_notifications_commits_shared_key_and_closes
                         effect["params"]["packet"].as_str().unwrap(),
                     );
                     let (metadata, body_bytes) =
-                        crate::infrastructure::protocols::ble::parts(&packet).unwrap();
+                        crate::infrastructure::protocols::ble::nearby_parts(&packet).unwrap();
                     match Message::parse(std::str::from_utf8(body_bytes).unwrap()).unwrap() {
                         Message::PairRequest(payload) => {
                             assert_eq!(metadata, b"706c6169-0001-8000-8000-000000000001");

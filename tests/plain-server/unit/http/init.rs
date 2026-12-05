@@ -11,7 +11,6 @@ async fn fixed_password_without_a_secret_never_advertises_remote_setup() {
     headers.insert("c-id", "706c6169-9266-8deb-bf26-e52b57339757".parse().unwrap());
     let response = init(
         State(state),
-        ConnectInfo("127.0.0.1:1234".parse().unwrap()),
         headers,
         Bytes::new(),
     )
@@ -73,7 +72,6 @@ async fn init_advertises_the_running_https_port_instead_of_the_preference() {
     headers.insert("c-id", "706c6169-f717-8cef-9e51-e0dade79d050".parse().unwrap());
     let response = init(
         State(state),
-        ConnectInfo("127.0.0.1:1234".parse().unwrap()),
         headers,
         Bytes::new(),
     )
@@ -93,9 +91,9 @@ async fn init_requires_a_client_id_and_returns_forbidden_when_access_is_disabled
     let directory = plain_libs::temporary::tempdir().unwrap();
     let core = crate::server::ContentServer::open(directory.path()).unwrap();
     let state = core.runtime_state();
-    let remote = ConnectInfo("127.0.0.1:12345".parse().unwrap());
+
     assert_eq!(
-        init(State(state.clone()), remote, HeaderMap::new(), Bytes::new())
+        init(State(state.clone()), HeaderMap::new(), Bytes::new())
             .await
             .status(),
         StatusCode::BAD_REQUEST
@@ -104,7 +102,7 @@ async fn init_requires_a_client_id_and_returns_forbidden_when_access_is_disabled
     let mut headers = HeaderMap::new();
     headers.insert("c-id", "706c6169-9169-8164-b803-8f53dcb90304".parse().unwrap());
     assert_eq!(
-        init(State(state), remote, headers, Bytes::new())
+        init(State(state), headers, Bytes::new())
             .await
             .status(),
         StatusCode::FORBIDDEN
@@ -130,7 +128,6 @@ async fn native_init_uses_memory_credentials_without_creating_a_session_or_repla
     headers.insert("c-id", id.parse().unwrap());
     let response = init(
         State(state.clone()),
-        ConnectInfo("127.0.0.1:1234".parse().unwrap()),
         headers,
         Bytes::from(
             plain_rs::infrastructure::transport::http_request::encrypt(&key, "/init", "init")
@@ -185,7 +182,6 @@ async fn unauthenticated_init_never_returns_or_rotates_passwords_and_reports_exp
             headers.insert("c-id", "706c6169-f717-8cef-9e51-e0dade79d050".parse().unwrap());
             let response = init(
                 State(state.clone()),
-                ConnectInfo("127.0.0.1:1234".parse().unwrap()),
                 headers,
                 Bytes::from(body),
             )
@@ -268,7 +264,7 @@ async fn init_rejects_non_uuid_client_ids() {
     let state = core.runtime_state();
     let mut headers = HeaderMap::new();
     headers.insert("c-id", "wasm-client".parse().unwrap());
-    let response = init(State(state), ConnectInfo("127.0.0.1:1234".parse().unwrap()), headers, Bytes::new()).await;
+    let response = init(State(state), headers, Bytes::new()).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     core.stop_core().await;
 }

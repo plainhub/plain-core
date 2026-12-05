@@ -10,19 +10,19 @@ pub(super) async fn dispatch(
     address: String,
     bytes: &[u8],
 ) -> Result<Vec<u8>> {
-    let (metadata, body) = ble::parts(bytes)?;
+    let (metadata, body) = ble::nearby_parts(bytes)?;
     let body = std::str::from_utf8(body)?;
     if body == DISCOVER_REQUEST {
         plain_libs::anyhow::ensure!(metadata.is_empty(), "Invalid Nearby metadata");
         let reply =
             discovery_advertisement::execute(state, discovery_advertisement::Request::Reply {})
                 .await?;
-        return ble::message(&[], reply.to_string().as_bytes());
+        return ble::nearby_message(&[], reply.to_string().as_bytes());
     }
     let message = match Message::parse(body) {
         Ok(message) => message,
         Err(error) if !metadata.is_empty() => return Err(error),
-        Err(_) => return ble::message(&[], &[]),
+        Err(_) => return ble::nearby_message(&[], &[]),
     };
     plain_libs::anyhow::ensure!(
         metadata.is_empty() || matches!(&message, Message::PairRequest(_)),
@@ -46,5 +46,5 @@ pub(super) async fn dispatch(
         Message::PairCancel(cancel) => pairing_runtime::Request::ReceiveCancel { cancel },
     };
     pairing_runtime::execute(state, request).await?;
-    ble::message(&[], b"1")
+    ble::nearby_message(&[], b"1")
 }

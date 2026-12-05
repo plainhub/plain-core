@@ -28,7 +28,7 @@ impl Runtime {
             "peer": peer,
         });
         let mut stop = state.stop.clone();
-        let wait = state.host.call_wait("peerTransportBleExchange", request);
+        let wait = state.host.call_wait("bleHttpExchange", request);
         tokio::pin!(wait);
         let reply = tokio::select! {
             result = tokio::time::timeout(Duration::from_secs(120), wait) => result.map_err(|_| plain_libs::anyhow::anyhow!("BLE exchange timed out"))?,
@@ -41,20 +41,18 @@ impl Runtime {
             .get("response")
             .and_then(plain_libs::serde_json::Value::as_str)
             .ok_or_else(|| plain_libs::anyhow::anyhow!("BLE exchange returned no response"))?;
-        let bytes = plain_libs::utils::base64::base64_decode(encoded);
-        ble::decode_response(&bytes)?;
-        Ok(bytes)
+        Ok(plain_libs::utils::base64::base64_decode_checked(encoded)?)
     }
 }
 
 #[cfg(any(test, feature = "test-seams"))]
 impl Runtime {
     /// Decodes the request bytes the host was asked to send.
-    pub fn request_for_test(&self, params: &plain_libs::serde_json::Value) -> ble::Request {
+    pub fn request_for_test(&self, params: &plain_libs::serde_json::Value) -> ble::HttpRequest {
         let bytes = plain_libs::utils::base64::base64_decode(
             params["request"].as_str().expect("host request bytes"),
         );
-        ble::Request::decode(&bytes).unwrap()
+        ble::HttpRequest::decode(&bytes).unwrap()
     }
     /// Builds the host reply body for a given encoded response.
     pub fn reply_for_test(
@@ -69,16 +67,14 @@ impl Runtime {
 }
 
 #[cfg(any(test, feature = "test-seams"))]
-use crate::infrastructure::protocols::ble::Request;
+use crate::infrastructure::protocols::ble::HttpRequest;
 #[cfg(any(test, feature = "test-seams"))]
 pub fn test_peer_wire(
     runtime: &Runtime,
     params: &plain_libs::serde_json::Value,
     key: &[u8],
 ) -> String {
-    let Request::PeerGraphql { body, .. } = runtime.request_for_test(params) else {
-        panic!("Expected peer request")
-    };
+    let HttpRequest { body, .. } = runtime.request_for_test(params);
     String::from_utf8(
         crate::infrastructure::transport::http_request::decrypt_raw(
             key,
@@ -117,11 +113,14 @@ pub fn test_reply(
     value: plain_libs::serde_json::Value,
     key: &[u8],
 ) -> plain_libs::serde_json::Value {
-    let Request::PeerGraphql { body: request, .. } = runtime.request_for_test(params) else {
-        panic!("Expected peer request")
-    };
+    let HttpRequest { body: request, .. } = runtime.request_for_test(params);
     let body = crate::infrastructure::transport::http_response::Context::new(&request)
         .encrypt(key, value.to_string().as_bytes())
         .unwrap();
-    runtime.reply_for_test(params, ble::response(200, &body).unwrap())
+    runtime.reply_for_test(params, test_response(200, &body).unwrap())
+}
+
+#[cfg(any(test, feature = "test-seams"))]
+pub fn test_response(status: u16, body: &[u8]) -> Result<Vec<u8>> {
+    ble::HttpResponse { status, headers: Vec::new(), body }.encode()
 }

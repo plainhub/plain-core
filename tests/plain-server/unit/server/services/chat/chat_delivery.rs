@@ -71,7 +71,7 @@ async fn explicit_message_retry_root_probes_open_transport_and_sends_original_ro
         while let Some(request) = requests.recv().await {
             let result = match request["method"].as_str().unwrap() {
                 "peerTransportCapabilities" => json!(["BLE"]),
-                "peerTransportBleExchange" => {
+                "bleHttpExchange" => {
                     let wire = plain_rs::features::services::peers::ble_transport::test_peer_wire(
                         &ble,
                         &request["params"],

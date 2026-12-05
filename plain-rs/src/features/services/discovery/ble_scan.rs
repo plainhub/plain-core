@@ -153,7 +153,7 @@ pub async fn read_payload(
     owner: u64,
     client_id: &str,
 ) -> Result<Option<String>, String> {
-    let request = crate::infrastructure::protocols::ble::message(
+    let request = crate::infrastructure::protocols::ble::nearby_message(
         &[],
         crate::features::discovery::nearby_wire::DISCOVER_REQUEST.as_bytes(),
     )

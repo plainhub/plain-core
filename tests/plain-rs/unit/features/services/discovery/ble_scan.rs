@@ -129,7 +129,7 @@ async fn scheduled_read_supplies_canonical_request_and_checks_reply_identity() {
         let bytes = plain_libs::utils::base64::base64_decode(
             request["params"]["request"].as_str().unwrap(),
         );
-        let (metadata, body) = crate::infrastructure::protocols::ble::parts(&bytes).unwrap();
+        let (metadata, body) = crate::infrastructure::protocols::ble::nearby_parts(&bytes).unwrap();
         assert!(metadata.is_empty());
         assert_eq!(body, b"DISCOVER:");
         let payload = json!({

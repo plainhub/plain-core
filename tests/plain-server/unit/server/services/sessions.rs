@@ -310,7 +310,6 @@ async fn login_pairing_and_init_preserve_rust_state_without_revealing_passwords(
     headers.insert("c-id", BROWSER_ID.parse().unwrap());
     let response = crate::http::init::init(
         State(state.clone()),
-        plain_libs::axum::extract::ConnectInfo("127.0.0.1:1".parse().unwrap()),
         headers.clone(),
         plain_libs::axum::body::Bytes::from(
             plain_rs::infrastructure::transport::http_request::encrypt(&token, "/init", "init")
@@ -331,7 +330,6 @@ async fn login_pairing_and_init_preserve_rust_state_without_revealing_passwords(
     state.prefs.set("password_type", "NONE").unwrap();
     let response = crate::http::init::init(
         State(state.clone()),
-        plain_libs::axum::extract::ConnectInfo("127.0.0.1:1".parse().unwrap()),
         headers,
         plain_libs::axum::body::Bytes::new(),
     )

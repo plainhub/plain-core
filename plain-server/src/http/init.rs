@@ -2,17 +2,15 @@ use crate::server::ServerState;
 use plain_libs::axum::{
     Json,
     body::Bytes,
-    extract::{ConnectInfo, State},
+    extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use plain_rs::features::prefs::security::PasswordType;
 use plain_libs::serde_json::json;
-use std::net::SocketAddr;
 
 pub(crate) async fn init(
     State(state): State<ServerState>,
-    ConnectInfo(_remote): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {

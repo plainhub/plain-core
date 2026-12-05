@@ -70,9 +70,12 @@ async fn signed_invites_ack_keys_and_deleted_broadcast_use_rust_snapshot() {
             let req = rx.recv().await.unwrap();
             let result = match req["method"].as_str().unwrap() {
                 "peerTransportCapabilities" => json!(["BLE"]),
-                "peerTransportBleExchange" => {
+                "bleHttpExchange" => {
                     let p = &req["params"];
-                    let plain_rs::infrastructure::protocols::ble::Request::PeerGraphql { body, channel_id: cid, .. } = ble.request_for_test(p) else { panic!("Expected peer request") };
+                    let exchange_request = ble.request_for_test(p);
+                    assert_eq!(exchange_request.target, "/peer_graphql");
+                    let cid = std::str::from_utf8(exchange_request.header_value("c-cid").unwrap_or_default()).unwrap().to_owned();
+                    let body = exchange_request.body;
                     let id = p["peer"]["id"].as_str().unwrap();
                     let public = plain_libs::utils::base64::base64_encode(
                         &plain_rs::features::prefs::security::signing_keypair(&prefs).unwrap()[32..],
@@ -105,11 +108,11 @@ async fn signed_invites_ack_keys_and_deleted_broadcast_use_rust_snapshot() {
                     }
                     if field == "notifyChannelInvite" {
                         assert!(
-                            matches!(ble.request_for_test(p), plain_rs::infrastructure::protocols::ble::Request::PeerGraphql { channel_id, .. } if channel_id.is_empty())
+                            ble.request_for_test(p).header_value("c-cid").is_none()
                         );
                     } else {
                         assert!(
-                            matches!(ble.request_for_test(p), plain_rs::infrastructure::protocols::ble::Request::PeerGraphql { channel_id: cid, .. } if cid == channel_id)
+                            ble.request_for_test(p).header_value("c-cid") == Some(channel_id.as_bytes())
                         );
                     }
                     attempts.push(field);
@@ -328,9 +331,12 @@ async fn peer_key_changes_before_physical_send_are_rejected_and_accept_leave_dec
             let req = rx.recv().await.unwrap();
             let result = match req["method"].as_str().unwrap() {
                 "peerTransportCapabilities" => json!(["BLE"]),
-                "peerTransportBleExchange" => {
+                "bleHttpExchange" => {
                     let p = &req["params"];
-                    let plain_rs::infrastructure::protocols::ble::Request::PeerGraphql { channel_id, body, .. } = ble.request_for_test(p) else { panic!("Expected peer request") };
+                    let exchange_request = ble.request_for_test(p);
+                    assert_eq!(exchange_request.target, "/peer_graphql");
+                    let channel_id = std::str::from_utf8(exchange_request.header_value("c-cid").unwrap_or_default()).unwrap().to_owned();
+                    let body = exchange_request.body;
                     let (body, response_key) = plain_rs::features::services::peers::ble_transport::test_channel_wire(
                         &body, &[22; 32], &channel_id, "owner", &sender,
                     );

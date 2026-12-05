@@ -1,28 +1,30 @@
+mod http;
 pub mod print;
+pub use http::{HttpRequest, HttpResponse};
 use plain_libs::anyhow::{Result, bail, ensure};
 use std::time::{Duration, Instant};
 
 /// Characteristic carrying Nearby discovery/pairing messages.
 pub const NEARBY_CHAR_UUID: &str = "d8d5c4a0-8f0a-4e7d-b9e1-706c70616911";
-/// Characteristic carrying peer GraphQL / file-chunk traffic.
+/// Characteristic carrying HTTP request and reply messages.
 pub const HTTP_CHAR_UUID: &str = "d8d5c4a0-8f0a-4e7d-b9e1-706c70616913";
 /// Bluetooth SIG Client Characteristic Configuration descriptor (standard value,
 /// not Plain-owned; duplicated in the platform layer that writes it).
 pub const CCC_DESCRIPTOR_UUID: &str = "00002902-0000-1000-8000-00805f9b34fb";
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const START: u8 = 1;
 const END: u8 = 2;
 const MIN_HEADER: usize = 3;
 pub const MIN_FRAME_LIMIT: usize = 8;
 pub const MAX_BODY: usize = 4 * 1024 * 1024;
-const MAX_METADATA: usize = 64 * 1024;
+const MAX_FIELDS: usize = 64 * 1024;
 const MAX_LENGTH_PREFIX: usize = 3 + 4;
-pub const MAX_MESSAGE: usize = MAX_LENGTH_PREFIX + MAX_METADATA + MAX_BODY;
+pub const MAX_MESSAGE: usize = MAX_LENGTH_PREFIX + MAX_FIELDS + MAX_BODY;
 
-pub fn message(metadata: &[u8], body: &[u8]) -> Result<Vec<u8>> {
+pub fn nearby_message(metadata: &[u8], body: &[u8]) -> Result<Vec<u8>> {
     ensure!(
-        metadata.len() <= MAX_METADATA && body.len() <= MAX_BODY,
+        metadata.len() <= MAX_FIELDS && body.len() <= MAX_BODY,
         "BLE message exceeds limit"
     );
     let mut out = Vec::with_capacity(MAX_LENGTH_PREFIX + metadata.len() + body.len());
@@ -32,13 +34,13 @@ pub fn message(metadata: &[u8], body: &[u8]) -> Result<Vec<u8>> {
     out.extend_from_slice(body);
     Ok(out)
 }
-fn message_lengths(data: &[u8]) -> Result<Option<(usize, usize, usize)>> {
+fn nearby_lengths(data: &[u8]) -> Result<Option<(usize, usize, usize)>> {
     let Some((metadata, metadata_width)) = read_uleb128(data)? else {
         return Ok(None);
     };
     ensure!(
-        metadata as usize <= MAX_METADATA,
-        "Invalid BLE metadata length"
+        metadata as usize <= MAX_FIELDS,
+        "Invalid BLE Nearby sender length"
     );
     let Some((body, body_width)) = read_uleb128(&data[metadata_width..])? else {
         return Ok(None);
@@ -51,8 +53,8 @@ fn message_lengths(data: &[u8]) -> Result<Option<(usize, usize, usize)>> {
     )))
 }
 
-pub fn parts(data: &[u8]) -> Result<(&[u8], &[u8])> {
-    let Some((prefix, metadata, body)) = message_lengths(data)? else {
+pub fn nearby_parts(data: &[u8]) -> Result<(&[u8], &[u8])> {
+    let Some((prefix, metadata, body)) = nearby_lengths(data)? else {
         bail!("Missing BLE message prefix");
     };
     ensure!(
@@ -62,131 +64,12 @@ pub fn parts(data: &[u8]) -> Result<(&[u8], &[u8])> {
     Ok(data[prefix..].split_at(metadata))
 }
 pub fn nearby_body(data: &[u8]) -> Result<&[u8]> {
-    let (metadata, body) = parts(data)?;
+    let (metadata, body) = nearby_parts(data)?;
     ensure!(metadata.is_empty(), "Invalid Nearby metadata");
     Ok(body)
 }
-fn string(out: &mut Vec<u8>, value: &str) -> Result<()> {
-    ensure!(value.len() <= u16::MAX as usize, "BLE string exceeds limit");
-    out.extend_from_slice(&(value.len() as u16).to_le_bytes());
-    out.extend_from_slice(value.as_bytes());
-    Ok(())
-}
-struct Reader<'a>(&'a [u8]);
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        ensure!(self.0.len() >= n, "Truncated BLE metadata");
-        let (data, rest) = self.0.split_at(n);
-        self.0 = rest;
-        Ok(data)
-    }
-    fn string(&mut self) -> Result<String> {
-        let n = u16::from_le_bytes(self.take(2)?.try_into()?) as usize;
-        Ok(std::str::from_utf8(self.take(n)?)?.to_owned())
-    }
-}
-#[derive(Debug, PartialEq)]
-pub enum Request {
-    PeerGraphql {
-        client_id: String,
-        channel_id: String,
-        body: Vec<u8>,
-    },
-    FileChunk {
-        client_id: String,
-        file_id: String,
-        offset: u64,
-        length: u32,
-    },
-}
-impl Request {
-    pub fn encode(&self) -> Result<Vec<u8>> {
-        let mut m = Vec::new();
-        let body = match self {
-            Self::PeerGraphql {
-                client_id,
-                channel_id,
-                body,
-            } => {
-                ensure!(!client_id.is_empty(), "Missing BLE client ID");
-                m.push(1);
-                string(&mut m, client_id)?;
-                string(&mut m, channel_id)?;
-                body.as_slice()
-            }
-            Self::FileChunk {
-                client_id,
-                file_id,
-                offset,
-                length,
-            } => {
-                ensure!(
-                    !client_id.is_empty() && !file_id.is_empty(),
-                    "Missing BLE file identity"
-                );
-                ensure!(
-                    (1..=8192).contains(length) && offset.checked_add(*length as u64).is_some(),
-                    "Invalid BLE file range"
-                );
-                m.push(2);
-                string(&mut m, client_id)?;
-                string(&mut m, file_id)?;
-                m.extend_from_slice(&offset.to_le_bytes());
-                m.extend_from_slice(&length.to_le_bytes());
-                &[]
-            }
-        };
-        message(&m, body)
-    }
-    pub fn decode(data: &[u8]) -> Result<Self> {
-        let (metadata, body) = parts(data)?;
-        let mut r = Reader(metadata);
-        let operation = r.take(1)?[0];
-        let client_id = r.string()?;
-        ensure!(!client_id.is_empty(), "Missing BLE client ID");
-        let result = match operation {
-            1 => Self::PeerGraphql {
-                client_id,
-                channel_id: r.string()?,
-                body: body.to_vec(),
-            },
-            2 => {
-                let file_id = r.string()?;
-                let offset = u64::from_le_bytes(r.take(8)?.try_into()?);
-                let length = u32::from_le_bytes(r.take(4)?.try_into()?);
-                ensure!(
-                    !file_id.is_empty()
-                        && body.is_empty()
-                        && (1..=8192).contains(&length)
-                        && offset.checked_add(length as u64).is_some(),
-                    "Invalid BLE file request"
-                );
-                Self::FileChunk {
-                    client_id,
-                    file_id,
-                    offset,
-                    length,
-                }
-            }
-            _ => bail!("Unknown BLE operation"),
-        };
-        ensure!(r.0.is_empty(), "Trailing BLE metadata");
-        Ok(result)
-    }
-}
-pub fn response(status: u16, body: &[u8]) -> Result<Vec<u8>> {
-    ensure!((100..600).contains(&status), "Invalid BLE HTTP status");
-    message(&status.to_le_bytes(), body)
-}
-pub fn decode_response(data: &[u8]) -> Result<(u16, &[u8])> {
-    let (m, b) = parts(data)?;
-    ensure!(m.len() == 2, "Invalid BLE response metadata");
-    let status = u16::from_le_bytes(m.try_into()?);
-    ensure!((100..600).contains(&status), "Invalid BLE HTTP status");
-    Ok((status, b))
-}
 pub fn frame(data: &[u8], id: u32, sequence: u32, limit: usize) -> Result<Option<Vec<u8>>> {
-    parts(data)?;
+    ensure!(!data.is_empty() && data.len() <= MAX_MESSAGE, "Invalid BLE message size");
     let id = u8::try_from(id)?;
     ensure!(
         id != 0 && (MIN_FRAME_LIMIT..=512).contains(&limit),
@@ -297,14 +180,6 @@ impl Assembler {
             "BLE assembly exceeds limit"
         );
         self.data.extend_from_slice(payload);
-        if let Some((prefix, metadata, body)) = message_lengths(&self.data)? {
-            let total = prefix + metadata + body;
-            ensure!(self.data.len() <= total, "Invalid BLE declared length");
-            ensure!(
-                flags & END != 0 || self.data.len() < total,
-                "Missing BLE END"
-            );
-        }
         self.next = sequence
             .checked_add(1)
             .ok_or_else(|| plain_libs::anyhow::anyhow!("BLE sequence overflow"))?;
@@ -312,7 +187,6 @@ impl Assembler {
         if flags & END == 0 {
             return Ok(None);
         }
-        parts(&self.data)?;
         self.last = None;
         self.first = None;
         self.next = 0;

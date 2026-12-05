@@ -57,11 +57,7 @@ async fn outgoing_completes_in_one_host_call() {
             .exchange(
                 &task_state,
                 &peer,
-                Request::PeerGraphql {
-                    client_id: task_state.native_client_id().unwrap(),
-                    channel_id: "频道".into(),
-                    body: vec![0, 255],
-                }
+                HttpRequest::new("POST", "/peer_graphql", vec![0, 255]).header("c-id", task_state.native_client_id().unwrap()).header("c-cid", "频道")
                 .encode()
                 .unwrap(),
             )
@@ -71,19 +67,15 @@ async fn outgoing_completes_in_one_host_call() {
     // Rust asks the host for the whole exchange in a single call, carrying the
     // encoded request — there is no websocket token/handshake in between.
     let call = requests.recv().await.unwrap();
-    assert_eq!(call["method"], "peerTransportBleExchange");
+    assert_eq!(call["method"], "bleHttpExchange");
     assert!(call["params"].get("token").is_none());
     let request =
         plain_libs::utils::base64::base64_decode(call["params"]["request"].as_str().unwrap());
     assert_eq!(
-        Request::decode(&request).unwrap(),
-        Request::PeerGraphql {
-            client_id: state.native_client_id().unwrap(),
-            channel_id: "频道".into(),
-            body: vec![0, 255]
-        }
+        HttpRequest::decode(&request).unwrap(),
+        HttpRequest::new("POST", "/peer_graphql", vec![0, 255]).header("c-id", state.native_client_id().unwrap()).header("c-cid", "频道")
     );
-    let reply = ble::response(403, &[255, 0]).unwrap();
+    let reply = plain_rs::features::services::peers::ble_transport::test_response(403, &[255, 0]).unwrap();
     state
         .host
         .reply(
@@ -99,11 +91,11 @@ async fn outgoing_completes_in_one_host_call() {
 async fn incoming_preserves_file_bytes_without_host_bridge() {
     let (dir, server) = fixture();
     let state = server.runtime_state();
-    let payload = (0..8192).map(|n| n as u8).collect::<Vec<_>>();
+    let payload = b"shared attachment";
     let file = plain_rs::features::chat::attachments::app_file_store::import_bytes(
         &state.db,
         dir.path(),
-        &payload,
+        payload,
         "image/jpeg",
     )
     .unwrap();
@@ -122,20 +114,25 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
         &server,
         ble::HTTP_CHAR_UUID,
         "actual MAC",
-        Request::FileChunk {
-            client_id: state.native_client_id().unwrap(),
-            file_id: id,
-            offset: 0,
-            length: 8192,
-        }
+        HttpRequest::new("GET", format!("/fs?{}", plain_rs::features::services::peers::peer_address::download_query(&id)), vec![]).header("c-id", state.native_client_id().unwrap()).header("range", "bytes=2-7")
         .encode()
         .unwrap(),
     )
     .await
     .unwrap();
-    let (status, body) = ble::decode_response(&bytes).unwrap();
+    let reply = plain_rs::infrastructure::protocols::ble::HttpResponse::decode(&bytes).unwrap();
+    let (status, body) = (reply.status, reply.body);
     assert_eq!(status, 206);
-    assert_eq!(body, payload);
+    assert_eq!(body, b"ared a");
+    assert!(reply.headers.iter().any(|(name, value)| name == "content-range" && value == b"bytes 2-7/17"));
+    for (query, status) in [
+        ("action=PREVIEW&size=SM&v=123", 403),
+        ("action=PREVIEW&size=SM&v=123&unexpected=1", 400),
+    ] {
+        let request = HttpRequest::new("GET", format!("/fs?id=DEMO&{query}"), Vec::new());
+        let bytes = dispatch(state.clone(), &request.encode().unwrap()).await.unwrap();
+        assert_eq!(HttpResponse::decode(&bytes).unwrap().status, status);
+    }
     assert!(!state.host.connected());
     server.shutdown().await;
 }
@@ -160,11 +157,11 @@ async fn nearby_discovery_uses_the_existing_raw_channel_and_shared_identity() {
         &server,
         ble::NEARBY_CHAR_UUID,
         "radio-source",
-        ble::message(&[], b"DISCOVER:").unwrap(),
+        ble::nearby_message(&[], b"DISCOVER:").unwrap(),
     )
     .await
     .unwrap();
-    let (metadata, body) = ble::parts(&bytes).unwrap();
+    let (metadata, body) = ble::nearby_parts(&bytes).unwrap();
     assert!(metadata.is_empty());
     let value: plain_libs::serde_json::Value = plain_libs::serde_json::from_slice(body).unwrap();
     assert!(
@@ -182,7 +179,7 @@ async fn nearby_discovery_uses_the_existing_raw_channel_and_shared_identity() {
 #[tokio::test]
 async fn incoming_characteristics_are_allowlisted_and_cannot_cross_protocols() {
     let (_dir, server) = fixture();
-    let discover = ble::message(&[], b"DISCOVER:").unwrap();
+    let discover = ble::nearby_message(&[], b"DISCOVER:").unwrap();
     assert!(
         incoming_exchange(
             &server,
@@ -198,12 +195,7 @@ async fn incoming_characteristics_are_allowlisted_and_cannot_cross_protocols() {
             .await
             .is_none()
     );
-    let request = Request::FileChunk {
-        client_id: server.runtime_state().native_client_id().unwrap(),
-        file_id: "fixture".into(),
-        offset: 0,
-        length: 1,
-    }
+    let request = HttpRequest::new("GET", format!("/fs?{}", plain_rs::features::services::peers::peer_address::download_query("fixture")), vec![]).header("c-id", server.runtime_state().native_client_id().unwrap()).header("range", "bytes=0-0")
     .encode()
     .unwrap();
     assert!(
@@ -216,11 +208,11 @@ async fn incoming_characteristics_are_allowlisted_and_cannot_cross_protocols() {
             &server,
             ble::NEARBY_CHAR_UUID,
             "radio-source",
-            ble::message(&[], body.as_bytes()).unwrap(),
+            ble::nearby_message(&[], body.as_bytes()).unwrap(),
         )
         .await
         .unwrap();
-        assert_eq!(bytes, ble::message(&[], &[]).unwrap());
+        assert_eq!(bytes, ble::nearby_message(&[], &[]).unwrap());
     }
     server.shutdown().await;
 }
@@ -299,7 +291,7 @@ async fn nearby_pairing_preserves_signatures_and_the_actual_radio_return_address
         &server,
         ble::NEARBY_CHAR_UUID,
         "untrusted-route",
-        ble::message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
+        ble::nearby_message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
     )
     .await
     .unwrap();
@@ -318,7 +310,7 @@ async fn nearby_pairing_preserves_signatures_and_the_actual_radio_return_address
         &server,
         ble::NEARBY_CHAR_UUID,
         "actual-radio-source",
-        ble::message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
+        ble::nearby_message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
     )
     .await
     .unwrap();
@@ -404,7 +396,7 @@ async fn denying_an_expired_pairing_request_is_acknowledged() {
         &server,
         ble::NEARBY_CHAR_UUID,
         "radio-source",
-        ble::message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
+        ble::nearby_message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
     )
     .await
     .unwrap();
@@ -465,7 +457,7 @@ async fn nearby_cancel_requires_the_matching_signed_request() {
         &server,
         ble::NEARBY_CHAR_UUID,
         "radio-source",
-        ble::message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
+        ble::nearby_message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
     )
     .await
     .unwrap();
@@ -489,7 +481,7 @@ async fn nearby_cancel_requires_the_matching_signed_request() {
             &server,
             ble::NEARBY_CHAR_UUID,
             "radio-source",
-            ble::message(&[], body.as_bytes()).unwrap(),
+            ble::nearby_message(&[], body.as_bytes()).unwrap(),
         )
         .await
         .unwrap();
@@ -508,5 +500,50 @@ async fn nearby_cancel_requires_the_matching_signed_request() {
             .unwrap()
             .is_paired()
     );
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn ble_forwards_init_and_main_graphql_with_normal_remote_authentication() {
+    use plain_libs::serde_json::{Value, from_slice};
+    use plain_rs::infrastructure::transport::{http_request, http_response};
+
+    let (_dir, server) = fixture();
+    let state = server.runtime_state();
+    let mut session = plain_rs::features::services::sessions::create(&state, "BLE test".into()).unwrap();
+    session.r#type = plain_rs::features::sessions::SessionType::Login;
+    state.db.session_save(&session).unwrap();
+    let key = plain_rs::features::sessions::token_key(&session.token).unwrap();
+    for (body, expected) in [
+        (Vec::new(), false),
+        (http_request::encrypt(&key, "/init", "init").unwrap(), true),
+    ] {
+        let request = HttpRequest::new("POST", "/init", body).header("c-id", &session.client_id);
+        let bytes = dispatch(state.clone(), &request.encode().unwrap()).await.unwrap();
+        let response = HttpResponse::decode(&bytes).unwrap();
+        assert_eq!(response.status, 200);
+        assert!(response.headers.is_empty());
+        assert_eq!(from_slice::<Value>(response.body).unwrap()["authenticated"], expected);
+    }
+
+    let body = http_request::encrypt(&key, "/graphql", r#"{"query":"{app{clientId}}"}"#).unwrap();
+    let context = http_response::Context::new(&body);
+    let request = HttpRequest::new("POST", "/graphql", body).header("c-id", &session.client_id);
+    let bytes = dispatch(state.clone(), &request.encode().unwrap()).await.unwrap();
+    let response = HttpResponse::decode(&bytes).unwrap();
+    assert_eq!(response.status, 200);
+    assert!(response.headers.is_empty());
+    let value: Value = from_slice(&context.decrypt(&key, response.body).unwrap()).unwrap();
+    assert_eq!(value["data"]["app"]["clientId"], state.native_client_id().unwrap(), "{value}");
+
+    let request = request.header("c-id", &session.client_id);
+    assert!(dispatch(state.clone(), &request.encode().unwrap()).await.is_err());
+    let request = HttpRequest::new("POST", "/graphql", vec![])
+        .header("authorization", format!("Bearer {}", state.token));
+    assert!(dispatch(state.clone(), &request.encode().unwrap()).await.is_err());
+    state.prefs.set("remote_access", false).unwrap();
+    let request = HttpRequest::new("POST", "/init", vec![]).header("c-id", &session.client_id);
+    let bytes = dispatch(state, &request.encode().unwrap()).await.unwrap();
+    assert_eq!(HttpResponse::decode(&bytes).unwrap().status, 403);
     server.shutdown().await;
 }

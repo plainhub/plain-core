@@ -1,31 +1,22 @@
 use super::*;
 
 #[test]
-fn fixed_peer_wire_vector() {
-    let request = Request::PeerGraphql {
-        client_id: "706c6169-0001-8000-8000-000000000001".into(),
-        channel_id: "".into(),
-        body: vec![0, 255],
-    };
+fn fixed_request_and_reply_wire_vectors() {
+    let request = HttpRequest::new("POST", "/init", vec![]).header("c-id", "abc");
     let data = request.encode().unwrap();
-    assert_eq!(
-        data,
-        [
-            vec![41, 2, 1, 36, 0],
-            b"706c6169-0001-8000-8000-000000000001".to_vec(),
-            vec![0, 0, 0, 255]
-        ]
-        .concat()
-    );
-    assert_eq!(Request::decode(&data).unwrap(), request);
-    assert_eq!(
-        frame(&data, 0x78, 0, 512).unwrap().unwrap(),
-        [vec![0x13, 0x78, 0], data].concat()
-    );
+    assert_eq!(data, b"\x01\x05/init\x01\x04c-id\x03abc");
+    assert_eq!(HttpRequest::decode(&data).unwrap(), request);
+    assert_eq!(frame(&data, 0x78, 0, 512).unwrap().unwrap(), [vec![0x23, 0x78, 0], data].concat());
+
+    let headers = vec![("content-range".into(), b"bytes 2-7/17".to_vec())];
+    let reply = HttpResponse { status: 206, headers, body: b"ared a" };
+    let data = reply.encode().unwrap();
+    assert_eq!(data, b"\xce\x00\x01\x0dcontent-range\x0cbytes 2-7/17ared a");
+    assert_eq!(HttpResponse::decode(&data).unwrap(), reply);
 }
 #[test]
 fn assembler_roundtrips_all_bytes_across_mtu_sizes() {
-    let data = message(&[], &(0..8192).map(|i| i as u8).collect::<Vec<_>>()).unwrap();
+    let data = nearby_message(&[], &(0..8192).map(|i| i as u8).collect::<Vec<_>>()).unwrap();
     for limit in [20, 182, 244, 512] {
         let mut assembler = Assembler::default();
         let mut sequence = 0;
@@ -44,52 +35,43 @@ fn assembler_roundtrips_all_bytes_across_mtu_sizes() {
     }
 }
 #[test]
-fn utf8_and_empty_nearby() {
-    let data = Request::PeerGraphql {
-        client_id: "706c6169-0001-8000-8000-000000000001".into(),
-        channel_id: "频道".into(),
-        body: vec![],
+fn url_lengths_and_multiple_headers_use_uleb128_and_keep_order() {
+    for (size, encoded) in [(127, &[0x7f][..]), (128, &[0x80, 1]), (300, &[0xac, 2])] {
+        let prefix = "/fs?id=a%2Fb&action=PREVIEW&size=SM&v=";
+        let target = format!("{prefix}{}", "x".repeat(size - prefix.len()));
+        let request = HttpRequest::new("GET", target, vec![0, 255])
+            .header("accept", "image/jpeg")
+            .header("accept", "image/png")
+            .header("range", "bytes=2-7");
+        let data = request.encode().unwrap();
+        assert_eq!(&data[1..1 + encoded.len()], encoded);
+        assert_eq!(HttpRequest::decode(&data).unwrap(), request);
     }
-    .encode()
-    .unwrap();
-    assert_eq!(Request::decode(&data).unwrap().encode().unwrap(), data);
-    let empty = message(&[], &[]).unwrap();
-    assert_eq!(nearby_body(&empty).unwrap(), b"");
-    assert!(nearby_body(&data).is_err());
 }
+
 #[test]
-fn file_range_checks_and_exact_decode() {
-    let request = Request::FileChunk {
-        client_id: "706c6169-0001-8000-8000-000000000001".into(),
-        file_id: "encrypted+/=".into(),
-        offset: 1u64 << 40,
-        length: 8192,
-    };
-    let mut data = request.encode().unwrap();
-    assert_eq!(Request::decode(&data).unwrap(), request);
-    data.push(0);
-    assert!(Request::decode(&data).is_err());
-    for (offset, length) in [(0, 0), (0, 8193), (u64::MAX, 1)] {
-        assert!(
-            Request::FileChunk {
-                client_id: "706c6169-0001-8000-8000-000000000001".into(),
-                file_id: "f".into(),
-                offset,
-                length
-            }
-            .encode()
-            .is_err()
-        );
+fn invalid_http_parameters_and_old_wire_are_rejected() {
+    for bytes in [
+        &b"\x09\x01/\x00"[..],
+        b"\x00\x80\x00/\x00",
+        b"\x00\x01/\x01\x04x",
+        b"\x00\x01/\x01\x01x\x01\x0a",
+        b"\x00\x08//host/x\x00",
+        b"\x00\x03/x#\x00",
+        b"\x29\x02\x01\x24\x00old-operation-frame",
+    ] {
+        assert!(HttpRequest::decode(bytes).is_err());
     }
 }
+
 #[test]
 fn malformed_frames_reset_and_allow_clean_retry() {
-    let data = message(&[], &[1; 40]).unwrap();
+    let data = nearby_message(&[], &[1; 40]).unwrap();
     let first = frame(&data, 1, 0, 20).unwrap().unwrap();
     let second = frame(&data, 1, 1, 20).unwrap().unwrap();
     let mut bads = vec![first.clone(), second.clone()];
     let mut version = second.clone();
-    version[0] = 0x20;
+    version[0] = 0x10;
     bads.push(version);
     let mut flags = second.clone();
     flags[0] |= 8;
@@ -115,39 +97,22 @@ fn malformed_frames_reset_and_allow_clean_retry() {
     }
 }
 #[test]
-fn missing_start_and_end_and_declared_limits() {
-    let data = message(&[], &[1; 40]).unwrap();
-    assert!(
-        Assembler::default()
-            .push(&frame(&data, 1, 1, 20).unwrap().unwrap())
-            .is_err()
-    );
-    let mut full = frame(&data, 1, 0, 512).unwrap().unwrap();
-    full[0] &= !2;
-    assert!(Assembler::default().push(&full).is_err());
-    let mut large = frame(&data, 1, 0, 512).unwrap().unwrap();
-    large.splice(4..5, [0x81, 0x80, 0x80, 2]);
-    assert!(Assembler::default().push(&large).is_err());
-    assert!(frame(&data, 0, 0, 512).is_err());
-    assert!(frame(&data, 1, 0, 7).is_err());
+fn assembler_waits_for_end_without_a_complete_message_length() {
+    let data = b"\x01\x05/init\x00";
+    assert!(Assembler::default().push(&[0x22, 1, 1, 0]).is_err());
+    let mut a = Assembler::default();
+    let mut packet = frame(data, 1, 0, 512).unwrap().unwrap();
+    packet[0] &= !END;
+    assert!(a.push(&packet).unwrap().is_none());
+    assert_eq!(a.push(&[0x22, 1, 1, 255]).unwrap().unwrap(), [data.as_slice(), &[255]].concat());
+    assert!(frame(data, 0, 0, 512).is_err());
+    assert!(frame(data, 1, 0, 7).is_err());
+    assert!(frame(&vec![0; MAX_MESSAGE + 1], 1, 0, 512).is_err());
 }
-#[test]
-fn response_keeps_failure_status_and_raw_bytes() {
-    let bytes = response(403, &[255, 0, 1]).unwrap();
-    assert_eq!(decode_response(&bytes).unwrap(), (403, &[255, 0, 1][..]));
-    assert!(response(99, &[]).is_err());
-    assert!(response(600, &[]).is_err());
-    assert!(decode_response(&message(&[], &[]).unwrap()).is_err());
-}
-#[test]
-fn rejects_unknown_operation_invalid_utf8_and_trailing_metadata() {
-    assert!(Request::decode(&message(&[9, 1, 0, b'A'], &[]).unwrap()).is_err());
-    assert!(Request::decode(&message(&[1, 1, 0, 255, 0, 0], &[]).unwrap()).is_err());
-    assert!(Request::decode(&message(&[1, 1, 0, b'A', 0, 0, 9], &[]).unwrap()).is_err());
-}
+
 #[test]
 fn timeout_rejects_continuation() {
-    let data = message(&[], &[1; 40]).unwrap();
+    let data = nearby_message(&[], &[1; 40]).unwrap();
     let mut a = Assembler::default();
     a.push(&frame(&data, 1, 0, 20).unwrap().unwrap()).unwrap();
     a.last = Some(Instant::now() - Duration::from_secs(16));
@@ -155,21 +120,8 @@ fn timeout_rejects_continuation() {
 }
 
 #[test]
-fn peer_transport_does_not_accept_retired_app_gateway_operations() {
-    for operation in [3, 4] {
-        let mut metadata = vec![operation];
-        string(&mut metadata, "peer").unwrap();
-        let packet = message(&metadata, b"{}").unwrap();
-        assert_eq!(
-            Request::decode(&packet).unwrap_err().to_string(),
-            "Unknown BLE operation"
-        );
-    }
-}
-
-#[test]
 fn packed_header_and_canonical_varint_at_width_boundaries() {
-    let data = message(&[], &[0xA5; 20_000]).unwrap();
+    let data = nearby_message(&[], &[0xA5; 20_000]).unwrap();
     for (sequence, encoded) in [
         (0, &[0][..]),
         (127, &[0x7F]),
@@ -177,7 +129,7 @@ fn packed_header_and_canonical_varint_at_width_boundaries() {
         (999, &[0xE7, 7]),
     ] {
         let f = frame(&data, 255, sequence, 20).unwrap().unwrap();
-        assert_eq!(f[0], if sequence == 0 { 0x11 } else { 0x10 });
+        assert_eq!(f[0], if sequence == 0 { 0x21 } else { 0x20 });
         assert_eq!(f[1], 255);
         assert_eq!(&f[2..2 + encoded.len()], encoded);
         assert_eq!(f.len(), 20);
@@ -189,14 +141,14 @@ fn packed_header_and_canonical_varint_at_width_boundaries() {
             .is_err()
     );
     for payload in [&[0x80][..], &[0x80, 0], &[0x80, 0x80, 0x80, 0x80, 0x10]] {
-        let packet = [vec![0x11, 1], payload.to_vec()].concat();
+        let packet = [vec![0x21, 1], payload.to_vec()].concat();
         assert!(Assembler::default().push(&packet).is_err());
     }
 }
 
 #[test]
 fn assembles_when_sequence_grows_to_three_bytes() {
-    let data = message(&[], &vec![0xA5; 270_000]).unwrap();
+    let data = nearby_message(&[], &vec![0xA5; 270_000]).unwrap();
     let mut assembler = Assembler::default();
     let mut result = None;
     for sequence in 0.. {
@@ -204,7 +156,7 @@ fn assembles_when_sequence_grows_to_three_bytes() {
             break;
         };
         if sequence == 16_384 {
-            assert_eq!(&packet[..5], &[0x10, 255, 0x80, 0x80, 1]);
+            assert_eq!(&packet[..5], &[0x20, 255, 0x80, 0x80, 1]);
         }
         if let Some(message) = assembler.push(&packet).unwrap() {
             assert!(sequence > 16_384);
@@ -216,10 +168,10 @@ fn assembles_when_sequence_grows_to_three_bytes() {
 
 #[test]
 fn discover_fits_in_one_minimum_mtu_write() {
-    let message = message(&[], b"DISCOVER:").unwrap();
+    let message = nearby_message(&[], b"DISCOVER:").unwrap();
     let packet = frame(&message, 255, 0, 20).unwrap().unwrap();
     assert_eq!(&packet[3..], b"\x00\x09DISCOVER:");
-    assert_eq!(&packet[..3], &[0x13, 255, 0]);
+    assert_eq!(&packet[..3], &[0x23, 255, 0]);
     assert_eq!(
         Assembler::default().push(&packet).unwrap(),
         Some(message.clone())
@@ -229,14 +181,14 @@ fn discover_fits_in_one_minimum_mtu_write() {
 
 #[test]
 fn direction_bit_is_reserved_even_on_an_otherwise_complete_frame() {
-    let message = message(&[], b"DISCOVER:").unwrap();
-    let mut packet = vec![0x17, 1, 0];
+    let message = nearby_message(&[], b"DISCOVER:").unwrap();
+    let mut packet = vec![0x27, 1, 0];
     packet.extend(message);
     assert!(Assembler::default().push(&packet).is_err());
 }
 
 #[test]
-fn message_lengths_use_canonical_uleb128_at_width_boundaries() {
+fn nearby_lengths_use_canonical_uleb128_at_width_boundaries() {
     for (length, encoded) in [
         (0, &[0][..]),
         (127, &[0x7f]),
@@ -244,16 +196,16 @@ fn message_lengths_use_canonical_uleb128_at_width_boundaries() {
         (16_384, &[0x80, 0x80, 1]),
     ] {
         let data = vec![0xaa; length];
-        let packet = message(&data, &data).unwrap();
+        let packet = nearby_message(&data, &data).unwrap();
         assert_eq!(&packet[..2 * encoded.len()], [encoded, encoded].concat());
-        assert_eq!(parts(&packet).unwrap(), (data.as_slice(), data.as_slice()));
+        assert_eq!(nearby_parts(&packet).unwrap(), (data.as_slice(), data.as_slice()));
     }
     let metadata = vec![1; 65_536];
     let body = vec![2; MAX_BODY];
-    let packet = message(&metadata, &body).unwrap();
+    let packet = nearby_message(&metadata, &body).unwrap();
     assert_eq!(&packet[..7], &[0x80, 0x80, 4, 0x80, 0x80, 0x80, 2]);
     assert_eq!(
-        parts(&packet).unwrap(),
+        nearby_parts(&packet).unwrap(),
         (metadata.as_slice(), body.as_slice())
     );
 }
@@ -262,7 +214,7 @@ fn message_lengths_use_canonical_uleb128_at_width_boundaries() {
 fn length_fields_can_cross_a_fragment_boundary() {
     let metadata = vec![1; 16_384];
     let body = vec![2; 16_384];
-    let packet = message(&metadata, &body).unwrap();
+    let packet = nearby_message(&metadata, &body).unwrap();
     let mut assembler = Assembler::default();
     let mut result = None;
     for sequence in 0.. {
@@ -278,7 +230,7 @@ fn length_fields_can_cross_a_fragment_boundary() {
 }
 
 #[test]
-fn rejects_invalid_length_prefixes_without_falling_back() {
+fn nearby_rejects_invalid_length_prefixes() {
     for invalid in [
         &[0][..],
         &[0, 0x80],
@@ -291,9 +243,6 @@ fn rejects_invalid_length_prefixes_without_falling_back() {
         &[1, 1, b'a'],
         &[0, 0, b'x'],
     ] {
-        assert!(parts(invalid).is_err(), "{invalid:02x?}");
-        let mut frame = vec![0x13, 1, 0];
-        frame.extend_from_slice(invalid);
-        assert!(Assembler::default().push(&frame).is_err(), "{invalid:02x?}");
+        assert!(nearby_parts(invalid).is_err(), "{invalid:02x?}");
     }
 }

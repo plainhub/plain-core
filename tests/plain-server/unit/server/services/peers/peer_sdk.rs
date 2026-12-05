@@ -220,19 +220,17 @@ async fn ble_incoming_file_uses_root_encrypted_fid_and_eof_without_native_http_b
         (6, 8192, 206, b" bytes".as_slice()),
         (12, 8192, 416, b"".as_slice()),
     ] {
-        let request = plain_rs::infrastructure::protocols::ble::Request::FileChunk {
-            client_id: "706c6169-89f1-81c6-8bc7-6b67c2ffa178".into(),
-            file_id: encrypted.clone(),
-            offset,
-            length,
-        }
+        let query = plain_rs::features::services::peers::peer_address::download_query(&encrypted);
+        let request = plain_rs::infrastructure::protocols::ble::HttpRequest::new("GET", format!("/fs?{query}"), vec![])
+            .header("c-id", "706c6169-89f1-81c6-8bc7-6b67c2ffa178")
+            .header("range", format!("bytes={offset}-{}", offset + length - 1))
         .encode()
         .unwrap();
         let bytes = crate::http::ble::dispatch(state.clone(), &request)
             .await
             .unwrap();
-        let (status, body) =
-            plain_rs::infrastructure::protocols::ble::decode_response(&bytes).unwrap();
+        let reply = plain_rs::infrastructure::protocols::ble::HttpResponse::decode(&bytes).unwrap();
+        let (status, body) = (reply.status, reply.body);
         assert_eq!(status, expected_status);
         assert_eq!(body, expected);
     }

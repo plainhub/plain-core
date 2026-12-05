@@ -198,7 +198,7 @@ fn decode_response(
 pub async fn ble(
     state: &CoreRuntime,
     peer: &crate::infrastructure::db::DPeer,
-    request: crate::infrastructure::protocols::ble::Request,
+    request: crate::infrastructure::protocols::ble::HttpRequest,
 ) -> Result<Vec<u8>, Failure> {
     state
         .ble_transport
@@ -212,14 +212,6 @@ pub async fn ble(
         .await
         .map_err(|e| Failure::Fatal(e.to_string()))
 }
-pub fn ble_actor(state: &CoreRuntime) -> Result<String, Failure> {
-    state
-        .prefs
-        .get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)
-        .map_err(|e| Failure::Fatal(e.to_string()))?
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| Failure::Fatal("Missing peer actor".into()))
-}
 pub async fn ble_send(
     state: &CoreRuntime,
     dispatch: &crate::infrastructure::transport::contract::PeerDispatch<'_>,
@@ -227,19 +219,19 @@ pub async fn ble_send(
 ) -> Result<Value, Failure> {
     let (encrypted, response_key) = dispatch.seal(body).map_err(Failure::Fatal)?;
     let context = crate::infrastructure::transport::http_response::Context::new(&encrypted);
-    let response = ble(
-        state,
-        dispatch.peer,
-        crate::infrastructure::protocols::ble::Request::PeerGraphql {
-            client_id: dispatch.client_id.into(),
-            channel_id: dispatch.channel_id.into(),
-            body: encrypted,
-        },
+    let mut request = crate::infrastructure::protocols::ble::HttpRequest::new(
+        "POST",
+        "/peer_graphql",
+        encrypted,
     )
-    .await?;
-    let (status, bytes) = crate::infrastructure::protocols::ble::decode_response(&response)
+    .header("c-id", dispatch.client_id);
+    if !dispatch.channel_id.is_empty() {
+        request = request.header("c-cid", dispatch.channel_id);
+    }
+    let response = ble(state, dispatch.peer, request).await?;
+    let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&response)
         .map_err(|e| Failure::Fatal(e.to_string()))?;
-    decode_response(status, &response_key, &context, bytes)
+    decode_response(reply.status, &response_key, &context, reply.body)
         .map_err(|e| Failure::Fatal(e.to_string()))
 }
 

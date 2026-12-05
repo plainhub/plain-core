@@ -132,9 +132,11 @@ async fn encrypted_public_and_ble_rpc_share_auth_executor_and_receipts() {
                 }
                 "peerStopAware" => json!(true),
                 "peerTransportCapabilities" => json!(["BLE"]),
-                "peerTransportBleExchange" => {
-                    let plain_rs::infrastructure::protocols::ble::Request::PeerGraphql { channel_id, body, .. } =
-                        ble.request_for_test(&request["params"]) else { panic!("Expected peer request") };
+                "bleHttpExchange" => {
+                    let exchange_request = ble.request_for_test(&request["params"]);
+                    assert_eq!(exchange_request.target, "/peer_graphql");
+                    let channel_id = std::str::from_utf8(exchange_request.header_value("c-cid").unwrap_or_default()).unwrap().to_owned();
+                    let body = exchange_request.body;
                     let (wire, response_key) = plain_rs::features::services::peers::ble_transport::test_channel_wire(
                         &body, &[22;32], &channel_id,
                         "706c6169-89f1-81c6-8bc7-6b67c2ffa178",

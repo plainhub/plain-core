@@ -62,7 +62,7 @@ pub fn start(
         .begin(state, &request, &ticket)?;
     let verification_code = super::pairing_confirmation::verification_code(&request);
     let body = Message::PairRequest(request.payload).wire()?;
-    let packet = crate::infrastructure::protocols::ble::message(
+    let packet = crate::infrastructure::protocols::ble::nearby_message(
         request.from_id.as_bytes(),
         body.as_bytes(),
     )?;

@@ -1,16 +1,12 @@
-use plain_libs::protocols::http_client;
 use crate::server::ServerState;
 use plain_libs::anyhow::{Result, ensure};
-use plain_libs::axum::body::Body;
-use plain_rs::infrastructure::protocols::ble;
-use plain_rs::infrastructure::protocols::ble::Request;
+use plain_libs::axum::{
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use plain_rs::infrastructure::protocols::ble::{self, HttpRequest, HttpResponse};
 
 mod nearby;
-
-fn matches_characteristic(value: &str) -> bool {
-    value.eq_ignore_ascii_case(ble::HTTP_CHAR_UUID)
-        || value.eq_ignore_ascii_case(ble::NEARBY_CHAR_UUID)
-}
 
 pub(crate) async fn dispatch_incoming(
     state: ServerState,
@@ -19,79 +15,96 @@ pub(crate) async fn dispatch_incoming(
     bytes: &[u8],
 ) -> Result<Vec<u8>> {
     ensure!(
-        !remote_host.is_empty() && matches_characteristic(&characteristic_uuid),
+        !remote_host.is_empty() && remote_host.len() + characteristic_uuid.len() <= 4096,
         "Invalid BLE connection facts"
     );
-    ensure!(
-        remote_host.len() + characteristic_uuid.len() <= 4096,
-        "BLE facts exceed limit"
-    );
-    ble::parts(bytes)?;
     if characteristic_uuid.eq_ignore_ascii_case(ble::NEARBY_CHAR_UUID) {
         nearby::dispatch(&state, remote_host, bytes).await
     } else {
+        ensure!(
+            characteristic_uuid.eq_ignore_ascii_case(ble::HTTP_CHAR_UUID),
+            "Invalid BLE characteristic"
+        );
         dispatch(state, bytes).await
     }
 }
 
 pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>> {
-    let request = Request::decode(data)?;
-    let (mut builder, body) = match request {
-        Request::PeerGraphql {
-            client_id,
-            channel_id,
-            body,
-        } => (
-            plain_libs::axum::http::Request::builder()
-                .method("POST")
-                .uri("/peer_graphql")
-                .header("c-id", client_id)
-                .header("c-cid", channel_id),
-            body,
-        ),
-        Request::FileChunk {
-            client_id,
-            file_id,
-            offset,
-            length,
-        } => {
-            let mut url = http_client::Url::parse("http://localhost/fs")?;
-            url.query_pairs_mut()
-                .append_pair("id", &file_id)
-                .append_pair("action", "DOWNLOAD");
-            (
-                plain_libs::axum::http::Request::builder()
-                    .method("GET")
-                    .uri(format!("/fs?{}", url.query().unwrap()))
-                    .header("c-id", client_id)
-                    .header("c-cid", "")
-                    .header(
-                        plain_libs::axum::http::header::RANGE,
-                        format!("bytes={offset}-{}", offset + u64::from(length) - 1),
-                    ),
-                Vec::new(),
-            )
-        }
-    };
-    builder = builder.header("content-type", "application/octet-stream");
-    let mut req = builder.body(Body::from(body))?;
-    req.extensions_mut()
-        .insert(plain_libs::axum::extract::ConnectInfo(std::net::SocketAddr::from((
-            [127, 0, 0, 1],
-            0,
-        ))));
-    #[cfg(feature = "http_transport")]
-    {
-        req.extensions_mut()
-            .insert(crate::http::ConnectionScheme("https"));
-    }
     use plain_libs::tower::ServiceExt;
-    let response = crate::http::router::transfer_routes(state)
-        .oneshot(req)
+
+    let incoming = HttpRequest::decode(data)?;
+    let mut request = Request::builder()
+        .method(incoming.method.as_str())
+        .uri(incoming.target.as_str())
+        .body(Body::from(incoming.body))?;
+
+    // Only expose the bounded exchanges for which BLE has callers or an agreed
+    // API contract. Use the public router, not the local/native entry point.
+    let file = request.uri().path() == "/fs";
+    let allowed = match (request.method().as_str(), request.uri().path()) {
+        ("GET" | "HEAD", "/fs") => true,
+        ("POST", "/init" | "/graphql" | "/peer_graphql" | "/guest_graphql") => true,
+        _ => false,
+    };
+    if !allowed {
+        return HttpResponse {
+            status: 404,
+            headers: Vec::new(),
+            body: &[],
+        }
+        .encode();
+    }
+
+    for (key, value) in incoming.headers {
+        let repeated = key == "accept";
+        ensure!(
+            repeated
+                || matches!(key.as_str(), "c-id" | "c-cid")
+                || (file
+                    && matches!(
+                        key.as_str(),
+                        "range" | "if-range" | "if-none-match" | "if-modified-since"
+                    )),
+            "Header is not available over BLE HTTP"
+        );
+        let name = header::HeaderName::from_bytes(key.as_bytes())?;
+        let headers = request.headers_mut();
+        ensure!(
+            repeated || !headers.contains_key(&name),
+            "Repeated BLE HTTP header"
+        );
+        headers.append(name, header::HeaderValue::from_bytes(&value)?);
+    }
+    let stop = state.stop.clone();
+    let response = crate::http::router::build_router(state, stop)
+        .oneshot(request)
         .await?;
-    let status = response.status().as_u16();
-    let body = plain_libs::axum::body::to_bytes(response.into_body(), ble::MAX_BODY).await?;
-    ble::response(status, &body)
+    let (parts, body) = response.into_parts();
+    let headers = parts
+        .headers
+        .iter()
+        .filter_map(|(name, value)| {
+            let key = name.as_str();
+            (file
+                && matches!(
+                    key,
+                    "content-range"
+                        | "content-type"
+                        | "content-disposition"
+                        | "etag"
+                        | "last-modified"
+                        | "accept-ranges"
+                ))
+            .then(|| (key.to_owned(), value.as_bytes().to_vec()))
+        })
+        .collect();
+    let body = to_bytes(body, ble::MAX_BODY).await?;
+    HttpResponse {
+        status: parts.status.as_u16(),
+        headers,
+        body: &body,
+    }
+    .encode()
 }
 
 #[cfg(test)]

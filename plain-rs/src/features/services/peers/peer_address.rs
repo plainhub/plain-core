@@ -35,11 +35,15 @@ pub fn download_url(peer: &DPeer, file_id: &str) -> plain_libs::anyhow::Result<S
         peer.base_url()
             .ok_or_else(|| plain_libs::anyhow::anyhow!("No peer address"))?
     ))?;
+    url.set_query(Some(&download_query(file_id)));
+    Ok(url.to_string())
+}
+
+pub fn download_query(file_id: &str) -> String {
+    // Use the URL serializer for exactly the same query on IP and BLE links.
+    let mut url = http_client::Url::parse("http://localhost/").expect("valid serialization base");
     url.query_pairs_mut()
         .append_pair("id", file_id)
-        .append_pair(
-            "action",
-            crate::features::services::files::content::Action::Download.as_str(),
-        );
-    Ok(url.to_string())
+        .append_pair("action", crate::features::services::files::content::Action::Download.as_str());
+    url.query().expect("query was set").to_owned()
 }

@@ -189,7 +189,7 @@ async fn forwarding_delivers_the_original_then_the_note_in_two_peer_messages() {
         while let Some(request) = requests.recv().await {
             let result = match request["method"].as_str().unwrap() {
                 "peerTransportCapabilities" => json!(["BLE"]),
-                "peerTransportBleExchange" => {
+                "bleHttpExchange" => {
                     let wire = ble_transport::test_peer_wire(&ble, &request["params"], &key);
                     let message: Value = plain_libs::serde_json::from_str(&wire).unwrap();
                     assert_eq!(

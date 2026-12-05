@@ -67,16 +67,13 @@ async fn host_transport_preserves_signed_wire_and_requires_an_actual_receipt() {
                 )
                 .unwrap();
                 let request = receiver.recv().await.unwrap();
-                assert_eq!(request["method"], "peerTransportBleExchange");
+                assert_eq!(request["method"], "bleHttpExchange");
                 assert_eq!(request["params"]["peer"]["id"], "fixture");
-                assert!(matches!(
-                    ble.request_for_test(&request["params"]),
-                    crate::infrastructure::protocols::ble::Request::PeerGraphql {
-                        client_id, channel_id, ..
-                    } if client_id == ACTOR && channel_id == CHANNEL
-                ));
-                let crate::infrastructure::protocols::ble::Request::PeerGraphql { body, .. } =
-                    ble.request_for_test(&request["params"]) else { panic!("Expected peer request") };
+                let exchange = ble.request_for_test(&request["params"]);
+                assert_eq!(exchange.target, "/peer_graphql");
+                assert_eq!(exchange.header_value("c-id"), Some(ACTOR.as_bytes()));
+                assert_eq!(exchange.header_value("c-cid"), Some(CHANNEL.as_bytes()));
+                let body = exchange.body;
                 let (wire, response_key) = crate::features::services::peers::ble_transport::test_channel_wire(
                     &body, &RECIPIENT_KEY, CHANNEL, "fixture", &public_key,
                 );

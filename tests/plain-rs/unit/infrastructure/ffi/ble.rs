@@ -71,7 +71,7 @@ fn discovery_codec_filters_service_uuids_without_service_data() {
 
 #[test]
 fn native_wire_uses_one_byte_ids_and_changes_sequence_width_in_place() {
-    let message = ble_wire::message(&[], &vec![0xA5; 2600]).unwrap();
+    let message = ble_wire::nearby_message(&[], &vec![0xA5; 2600]).unwrap();
     assert!(encoder(256, 20, &message).is_err());
     let handle = encoder(255, 20, &message).unwrap();
     let assembly = plain_ble_new();
@@ -81,7 +81,7 @@ fn native_wire_uses_one_byte_ids_and_changes_sequence_width_in_place() {
             break;
         };
         if sequence == 128 {
-            assert_eq!(&frame[..4], &[0x10, 255, 0x80, 1]);
+            assert_eq!(&frame[..4], &[0x20, 255, 0x80, 1]);
         }
         complete = call(3, assembly, 0, 0, 0, &frame).unwrap().or(complete);
     }

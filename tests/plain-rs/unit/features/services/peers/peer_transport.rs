@@ -85,12 +85,10 @@ async fn authenticated_reply_accepts_discovery_refresh_and_rejects_revoked_pairi
         host.reply(generation, json!({"id":caps["id"],"result":["BLE"]}))
             .unwrap();
         let exchange = requests.recv().await.unwrap();
-        assert_eq!(exchange["method"], "peerTransportBleExchange");
-        let crate::infrastructure::protocols::ble::Request::PeerGraphql { body, .. } =
-            state.ble_transport.request_for_test(&exchange["params"])
-        else {
-            panic!("Expected peer request")
-        };
+        assert_eq!(exchange["method"], "bleHttpExchange");
+        let exchange_request = state.ble_transport.request_for_test(&exchange["params"]);
+        assert_eq!(exchange_request.target, "/peer_graphql");
+        let body = exchange_request.body;
         let mut changed = peer();
         match change {
             "address" => {
@@ -119,7 +117,7 @@ async fn authenticated_reply_accepts_discovery_refresh_and_rejects_revoked_pairi
             .unwrap();
         let reply = state.ble_transport.reply_for_test(
             &exchange["params"],
-            crate::infrastructure::protocols::ble::response(200, &bytes).unwrap(),
+            crate::features::services::peers::ble_transport::test_response(200, &bytes).unwrap(),
         );
         host.reply(generation, json!({"id":exchange["id"],"result":reply}))
             .unwrap();
@@ -176,15 +174,12 @@ async fn rust_falls_back_from_unavailable_socket_and_authenticates_raw_ble_busin
                 "peerTransportSocketClose" | "peerTransportSocketCloseAll" => {
                     json!({"id":request["id"],"result":true})
                 }
-                "peerTransportBleExchange" => {
-                    let crate::infrastructure::protocols::ble::Request::PeerGraphql {
-                        client_id,
-                        channel_id,
-                        body,
-                    } = ble.request_for_test(&request["params"])
-                    else {
-                        panic!("Expected peer request")
-                    };
+                "bleHttpExchange" => {
+                    let exchange_request = ble.request_for_test(&request["params"]);
+                    assert_eq!(exchange_request.target, "/peer_graphql");
+                    let client_id = std::str::from_utf8(exchange_request.header_value("c-id").unwrap()).unwrap().to_owned();
+                    let channel_id = std::str::from_utf8(exchange_request.header_value("c-cid").unwrap_or_default()).unwrap().to_owned();
+                    let body = exchange_request.body;
                     assert_eq!(client_id, expected_client_id);
                     assert_eq!(channel_id, "channel");
                     let (plain, response_key) = crate::features::services::peers::ble_transport::test_channel_wire(
@@ -200,7 +195,7 @@ async fn rust_falls_back_from_unavailable_socket_and_authenticates_raw_ble_busin
                                 br#"{"errors":[{"message":"business rejection"}]}"#,
                             )
                             .unwrap();
-                    json!({"id":request["id"],"result":ble.reply_for_test(&request["params"],crate::infrastructure::protocols::ble::response(200,&bytes).unwrap())})
+                    json!({"id":request["id"],"result":ble.reply_for_test(&request["params"],crate::features::services::peers::ble_transport::test_response(200,&bytes).unwrap())})
                 }
                 _ => panic!("{request}"),
             };
@@ -301,7 +296,7 @@ async fn queued_ble_chat_does_not_sign_or_send_until_its_slot_opens() {
     state.host.reply(generation, json!({"id":caps["id"],"result":["BLE"]})).unwrap();
     pending!(a);
     let first_exchange = requests.try_recv().unwrap();
-    assert_eq!(first_exchange["method"], "peerTransportBleExchange");
+    assert_eq!(first_exchange["method"], "bleHttpExchange");
 
     pending!(b);
     let caps = requests.try_recv().unwrap();
@@ -311,19 +306,19 @@ async fn queued_ble_chat_does_not_sign_or_send_until_its_slot_opens() {
     assert_eq!(signed.load(std::sync::atomic::Ordering::SeqCst), 0);
 
     let reply_ble = |exchange: &Value| {
-        let crate::infrastructure::protocols::ble::Request::PeerGraphql { body, .. } =
-            state.ble_transport.request_for_test(&exchange["params"])
-        else { panic!("Expected peer request") };
+        let exchange_request = state.ble_transport.request_for_test(&exchange["params"]);
+        assert_eq!(exchange_request.target, "/peer_graphql");
+        let body = exchange_request.body;
         let encrypted = crate::infrastructure::transport::http_response::Context::new(&body)
             .encrypt(&[7; 32], br#"{"data":{"createChatItem":[]}}"#).unwrap();
-        let reply = state.ble_transport.reply_for_test(&exchange["params"], crate::infrastructure::protocols::ble::response(200, &encrypted).unwrap());
+        let reply = state.ble_transport.reply_for_test(&exchange["params"], crate::features::services::peers::ble_transport::test_response(200, &encrypted).unwrap());
         state.host.reply(generation, json!({"id":exchange["id"],"result":reply})).unwrap();
     };
     reply_ble(&first_exchange);
     assert!(a.await.is_ok());
     pending!(b);
     let second_exchange = requests.try_recv().unwrap();
-    assert_eq!(second_exchange["method"], "peerTransportBleExchange");
+    assert_eq!(second_exchange["method"], "bleHttpExchange");
     assert_eq!(signed.load(std::sync::atomic::Ordering::SeqCst), 1);
     reply_ble(&second_exchange);
     assert!(b.await.is_ok());

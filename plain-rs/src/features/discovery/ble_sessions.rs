@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn reassembles_a_multi_frame_message() {
         let sessions = Sessions::default();
-        let message = ble::message(&[], &[b'x'; 40]).unwrap();
+        let message = ble::nearby_message(&[], &[b'x'; 40]).unwrap();
         let parts = frames(&message, 7);
         assert!(parts.len() > 1, "fixture must span several frames");
         for part in &parts[..parts.len() - 1] {
@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn rejects_a_skipped_fragment() {
         let sessions = Sessions::default();
-        let message = ble::message(&[], &[b'x'; 40]).unwrap();
+        let message = ble::nearby_message(&[], &[b'x'; 40]).unwrap();
         let parts = frames(&message, 7);
         sessions.write("mac", "c", &parts[0]).unwrap();
         // Jump straight to the last frame, skipping the middle.
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn peer_capacity_is_enforced_across_characteristics() {
         let sessions = Sessions::default();
-        let message = ble::message(&[], &[0u8; 64]).unwrap();
+        let message = ble::nearby_message(&[], &[0u8; 64]).unwrap();
         let parts = frames(&message, 7);
         // First characteristic starts a session.
         sessions.write("mac", "a", &parts[0]).unwrap();

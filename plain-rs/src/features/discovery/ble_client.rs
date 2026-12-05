@@ -136,8 +136,8 @@ mod tests {
     #[tokio::test]
     async fn request_writes_and_reassembles() {
         let client = Client::new();
-        let request = ble::message(&[], b"request").unwrap();
-        let response = ble::message(&[], b"response body").unwrap();
+        let request = ble::nearby_message(&[], b"request").unwrap();
+        let response = ble::nearby_message(&[], b"response body").unwrap();
         let peer = FakePeer::with_inbox(response_frames(&response, 1, 32));
         let written = peer.written.clone();
         let result = client
@@ -168,9 +168,9 @@ mod tests {
     #[tokio::test]
     async fn rejects_a_response_for_another_request() {
         let client = Client::new();
-        let request = ble::message(&[], b"request").unwrap();
+        let request = ble::nearby_message(&[], b"request").unwrap();
         // The first id handed out is 1; answer with a mismatched one.
-        let peer = FakePeer::with_inbox(response_frames(&ble::message(&[], b"x").unwrap(), 99, 32));
+        let peer = FakePeer::with_inbox(response_frames(&ble::nearby_message(&[], b"x").unwrap(), 99, 32));
         assert!(
             client
                 .request(
@@ -190,7 +190,7 @@ mod tests {
     #[tokio::test]
     async fn times_out_without_a_response() {
         let client = Client::new();
-        let request = ble::message(&[], b"request").unwrap();
+        let request = ble::nearby_message(&[], b"request").unwrap();
         let peer = FakePeer::default();
         assert!(
             client

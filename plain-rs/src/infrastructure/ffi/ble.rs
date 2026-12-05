@@ -82,7 +82,7 @@ fn call(
     data: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
     let result = match action {
-        0 => ble_wire::message(&[], data).map(Some),
+        0 => ble_wire::nearby_message(&[], data).map(Some),
         1 => ble_wire::nearby_body(data).map(|b| Some(b.to_vec())),
         2 => ble_wire::frame(data, id, sequence, limit as usize),
         3 => {

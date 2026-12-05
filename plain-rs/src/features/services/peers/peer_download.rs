@@ -135,26 +135,24 @@ pub async fn run(
                 }
             }
             TransportType::Ble => {
+                const CHUNK_BYTES: u64 = 8192;
+                let query = crate::features::services::peers::peer_address::download_query(file_id);
+                let path = format!("/fs?{query}");
                 let mut offset = 0u64;
                 loop {
                     crate::features::services::peers::peer_address::current_identity(
                         &state.db, &peer.id, &peer,
                     )?;
-                    let response = crate::features::services::peers::peer_sdk::ble(
-                        state,
-                        &peer,
-                        crate::infrastructure::protocols::ble::Request::FileChunk {
-                            client_id: crate::features::services::peers::peer_sdk::ble_actor(state)
-                                .map_err(|e| plain_libs::anyhow::anyhow!("{e:?}"))?,
-                            file_id: file_id.into(),
-                            offset,
-                            length: 8192,
-                        },
-                    )
-                    .await
-                    .map_err(|e| plain_libs::anyhow::anyhow!("{e:?}"))?;
-                    let (status, chunk) =
-                        crate::infrastructure::protocols::ble::decode_response(&response)?;
+                    let end = offset.checked_add(CHUNK_BYTES - 1)
+                        .ok_or_else(|| plain_libs::anyhow::anyhow!("File range overflow"))?;
+                    let request = crate::infrastructure::protocols::ble::HttpRequest::new(
+                        "GET", path.as_str(), Vec::new(),
+                    ).header("range", format!("bytes={offset}-{end}"));
+                    let response = crate::features::services::peers::peer_sdk::ble(state, &peer, request)
+                        .await
+                        .map_err(|e| plain_libs::anyhow::anyhow!("{e:?}"))?;
+                    let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&response)?;
+                    let (status, chunk) = (reply.status, reply.body);
                     if status == 416 {
                         break;
                     }
@@ -162,10 +160,10 @@ pub async fn run(
                         status == 206 || (status == 200 && chunk.is_empty()),
                         "BLE file HTTP failure"
                     );
-                    ensure!(chunk.len() <= 8192, "Invalid BLE chunk length");
+                    ensure!(chunk.len() as u64 <= CHUNK_BYTES, "Invalid BLE chunk length");
                     write(state, task, &mut file, &mut bytes, &chunk).await?;
                     offset += chunk.len() as u64;
-                    if chunk.len() < 8192 {
+                    if (chunk.len() as u64) < CHUNK_BYTES {
                         break;
                     }
                 }
