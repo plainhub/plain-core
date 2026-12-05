@@ -68,7 +68,7 @@ async fn host_transport_preserves_signed_wire_and_requires_an_actual_receipt() {
                 .unwrap();
                 let request = receiver.recv().await.unwrap();
                 assert_eq!(request["method"], "bleHttpExchange");
-                assert_eq!(request["params"]["peer"]["id"], "fixture");
+                assert_eq!(request["params"]["clientId"], "fixture");
                 let exchange = ble.request_for_test(&request["params"]);
                 assert_eq!(exchange.target, "/peer_graphql");
                 assert_eq!(exchange.header_value("c-id"), Some(ACTOR.as_bytes()));

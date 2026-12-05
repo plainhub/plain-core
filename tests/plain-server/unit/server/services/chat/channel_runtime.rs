@@ -76,7 +76,7 @@ async fn signed_invites_ack_keys_and_deleted_broadcast_use_rust_snapshot() {
                     assert_eq!(exchange_request.target, "/peer_graphql");
                     let cid = std::str::from_utf8(exchange_request.header_value("c-cid").unwrap_or_default()).unwrap().to_owned();
                     let body = exchange_request.body;
-                    let id = p["peer"]["id"].as_str().unwrap();
+                    let id = p["clientId"].as_str().unwrap();
                     let public = plain_libs::utils::base64::base64_encode(
                         &plain_rs::features::prefs::security::signing_keypair(&prefs).unwrap()[32..],
                     );
@@ -100,7 +100,7 @@ async fn signed_invites_ack_keys_and_deleted_broadcast_use_rust_snapshot() {
                     .find(|field| pieces.query.contains(field))
                     .unwrap();
                     if field == "notifyChannelInvite" {
-                        assert_eq!(p["peer"]["id"], "paired");
+                        assert_eq!(p["clientId"], "paired");
                         assert_eq!(
                             wire["variables"]["input"]["members"][0]["deviceType"],
                             "COMPUTER"

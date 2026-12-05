@@ -85,7 +85,11 @@ async fn paused_generation_and_shutdown_reject_late_bytes_and_release_transfer_f
     );
     let wire = plain_libs::utils::base64::base64_decode(old["params"]["request"].as_str().unwrap());
     let binding = crate::infrastructure::transport::http_response::Context::new(&wire);
-    let bytes = crate::features::services::peers::ble_transport::test_response(206, &[1;8192]).unwrap();
+    let bytes = crate::infrastructure::protocols::ble::HttpResponse {
+        status: 206,
+        headers: vec![("content-range".into(), b"bytes 0-8191/8192".to_vec())],
+        body: &[1; 8192],
+    }.encode().unwrap();
     let cipher = binding.encrypt_with_aad(&[7;32], &bytes).unwrap();
     let reply = state.ble_transport.reply_for_test(&old["params"], cipher);
     let _late_reply = state.host.reply(generation, json!({"id":old["id"],"result":reply}));

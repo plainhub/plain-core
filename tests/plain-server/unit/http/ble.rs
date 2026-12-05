@@ -44,19 +44,12 @@ async fn outgoing_completes_in_one_host_call() {
     let state = server.runtime_state();
     let (generation, mut requests) = state.host.connect();
     let task_state = state.clone();
-    let peer = plain_rs::infrastructure::db::DPeer::new(
-        "peer",
-        "peer",
-        "",
-        Some(443),
-        plain_rs::features::chat::enums::DeviceType::Phone,
-    );
     let task = tokio::spawn(async move {
         task_state
             .ble_transport
             .exchange(
                 &task_state,
-                &peer,
+                "peer",
                 HttpRequest::new("POST", "/peer_graphql", vec![0, 255]).header("c-id", task_state.native_client_id().unwrap()).header("c-cid", "频道")
                 .encode()
                 .unwrap(),

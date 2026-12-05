@@ -39,6 +39,8 @@ fn fixture() -> (
 use plain_rs::infrastructure::transport::http_response::Context as ResponseContext;
 
 fn open_file_request(params: &Value) -> (plain_rs::infrastructure::protocols::ble::HttpRequest, ResponseContext) {
+    assert_eq!(params.as_object().unwrap().len(), 2);
+    assert_eq!(params["clientId"], "peer");
     let wire = plain_libs::utils::base64::base64_decode(params["request"].as_str().unwrap());
     let request = plain_rs::infrastructure::protocols::ble::HttpRequest::decode(&wire).unwrap();
     assert!(request.header_value("c-id").is_some());
@@ -46,8 +48,16 @@ fn open_file_request(params: &Value) -> (plain_rs::infrastructure::protocols::bl
     (request, ResponseContext::new(&wire))
 }
 
-fn file_reply(binding: ResponseContext, status: u16, bytes: &[u8], token: &[u8; 32]) -> Value {
-    let reply = plain_rs::features::services::peers::ble_transport::test_response(status, bytes).unwrap();
+fn file_reply(binding: ResponseContext, offset: usize, total: usize, bytes: &[u8], token: &[u8; 32]) -> Value {
+    let (status, headers) = if total == 0 {
+        (200, Vec::new())
+    } else {
+        let range = format!("bytes {offset}-{}/{total}", offset + bytes.len() - 1);
+        (206, vec![("content-range".into(), range.into_bytes())])
+    };
+    let reply = plain_rs::infrastructure::protocols::ble::HttpResponse {
+        status, headers, body: bytes,
+    }.encode().unwrap();
     json!({"response": plain_libs::utils::base64::base64_encode(&binding.encrypt_with_aad(token, &reply).unwrap())})
 }
 
@@ -103,17 +113,21 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
                     assert_eq!(length, 8192);
                     let offset = offset as usize;
                     let id = file_id.as_str();
-                    let bytes = if id == "sql-failure" || id == "wrong-key" {
+                    let bytes = if matches!(id, "sql-failure" | "wrong-key" | "wrong-range") {
                         b"new".as_slice()
+                    } else if id == "empty" {
+                        &[]
                     } else if id == "short" {
                         b"short".as_slice()
                     } else if id == "overlong" {
                         b"overlong".as_slice()
                     } else {
+                        assert!(offset < data.len(), "Redundant EOF request");
                         &data[offset..data.len().min(offset + 8192)]
                     };
-                    let status = if bytes.is_empty() { 416 } else { 206 };
-                    file_reply(key, status, bytes, if id == "wrong-key" { &[9; 32] } else { &[7; 32] })
+                    let total = if id == "exact" { data.len() } else { bytes.len() };
+                    let start = if id == "wrong-range" { 1 } else { offset };
+                    file_reply(key, start, total, bytes, if id == "wrong-key" { &[9; 32] } else { &[7; 32] })
                 }
                 "peerTransportSocketCloseAll" => json!(true),
                 _ => panic!("{request}"),
@@ -188,11 +202,17 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
         std::fs::read(dir.path().join(record.real_path)).unwrap(),
         *payload
     );
-    for (id, size) in [("wrong-key", 3), ("short", 20), ("overlong", 3)] {
+    seed_chat(&state, "empty", 0);
+    enqueue(&server, "empty", &["empty"]).await;
+    assert!(terminal(&state, "empty").await.is_none());
+    for (id, size) in [("wrong-range", 3), ("wrong-key", 3), ("short", 20), ("overlong", 3)] {
         seed_chat(&state, id, size);
         enqueue(&server, id, &[id]).await;
         let row = terminal(&state, id).await.unwrap();
         assert_eq!(row["status"], "FAILED");
+        if id == "wrong-range" {
+            assert_eq!(row["downloadedBytes"], 0);
+        }
         if id == "wrong-key" {
             assert_eq!(row["downloadedBytes"], 0);
             assert!(row["error"].as_str().unwrap().contains("Invalid encrypted HTTP reply"));
@@ -281,7 +301,7 @@ async fn explicit_download_retry_roots_probe_open_transport_and_commit_exact_byt
                         assert_eq!(file_id, "retry");
                         assert_eq!(offset, 0);
                         count.fetch_add(1, Ordering::SeqCst);
-                        file_reply(key, 206, &response_bytes, &[7; 32])
+                        file_reply(key, 0, response_bytes.len(), &response_bytes, &[7; 32])
                     }
                     "peerTransportSocketCloseAll" => json!(true),
                     _ => panic!("{request}"),
@@ -380,7 +400,7 @@ async fn grouped_files_and_images_retry_only_failed_attachments_and_preserve_com
                             "second" => b"two",
                             _ => panic!("Unexpected attachment {file_id}"),
                         };
-                        file_reply(key, 206, bytes, &[7; 32])
+                        file_reply(key, 0, 3, bytes, &[7; 32])
                     }
                     "peerTransportSocketCloseAll" => json!(true),
                     _ => panic!("{request}"),

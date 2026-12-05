@@ -15,7 +15,7 @@ impl Runtime {
     pub async fn exchange(
         &self,
         state: &CoreRuntime,
-        peer: &crate::infrastructure::db::DPeer,
+        client_id: &str,
         bytes: Vec<u8>,
     ) -> Result<Vec<u8>> {
         let generation = state
@@ -24,8 +24,7 @@ impl Runtime {
             .ok_or_else(|| plain_libs::anyhow::anyhow!("BLE host unavailable"))?;
         let request = plain_libs::serde_json::json!({
             "request": plain_libs::utils::base64::base64_encode(&bytes),
-            "clientId": peer.id,
-            "peer": peer,
+            "clientId": client_id,
         });
         let mut stop = state.stop.clone();
         let wait = state.host.call_wait("bleHttpExchange", request);

@@ -204,7 +204,7 @@ pub async fn ble(
         .ble_transport
         .exchange(
             state,
-            peer,
+            &peer.id,
             request
                 .encode()
                 .map_err(|e| Failure::Fatal(e.to_string()))?,

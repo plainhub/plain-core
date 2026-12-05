@@ -53,7 +53,7 @@ pub async fn run(
     let permit = state.lan.capacity.clone().acquire_owned().await?;
     let actor = state.native_client_id().map_err(plain_libs::anyhow::Error::msg)?;
     let mut file = open_ticket(path).await?;
-    let mut bytes = 0;
+    let mut bytes = 0u64;
     loop {
         crate::features::services::peers::peer_transport::notify(state);
         let peer = crate::features::services::peers::peer_address::current_identity(
@@ -134,34 +134,40 @@ pub async fn run(
             TransportType::Ble => {
                 const CHUNK_BYTES: u64 = 8192;
                 let path = super::peer_address::download_target(file_id);
-                let mut offset = 0u64;
                 loop {
                     crate::features::services::peers::peer_address::current_identity(
                         &state.db, &peer.id, &peer,
                     )?;
-                    let end = offset.checked_add(CHUNK_BYTES - 1)
-                        .ok_or_else(|| plain_libs::anyhow::anyhow!("File range overflow"))?;
+                    let offset = bytes;
+                    let end = offset.saturating_add(CHUNK_BYTES - 1);
                     let request = crate::infrastructure::protocols::ble::HttpRequest::new(
                         "GET", path.as_str(), Vec::new(),
                     ).header("range", format!("bytes={offset}-{end}"));
                     let (wire, key) = super::peer_http::prepare(state, &peer, &actor, &task.channel_id, request)?;
                     let binding = crate::infrastructure::transport::http_response::Context::new(&wire);
-                    let response = state.ble_transport.exchange(state, &peer, wire).await?;
+                    let response = state.ble_transport.exchange(state, &peer.id, wire).await?;
                     let plaintext = binding.decrypt_with_aad(&key, &response)
                         .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid encrypted HTTP reply"))?;
                     let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&plaintext)?;
-                    let (status, chunk) = (reply.status, reply.body);
-                    if status == 416 {
+                    let expected_len = (task.total - offset).min(CHUNK_BYTES);
+                    let mut ranges = reply.headers.iter().filter(|(name, _)| name == "content-range")
+                        .map(|(_, value)| value.as_slice());
+                    let range = ranges.next();
+                    ensure!(ranges.next().is_none(), "Duplicate Content-Range");
+                    if expected_len == 0 {
+                        ensure!(
+                            reply.status == 200 && reply.body.is_empty() && range.is_none(),
+                            "Invalid empty file response"
+                        );
                         break;
                     }
-                    ensure!(
-                        status == 206 || (status == 200 && chunk.is_empty()),
-                        "BLE file HTTP failure"
-                    );
-                    ensure!(chunk.len() as u64 <= CHUNK_BYTES, "Invalid BLE chunk length");
-                    write(state, task, &mut file, &mut bytes, &chunk).await?;
-                    offset += chunk.len() as u64;
-                    if (chunk.len() as u64) < CHUNK_BYTES {
+                    ensure!(reply.status == 206, "BLE file HTTP failure");
+                    let last = offset + (expected_len - 1);
+                    let expected_range = format!("bytes {offset}-{last}/{}", task.total);
+                    ensure!(range == Some(expected_range.as_bytes()) && reply.body.len() as u64 == expected_len,
+                        "Invalid BLE file range");
+                    write(state, task, &mut file, &mut bytes, reply.body).await?;
+                    if bytes == task.total {
                         break;
                     }
                 }
