@@ -5,6 +5,7 @@ use plain_libs::anyhow::{Result, anyhow};
 use plain_rs::features::access::AccessFeature;
 use plain_rs::features::capability::Capability;
 use plain_rs::features::prefs::pref_keys::API_PERMISSIONS;
+use plain_rs::infrastructure::host::startup::StarterData;
 use plain_rs::infrastructure::platform::system::consts::AppPaths;
 use plain_server::server::{ContentServer, PairingApproval};
 use std::{path::PathBuf, sync::Arc};
@@ -28,7 +29,8 @@ pub struct Service {
 impl Service {
     pub async fn start(paths: &AppPaths, options: Options) -> Result<Self> {
         crate::bootstrap::initialize_tls();
-        let config = plain_rs::infrastructure::platform::startup::config();
+        let mut config = plain_rs::infrastructure::platform::startup::config();
+        config.starter_data = Some(StarterData::welcome_only());
         let core = Arc::new(
             ContentServer::open_with_config(
                 &paths.data_dir,

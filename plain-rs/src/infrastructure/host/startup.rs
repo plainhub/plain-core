@@ -8,6 +8,7 @@ pub struct StartupConfig {
     pub cache_dir: Option<String>,
     #[cfg(all(target_os = "android", feature = "runtime"))]
     pub legacy_storage: Option<crate::features::legacy_upgrade::LegacyStorage>,
+    pub starter_data: Option<StarterData>,
     pub name: String,
     pub device_type: DeviceType,
     pub build_channel: String,
@@ -41,6 +42,36 @@ pub struct StartupConfig {
     pub android_java_vm_version: Option<String>,
     pub android_gl_es_version: Option<String>,
     pub android_build_time: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StarterData {
+    pub welcome_message: String,
+    pub samples: Option<StarterSamples>,
+}
+
+impl StarterData {
+    pub fn welcome_only() -> Self {
+        Self {
+            welcome_message: "Welcome! You can easily send text, images, and videos to this page and view them on your computer.".into(),
+            samples: None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StarterSamples {
+    pub room_database_directory: std::path::PathBuf,
+    pub sample_note: String,
+    pub light_music: String,
+    pub movie: String,
+    pub family: String,
+    pub important: String,
+    pub todo: String,
+    pub personal: String,
+    pub work: String,
 }
 
 impl StartupConfig {

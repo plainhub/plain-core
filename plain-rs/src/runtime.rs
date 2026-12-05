@@ -162,10 +162,16 @@ impl Runtime {
             crate::features::prefs::security::log_level(&prefs)
                 .map_err(|error| error.to_string())?,
         );
-        if prefs
+        let device_name = prefs
             .get::<String>(crate::features::prefs::pref_keys::DEVICE_NAME)
-            .map_err(|error| error.to_string())?
-            .is_none_or(|name| name.trim().is_empty())
+            .map_err(|error| error.to_string())?;
+        if let Some(data) = &host.startup().starter_data
+            && (data.samples.is_some() || device_name.is_none())
+        {
+            crate::infrastructure::db::starter_data::insert_once(&db, data)
+                .map_err(|error| error.to_string())?;
+        }
+        if device_name.as_deref().is_none_or(|name| name.trim().is_empty())
             && !host.startup().name.trim().is_empty()
         {
             crate::features::prefs::settings::patch(

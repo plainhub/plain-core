@@ -22,18 +22,31 @@ pub(crate) fn row_to_chat(row: &plain_libs::rusqlite::Row<'_>) -> plain_libs::ru
     })
 }
 
+pub(crate) fn insert(
+    conn: &plain_libs::rusqlite::Connection,
+    chat: &DChat,
+) -> plain_libs::rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO chats (id,from_id,to_id,channel_id,content,status,status_data,created_at,updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![
+            chat.id,
+            chat.from_id,
+            chat.to_id,
+            chat.channel_id.as_deref().filter(|value| !value.is_empty()),
+            chat.content,
+            chat.status,
+            chat.status_data.as_deref().filter(|value| !value.is_empty()),
+            plain_libs::utils::dbtime::normalize(&chat.created_at)?,
+            plain_libs::utils::dbtime::normalize(&chat.updated_at)?,
+        ],
+    )
+    .map(|_| ())
+}
+
 impl Db {
     pub fn insert_chat(&self, chat: &DChat) -> plain_libs::rusqlite::Result<()> {
-        let conn = self.0.lock().unwrap();
-        conn.execute(
-            "INSERT INTO chats (id,from_id,to_id,channel_id,content,status,status_data,created_at,updated_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![
-                chat.id, chat.from_id, chat.to_id, chat.channel_id.as_deref().filter(|value|!value.is_empty()),
-                chat.content, chat.status, chat.status_data.as_deref().filter(|value|!value.is_empty()),
-                plain_libs::utils::dbtime::normalize(&chat.created_at)?, plain_libs::utils::dbtime::normalize(&chat.updated_at)?
-            ],
-        ).map(|_| ())
+        self.with_conn(|connection| insert(connection, chat))
     }
 
     pub fn delete_chat(&self, id: &str) -> bool {

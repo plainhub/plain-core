@@ -20,6 +20,8 @@ pub(crate) use repositories::peer::{PEER_COLS, row_to_peer};
 mod models;
 #[cfg(any(feature = "chat", feature = "library"))]
 mod schema;
+#[cfg(feature = "runtime")]
+pub(crate) mod starter_data;
 
 #[cfg(feature = "sqlite_browse")]
 pub use repositories::browse;

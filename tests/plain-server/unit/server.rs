@@ -656,3 +656,6 @@ mod services_device_info;
 
 #[path = "server/core_identity.rs"]
 mod core_identity;
+
+#[path = "server/starter_data.rs"]
+mod starter_data;
