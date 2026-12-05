@@ -91,12 +91,12 @@ async fn outgoing_completes_in_one_host_call() {
 async fn incoming_preserves_file_bytes_without_host_bridge() {
     let (dir, server) = fixture();
     let state = server.runtime_state();
-    let payload = b"shared attachment";
+    let payload: Vec<u8> = (0..8192).map(|i| (i % 251) as u8).collect();
     let file = plain_rs::features::chat::attachments::app_file_store::import_bytes(
         &state.db,
         dir.path(),
-        payload,
-        "image/jpeg",
+        &payload,
+        "application/octet-stream",
     )
     .unwrap();
     let id = plain_rs::features::files::resource_link::seal(
@@ -114,19 +114,29 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
         "GET",
         format!("/fs?{}", plain_rs::features::services::peers::peer_address::download_query(&id)),
         vec![],
-    ).header("range", "bytes=2-7").encode().unwrap();
+    ).header("range", "bytes=0-8191").encode().unwrap();
     let public_key = plain_rs::features::prefs::security::encryption_public_key(&state.prefs).unwrap();
     assert!(dispatch(state.clone(), &request).await.is_err());
-    let (wire, key) = ble::file::seal_request(&public_key, &request).unwrap();
-    let ciphertext = incoming_exchange(&server, ble::HTTP_CHAR_UUID, "fixture", wire)
-        .await.unwrap();
-    let bytes = key.open(&ciphertext).unwrap();
-    assert_eq!(ciphertext.len(), bytes.len() + 40);
-    let reply = HttpResponse::decode(&bytes).unwrap();
-    let (status, body) = (reply.status, reply.body);
-    assert_eq!(status, 206);
-    assert_eq!(body, b"ared a");
-    assert!(reply.headers.iter().any(|(name, value)| name == "content-range" && value == b"bytes 2-7/17"));
+    for limit in [20, 128, 512] {
+        let (wire, key) = ble::file::seal_request(&public_key, &request).unwrap();
+        let ciphertext = incoming_exchange(
+            &server,
+            ble::HTTP_CHAR_UUID,
+            "fixture",
+            reassemble_file_frames(&wire, limit),
+        )
+        .await
+        .unwrap();
+        assert!(ciphertext.len() > limit, "the reply must span multiple frames");
+        let bytes = key.open(&reassemble_file_frames(&ciphertext, limit)).unwrap();
+        assert_eq!(ciphertext.len(), bytes.len() + 40);
+        let reply = HttpResponse::decode(&bytes).unwrap();
+        assert_eq!(reply.status, 206);
+        assert_eq!(reply.body, payload);
+        assert!(reply.headers.iter().any(|(name, value)| {
+            name == "content-range" && value == b"bytes 0-8191/8192"
+        }));
+    }
     for (query, status) in [
         ("action=PREVIEW&size=SM&v=123", 403),
         ("action=PREVIEW&size=SM&v=123&unexpected=1", 400),
@@ -139,6 +149,19 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
     assert!(!state.host.connected());
     server.shutdown().await;
 }
+fn reassemble_file_frames(message: &[u8], limit: usize) -> Vec<u8> {
+    let mut receiver = ble::Assembler::default();
+    let mut complete = None;
+    let mut sequence = 0;
+    while let Some(frame) = ble::frame(message, 42, sequence, limit).unwrap() {
+        assert!(complete.is_none(), "completed before the last frame");
+        complete = receiver.push(&frame).unwrap();
+        sequence += 1;
+    }
+    assert_eq!(receiver.info(), 42);
+    complete.expect("the last frame completes the file message")
+}
+
 async fn incoming_exchange(
     server: &crate::server::ContentServer,
     characteristic: &str,
