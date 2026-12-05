@@ -1,0 +1,1 @@
+function e(e,t,n,r){return{resizeWidth:i=>{i.preventDefault();let a=i.clientX,o=n(),s=n=>{r(Math.max(t,o+e*(n.clientX-a)))};window.addEventListener(`mousemove`,s),window.addEventListener(`mouseup`,()=>{window.removeEventListener(`mousemove`,s)},{once:!0})}}}var t=(t,n,r)=>e(1,t,n,r),n=(t,n,r)=>e(-1,t,n,r);export{n,t};
