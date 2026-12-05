@@ -110,17 +110,19 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
         )),
     )
     .unwrap();
-    let bytes = incoming_exchange(
-        &server,
-        ble::HTTP_CHAR_UUID,
-        "actual MAC",
-        HttpRequest::new("GET", format!("/fs?{}", plain_rs::features::services::peers::peer_address::download_query(&id)), vec![]).header("c-id", state.native_client_id().unwrap()).header("range", "bytes=2-7")
-        .encode()
-        .unwrap(),
-    )
-    .await
-    .unwrap();
-    let reply = plain_rs::infrastructure::protocols::ble::HttpResponse::decode(&bytes).unwrap();
+    let request = HttpRequest::new(
+        "GET",
+        format!("/fs?{}", plain_rs::features::services::peers::peer_address::download_query(&id)),
+        vec![],
+    ).header("range", "bytes=2-7").encode().unwrap();
+    let public_key = plain_rs::features::prefs::security::encryption_public_key(&state.prefs).unwrap();
+    assert!(dispatch(state.clone(), &request).await.is_err());
+    let (wire, key) = ble::file::seal_request(&public_key, &request).unwrap();
+    let ciphertext = incoming_exchange(&server, ble::HTTP_CHAR_UUID, "fixture", wire)
+        .await.unwrap();
+    let bytes = key.open(&ciphertext).unwrap();
+    assert_eq!(ciphertext.len(), bytes.len() + 40);
+    let reply = HttpResponse::decode(&bytes).unwrap();
     let (status, body) = (reply.status, reply.body);
     assert_eq!(status, 206);
     assert_eq!(body, b"ared a");
@@ -130,7 +132,8 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
         ("action=PREVIEW&size=SM&v=123&unexpected=1", 400),
     ] {
         let request = HttpRequest::new("GET", format!("/fs?id=DEMO&{query}"), Vec::new());
-        let bytes = dispatch(state.clone(), &request.encode().unwrap()).await.unwrap();
+        let (wire, key) = ble::file::seal_request(&public_key, &request.encode().unwrap()).unwrap();
+        let bytes = key.open(&dispatch(state.clone(), &wire).await.unwrap()).unwrap();
         assert_eq!(HttpResponse::decode(&bytes).unwrap().status, status);
     }
     assert!(!state.host.connected());

@@ -1,3 +1,4 @@
+pub mod file;
 mod http;
 pub mod print;
 pub use http::{HttpRequest, HttpResponse};

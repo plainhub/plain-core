@@ -138,6 +138,8 @@ pub async fn run(
                 const CHUNK_BYTES: u64 = 8192;
                 let query = crate::features::services::peers::peer_address::download_query(file_id);
                 let path = format!("/fs?{query}");
+                let public_key = peer.encryption_public_key
+                    .as_ref().ok_or_else(|| plain_libs::anyhow::anyhow!("Missing BLE file recipient key"))?;
                 let mut offset = 0u64;
                 loop {
                     crate::features::services::peers::peer_address::current_identity(
@@ -148,10 +150,12 @@ pub async fn run(
                     let request = crate::infrastructure::protocols::ble::HttpRequest::new(
                         "GET", path.as_str(), Vec::new(),
                     ).header("range", format!("bytes={offset}-{end}"));
-                    let response = crate::features::services::peers::peer_sdk::ble(state, &peer, request)
-                        .await
-                        .map_err(|e| plain_libs::anyhow::anyhow!("{e:?}"))?;
-                    let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&response)?;
+                    let (wire, key) = crate::infrastructure::protocols::ble::file::seal_request(
+                        public_key, &request.encode()?,
+                    )?;
+                    let response = state.ble_transport.exchange(state, &peer, wire).await?;
+                    let plaintext = key.open(&response)?;
+                    let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&plaintext)?;
                     let (status, chunk) = (reply.status, reply.body);
                     if status == 416 {
                         break;
