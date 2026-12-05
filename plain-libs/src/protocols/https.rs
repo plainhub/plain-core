@@ -63,15 +63,22 @@ pub async fn serve(
 ) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     let listener = TcpListener::from_std(listener)?;
+    #[cfg(target_os = "ios")]
+    let mut listener = crate::protocols::ios_listener::Listener::new(listener)?;
     let config = Arc::new(config);
     let builder = Arc::new(Builder::new(TokioExecutor::new()));
     let mut connections = JoinSet::new();
     loop {
+        #[cfg(target_os = "ios")]
+        let incoming = listener.accept_with(accept);
+        #[cfg(not(target_os = "ios"))]
+        let incoming = async { Ok::<_, io::Error>(accept(&listener).await) };
         tokio::select! {
             biased;
             _ = async { let _ = stop.wait_for(|&stopped| stopped).await; } => break,
             _ = connections.join_next(), if !connections.is_empty() => {}
-            (stream, mut address) = accept(&listener) => {
+            result = incoming => {
+                let (stream, mut address) = result?;
                 // Preserve IPv4 identity for loopback checks and access policy on dual-stack sockets.
                 if let net::SocketAddr::V6(source) = address
                     && let Some(ipv4) = source.ip().to_ipv4_mapped()

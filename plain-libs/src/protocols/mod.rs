@@ -1,3 +1,6 @@
+#[cfg(all(feature = "http-runtime", any(target_os = "ios", all(test, target_os = "macos"))))]
+pub(crate) mod ios_listener;
+
 #[cfg(feature = "http-client")]
 pub mod http_client;
 

@@ -210,8 +210,20 @@ where
         });
         let (close_tx, close_rx) = watch::channel(());
         private::ServeFuture(Box::pin(async move {
+            #[cfg(target_os = "ios")]
+            let mut tcp_listener = crate::protocols::ios_listener::Listener::new(tcp_listener)?;
             loop {
-                let (tcp_stream, remote_addr) = tokio::select! { conn = tcp_accept (& tcp_listener) => { match conn { Some (conn) => conn , None => continue , } } _ = signal_tx . closed () => { trace ! ("signal received, not accepting new connections") ; break ; } };
+                #[cfg(target_os = "ios")]
+                let incoming = tcp_listener.accept_with(tcp_accept);
+                #[cfg(not(target_os = "ios"))]
+                let incoming = async { Ok::<_, io::Error>(tcp_accept(&tcp_listener).await) };
+                let (tcp_stream, remote_addr) = tokio::select! {
+                    _ = signal_tx.closed() => break,
+                    conn = incoming => match conn? {
+                        Some(conn) => conn,
+                        None => continue,
+                    },
+                };
                 if let Some(nodelay) = tcp_nodelay {
                     if let Err(err) = tcp_stream.set_nodelay(nodelay) {
                         trace!("failed to set TCP_NODELAY on incoming connection: {err:#}");
