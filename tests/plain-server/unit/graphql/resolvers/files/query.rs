@@ -1222,3 +1222,104 @@ async fn trash_pages_include_hidden_names_and_order_duplicates_by_path() {
     }
     assert!(paths[1] < paths[2]);
 }
+
+#[tokio::test]
+async fn trash_queries_do_not_scan_active_catalog_entries() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (dir, schema) = fixture(GRANTED);
+    let root = sample_tree(dir.path());
+    let folder = root.join("nested");
+    let child = folder.join("gamma.txt");
+    fs::write(folder.join("second.txt"), b"fixture").unwrap();
+    let db = schema.data::<Arc<Db>>().unwrap();
+    db.record_file_paths(&[child.to_str().unwrap().into()], None)
+        .unwrap();
+    let response = schema
+        .execute(&format!(
+            "mutation {{trashFiles(paths:[{folder:?}]){{affectedCount}}}}"
+        ))
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["trashFiles"]["affectedCount"],
+        1
+    );
+
+    let query = r#"{
+        trashedFiles(query:"",offset:0,limit:200){name path size updatedAt isDir childCount}
+        trashedFileCount(query:"")
+    }"#;
+    let measure = || async {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        db.with_conn(|conn| {
+            conn.progress_handler(
+                100,
+                Some(move || {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+        })
+        .unwrap();
+        let response = schema.execute(query).await;
+        db.with_conn(|conn| conn.progress_handler(0, None::<fn() -> bool>))
+            .unwrap();
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        (
+            response.data.into_json().unwrap(),
+            steps.load(Ordering::Relaxed),
+        )
+    };
+    let (before, baseline) = measure().await;
+    assert_eq!(before["trashedFileCount"], 1);
+    assert_eq!(before["trashedFiles"][0]["name"], "nested");
+    assert_eq!(before["trashedFiles"][0]["isDir"], true);
+    assert_eq!(before["trashedFiles"][0]["childCount"], 2);
+
+    db.with_conn(|conn| {
+        let (volume_id, trashed_rows): (String, i32) = conn.query_row(
+            "SELECT volume_id,count(*) FROM files WHERE trashed_at IS NOT NULL GROUP BY volume_id",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(trashed_rows, 2);
+        let transaction = conn.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+                 VALUES(?1,?2,?3,?1,'FILE','2000-01-01')",
+            )?;
+            for n in 0..4096 {
+                insert.execute(plain_libs::rusqlite::params![
+                    format!("active-{n}"),
+                    volume_id,
+                    format!("active/{n}")
+                ])?;
+            }
+        }
+        transaction.commit()
+    })
+    .unwrap();
+    let (after, expanded) = measure().await;
+    assert_eq!(after, before);
+    assert!(
+        expanded <= baseline + 2,
+        "SQLite progress callbacks: {baseline} before, {expanded} after"
+    );
+
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE files SET missing=1 WHERE trashed_at IS NOT NULL AND kind='DIRECTORY'",
+            [],
+        )
+    })
+    .unwrap();
+    let response = schema.execute(query).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap(),
+        json!({"trashedFiles": [], "trashedFileCount": 0})
+    );
+}
