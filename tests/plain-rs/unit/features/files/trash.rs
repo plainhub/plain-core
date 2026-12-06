@@ -18,6 +18,23 @@ fn bucket_path_layout() {
     assert!(relative.starts_with("data/2026/03/f_12_"));
 }
 
+#[test]
+fn catalog_trash_cursor_preserves_siblings_around_the_skipped_subtree() {
+    let trash = Trash::new(Arc::new(Db::open(Path::new(":memory:")).unwrap()));
+    trash.db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES('fixture','fixture','/fixture',1);
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,trashed_at,original_path,missing)
+         VALUES
+            ('parent','fixture','.plain-trash/data/2026/12/dir','dir','DIRECTORY','now','now','dir',0),
+            ('duplicate','fixture','.plain-trash/data/2026/12/dir','dir','DIRECTORY','now','now','dir',1),
+            ('before','fixture','.plain-trash/data/2026/12/dir-extra','before','FILE','now','now','before',0),
+            ('child','fixture','.plain-trash/data/2026/12/dir/sub/file','file','FILE','now','now','dir/sub/file',0),
+            ('boundary','fixture','.plain-trash/data/2026/12/dir0','boundary','FILE','now','now','boundary',0);"
+    )).unwrap();
+    let ids: Vec<_> = trash.catalog_trash_rows().unwrap().into_iter().map(|row| row.id).collect();
+    assert_eq!(ids, ["parent", "before", "boundary"]);
+}
+
 #[tokio::test]
 async fn unicode_trash_search_preserves_case_folding_before_paging() {
     let directory = plain_libs::temporary::tempdir().unwrap();

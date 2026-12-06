@@ -76,6 +76,8 @@ CREATE INDEX IF NOT EXISTS idx_files_kind_indexed_capture_at_updated_at_id
 CREATE INDEX IF NOT EXISTS idx_files_thumb_hash_pending ON files(kind,updated_at DESC,id DESC)
     WHERE thumb_hash IS NULL AND kind IN ('IMAGE','VIDEO') AND indexed=1 AND missing=0 AND trashed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_files_trashed_at_id ON files(trashed_at,id) WHERE trashed_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_files_volume_id_path_missing_trashed ON files(volume_id,path,missing)
+    WHERE trashed_at IS NOT NULL;
 
 CREATE VIRTUAL TABLE IF NOT EXISTS file_names_fts USING fts5(
     file_name, content='files', content_rowid='rowid', tokenize='trigram'

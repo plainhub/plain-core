@@ -41,24 +41,8 @@ pub(crate) struct PreparedRestore {
 
 struct CatalogTrashRow {
     id: String,
-    volume_id: String,
     path: String,
     original_path: String,
-    available: bool,
-}
-
-fn top_level(rows: &[CatalogTrashRow]) -> impl Iterator<Item = &CatalogTrashRow> {
-    // Missing trash entries still suppress their descendants.
-    let trashed_paths: HashSet<_> = rows
-        .iter()
-        .map(|row| (row.volume_id.as_str(), row.path.as_str()))
-        .collect();
-    rows.iter().filter(move |row| {
-        row.available
-            && !row.path.match_indices('/').any(|(end, _)| {
-                trashed_paths.contains(&(row.volume_id.as_str(), &row.path[..end]))
-            })
-    })
 }
 
 fn trash_item(
@@ -265,20 +249,53 @@ impl Trash {
 
     fn catalog_trash_rows(&self) -> plain_libs::rusqlite::Result<Vec<CatalogTrashRow>> {
         self.db.with_conn(|conn| {
-            conn.prepare(
-                "SELECT id,volume_id,path,original_path,is_available=1 AND missing=0
-                 FROM file_catalog WHERE trashed_at IS NOT NULL AND volume_id<>'photos'",
-            )?
-            .query_map([], |row| {
-                Ok(CatalogTrashRow {
-                    id: row.get(0)?,
-                    volume_id: row.get(1)?,
-                    path: row.get(2)?,
-                    original_path: row.get(3)?,
-                    available: row.get(4)?,
-                })
-            })?
-            .collect()
+            let mut volumes = conn.prepare(
+                "SELECT id,path FROM volumes WHERE is_available=1 AND id<>'photos'",
+            )?;
+            let mut next = conn.prepare(
+                "SELECT id,path,original_path,missing
+                 FROM files INDEXED BY idx_files_volume_id_path_missing_trashed
+                 WHERE volume_id=?1 AND trashed_at IS NOT NULL AND path>=?2 AND (?3 OR path>?2)
+                 ORDER BY path,missing LIMIT 1",
+            )?;
+            let mut rows = Vec::new();
+            for volume in volumes.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
+                let (volume_id, volume) = volume?;
+                let prefix = format!("{}/", volume.trim_end_matches('/'));
+                let mut cursor = String::new();
+                let mut inclusive = true;
+                let mut roots = HashSet::<String>::new();
+                while let Some((id, path, original_path, missing)) = next
+                    .query_row(plain_libs::rusqlite::params![volume_id, cursor, inclusive], |row| {
+                        Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, bool>(3)?))
+                    })
+                    .optional()?
+                {
+                    if let Some(parent) = path.match_indices('/').find_map(|(end, _)| roots.get(&path[..end])) {
+                        // ASCII '0' is the first boundary after the parent's '/' prefix.
+                        cursor = format!("{parent}0");
+                        inclusive = true;
+                        continue;
+                    }
+                    if !missing {
+                        let path = if path.is_empty() {
+                            volume.clone()
+                        } else if volume.ends_with('/') {
+                            format!("{volume}{path}")
+                        } else {
+                            format!("{prefix}{path}")
+                        };
+                        rows.push(CatalogTrashRow { id, path, original_path: format!("{prefix}{original_path}") });
+                    }
+                    if path.is_empty() && !volume.ends_with('/') {
+                        break;
+                    }
+                    cursor.clone_from(&path);
+                    inclusive = false;
+                    roots.insert(path);
+                }
+            }
+            Ok(rows)
         })
     }
 
@@ -291,12 +308,8 @@ impl Trash {
     ) -> Result<Vec<TrashItem>> {
         let needle = text.trim().to_lowercase();
         let rows = self.catalog_trash_rows()?;
-        for row in top_level(&rows) {
-            items.push(trash_item(
-                row.id.clone(),
-                row.path.clone(),
-                row.original_path.clone(),
-            )?);
+        for row in rows {
+            items.push(trash_item(row.id, row.path, row.original_path)?);
         }
         items.retain(|item| item.original_path.to_lowercase().contains(&needle));
         items.sort_by_cached_key(|item| (item.name().to_lowercase(), item.path.clone()));
@@ -306,7 +319,7 @@ impl Trash {
     pub fn trash_count(&self, query: &str) -> Result<usize> {
         let needle = query.trim().to_lowercase();
         let rows = self.catalog_trash_rows()?;
-        Ok(top_level(&rows)
+        Ok(rows.into_iter()
             .filter(|row| needle.is_empty() || row.original_path.to_lowercase().contains(&needle))
             .count())
     }

@@ -1310,6 +1310,40 @@ async fn trash_queries_do_not_scan_active_catalog_entries() {
     );
 
     db.with_conn(|conn| {
+        let (volume_id, payload, original, trashed_at): (String, String, String, String) = conn
+            .query_row(
+                "SELECT volume_id,path,original_path,trashed_at FROM files
+                 WHERE trashed_at IS NOT NULL AND kind='DIRECTORY'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+        let transaction = conn.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,trashed_at,original_path)
+                 VALUES(?1,?2,?3,?1,'FILE',?4,?4,?5)",
+            )?;
+            for n in 0..4096 {
+                insert.execute(plain_libs::rusqlite::params![
+                    format!("descendant-{n}"),
+                    volume_id,
+                    format!("{payload}/nested/{n}"),
+                    trashed_at,
+                    format!("{original}/nested/{n}"),
+                ])?;
+            }
+        }
+        transaction.commit()
+    })
+    .unwrap();
+    let (with_descendants, descendant_steps) = measure().await;
+    assert_eq!(with_descendants, before);
+    assert!(
+        descendant_steps <= baseline + 2,
+        "SQLite progress callbacks: {baseline} before, {descendant_steps} with descendants"
+    );
+
+    db.with_conn(|conn| {
         conn.execute(
             "UPDATE files SET missing=1 WHERE trashed_at IS NOT NULL AND kind='DIRECTORY'",
             [],
