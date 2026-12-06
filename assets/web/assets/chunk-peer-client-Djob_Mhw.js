@@ -1,1 +1,0 @@
-import{n as e}from"./chunk-gql-client-BiL3g4qN.js";import{X as t}from"./chunk-http-BJc8KdwN.js";async function n(n,r,i){return e(`${t(n)}/graphql`,n.token,r,i)}export{n as t};
