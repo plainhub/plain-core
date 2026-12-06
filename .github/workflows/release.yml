@@ -7,6 +7,10 @@ on:
         description: Build and verify provenance without scanning, drafting a release, or uploading to R2
         type: boolean
         default: false
+      draft_only:
+        description: Create a GitHub draft without uploading to R2
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -173,6 +177,7 @@ jobs:
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
       - name: Upload versioned assets to R2
+        if: ${{ !inputs.draft_only }}
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

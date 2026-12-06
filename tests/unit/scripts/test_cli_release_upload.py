@@ -9,6 +9,15 @@ WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/release.yml"
 
 
 class CliReleaseUploadTest(unittest.TestCase):
+    def test_draft_only_creates_github_draft_without_uploading_to_r2(self):
+        workflow = WORKFLOW.read_text()
+        draft = workflow.split("      - name: Create draft with both Linux packages\n")[1]
+        draft, upload = draft.split("      - name: Upload versioned assets to R2\n")
+        self.assertIn("      draft_only:\n", workflow)
+        self.assertNotIn("inputs.draft_only", draft)
+        self.assertIn('gh release create "$tag" --draft', draft)
+        self.assertTrue(upload.startswith("        if: ${{ !inputs.draft_only }}\n"))
+
     def test_upload_uses_the_configured_product_prefix(self):
         step = WORKFLOW.read_text().split("      - name: Upload versioned assets to R2\n")[1]
         body = step.split("        run: |\n")[1].split("\n      - ")[0]
