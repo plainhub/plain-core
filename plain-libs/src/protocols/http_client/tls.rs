@@ -2,7 +2,7 @@ use super::Error;
 use rustls::{
     ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    crypto::{CryptoProvider, ring},
+    crypto::aws_lc_rs,
     pki_types::{CertificateDer, ServerName, UnixTime, pem::PemObject},
 };
 use sha2::{Digest, Sha256};
@@ -25,9 +25,6 @@ pub(super) fn config(
     verify_certificates: bool,
     certificate_sha256: Option<[u8; 32]>,
 ) -> Result<ClientConfig, Error> {
-    if CryptoProvider::get_default().is_none() {
-        let _ = ring::default_provider().install_default();
-    }
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     for cert in certificates.into_iter().flat_map(|cert| cert.0) {
@@ -83,7 +80,7 @@ impl ServerCertVerifier for PinnedCertificate {
             message,
             cert,
             signature,
-            &ring::default_provider().signature_verification_algorithms,
+            &aws_lc_rs::default_provider().signature_verification_algorithms,
         )
     }
 
@@ -97,12 +94,12 @@ impl ServerCertVerifier for PinnedCertificate {
             message,
             cert,
             signature,
-            &ring::default_provider().signature_verification_algorithms,
+            &aws_lc_rs::default_provider().signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        ring::default_provider()
+        aws_lc_rs::default_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }

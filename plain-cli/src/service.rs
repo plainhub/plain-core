@@ -28,7 +28,6 @@ pub struct Service {
 
 impl Service {
     pub async fn start(paths: &AppPaths, options: Options) -> Result<Self> {
-        crate::bootstrap::initialize_tls();
         let mut config = plain_rs::infrastructure::platform::startup::config();
         config.starter_data = Some(StarterData::welcome_only());
         let core = Arc::new(

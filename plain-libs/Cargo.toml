@@ -13,7 +13,7 @@ description = "Reusable cryptography, media, file, format and native components"
 "file-walk" = []
 "default" = ["crypto"]
 "crypto" = ["dep:chacha20poly1305", "dep:p256", "dep:ed25519-dalek", "dep:pbkdf2"]
-"tls" = ["dep:ring", "dep:x509-cert", "dep:der", "dep:pkcs12", "dep:pkcs5", "dep:pkcs8", "dep:cbc", "dep:des", "dep:rc2", "dep:sha1", "dep:hmac", "dep:sha2_mac"]
+"tls" = ["dep:aws-lc-rs", "dep:x509-cert", "dep:der", "dep:pkcs12", "dep:pkcs5", "dep:pkcs8", "dep:cbc", "dep:des", "dep:rc2", "dep:sha1", "dep:hmac", "dep:sha2_mac"]
 "time" = ["dep:num-traits", "dep:js-sys", "dep:wasm-bindgen"]
 "sqlite" = ["dep:libsqlite3-sys", "dep:bitflags", "dep:smallvec", "time"]
 "html" = []
@@ -91,7 +91,7 @@ zeroize = { version = "1.9", optional = true }
 "chacha20poly1305" = { "version" = "0.10", "optional" = true }
 "p256" = { "version" = "0.14", "default-features" = false, "features" = ["ecdh", "pkcs8", "std"], "optional" = true }
 "ed25519-dalek" = { "version" = "2", "optional" = true }
-"ring" = { version = "=0.17.14", optional = true }
+"aws-lc-rs" = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys"], optional = true }
 "x509-cert" = { version = "=0.3.0", default-features = false, optional = true }
 "der" = { version = "0.8", features = ["std", "derive"], optional = true }
 "pkcs12" = { version = "=0.2.0-pre.0", default-features = false, features = ["kdf"], optional = true }
@@ -103,7 +103,7 @@ zeroize = { version = "1.9", optional = true }
 "sha1" = { version = "0.11", optional = true }
 "hmac" = { "version" = "0.13", "optional" = true }
 "sha2_mac" = { "package" = "sha2", "version" = "0.11", "optional" = true }
-"rustls" = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
+"rustls" = { workspace = true, optional = true }
 "url" = { version = "=2.5.8", optional = true }
 "percent-encoding" = { version = "=2.3.2", optional = true }
 "webpki-roots" = { version = "=1.0.10", optional = true }

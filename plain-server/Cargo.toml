@@ -26,7 +26,7 @@ plain-graphql = { path = "../plain-graphql", optional = true }
 [dev-dependencies]
 plain-libs = { path = "../plain-libs", default-features = false, features = ["image", "zip"] }
 rand_core = { version = "=0.6.4", features = ["getrandom"] }
-"rustls" = { "version" = "0.23", "default-features" = false, "features" = ["ring", "std"] }
+"rustls" = { workspace = true }
 "socket2" = { "version" = "0.6", "features" = ["all"] }
 # Test-only: exposes plain-rs mdns packet-capture test seams, which
 # `#[cfg(test)]` in plain-rs cannot reach from this crate's test binary.

@@ -7,7 +7,7 @@ async fn only_multiplexed_tls_connections_bound_the_send_queue() {
     let (cert, key) = crate::tls::generate_pem(&["localhost".into()]).unwrap();
     let cert = CertificateDer::from_pem_slice(&cert).unwrap();
     let key = PrivateKeyDer::from_pem_slice(&key).unwrap();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut server = ServerConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .unwrap()

@@ -3,6 +3,9 @@ resolver = "3"
 exclude = ["vendor/native/objc2", "vendor/native/objc2-encode", "vendor/native/block2", "vendor/native/objc2-foundation"]
 members = ["plain-libs/codecs/undoc", "plain-libs", "plain-rs", "plain-server", "plain-cli", "plain-graphql", "plain-graphql/macros", "plain-libs/codecs/heic-rs", "plain-libs/codecs/rav1d", "plain-libs/codecs/zerocopy-derive", "plain-libs/codecs/zerocopy"]
 
+[workspace.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+
 [profile.dev]
 debug = "line-tables-only"
 opt-level = 1

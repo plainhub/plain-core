@@ -6,7 +6,7 @@ use der::{
     DateTime, Decode, Encode, Sequence,
     asn1::{AnyRef, BitStringRef, Ia5String, ObjectIdentifier, OctetString, UintRef},
 };
-use ring::{
+use aws_lc_rs::{
     digest,
     pkcs8::Document,
     rand::SystemRandom,
@@ -73,7 +73,7 @@ pub(super) fn generate(names: &[String]) -> io::Result<(Vec<u8>, Document)> {
     let random = SystemRandom::new();
     let key_der = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random)
         .map_err(|_| io::Error::other("TLS key generation failed"))?;
-    let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, key_der.as_ref(), &random)
+    let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, key_der.as_ref())
         .map_err(|_| io::Error::other("TLS key import failed"))?;
     let body = certificate_body(key.public_key().as_ref(), names).map_err(io::Error::other)?;
     let signature = key

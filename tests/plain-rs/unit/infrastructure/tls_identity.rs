@@ -204,3 +204,76 @@ fn certificate_fingerprint_hashes_the_leaf_der() {
     );
     assert!(certificate_sha256(b"invalid certificate").is_err());
 }
+
+#[tokio::test]
+async fn tls13_prefers_hybrid_but_keeps_the_same_identity_for_classical_clients() {
+    use rustls::{
+        ClientConfig, NamedGroup, RootCertStore,
+        pki_types::ServerName,
+        version::{TLS12, TLS13},
+    };
+    use std::sync::Arc;
+    use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+    let (certificate, key) = plain_libs::tls::decode_pkcs12(
+        include_bytes!("../../../../plain-rs/testdata/crypto/pkcs12/aes-sha256.p12"),
+        "password",
+    )
+    .unwrap();
+    let leaf = CertificateDer::from_pem_slice(&certificate).unwrap();
+    let identity = Arc::new(config(&certificate, &key).unwrap());
+    let mut roots = RootCertStore::empty();
+    roots.add(leaf.clone()).unwrap();
+
+    // The first client uses the default group preference; the second mimics a classical client.
+    for (version, classical_only, expected, alpn) in [
+        (&TLS13, false, NamedGroup::X25519MLKEM768, b"h2".as_slice()),
+        (&TLS13, true, NamedGroup::X25519, b"http/1.1".as_slice()),
+        (&TLS12, true, NamedGroup::X25519, b"http/1.1".as_slice()),
+    ] {
+        let mut provider = identity.crypto_provider().as_ref().clone();
+        if classical_only {
+            provider
+                .kx_groups
+                .retain(|group| group.name() == NamedGroup::X25519);
+        }
+        let mut client = ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_root_certificates(roots.clone())
+            .with_no_client_auth();
+        client.alpn_protocols = vec![alpn.to_vec()];
+        let connector = TlsConnector::from(Arc::new(client));
+        let acceptor = TlsAcceptor::from(identity.clone());
+        let (server_io, client_io) = tokio::io::duplex(16 * 1024);
+        let (server, client) = tokio::join!(
+            acceptor.accept(server_io),
+            connector.connect(ServerName::try_from("localhost").unwrap(), client_io),
+        );
+        let server = server.unwrap();
+        let client = client.unwrap();
+        assert_eq!(
+            server
+                .get_ref()
+                .1
+                .negotiated_key_exchange_group()
+                .unwrap()
+                .name(),
+            expected
+        );
+        assert_eq!(
+            client
+                .get_ref()
+                .1
+                .negotiated_key_exchange_group()
+                .unwrap()
+                .name(),
+            expected
+        );
+        assert_eq!(
+            client.get_ref().1.peer_certificates().unwrap(),
+            [leaf.clone()]
+        );
+        assert_eq!(client.get_ref().1.alpn_protocol(), Some(alpn));
+    }
+}

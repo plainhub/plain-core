@@ -1,8 +1,6 @@
 use plain_libs::anyhow::Result;
 
 pub fn run() -> Result<()> {
-    initialize_tls();
-
     plain_rs::infrastructure::platform::version::set(
         crate::version::VERSION,
         crate::version::COMMIT,
@@ -55,8 +53,4 @@ pub fn run() -> Result<()> {
             ))
         }
     }
-}
-
-pub(crate) fn initialize_tls() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
 }
