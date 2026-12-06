@@ -33,7 +33,10 @@ async fn watcher_recovery_and_paired_directory_rename_preserve_rebuild_progress(
         .file_id;
     let mut progress = state.events.subscribe();
     catalog
-        .apply_watch_event(plain_libs::file_events::Event::new(plain_libs::file_events::EventKind::Other))
+        .apply_watch_event(
+            plain_libs::file_events::Event::new(plain_libs::file_events::EventKind::Other)
+                .add_path(source.canonicalize().unwrap()),
+        )
         .await
         .unwrap();
     std::fs::rename(&old, &new).unwrap();
@@ -67,6 +70,56 @@ async fn watcher_recovery_and_paired_directory_rename_preserve_rebuild_progress(
             crate::infrastructure::events::MEDIA_SCAN_PROGRESS
         );
     }
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn watcher_recovery_rescans_only_the_reported_root() {
+    let directory = directory_scan_fixture();
+    let roots = [
+        directory.path().join("reported"),
+        directory.path().join("unrelated"),
+    ];
+    let paths = roots.each_ref().map(|root| {
+        std::fs::create_dir(root).unwrap();
+        let path = root.join("generated.rs");
+        std::fs::write(&path, b"generated fixture").unwrap();
+        path.canonicalize().unwrap()
+    });
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    let catalog = NativeMediaCatalog::new(state.clone());
+    state
+        .media_scans
+        .set_defaults(crate::features::files::index_scope::Defaults::default())
+        .unwrap();
+    let sources: Vec<_> = roots
+        .iter()
+        .map(|root| root.canonicalize().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    crate::features::services::files::indexing::set_directories(&state.db, &sources).unwrap();
+    catalog.configure_scan_directories(None).unwrap();
+    catalog
+        .scan_directories(sources.clone(), Purpose::Rebuild)
+        .await
+        .unwrap();
+
+    let scan_id = |path: &std::path::Path| {
+        state.db.with_conn(|conn| {
+            conn.query_row(
+                "SELECT f.last_seen_scan_id FROM files f JOIN file_catalog c ON c.file_id=f.id WHERE c.path=?1",
+                [path.to_str().unwrap()],
+                |row| row.get::<_, String>(0),
+            )
+        }).unwrap()
+    };
+    let before = paths.each_ref().map(|path| scan_id(path));
+    let event = plain_libs::file_events::Event::new(plain_libs::file_events::EventKind::Other)
+        .add_path(std::path::PathBuf::from(&sources[0]));
+    catalog.apply_watch_event(event).await.unwrap();
+
+    assert_ne!(scan_id(&paths[0]), before[0], "the reporting root must be reconciled");
+    assert_eq!(scan_id(&paths[1]), before[1], "another index root must not be rescanned");
     core.stop_core().await;
 }
 

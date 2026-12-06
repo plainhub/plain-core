@@ -366,8 +366,15 @@ impl NativeMediaCatalog {
             if !self.state.media_scans.wait_idle().await? {
                 return Ok(());
             }
-            self.scan_directories(self.source_directories()?, Purpose::Reconcile)
-                .await?;
+            // A watcher reports only its roots. Ignore roots removed from the current scope.
+            let sources = self
+                .source_directories()?
+                .into_iter()
+                .filter(|source| event.paths.iter().any(|root| root == std::path::Path::new(source)))
+                .collect::<Vec<_>>();
+            if !sources.is_empty() {
+                self.scan_directories(sources, Purpose::Reconcile).await?;
+            }
             return Ok(());
         }
         if matches!(

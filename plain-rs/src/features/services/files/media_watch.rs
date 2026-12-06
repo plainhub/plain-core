@@ -101,6 +101,12 @@ fn enqueue_event(
     send.try_send(event)
 }
 
+fn mark_for_reconciliation(dirty: &std::sync::atomic::AtomicBool, reason: &str) {
+    if !dirty.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        log::warn!("File index watcher requires reconciliation: {reason}");
+    }
+}
+
 pub struct WatcherHandle {
     task: tokio::task::JoinHandle<()>,
     stop: tokio::sync::watch::Sender<bool>,
@@ -160,13 +166,13 @@ where
     let mut watcher = create(Box::new(
         move |result: plain_libs::file_events::Result<Event>| match result {
             Ok(event) if event.need_rescan() => {
-                overflow.store(true, Ordering::Release);
+                mark_for_reconciliation(&overflow, "OS reported missed file events");
                 wake.notify_one();
             }
             Ok(event) => match enqueue_event(&send, event_scope.as_ref(), event) {
                 Ok(()) => {}
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                    overflow.store(true, Ordering::Release);
+                    mark_for_reconciliation(&overflow, "file event queue is full");
                     wake.notify_one();
                 }
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {}
@@ -224,7 +230,7 @@ where
                                     Ok(()) => { root_keys[index] = key; },
                                     Err(error) => log::warn!("File watch reconnect: {error}"),
                                 }
-                                dirty.store(true, Ordering::Release);
+                                mark_for_reconciliation(&dirty, "watched root changed");
                             }
                         }
                         None
