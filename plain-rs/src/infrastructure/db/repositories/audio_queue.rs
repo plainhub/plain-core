@@ -7,11 +7,82 @@ use plain_libs::rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) mod io {
     use super::*;
+    use crate::features::enums::DataType;
+    use crate::features::media::audio::queue::AudioTrack;
+    use crate::infrastructure::db::files::{catalog_at_paths, sql_error};
+    use std::collections::BTreeSet;
+
+    fn uses_platform_catalog(c: &Connection) -> plain_libs::rusqlite::Result<bool> {
+        Ok(c.query_row("SELECT 1 FROM platform_audio_catalog LIMIT 1", [], |_| Ok(()))
+            .optional()?.is_some())
+    }
+
+    fn audio_ids_at_paths(c: &Connection, paths: &[String]) -> plain_libs::rusqlite::Result<BTreeSet<String>> {
+        if paths.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let paths_json = plain_libs::serde_json::to_string(paths).map_err(sql_error)?;
+        let mut ids = c.prepare_cached(
+            "SELECT m.file_id FROM json_each(?1) AS requested
+             CROSS JOIN platform_audio_media AS m ON m.path=requested.value",
+        )?.query_map([paths_json], |row| row.get(0))?
+            .collect::<plain_libs::rusqlite::Result<BTreeSet<_>>>()?;
+        if !uses_platform_catalog(c)? {
+            ids.extend(catalog_at_paths(c, paths)?.into_iter()
+                .filter(|row| row.data_type == DataType::Audio.kind() && row.available && row.indexed && !row.missing && !row.trashed)
+                .map(|row| row.id));
+        }
+        Ok(ids)
+    }
+
+    fn audio_ids_for_path(c: &Connection, path: &str) -> plain_libs::rusqlite::Result<BTreeSet<String>> {
+        let mut ids = audio_ids_at_paths(c, &[path.to_owned()])?;
+        let alias = c.query_row(
+            "SELECT a.file_id FROM platform_audio_aliases AS a WHERE a.path=?1", [path], |row| row.get::<_, String>(0),
+        ).optional()?;
+        if let Some(alias) = alias {
+            if c.query_row("SELECT 1 FROM audio_media WHERE file_id=?1 LIMIT 1", [&alias], |_| Ok(()))
+                .optional()?.is_some()
+            {
+                ids.insert(alias);
+            }
+        }
+        Ok(ids)
+    }
+
+    fn audio_ids_json(c: &Connection, paths: &[String]) -> plain_libs::rusqlite::Result<String> {
+        plain_libs::serde_json::to_string(&audio_ids_at_paths(c, paths)?).map_err(sql_error)
+    }
+
+    pub fn audio_id_for_path(c: &Connection, path: &str) -> plain_libs::rusqlite::Result<Option<String>> {
+        Ok(audio_ids_for_path(c, path)?.into_iter().next())
+    }
+
+    fn track_row(row: &plain_libs::rusqlite::Row<'_>) -> plain_libs::rusqlite::Result<AudioTrack> {
+        Ok(AudioTrack {
+            file_id: Some(row.get(4)?),
+            path: row.get(0)?,
+            title: row.get(1)?,
+            artist: row.get(2)?,
+            duration_ms: row.get(3)?,
+        })
+    }
+
     pub fn audio_by_path(
         c: &Connection,
         path: &str,
-    ) -> plain_libs::rusqlite::Result<Option<crate::features::media::audio::queue::AudioTrack>> {
-        c.query_row("SELECT m.path,m.title,m.artist,m.duration_ms,m.file_id FROM audio_media m WHERE m.file_id IN (SELECT file_id FROM audio_media WHERE path=?1 UNION SELECT file_id FROM platform_audio_aliases WHERE path=?1)",[path],|row|Ok(crate::features::media::audio::queue::AudioTrack { file_id:Some(row.get(4)?),path:row.get(0)?,title:row.get(1)?,artist:row.get(2)?,duration_ms:row.get(3)? })).optional()
+    ) -> plain_libs::rusqlite::Result<Option<AudioTrack>> {
+        let ids = audio_ids_for_path(c, path)?;
+        let mut platform = c.prepare_cached(
+            "SELECT path,title,artist,duration_ms,file_id FROM platform_audio_media WHERE file_id=?1"
+        )?;
+        for id in &ids {
+            if let Some(track) = platform.query_row([id], track_row).optional()? {
+                return Ok(Some(track));
+            }
+        }
+        let Some(id) = ids.into_iter().next() else { return Ok(None); };
+        c.query_row("SELECT path,title,artist,duration_ms,file_id FROM audio_media WHERE file_id=?1", [id], track_row).optional()
     }
 
     pub fn save_current(
@@ -19,7 +90,7 @@ pub(crate) mod io {
         path: &str,
         state: &mut crate::features::media::audio::state::State,
     ) -> plain_libs::rusqlite::Result<()> {
-        state.current_file_id = c.query_row("SELECT file_id FROM audio_media WHERE path=?1 UNION SELECT a.file_id FROM platform_audio_aliases a JOIN audio_media m USING(file_id) WHERE a.path=?1", [path], |row|row.get(0)).optional()?;
+        state.current_file_id = audio_id_for_path(c, path)?;
         Ok(())
     }
     fn queue_row(r: &plain_libs::rusqlite::Row<'_>) -> plain_libs::rusqlite::Result<QueueItem> {
@@ -32,16 +103,47 @@ pub(crate) mod io {
             duration_ms: r.get(4)?,
         })
     }
+    const QUEUE_COLUMNS: &str = "m.path,member.sort_order,m.title,m.artist,m.duration_ms,member.file_id AS file_id";
+    const PLAYLIST_COLUMNS: &str =
+        "member.id,member.playlist_id,m.path,m.title,m.artist,m.duration_ms,member.sort_order,member.added_at,member.file_id";
+
+    fn member_audio_rows(table: &'static str, columns: &'static str, membership: &'static str) -> String {
+        format!(
+            "SELECT {columns} FROM {table} AS member
+             CROSS JOIN platform_audio_media AS m ON m.file_id=member.file_id
+             WHERE {membership}
+             UNION ALL
+             SELECT {columns} FROM {table} AS member
+             CROSS JOIN files AS f INDEXED BY idx_files_kind_id
+                 ON f.id=member.file_id AND f.kind='AUDIO' AND f.trashed_at IS NULL AND f.missing=0
+             CROSS JOIN file_catalog AS m ON m.file_id=f.id
+             WHERE {membership} AND m.is_available=1 AND m.indexed=1
+               AND NOT EXISTS (SELECT 1 FROM platform_audio_catalog)"
+        )
+    }
+
     pub fn all_queue_items(c: &Connection) -> plain_libs::rusqlite::Result<Vec<QueueItem>> {
-        c.prepare("SELECT m.path,q.sort_order,m.title,m.artist,m.duration_ms,q.file_id FROM audio_queue_items q JOIN audio_media m USING(file_id) ORDER BY q.sort_order ASC,q.file_id ASC")?.query_map([],queue_row)?.collect()
+        let sql = member_audio_rows("audio_queue_items", QUEUE_COLUMNS, "1");
+        c.prepare_cached(&format!("{sql} ORDER BY sort_order,file_id"))?.query_map([],queue_row)?.collect()
+    }
+
+    pub fn queue_count(c: &Connection) -> plain_libs::rusqlite::Result<usize> {
+        let sql = member_audio_rows("audio_queue_items", "member.file_id", "1");
+        c.query_row(&format!("SELECT COUNT(*) FROM ({sql})"), [], |row| {
+            crate::infrastructure::db::read_count(row, 0)
+        })
     }
     pub fn queue_item_by_path(c: &Connection, path: &str) -> plain_libs::rusqlite::Result<Option<QueueItem>> {
-        c.query_row(
-            "SELECT m.path,q.sort_order,m.title,m.artist,m.duration_ms,q.file_id FROM audio_queue_items q JOIN audio_media m USING(file_id) WHERE m.path=?",
-            [path],
-            queue_row,
-        )
-        .optional()
+        let mut by_id = c.prepare_cached(
+            "SELECT m.path,q.sort_order,m.title,m.artist,m.duration_ms,q.file_id
+             FROM audio_queue_items q JOIN audio_media m USING(file_id) WHERE q.file_id=?1 AND m.path=?2",
+        )?;
+        for id in audio_ids_at_paths(c, &[path.to_owned()])? {
+            if let Some(item) = by_id.query_row(params![id, path], queue_row).optional()? {
+                return Ok(Some(item));
+            }
+        }
+        Ok(None)
     }
     pub fn replace_queue_items(c: &Connection, items: &[QueueItem]) -> plain_libs::rusqlite::Result<()> {
         c.execute("DELETE FROM audio_queue_items", [])?;
@@ -53,8 +155,7 @@ pub(crate) mod io {
         Ok(())
     }
     pub fn remove_queue_item(c: &Connection, path: &str) -> plain_libs::rusqlite::Result<()> {
-        c.execute("DELETE FROM audio_queue_items WHERE file_id IN (SELECT file_id FROM audio_media WHERE path=?)", [path])?;
-        Ok(())
+        remove_queue_paths(c, &[path.to_owned()])
     }
     fn playlist_row(r: &plain_libs::rusqlite::Row<'_>) -> plain_libs::rusqlite::Result<Playlist> {
         Ok(Playlist {
@@ -107,11 +208,12 @@ pub(crate) mod io {
         })
     }
     pub fn playlist_items(c: &Connection, id: &str) -> plain_libs::rusqlite::Result<Vec<PlaylistItem>> {
-        c.prepare("SELECT p.id,p.playlist_id,m.path,m.title,m.artist,m.duration_ms,p.sort_order,p.added_at,p.file_id FROM audio_playlist_items p JOIN audio_media m USING(file_id) WHERE playlist_id=? ORDER BY sort_order,p.id")?.query_map([id],item_row)?.collect()
+        playlist_items_page(c, id, 0, -1)
     }
     pub fn playlist_count(c: &Connection, id: &str) -> plain_libs::rusqlite::Result<usize> {
+        let sql = member_audio_rows("audio_playlist_items", "member.file_id", "member.playlist_id=?1");
         c.query_row(
-            "SELECT COUNT(*) FROM audio_playlist_items p JOIN audio_media m USING(file_id) WHERE playlist_id=?",
+            &format!("SELECT COUNT(*) FROM ({sql})"),
             [id],
             |r| crate::infrastructure::db::read_count(r, 0),
         )
@@ -121,7 +223,15 @@ pub(crate) mod io {
         id: &str,
         path: &str,
     ) -> plain_libs::rusqlite::Result<Option<i64>> {
-        c.query_row("SELECT (SELECT COUNT(*) FROM audio_playlist_items AS earlier WHERE earlier.playlist_id=item.playlist_id AND earlier.sort_order<item.sort_order) FROM audio_playlist_items AS item WHERE item.playlist_id=?1 AND item.file_id=(SELECT file_id FROM audio_media WHERE path=?2 UNION SELECT a.file_id FROM platform_audio_aliases a JOIN audio_media m USING(file_id) WHERE a.path=?2)",params![id,path],|r|r.get(0)).optional()
+        let Some(file_id) = audio_id_for_path(c, path)? else { return Ok(None); };
+        let order: Option<i64> = c.query_row(
+            "SELECT sort_order FROM audio_playlist_items WHERE playlist_id=?1 AND file_id=?2",
+            params![id, file_id], |row| row.get(0),
+        ).optional()?;
+        order.map(|order| c.query_row(
+            "SELECT COUNT(*) FROM audio_playlist_items WHERE playlist_id=?1 AND sort_order<?2",
+            params![id, order], |row| row.get(0),
+        )).transpose()
     }
     pub fn playlist_items_page(
         c: &Connection,
@@ -129,13 +239,32 @@ pub(crate) mod io {
         offset: i64,
         limit: i64,
     ) -> plain_libs::rusqlite::Result<Vec<PlaylistItem>> {
-        c.prepare("SELECT p.id,p.playlist_id,m.path,m.title,m.artist,m.duration_ms,p.sort_order,p.added_at,p.file_id FROM audio_playlist_items p JOIN audio_media m USING(file_id) WHERE playlist_id=?1 ORDER BY sort_order,p.id LIMIT ?2 OFFSET ?3")?.query_map(params![id,limit,offset],item_row)?.collect()
+        let sql = member_audio_rows("audio_playlist_items", PLAYLIST_COLUMNS, "member.playlist_id=?1");
+        c.prepare_cached(&format!("{sql} ORDER BY sort_order,id LIMIT ?2 OFFSET ?3"))?
+            .query_map(params![id,limit,offset],item_row)?.collect()
+    }
+    pub fn playlist_cover_paths(c: &Connection, ids: &[String]) -> plain_libs::rusqlite::Result<Vec<Vec<String>>> {
+        let sql = if uses_platform_catalog(c)? {
+            "SELECT m.path FROM audio_playlist_items AS member
+             CROSS JOIN platform_audio_media AS m ON m.file_id=member.file_id
+             WHERE member.playlist_id=?1 ORDER BY member.sort_order,member.id".to_owned()
+        } else {
+            let rows = member_audio_rows("audio_playlist_items", "m.path,member.sort_order,member.id", "member.playlist_id=?1");
+            format!("{rows} ORDER BY sort_order,id")
+        };
+        let mut statement = c.prepare(&sql)?;
+        ids.iter().map(|id| statement.query_map([id], |row| row.get(0))?.collect()).collect()
     }
     pub fn all_playlist_items(c: &Connection) -> plain_libs::rusqlite::Result<Vec<PlaylistItem>> {
-        c.prepare("SELECT p.id,p.playlist_id,m.path,m.title,m.artist,m.duration_ms,p.sort_order,p.added_at,p.file_id FROM audio_playlist_items p JOIN audio_media m USING(file_id)")?.query_map([],item_row)?.collect()
+        let sql = member_audio_rows("audio_playlist_items", PLAYLIST_COLUMNS, "1");
+        c.prepare_cached(&sql)?.query_map([],item_row)?.collect()
     }
     pub fn insert_playlist_item(c: &Connection, p: &PlaylistItem) -> plain_libs::rusqlite::Result<()> {
-        c.execute("INSERT INTO audio_playlist_items (id,playlist_id,file_id,sort_order,added_at) SELECT ?1,?2,file_id,?3,?4 FROM audio_media WHERE file_id IN (SELECT file_id FROM audio_media WHERE path=?5 UNION SELECT file_id FROM platform_audio_aliases WHERE path=?5)",params![p.id,p.playlist_id,p.sort_order,p.added_at,p.audio_path])?;
+        let ids = plain_libs::serde_json::to_string(&audio_ids_for_path(c, &p.audio_path)?)
+            .map_err(sql_error)?;
+        c.execute("INSERT INTO audio_playlist_items (id,playlist_id,file_id,sort_order,added_at)
+                   SELECT ?1,?2,value,?3,?4 FROM json_each(?5)",
+                   params![p.id,p.playlist_id,p.sort_order,p.added_at,ids])?;
         Ok(())
     }
     pub fn delete_playlist_items(c: &Connection, id: &str) -> plain_libs::rusqlite::Result<()> {
@@ -143,38 +272,45 @@ pub(crate) mod io {
         Ok(())
     }
     pub fn remove_playlist_item(c: &Connection, id: &str, path: &str) -> plain_libs::rusqlite::Result<()> {
-        c.execute(
-            "DELETE FROM audio_playlist_items WHERE playlist_id=?1 AND file_id IN (SELECT file_id FROM audio_media WHERE path=?2 UNION SELECT a.file_id FROM platform_audio_aliases a JOIN audio_media m USING(file_id) WHERE a.path=?2)",
-            params![id, path],
-        )?;
+        let ids = plain_libs::serde_json::to_string(&audio_ids_for_path(c, path)?)
+            .map_err(sql_error)?;
+        c.execute("DELETE FROM audio_playlist_items WHERE playlist_id=?1 AND file_id IN (SELECT value FROM json_each(?2))",
+            params![id, ids])?;
         Ok(())
     }
     pub fn playlist_item_counts(
         c: &Connection,
     ) -> plain_libs::rusqlite::Result<std::collections::HashMap<String, usize>> {
-        c.prepare("SELECT playlist_id,COUNT(*) FROM audio_playlist_items p JOIN audio_media m USING(file_id) GROUP BY playlist_id")?
+        let sql = member_audio_rows("audio_playlist_items", "member.playlist_id", "1");
+        c.prepare_cached(&format!("SELECT playlist_id,COUNT(*) FROM ({sql}) GROUP BY playlist_id"))?
             .query_map([], |r| Ok((r.get(0)?, crate::infrastructure::db::read_count(r, 1)?)))?
             .collect()
     }
+    const REMOVE_PLAYLIST_ITEMS: &str = "DELETE FROM audio_playlist_items WHERE file_id IN (SELECT value FROM json_each(?1))";
+    const REMOVE_HISTORY: &str = "DELETE FROM media_play_history WHERE media_type='AUDIO' AND file_id IN (SELECT value FROM json_each(?1))";
+    const REMOVE_QUEUE_ITEMS: &str = "DELETE FROM audio_queue_items WHERE file_id IN (SELECT value FROM json_each(?1))";
+
     pub fn remove_playlist_items_by_paths(
         c: &Connection,
         paths: &[String],
     ) -> plain_libs::rusqlite::Result<()> {
-        c.execute("DELETE FROM audio_playlist_items WHERE file_id IN (SELECT file_id FROM audio_media WHERE path IN (SELECT value FROM json_each(?1)))",[plain_libs::serde_json::to_string(paths).unwrap()])?;
+        c.execute(REMOVE_PLAYLIST_ITEMS, [audio_ids_json(c, paths)?])?;
         Ok(())
     }
     pub fn remove_history(c: &Connection, paths: &[String]) -> plain_libs::rusqlite::Result<()> {
-        c.execute(
-            "DELETE FROM media_play_history WHERE media_type='AUDIO' AND file_id IN (SELECT file_id FROM audio_media WHERE path IN (SELECT value FROM json_each(?1)))",
-            [plain_libs::serde_json::to_string(paths).unwrap()],
-        )?;
+        c.execute(REMOVE_HISTORY, [audio_ids_json(c, paths)?])?;
         Ok(())
     }
     pub fn remove_queue_paths(c: &Connection, paths: &[String]) -> plain_libs::rusqlite::Result<()> {
-        c.execute(
-            "DELETE FROM audio_queue_items WHERE file_id IN (SELECT file_id FROM audio_media WHERE path IN (SELECT value FROM json_each(?1)))",
-            [plain_libs::serde_json::to_string(paths).unwrap()],
-        )?;
+        c.execute(REMOVE_QUEUE_ITEMS, [audio_ids_json(c, paths)?])?;
+        Ok(())
+    }
+
+    pub fn remove_audio_paths(c: &Connection, paths: &[String]) -> plain_libs::rusqlite::Result<()> {
+        let ids = audio_ids_json(c, paths)?;
+        for sql in [REMOVE_QUEUE_ITEMS, REMOVE_HISTORY, REMOVE_PLAYLIST_ITEMS] {
+            c.execute(sql, [&ids])?;
+        }
         Ok(())
     }
 }

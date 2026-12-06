@@ -1,4 +1,8 @@
 use super::*;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 #[cfg(unix)]
 #[path = "files/volume_registration.rs"]
@@ -153,6 +157,85 @@ fn missing_files_keep_business_state_and_reappear_with_the_same_strong_identity(
         .remove(0);
     assert_eq!(returned.id, first.id);
     assert!(!returned.missing && returned.favorited);
+}
+
+fn sqlite_progress(db: &Db, run: impl FnOnce()) -> usize {
+    let steps = Arc::new(AtomicUsize::new(0));
+    let counter = steps.clone();
+    db.with_conn(|conn| conn.progress_handler(100, Some(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+        false
+    })))
+    .unwrap();
+    run();
+    db.with_conn(|conn| conn.progress_handler(0, None::<fn() -> bool>))
+        .unwrap();
+    steps.load(Ordering::Relaxed)
+}
+
+fn add_unrelated_files(db: &Db, volume_id: &str) {
+    db.with_conn(|conn| {
+        let transaction = conn.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+                 VALUES(?1,?2,?3,?1,'FILE','2026-01-01T00:00:00Z')",
+            )?;
+            for n in 0..4096 {
+                insert.execute(params![format!("unrelated-{n}"), volume_id, format!("unrelated/{n}")])?;
+            }
+        }
+        transaction.commit()
+    })
+    .unwrap();
+}
+
+#[test]
+fn marking_exact_paths_missing_does_not_scan_the_catalog() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES
+            ('outer','outer','/catalog',1),('inner','inner','/catalog/nested/',0);
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at) VALUES
+            ('first','outer','nested/report''s.txt','report''s.txt','FILE','2026-01-01T00:00:00Z'),
+            ('second','inner','report''s.txt','report''s.txt','FILE','2026-01-01T00:00:00Z'),
+            ('neighbor','outer','nested/report.txt','report.txt','FILE','2026-01-01T00:00:00Z');",
+    )).unwrap();
+    let path = "/catalog/nested/report's.txt".to_string();
+    let mark = || db.mark_file_paths_missing(std::slice::from_ref(&path)).unwrap();
+    let baseline = sqlite_progress(&db, mark);
+    db.with_conn(|conn| conn.execute("UPDATE files SET missing=0", [])).unwrap();
+    add_unrelated_files(&db, "outer");
+    let expanded = sqlite_progress(&db, mark);
+    assert!(db.file("first").unwrap().unwrap().missing);
+    assert!(db.file("second").unwrap().unwrap().missing);
+    assert!(!db.file("neighbor").unwrap().unwrap().missing);
+    assert!(expanded <= baseline + 2, "SQLite progress callbacks: {baseline} before, {expanded} after");
+}
+
+#[test]
+fn forgetting_a_directory_does_not_scan_unrelated_catalog_paths() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let folder = root.join("album");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("song.mp3");
+    std::fs::write(&path, b"synthetic").unwrap();
+    let neighbor = root.join("album-extra");
+    std::fs::write(&neighbor, b"synthetic").unwrap();
+    let files = [path.to_str().unwrap().into(), neighbor.to_str().unwrap().into()];
+    let rows = db.record_file_paths(&files, None).unwrap();
+    let forget = || {
+        assert_eq!(db.forget_media_path_types(folder.to_str().unwrap()).unwrap().len(), 1);
+    };
+    let baseline = sqlite_progress(&db, forget);
+    db.with_conn(|conn| conn.execute("UPDATE files SET missing=0", [])).unwrap();
+    add_unrelated_files(&db, &rows[0].volume_id);
+    let expanded = sqlite_progress(&db, forget);
+    assert!(db.file(&rows[0].id).unwrap().unwrap().missing);
+    assert!(!db.file(&rows[1].id).unwrap().unwrap().missing);
+    assert!(expanded <= baseline + 2, "SQLite progress callbacks: {baseline} before, {expanded} after");
 }
 
 #[test]

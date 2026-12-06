@@ -4,6 +4,103 @@ mod fixtures;
 use fixtures::*;
 
 #[test]
+fn selecting_audio_by_path_does_not_scan_unrelated_tracks() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let db = test_db("audio_path_scope");
+    db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES('audio','audio','/fixture',1);
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at) VALUES
+             ('selected','audio','song.mp3','song.mp3','AUDIO','2026-01-01T00:00:00Z');"
+    )).unwrap();
+    let path = "/fixture/song.mp3";
+    let measure = || {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        db.with_conn(|conn| conn.progress_handler(100, Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }))).unwrap();
+        save_audio_current(&db, path).unwrap();
+        let track = db.with_conn(|conn| io::audio_by_path(conn, path)).unwrap().unwrap();
+        db.with_conn(|conn| conn.progress_handler(0, None::<fn() -> bool>)).unwrap();
+        assert_eq!(track.file_id.as_deref(), Some("selected"));
+        assert_eq!(db.audio_current_file_id().as_deref(), Some("selected"));
+        steps.load(Ordering::Relaxed)
+    };
+    let baseline = measure();
+    db.with_conn(|conn| {
+        let transaction = conn.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+                 VALUES(?1,'audio',?2,?1,'AUDIO','2026-01-01T00:00:00Z')",
+            )?;
+            for n in 0..4096 {
+                insert.execute(plain_libs::rusqlite::params![format!("song-{n}"), format!("unrelated/{n}")])?;
+            }
+        }
+        transaction.commit()
+    }).unwrap();
+    let expanded = measure();
+    assert!(expanded <= baseline + 4, "SQLite progress callbacks: {baseline} before, {expanded} after");
+}
+
+#[test]
+fn paging_one_playlist_does_not_scan_unrelated_tracks() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let db = test_db("playlist_scope");
+    db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES('audio','audio','/fixture',1);
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at) VALUES
+             ('selected','audio','song.mp3','song.mp3','AUDIO','2026-01-01T00:00:00Z'),
+             ('hidden','audio','other.mp3','other.mp3','AUDIO','2026-01-01T00:00:00Z');
+         UPDATE files SET indexed=0 WHERE id='hidden';
+         INSERT INTO audio_playlists(id,name,created_at,updated_at) VALUES('playlist','test','now','now');
+         INSERT INTO audio_playlist_items(id,playlist_id,file_id,sort_order,added_at) VALUES
+             ('first','playlist','hidden',1,'now'),('second','playlist','selected',2,'now');"
+    )).unwrap();
+    let measure = || {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        db.with_conn(|conn| conn.progress_handler(100, Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }))).unwrap();
+        let rows = db.with_conn(|conn| io::playlist_items_page(conn, "playlist", 0, 1)).unwrap();
+        let count = db.with_conn(|conn| io::playlist_count(conn, "playlist")).unwrap();
+        db.with_conn(|conn| conn.progress_handler(0, None::<fn() -> bool>)).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].file_id, "selected");
+        steps.load(Ordering::Relaxed)
+    };
+    let baseline = measure();
+    db.with_conn(|conn| {
+        let transaction = conn.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+                 VALUES(?1,'audio',?2,?1,'AUDIO','2026-01-01T00:00:00Z')",
+            )?;
+            for n in 0..4096 {
+                insert.execute(plain_libs::rusqlite::params![format!("song-{n}"), format!("unrelated/{n}")])?;
+            }
+        }
+        transaction.commit()
+    }).unwrap();
+    let expanded = measure();
+    assert!(expanded <= baseline + 4, "SQLite progress callbacks: {baseline} before, {expanded} after");
+}
+
+#[test]
 fn explicit_id_selection_preserves_order_and_rejects_empty_members() {
     assert_eq!(
         selection_ids("ids:b,a,b").unwrap(),

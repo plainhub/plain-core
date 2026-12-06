@@ -214,3 +214,47 @@ fn indexed_search_combines_subtree_kind_and_modification_time() {
     assert!(native(&db, "path:relative", 0, 10, FileSortBy::NameAsc, false).is_err());
     assert!(native(&db, "updated_at:invalid", 0, 10, FileSortBy::NameAsc, false).is_err());
 }
+
+#[test]
+fn scoped_indexed_search_does_not_scan_unrelated_files() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES('mount','mount','/fixture',1);
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,size_bytes) VALUES
+            ('inside','mount','docs/one.pdf','one.pdf','DOC','2026-01-01T00:00:00Z',1),
+            ('outside','mount','docs-other/two.pdf','two.pdf','DOC','2026-01-01T00:00:00Z',1);",
+    )).unwrap();
+    let measure = || {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        db.with_conn(|conn| conn.progress_handler(100, Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }))).unwrap();
+        let result = native(&db, "path:/fixture/docs kind:DOC", 0, 1, FileSortBy::NameAsc, false)
+            .unwrap();
+        let count = native(&db, "path:/fixture/docs kind:DOC", 0, 0, FileSortBy::NameAsc, true)
+            .unwrap();
+        db.with_conn(|conn| conn.progress_handler(0, None::<fn() -> bool>)).unwrap();
+        assert_eq!(count, json!(1));
+        assert_eq!(result[0]["path"], "/fixture/docs/one.pdf");
+        steps.load(Ordering::Relaxed)
+    };
+    let baseline = measure();
+    db.with_conn(|conn| {
+        let transaction = conn.transaction()?;
+        {
+            let mut insert = transaction.prepare(
+                "INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,size_bytes)
+                 VALUES(?1,'mount',?2,?1,'DOC','2026-01-01T00:00:00Z',1)",
+            )?;
+            for n in 0..4096 {
+                insert.execute(plain_libs::rusqlite::params![format!("doc-{n}"), format!("other/{n}")])?;
+            }
+        }
+        transaction.commit()
+    }).unwrap();
+    let expanded = measure();
+    assert!(expanded <= baseline + 2, "SQLite progress callbacks: {baseline} before, {expanded} after");
+}

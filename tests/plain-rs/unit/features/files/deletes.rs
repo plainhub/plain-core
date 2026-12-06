@@ -462,6 +462,56 @@ fn root_volume_reconciliation_preserves_other_mounted_volumes() {
 }
 
 #[test]
+fn scoped_reconciliation_does_not_scan_unrelated_catalog_paths() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let measure = |unrelated| {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO volumes(id,identity,path,is_available) VALUES('scan','scan','/fixture',1);
+                 INSERT INTO files(id,volume_id,path,file_name,kind,updated_at) VALUES
+                    ('gone','scan','root/gone','gone','FILE','now'),
+                    ('gap','scan','root/gap/keep','keep','FILE','now');",
+            )?;
+            let transaction = conn.transaction()?;
+            {
+                let mut insert = transaction.prepare(
+                    "INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+                     VALUES(?1,'scan',?2,?1,'FILE','now')",
+                )?;
+                for i in 0..unrelated {
+                    insert.execute(params![format!("active-{i}"), format!("other/{i}")])?;
+                }
+            }
+            transaction.commit()
+        })
+        .unwrap();
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        db.with_conn(|conn| conn.progress_handler(100, Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        })))
+        .unwrap();
+        let root = std::path::Path::new("/fixture/root");
+        let rows = reconcile_scan_batch(&db, "scan", root, "current", &[root.join("gap")], 1, "")
+            .unwrap();
+        db.with_conn(|conn| conn.progress_handler(0, None::<fn() -> bool>))
+            .unwrap();
+        assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["gone"]);
+        assert!(db.file("gap").unwrap().is_some());
+        steps.load(Ordering::Relaxed)
+    };
+    let baseline = measure(0);
+    let expanded = measure(4096);
+    assert!(expanded <= baseline + 2, "SQLite progress callbacks: {baseline} before, {expanded} after");
+}
+
+#[test]
 fn root_tag_cleanup_seeks_both_the_directory_and_its_descendants() {
     let db = Db::open(std::path::Path::new(":memory:")).unwrap();
     db.with_conn(|conn| {
@@ -514,7 +564,7 @@ fn directory_cleanup_does_not_requery_an_empty_file_catalog() {
         assert_eq!(ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut()), ffi::SQLITE_OK);
     });
     result.unwrap();
-    assert_eq!(catalog_accesses, 1);
+    assert_eq!(catalog_accesses, 0);
     db.with_conn(|conn| {
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM tag_relations", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
     });

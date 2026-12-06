@@ -2,6 +2,7 @@ use crate::features::prefs::settings::FileSortBy;
 use crate::features::services::files::provider_query as query;
 use crate::features::services::files::provider_query::Provider;
 use crate::infrastructure::db::Db;
+use crate::infrastructure::db::files::{path_ranges, volume_paths, volume_prefix};
 use crate::infrastructure::host::bridge::Host;
 use plain_libs::anyhow::Result;
 use plain_libs::rusqlite::{params_from_iter, types::Value as SqlValue};
@@ -89,6 +90,7 @@ pub fn native(
         query.is_empty(),
     )?;
     let mut clauses = plan.clauses;
+    let mut narrowest_root: Option<(String, String)> = None;
     let mut args = plan
         .args
         .into_iter()
@@ -111,7 +113,10 @@ pub fn native(
                 );
                 let prefix = format!("{}/", root.trim_end_matches('/'));
                 clauses.push("(path=? OR substr(path,1,length(?))=?)".into());
-                args.extend([root, prefix.clone(), prefix].map(SqlValue::Text));
+                args.extend([root.clone(), prefix.clone(), prefix.clone()].map(SqlValue::Text));
+                if narrowest_root.as_ref().is_none_or(|(_, current)| prefix.len() > current.len()) {
+                    narrowest_root = Some((root, prefix));
+                }
             }
             "kind" => {
                 let kind = field.value.to_ascii_uppercase();
@@ -142,15 +147,39 @@ pub fn native(
         clauses.push(format!("_id IN ({})", vec!["?"; plan.ids.len()].join(",")));
         args.extend(plan.ids.into_iter().map(SqlValue::Text));
     }
-    let selection = format!(
-        "WITH indexed AS (SELECT *,id AS _id,file_name AS _display_name,size_bytes AS _size,CASE WHEN length(path)=length(file_name)+1 THEN '/' ELSE substr(path,1,length(path)-length(file_name)-1) END AS parent FROM file_catalog WHERE trashed=0 AND missing=0 AND indexed=1 AND is_available=1) SELECT {{columns}} FROM indexed{}",
-        if clauses.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", clauses.join(" AND "))
-        }
-    );
     db.with_conn(|conn| {
+        let mut scopes = String::new();
+        let source = if let Some((root, prefix)) = narrowest_root {
+            let mut reads = Vec::new();
+            let mut scope_args = Vec::new();
+            for (id, volume) in volume_paths(conn)? {
+                for (predicate, values) in path_ranges(&volume, &volume_prefix(&volume), &root, &prefix, "f.path") {
+                    reads.push(format!(
+                        "SELECT f.id FROM files AS f INDEXED BY uidx_files_volume_id_path
+                         WHERE f.volume_id=? AND f.missing=0{predicate}"
+                    ));
+                    scope_args.push(SqlValue::Text(id.clone()));
+                    scope_args.extend(values.into_iter().map(SqlValue::Text));
+                }
+            }
+            if reads.is_empty() {
+                return Ok(if count_only { json!(0) } else { json!([]) });
+            }
+            scopes = format!("scoped AS ({}),", reads.join(" UNION ALL "));
+            scope_args.append(&mut args);
+            args = scope_args;
+            "scoped CROSS JOIN file_catalog AS c ON c.file_id=scoped.id"
+        } else {
+            "file_catalog AS c"
+        };
+        let selection = format!(
+            "WITH {scopes} indexed AS (
+                SELECT c.*,c.id AS _id,c.file_name AS _display_name,c.size_bytes AS _size,
+                    CASE WHEN length(c.path)=length(c.file_name)+1 THEN '/' ELSE substr(c.path,1,length(c.path)-length(c.file_name)-1) END AS parent
+                FROM {source} WHERE c.trashed_at IS NULL AND c.missing=0 AND c.indexed=1 AND c.is_available=1
+             ) SELECT {{columns}} FROM indexed{}",
+            if clauses.is_empty() { String::new() } else { format!(" WHERE {}", clauses.join(" AND ")) },
+        );
         if count_only {
             return conn.query_row(&selection.replace("{columns}","COUNT(*)"), params_from_iter(args.iter()), |row| row.get::<_,i64>(0)).map(|count| json!(count));
         }

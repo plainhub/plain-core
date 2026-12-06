@@ -497,9 +497,15 @@ impl NativeMediaCatalog {
         let root = root.to_str().ok_or("Invalid media path encoding")?;
         let prefix = format!("{}/", root.trim_end_matches('/'));
         self.state.db.with_conn(|connection| {
-            connection.prepare("SELECT data_type,id,path FROM file_catalog WHERE missing=0 AND is_available=1 AND trashed=0 AND (path=?1 OR substr(path,1,length(?2))=?2)")?
-                .query_map(plain_libs::rusqlite::params![root,prefix], |row| Ok(crate::features::services::files::file_task_media::Identity { media_type:row.get(0)?, file_id:row.get(1)?, path:row.get(2)? }))?
-                .collect::<plain_libs::rusqlite::Result<Vec<_>>>()
+            crate::infrastructure::db::files::catalog_under_path(connection, root, &prefix)
+                .map(|rows| rows.into_iter()
+                    .filter(|row| row.available && !row.missing && !row.trashed)
+                    .map(|row| crate::features::services::files::file_task_media::Identity {
+                        media_type: row.data_type,
+                        file_id: row.id,
+                        path: row.path,
+                    })
+                    .collect())
         }).map_err(|error| error.to_string())
     }
 

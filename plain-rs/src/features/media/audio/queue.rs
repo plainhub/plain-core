@@ -275,19 +275,25 @@ pub(crate) fn remove_root_paths_except_conn(
     retained_ids: &[String],
 ) -> DomainResult<()> {
     let prefix = format!("{}/", root.trim_end_matches('/'));
-    let mut statement = c.prepare("SELECT path FROM audio_media WHERE file_id IN (SELECT file_id FROM audio_queue_items UNION SELECT file_id FROM audio_playlist_items UNION SELECT file_id FROM media_play_history WHERE media_type='AUDIO') AND file_id NOT IN (SELECT value FROM json_each(?3)) AND (path=?1 OR substr(path,1,length(?2))=?2)")?;
-    let mut paths = statement
-        .query_map(
-            plain_libs::rusqlite::params![
-                root,
-                prefix,
-                plain_libs::serde_json::to_string(retained_ids)
-                    .map_err(|e| DomainError::Other(e.to_string()))?
-            ],
-            |row| row.get::<_, String>(0),
-        )?
-        .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-    drop(statement);
+    let retained: HashSet<_> = retained_ids.iter().map(String::as_str).collect();
+    let mut references = c.prepare(
+        "SELECT file_id FROM audio_queue_items UNION SELECT file_id FROM audio_playlist_items
+         UNION SELECT file_id FROM media_play_history WHERE media_type='AUDIO'",
+    )?;
+    let mut by_id = c.prepare_cached("SELECT path FROM audio_media WHERE file_id=?1")?;
+    let mut paths = Vec::new();
+    for id in references.query_map([], |row| row.get::<_, String>(0))? {
+        let id = id?;
+        if retained.contains(id.as_str()) {
+            continue;
+        }
+        for path in by_id.query_map([id], |row| row.get::<_, String>(0))? {
+            let path = path?;
+            if path == root || path.starts_with(&prefix) {
+                paths.push(path);
+            }
+        }
+    }
     let current = current_catalog_path(c, state)?;
     if (current == root || current.starts_with(&prefix))
         && !state
@@ -330,9 +336,7 @@ fn remove_paths_with_current_path(
     if paths.is_empty() {
         return Ok(());
     }
-    io::remove_queue_paths(c, paths)?;
-    io::remove_history(c, paths)?;
-    io::remove_playlist_items_by_paths(c, paths)?;
+    io::remove_audio_paths(c, paths)?;
     if paths.iter().any(|path| path == current || *path == state.playback.path) {
         state.select("")?;
     }
@@ -431,13 +435,7 @@ pub fn select_next(db: &Db, is_next: bool, shuffle: bool) -> DomainResult<Option
 }
 
 pub fn queue_total(db: &Db) -> DomainResult<usize> {
-    Ok(db.with_conn(|c| {
-        c.query_row(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM audio_queue_items) THEN (SELECT COUNT(*) FROM audio_queue_items q JOIN audio_media m USING(file_id)) ELSE 0 END",
-            [],
-            |row| crate::infrastructure::db::read_count(row, 0),
-        )
-    })?)
+    Ok(db.with_conn(|c| io::queue_count(c))?)
 }
 
 pub fn queue_filtered_count(db: &Db, query: &str) -> DomainResult<usize> {
@@ -678,7 +676,7 @@ fn validate_duration(value: i64) -> DomainResult<()> {
     Ok(())
 }
 pub(crate) fn record_history_conn(c: &plain_libs::rusqlite::Connection, path: &str) -> DomainResult<()> {
-    let file_id = c.query_row("SELECT file_id FROM audio_media WHERE path=?1 UNION SELECT a.file_id FROM platform_audio_aliases a JOIN audio_media m USING(file_id) WHERE a.path=?1",[path],|row|row.get::<_,String>(0)).optional()?;
+    let file_id = io::audio_id_for_path(c, path)?;
     let Some(file_id) = file_id else {
         return Ok(());
     };

@@ -117,14 +117,7 @@ fn save_position(
     path: &str,
     position_ms: i64,
 ) -> plain_libs::rusqlite::Result<()> {
-    use plain_libs::rusqlite::OptionalExtension;
-    let file_id = conn
-        .query_row(
-            "SELECT file_id FROM audio_media WHERE path=?1 UNION SELECT a.file_id FROM platform_audio_aliases a JOIN audio_media m USING(file_id) WHERE a.path=?1",
-            [path],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
+    let file_id = crate::infrastructure::db::audio_queue::io::audio_id_for_path(conn, path)?;
     if let Some(file_id) = file_id {
         crate::infrastructure::db::media_play_history::update_progress(
             conn,

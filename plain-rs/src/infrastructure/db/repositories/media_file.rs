@@ -39,7 +39,7 @@ pub(crate) fn init(conn: &plain_libs::rusqlite::Connection) -> plain_libs::rusql
     conn.execute_batch("CREATE TEMP VIEW file_catalog AS SELECT f.id AS id,f.id AS file_id,
 CASE f.kind WHEN 'AUDIO' THEN 1 WHEN 'VIDEO' THEN 2 WHEN 'IMAGE' THEN 3 WHEN 'DOC' THEN 24 ELSE 22 END AS data_type,
 CASE WHEN substr(v.path,-1)='/' THEN v.path||f.path ELSE v.path||CASE WHEN f.path='' THEN '' ELSE '/'||f.path END END AS path,
-f.file_name,f.kind,f.volume_id,f.file_identity,f.missing,f.indexed,v.is_available,
+f.file_name,f.kind,f.volume_id,f.path AS relative_path,f.file_identity,f.missing,f.indexed,v.is_available,
 CASE WHEN f.kind='DOC' THEN f.file_name ELSE COALESCE(f.title,'') END AS title,COALESCE(f.artist,'') AS artist,COALESCE(f.album,'') AS album,COALESCE(f.album_artist,'') AS album_artist,
 CASE WHEN instr(v.path,'://')>0 THEN v.path||v.identity ELSE CASE WHEN instr(f.path,'/')=0 THEN CASE WHEN v.path='/' THEN '/' ELSE rtrim(v.path,'/') END ELSE rtrim(v.path,'/')||'/'||substr(f.path,1,length(f.path)-length(f.file_name)-1) END END AS bucket_id,
 COALESCE(f.mime_type,'') AS mime_type,CAST(COALESCE(f.size_bytes,0) AS INTEGER) AS size_bytes,CAST(COALESCE(f.duration_ms,0) AS INTEGER) AS duration_ms,
@@ -144,15 +144,21 @@ impl Db {
             .path
             .to_str()
             .ok_or(plain_libs::rusqlite::Error::InvalidQuery)?;
-        let prefix = format!("{}/", path.trim_end_matches('/'));
-        self.audio_transaction(|tx,state| {
-            let rows=tx.prepare(&format!("SELECT file_id,data_type FROM {SOURCE} WHERE missing=0 AND (path=?1 OR (?2 AND substr(path,1,length(?3))=?3))"))?
-                .query_map(params![path,recursive,prefix],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i32>(1)?)))?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-            for (id,_) in &rows {
-                tx.execute("UPDATE files SET missing=1 WHERE id=?1",[id])?;
-                if state.current_file_id.as_deref()==Some(id.as_str()) { state.select("")?; }
+        self.audio_transaction(|tx, state| {
+            let rows = if recursive {
+                super::files::catalog_under_path(tx, path, &format!("{}/", path.trim_end_matches('/')))?
+            } else {
+                super::files::catalog_at_paths(tx, &[path.to_owned()])?
+            };
+            let mut types = Vec::new();
+            for row in rows.into_iter().filter(|row| !row.missing) {
+                tx.execute("UPDATE files SET missing=1 WHERE id=?1", [&row.id])?;
+                if state.current_file_id.as_deref() == Some(row.id.as_str()) {
+                    state.select("")?;
+                }
+                types.push(row.data_type);
             }
-            Ok(rows.into_iter().map(|(_,kind)|kind).collect())
+            Ok(types)
         }).map_err(|error|match error {
             crate::infrastructure::error::DomainError::Sqlite(error)=>error,
             error=>super::files::sql_error(error),

@@ -9,6 +9,9 @@ use plain_libs::rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::path::{Component, Path};
 
+mod paths;
+pub(crate) use paths::{CatalogPath, catalog_at_paths, catalog_under_path, path_ranges, volume_paths, volume_prefix};
+
 pub const COLUMNS: &str = "id,volume_id,path,file_name,kind,file_identity,mime_type,size_bytes,created_at,updated_at,missing,favorited,trashed_at,original_path,duration_ms,width,height,rotation,taken_at,title,artist,album,album_artist,indexed";
 
 #[derive(Default)]
@@ -361,11 +364,12 @@ pub(crate) fn change_paths(
     change: PathChange,
 ) -> plain_libs::rusqlite::Result<()> {
     let prefix = format!("{}/", source.trim_end_matches('/'));
-    let rows=conn.prepare("SELECT file_id,path FROM file_catalog WHERE missing=0 AND (path=?1 OR substr(path,1,length(?2))=?2) ORDER BY file_id")?
-        .query_map(params![source,prefix],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
-        .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+    let mut rows = catalog_under_path(conn, source, &prefix)?;
+    rows.sort_unstable_by(|left, right| left.id.cmp(&right.id));
     let now = plain_libs::utils::dbtime::now_iso_millis();
-    for (id, absolute) in rows {
+    for row in rows.into_iter().filter(|row| !row.missing) {
+        let id = row.id;
+        let absolute = row.path;
         let suffix = Path::new(&absolute)
             .strip_prefix(source)
             .map_err(sql_error)?;
@@ -409,14 +413,15 @@ impl Db {
         &self,
         paths: &[String],
     ) -> crate::infrastructure::error::DomainResult<()> {
-        let paths = plain_libs::serde_json::to_string(paths)
-            .map_err(|error| crate::infrastructure::error::DomainError::Other(error.to_string()))?;
-        self.audio_transaction(|tx,state| {
-            if let Some(id)=state.current_file_id.as_deref() {
-                let affected=tx.query_row("SELECT EXISTS(SELECT 1 FROM file_catalog WHERE id=?1 AND path IN (SELECT value FROM json_each(?2)))",params![id,paths],|row|row.get::<_,bool>(0))?;
-                if affected { state.select("")?; }
+        self.audio_transaction(|tx, state| {
+            let rows = catalog_at_paths(tx, paths)?;
+            if rows.iter().any(|row| state.current_file_id.as_deref() == Some(row.id.as_str())) {
+                state.select("")?;
             }
-            tx.execute("UPDATE files SET missing=1 WHERE id IN (SELECT file_id FROM file_catalog WHERE path IN (SELECT value FROM json_each(?1)))",[paths])?;
+            let mut update = tx.prepare_cached("UPDATE files SET missing=1 WHERE id=?1")?;
+            for row in rows {
+                update.execute([row.id])?;
+            }
             Ok(())
         })
     }
