@@ -1,4 +1,3 @@
-pub mod mutation;
 pub mod query;
 
 use crate::http::auth::public_gate;

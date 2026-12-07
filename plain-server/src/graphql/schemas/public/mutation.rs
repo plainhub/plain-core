@@ -6,7 +6,6 @@ pub struct Mutation(
     resolvers::app::http_server::mutation::HttpServerMutation,
     resolvers::app::cache::mutation::CacheMutation,
     resolvers::discovery::mdns::mutation::MdnsMutation,
-    resolvers::files::trash::mutation::TrashMutation,
     resolvers::casting::mutation::DlnaSenderMutation,
     resolvers::chat::host::mutation::ChatHostMutation,
     resolvers::files::tasks::mutation::FileTaskMutation,

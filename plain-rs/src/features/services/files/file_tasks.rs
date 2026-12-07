@@ -135,7 +135,8 @@ impl FileTasks {
             src: previous.path.clone(),
             dst: current.path.clone(),
         };
-        let snapshot = plain_libs::serde_json::json!({"root":previous.path,"items":[previous.clone()]});
+        let snapshot =
+            plain_libs::serde_json::json!({"root":previous.path,"items":[previous.clone()]});
         self.hooks.prepare_move(&op, &snapshot).await?;
         if previous.media_type == current.media_type {
             self.hooks.rebind_move(&op, &snapshot).await?;
@@ -246,6 +247,18 @@ impl FileTasks {
         ops: Vec<FileTaskOp>,
     ) -> Result<FileTask> {
         let task = self.create(client_id, kind, ops).await?;
+        self.wait(task).await
+    }
+    pub async fn run(
+        &self,
+        client_id: &str,
+        kind: FileTaskType,
+        job: impl std::future::Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
+    ) -> Result<FileTask> {
+        self.wait(self.service()?.enqueue(client_id, kind, job)?)
+            .await
+    }
+    async fn wait(&self, task: FileTask) -> Result<FileTask> {
         let service = self.service()?;
         wait_for_completion(&self.completion, || {
             let current = service
@@ -266,7 +279,8 @@ impl FileTasks {
         name: String,
     ) -> Result<String> {
         let directory = named_directory(&directory, &name)?;
-        let src = plain_libs::utils::file_uri::local_path(&src).map_err(plain_libs::anyhow::Error::msg)?;
+        let src = plain_libs::utils::file_uri::local_path(&src)
+            .map_err(plain_libs::anyhow::Error::msg)?;
         let destination = directory.join(name);
         let destination = tokio::task::spawn_blocking(move || {
             plain_libs::utils::unique_path::unique_sibling(&destination)
@@ -340,9 +354,17 @@ struct Changes {
 impl Events for Changes {
     fn changed(&self, task: &FileTask) {
         if matches!(task.status, FileTaskStatus::Done | FileTaskStatus::Error) {
-            let _ = self
-                .events
-                .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
+            if matches!(
+                task.kind,
+                FileTaskType::Copy
+                    | FileTaskType::Move
+                    | FileTaskType::CreateZip
+                    | FileTaskType::ExtractZip
+            ) {
+                let _ = self
+                    .events
+                    .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
+            }
             if !task.completed_ops.is_empty() {
                 let _ = self.events.send(WsEvent::volume_changed());
             }
@@ -384,7 +406,11 @@ impl Hooks for NativeHooks {
     }
 }
 impl NativeHooks {
-    async fn prepare_move(&self, op: &CompletedOp, snapshot: &plain_libs::serde_json::Value) -> Result<()> {
+    async fn prepare_move(
+        &self,
+        op: &CompletedOp,
+        snapshot: &plain_libs::serde_json::Value,
+    ) -> Result<()> {
         let source = crate::features::services::files::file_task_media::source_root(snapshot)?;
         let destination = crate::features::services::files::file_task_media::normalized(
             std::path::Path::new(&op.dst),
@@ -401,7 +427,11 @@ impl NativeHooks {
             .invalidate_paths(&[], &[op.src.clone(), op.dst.clone(), source, destination])?;
         Ok(())
     }
-    async fn rebind_move(&self, op: &CompletedOp, snapshot: &plain_libs::serde_json::Value) -> Result<()> {
+    async fn rebind_move(
+        &self,
+        op: &CompletedOp,
+        snapshot: &plain_libs::serde_json::Value,
+    ) -> Result<()> {
         let change = crate::features::services::files::file_task_media::resolve(
             &self.platform,
             &op.dst,

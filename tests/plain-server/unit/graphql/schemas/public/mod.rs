@@ -62,7 +62,7 @@ async fn volume_bookmark_operations_require_local_owner() {
 #[test]
 fn graphql_client_identifiers_use_id() {
     let sdl = sdl();
-    for object in ["App", "Session", "FileTask"] {
+    for object in ["App", "Session"] {
         let fields = sdl
             .split(&format!("type {object} {{"))
             .nth(1)

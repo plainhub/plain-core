@@ -412,8 +412,8 @@ async fn schema_contract_pagination_rejects_negative_offset_and_limit() {
         "fileTasks(".to_owned(),
     ] {
         for (offset, limit) in [(-1, 1), (0, -1), (-1, -1)] {
-            let document =
-                format!("{{{field}query:\"\",offset:{offset},limit:{limit}){{__typename}}}}");
+            let query = if field == "fileTasks(" { "" } else { "query:\"\"," };
+            let document = format!("{{{field}{query}offset:{offset},limit:{limit}){{__typename}}}}");
             let response = schema.execute(Request::new(document)).await;
             assert_eq!(response.errors.len(), 1, "{field}: {:?}", response.errors);
             assert_eq!(response.errors[0].message, "invalid pagination", "{field}");

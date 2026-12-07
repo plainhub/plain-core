@@ -237,7 +237,6 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
     group!(
         "Mutation",
         "files",
-        resolvers::files::trash::mutation::TrashMutation,
         resolvers::files::tasks::mutation::FileTaskMutation,
         resolvers::files::app_files::mutation::AppFilesMutation,
         resolvers::files::operations::mutation::FileOpsMutation,

@@ -78,25 +78,53 @@ impl FileTasks {
         self.delete_prepared(path).await
     }
     pub async fn delete_many(&self, paths: Vec<String>) -> Result<i32> {
-        let _guard = self.deletion_lock.lock().await;
-        let mut seen = std::collections::HashSet::new();
-        let paths = paths
-            .into_iter()
-            .filter(|path| seen.insert(path.clone()))
-            .collect::<Vec<_>>();
-        for path in &paths {
-            plain_libs::filesystem::deletion::validate(std::path::Path::new(path))?;
-        }
+        Ok(self
+            .delete_selected(paths, &mut Vec::new())
+            .await?
+            .try_into()?)
+    }
+
+    pub async fn delete_selected(
+        &self,
+        paths: Vec<String>,
+        done: &mut Vec<String>,
+    ) -> Result<usize> {
+        use crate::features::files::trash::{Trash, is_trashed_path};
         if paths.is_empty() {
             return Ok(0);
         }
+        let _guard = self.deletion_lock.lock().await;
+        let mut seen = std::collections::HashSet::new();
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter(|path| seen.insert(path.clone()))
+            .collect();
         for path in &paths {
-            self.hooks.platform.protect_tree(path, true).await?;
+            plain_libs::filesystem::deletion::validate(std::path::Path::new(path))?;
         }
-        self.hooks.platform.authorize_paths(&paths, true).await?;
-        let mut deleted = 0i32;
+        let mut provider = self.selected_provider_trash(&paths).await?;
+        let trash = Trash::new(self.hooks.platform.db.clone());
+        let mut ordinary = Vec::new();
+        for path in &paths {
+            let as_path = std::path::Path::new(path);
+            if is_trashed_path(path) || provider.contains_key(as_path) {
+                self.hooks.platform.authorize(path, true).await?;
+            } else {
+                self.hooks.platform.protect_tree(path, true).await?;
+                ordinary.push(path.clone());
+            }
+        }
+        self.hooks.platform.authorize_paths(&ordinary, true).await?;
+        let mut purged = false;
         for path in paths {
-            let outcome = self.delete_prepared(path).await?;
+            if is_trashed_path(&path) || provider.contains_key(std::path::Path::new(&path)) {
+                if self.purge_entry(&path, &mut provider, &trash).await? {
+                    purged = true;
+                    done.push(path);
+                }
+                continue;
+            }
+            let outcome = self.delete_prepared(path.clone()).await?;
             if !outcome.failures.is_empty() {
                 bail!(
                     "File deletion failed: {}",
@@ -109,13 +137,15 @@ impl FileTasks {
                 );
             }
             if outcome.removed {
-                deleted = deleted
-                    .checked_add(1)
-                    .ok_or_else(|| anyhow!("Deletion count overflow"))?;
+                done.push(path);
             }
         }
-        Ok(deleted)
+        if purged {
+            let _ = self.events.send(WsEvent::volume_changed());
+        }
+        Ok(done.len())
     }
+
     async fn delete_prepared(&self, path: String) -> Result<Outcome> {
         match tokio::fs::symlink_metadata(&path).await {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

@@ -13,8 +13,8 @@ use plain_rs::features::access_error::AccessErrorCode;
 use plain_rs::features::services::files::provider_query as provider_plan;
 use plain_rs::features::services::files::provider_query::Provider;
 use plain_rs::infrastructure::db::Db;
-use std::sync::Arc;
 use plain_rs::infrastructure::events::WsEvent;
+use std::sync::Arc;
 use tokio::sync::broadcast::Sender;
 
 #[derive(Default)]
@@ -33,8 +33,11 @@ impl FileOpsMutation {
     ) -> plain_graphql::Result<VolumeBookmark> {
         let bookmark = base64_decode_checked(&bookmark)?;
         let events = ctx.data::<Sender<WsEvent>>()?;
-        let saved = ctx.data::<Arc<Db>>()?
-            .save_volume_bookmark(id.as_ref().map(|id| id.as_str()), &path, &bookmark)?;
+        let saved = ctx.data::<Arc<Db>>()?.save_volume_bookmark(
+            id.as_ref().map(|id| id.as_str()),
+            &path,
+            &bookmark,
+        )?;
         let _ = events.send(WsEvent::volume_changed());
         Ok(saved.into())
     }
@@ -60,55 +63,6 @@ impl FileOpsMutation {
         .map_err(plain_graphql::Error::new)?;
         Ok(record.into())
     }
-    async fn delete_files(
-        &self,
-        ctx: &Context<'_>,
-        paths: Vec<String>,
-    ) -> plain_graphql::Result<ActionResult> {
-        public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
-        let tasks =
-            ctx.data::<Arc<plain_rs::features::services::files::file_tasks::FileTasks>>()?;
-        Ok(ActionResult {
-            affected_count: tasks.delete_many(paths).await?,
-        })
-    }
-
-    async fn create_zip_archive(
-        &self,
-        ctx: &Context<'_>,
-        paths: Vec<String>,
-        target: String,
-    ) -> plain_graphql::Result<String> {
-        public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
-        let state = ctx.data::<crate::server::ServerState>()?;
-        plain_rs::features::services::files::archive_operations::pack(
-            &state.file_platform,
-            paths,
-            target,
-            state.stop.clone(),
-        )
-        .await
-        .map_err(plain_graphql::Error::new)
-    }
-
-    async fn extract_zip_archive(
-        &self,
-        ctx: &Context<'_>,
-        path: String,
-        target: String,
-    ) -> plain_graphql::Result<String> {
-        public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
-        let state = ctx.data::<crate::server::ServerState>()?;
-        plain_rs::features::services::files::archive_operations::unpack(
-            &state.file_platform,
-            path,
-            target,
-            state.stop.clone(),
-        )
-        .await
-        .map_err(plain_graphql::Error::new)
-    }
-
     async fn cache_zip_entry(
         &self,
         ctx: &Context<'_>,
@@ -410,9 +364,12 @@ async fn media_action(
     #[cfg(target_os = "ios")]
     crate::graphql::resolvers::media::query::catalog(ctx, data_type).await?;
     let local = public_gate::is_local(ctx);
-    let browser = if !local && action == Action::Delete
-        && let Some(client) = ctx.data_opt::<crate::graphql::executor::RequestClient>() {
-        ctx.data::<Arc<Db>>()?.session_get(client.client_id())?
+    let browser = if !local
+        && action == Action::Delete
+        && let Some(client) = ctx.data_opt::<crate::graphql::executor::RequestClient>()
+    {
+        ctx.data::<Arc<Db>>()?
+            .session_get(client.client_id())?
             .filter(|session| session.r#type == plain_rs::features::sessions::SessionType::Login)
             .map(|session| session.client_id)
     } else {

@@ -133,7 +133,8 @@ fn cache_only_and_task_owned_mutations_skip_the_generic_content_broadcast() {
         "mutation { copyFileToDirectory cacheZipEntry exportAppLogs }",
         "mutation { ...Cache } fragment Cache on Mutation { copyFileToDirectory }",
         "mutation { ... on Mutation { copyFileToDirectory copyFile moveFile renameFile } }",
-        "mutation { createFileTask }",
+        "mutation { copyFiles }",
+        "mutation { moveFiles }",
         "mutation { ...Copy } fragment Copy on Mutation { copied: setClipboard(text: \"fixture\") }",
     ] {
         assert!(!content_changes(&Request::new(query)), "{query}");

@@ -16,6 +16,11 @@ use tokio::sync::mpsc;
 pub enum FileTaskType {
     Copy,
     Move,
+    Trash,
+    Delete,
+    Restore,
+    CreateZip,
+    ExtractZip,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,12 +60,14 @@ pub struct FileTask {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub completed_ops: Vec<CompletedOp>,
+    pub completed_paths: Vec<String>,
 }
 pub trait Events: Send + Sync + 'static {
     fn changed(&self, task: &FileTask);
 }
 pub type HookResult<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
-pub type PrepareResult<'a> = Pin<Box<dyn Future<Output = Result<plain_libs::serde_json::Value>> + Send + 'a>>;
+pub type PrepareResult<'a> =
+    Pin<Box<dyn Future<Output = Result<plain_libs::serde_json::Value>> + Send + 'a>>;
 pub trait Hooks: Send + Sync + 'static {
     fn prepare<'a>(&'a self, _: FileTaskType, _: &'a FileTaskOp) -> PrepareResult<'a> {
         Box::pin(async { Ok(plain_libs::serde_json::Value::Null) })
@@ -85,10 +92,14 @@ impl Hooks for NoHooks {
         Box::pin(async { Ok(()) })
     }
 }
+type Job = Pin<Box<dyn Future<Output = (Vec<String>, Result<()>)> + Send>>;
+enum Work {
+    Transfer { ops: Vec<FileTaskOp>, rename: bool },
+    Job(Job),
+}
 struct Request {
     task: FileTask,
-    ops: Vec<FileTaskOp>,
-    rename: bool,
+    work: Work,
 }
 type Tasks = Arc<Mutex<HashMap<String, FileTask>>>;
 pub struct Service {
@@ -122,32 +133,37 @@ impl Service {
         kind: FileTaskType,
         ops: Vec<FileTaskOp>,
     ) -> Result<FileTask> {
-        self.admit(client_id, kind, ops, false)
+        if ops.is_empty() || !matches!(kind, FileTaskType::Copy | FileTaskType::Move) {
+            bail!("invalid transfer task");
+        }
+        self.admit(client_id, kind, Work::Transfer { ops, rename: false })
     }
     pub fn rename(&self, client_id: &str, src: String, dst: String) -> Result<FileTask> {
         self.admit(
             client_id,
             FileTaskType::Move,
-            vec![FileTaskOp {
-                src,
-                dst,
-                overwrite: false,
-            }],
-            true,
+            Work::Transfer {
+                ops: vec![FileTaskOp {
+                    src,
+                    dst,
+                    overwrite: false,
+                }],
+                rename: true,
+            },
         )
     }
-    fn admit(
+    pub fn enqueue(
         &self,
         client_id: &str,
         kind: FileTaskType,
-        ops: Vec<FileTaskOp>,
-        rename: bool,
+        job: impl Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
     ) -> Result<FileTask> {
+        self.admit(client_id, kind, Work::Job(Box::pin(job)))
+    }
+
+    fn admit(&self, client_id: &str, kind: FileTaskType, work: Work) -> Result<FileTask> {
         if client_id.is_empty() {
             bail!(AccessErrorCode::Unauthorized);
-        }
-        if ops.is_empty() {
-            bail!("no operations");
         }
         let permit = self
             .queue
@@ -167,12 +183,12 @@ impl Service {
             created_at: now,
             updated_at: now,
             completed_ops: Vec::new(),
+            completed_paths: Vec::new(),
         };
         save(&task, &self.tasks, &self.events)?;
         permit.send(Request {
             task: task.clone(),
-            ops,
-            rename,
+            work,
         });
         Ok(task)
     }
@@ -219,13 +235,24 @@ async fn execute(
     hooks: &Arc<dyn Hooks>,
 ) {
     let mut task = request.task;
+    let (ops, rename) = match request.work {
+        Work::Job(job) => {
+            task.status = FileTaskStatus::Running;
+            task.updated_at = Utc::now();
+            if let Err(error) = save(&task, tasks, events) {
+                log::error!("file task state: {error}");
+                return;
+            }
+            let (paths, result) = job.await;
+            task.completed_paths = paths;
+            finish(task, result, tasks, events);
+            return;
+        }
+        Work::Transfer { ops, rename } => (ops, rename),
+    };
     let result = async {
-        hooks.authorize(task.kind, &request.ops).await?;
-        let paths = request
-            .ops
-            .iter()
-            .map(|op| op.src.clone())
-            .collect::<Vec<_>>();
+        hooks.authorize(task.kind, &ops).await?;
+        let paths = ops.iter().map(|op| op.src.clone()).collect::<Vec<_>>();
         let (bytes, items) = tokio::task::spawn_blocking(move || -> Result<(i64, i64)> {
             let mut bytes = 0_i64;
             let mut items = 0_i64;
@@ -246,7 +273,7 @@ async fn execute(
         task.status = FileTaskStatus::Running;
         task.updated_at = Utc::now();
         save(&task, tasks, events)?;
-        for op in request.ops {
+        for op in ops {
             hooks
                 .authorize(task.kind, std::slice::from_ref(&op))
                 .await?;
@@ -285,7 +312,7 @@ async fn execute(
                 }
                 Ok(())
             };
-            let destination = if request.rename {
+            let destination = if rename {
                 plain_libs::filesystem::rename_with_progress(
                     Path::new(&op.src),
                     Path::new(&op.dst),
@@ -313,6 +340,7 @@ async fn execute(
                         )
                         .await?
                     }
+                    _ => bail!("invalid transfer task"),
                 }
             };
             let completed = CompletedOp {
@@ -344,15 +372,21 @@ async fn execute(
             task = current.clone();
         }
     }
+    let result = result.and_then(|()| {
+        if task.done_bytes != task.total_bytes || task.done_items != task.total_items {
+            bail!("source changed during file task");
+        }
+        Ok(())
+    });
+    finish(task, result, tasks, events);
+}
+
+fn finish(mut task: FileTask, result: Result<()>, tasks: &Tasks, events: &Arc<dyn Events>) {
     task.updated_at = Utc::now();
     match result {
-        Ok(()) if task.done_bytes == task.total_bytes && task.done_items == task.total_items => {
+        Ok(()) => {
             task.status = FileTaskStatus::Done;
             task.error.clear();
-        }
-        Ok(()) => {
-            task.status = FileTaskStatus::Error;
-            task.error = "source changed during file task".into();
         }
         Err(error) => {
             task.status = FileTaskStatus::Error;

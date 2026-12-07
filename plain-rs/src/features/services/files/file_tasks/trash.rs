@@ -35,7 +35,7 @@ impl FileTasks {
             .await
             .map_err(plain_libs::anyhow::Error::msg)?;
             let count = self
-                .trash_paths_with_media_type(paths.clone(), Some(kind))
+                .trash_paths_with_media_type(paths.clone(), Some(kind), &mut Vec::new())
                 .await?;
             platform.scan(&paths).await?;
             count
@@ -54,9 +54,9 @@ impl FileTasks {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if action == Action::Restore {
-                self.restore_paths(paths).await?
+                self.restore_paths(paths, &mut Vec::new()).await?
             } else {
-                self.delete_trashed(paths).await?
+                self.purge_media_paths(paths).await?
             }
         };
         if count != 0 {
@@ -66,13 +66,23 @@ impl FileTasks {
     }
 
     pub async fn trash_paths(&self, paths: Vec<String>) -> Result<usize> {
-        self.trash_paths_with_media_type(paths, None).await
+        self.trash_paths_with_media_type(paths, None, &mut Vec::new())
+            .await
+    }
+
+    pub async fn trash_selection(
+        &self,
+        paths: Vec<String>,
+        done: &mut Vec<String>,
+    ) -> Result<usize> {
+        self.trash_paths_with_media_type(paths, None, done).await
     }
 
     async fn trash_paths_with_media_type(
         &self,
         paths: Vec<String>,
         media_type: Option<DataType>,
+        done: &mut Vec<String>,
     ) -> Result<usize> {
         let _guard = self.deletion_lock.lock().await;
         let mut roots = Vec::with_capacity(paths.len());
@@ -121,6 +131,7 @@ impl FileTasks {
             }
             self.hooks.platform.invalidate_mount_size(Path::new(&path));
             count += 1;
+            done.push(path);
             if identity.is_some() {
                 continue;
             }
@@ -161,7 +172,11 @@ impl FileTasks {
         Ok(count)
     }
 
-    pub async fn restore_paths(&self, references: Vec<String>) -> Result<usize> {
+    pub async fn restore_paths(
+        &self,
+        references: Vec<String>,
+        done: &mut Vec<String>,
+    ) -> Result<usize> {
         let _guard = self.deletion_lock.lock().await;
         let trash = Trash::new(self.hooks.platform.db.clone());
         let mut count = 0;
@@ -178,6 +193,7 @@ impl FileTasks {
                 if !restored {
                     bail!("Trash item not found");
                 }
+                done.push(reference);
                 count += 1;
                 continue;
             }
@@ -190,11 +206,14 @@ impl FileTasks {
                 .platform
                 .authorize(&prepared.item.original_path, true)
                 .await?;
-            let physical = Trash::physical_path(&prepared.item).to_string_lossy().into_owned();
+            let physical = Trash::physical_path(&prepared.item)
+                .to_string_lossy()
+                .into_owned();
             if !absolute {
                 self.hooks.platform.authorize(&physical, false).await?;
             }
             let restored = trash.restore_item(prepared).await?;
+            done.push(reference);
             self.hooks
                 .scan_completed(
                     FileTaskType::Copy,
@@ -211,41 +230,46 @@ impl FileTasks {
             .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
         Ok(count)
     }
-    pub async fn delete_trashed(&self, references: Vec<String>) -> Result<usize> {
+    async fn purge_media_paths(&self, paths: Vec<String>) -> Result<usize> {
         let _guard = self.deletion_lock.lock().await;
-        let mut current = self.selected_provider_trash(&references).await?;
+        let mut provider = self.selected_provider_trash(&paths).await?;
         let trash = Trash::new(self.hooks.platform.db.clone());
         let mut count = 0;
-        for reference in references {
-            if let Some(deleted) = self
-                .apply_provider_path(
-                    &reference,
-                    crate::features::media::actions::Action::Delete,
-                    &mut current,
-                )
-                .await?
-            {
-                count += usize::from(deleted);
-                continue;
-            }
-            let Some(item) = trash.resolve_item(&reference)? else {
-                continue;
-            };
-            self.hooks
-                .platform
-                .authorize(&item.path.to_string_lossy(), true)
-                .await?;
-            trash.delete_trash_by_path(&item.id).await?;
-            let _ = self
-                .events
-                .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
-            count += 1;
+        for path in paths {
+            count += usize::from(self.purge_entry(&path, &mut provider, &trash).await?);
         }
         if count > 0 {
             let _ = self.events.send(WsEvent::volume_changed());
         }
         Ok(count)
     }
+
+    pub(super) async fn purge_entry(
+        &self,
+        path: &str,
+        provider: &mut std::collections::HashMap<std::path::PathBuf, (String, DataType)>,
+        trash: &Trash,
+    ) -> Result<bool> {
+        if let Some(deleted) = self
+            .apply_provider_path(path, Action::Delete, provider)
+            .await?
+        {
+            return Ok(deleted);
+        }
+        let Some(item) = trash.resolve_item(path)? else {
+            return Ok(false);
+        };
+        self.hooks
+            .platform
+            .authorize(&item.path.to_string_lossy(), true)
+            .await?;
+        trash.delete_trash_by_path(&item.id).await?;
+        let _ = self
+            .events
+            .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
+        Ok(true)
+    }
+
     pub async fn trashed(
         &self,
         offset: usize,

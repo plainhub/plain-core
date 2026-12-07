@@ -58,28 +58,10 @@ type FileInfo {
 
 type FileTask {
 	id: ID!
-	clientId: ID!
 	type: FileTaskType!
 	status: FileTaskStatus!
 	error: String!
-	totalBytes: Long!
-	doneBytes: Long!
-	totalItems: Long!
-	doneItems: Long!
-	createdAt: Instant!
-	updatedAt: Instant!
-	completedOps: [FileTaskCompletedOp!]!
-}
-
-type FileTaskCompletedOp {
-	src: String!
-	dst: String!
-}
-
-input FileTaskOpInput {
-	src: String!
-	dst: String!
-	overwrite: Boolean!
+	completedPaths: [String!]!
 }
 
 enum FileTaskStatus {
@@ -92,6 +74,11 @@ enum FileTaskStatus {
 enum FileTaskType {
 	COPY
 	MOVE
+	TRASH
+	DELETE
+	RESTORE
+	CREATE_ZIP
+	EXTRACT_ZIP
 }
 
 type ImageFileInfo {
@@ -188,12 +175,12 @@ type VolumeBookmark {
 extend type Mutation {
 	cacheZipEntry(path: String!): String!
 	copyFileToDirectory(src: String!, directory: String!, name: String!): String!
+	copyFiles(src: [String!]!, dst: String!, overwrite: Boolean! = false): FileTask!
 	createDir(path: String!): File!
 	createFile(path: String!): File!
-	createFileTask(type: FileTaskType!, ops: [FileTaskOpInput!]!, waitForCompletion: Boolean! = false): FileTask!
-	createZipArchive(paths: [String!]!, target: String!): String!
+	createZip(paths: [String!]!, target: String!): FileTask!
 	deleteChunks(fileId: String!): Boolean!
-	deleteFiles(paths: [String!]!): ActionResult!
+	deleteFiles(paths: [String!]!): FileTask!
 	"""
 	Deletes only items in the media Trash. System photos require confirmation on the iPhone.
 	A blank query would match the whole library, and a bulk delete is
@@ -201,28 +188,28 @@ extend type Mutation {
 	accident — it is refused before the platform is asked.
 	"""
 	deleteMediaItems(type: MediaDataType!, query: String!): DeleteReceipt!
-	deleteTrashedFiles(paths: [String!]!): ActionResult!
 	"""
 	Remove a local folder access bookmark.
 	"""
 	deleteVolumeBookmark(id: ID!): Boolean!
-	extractZipArchive(path: String!, target: String!): String!
+	extractZip(path: String!, target: String!): FileTask!
 	mergeAppFileChunks(fileId: String!, totalChunks: Int!, fileName: String!, totalSize: Long!): MergeTask!
 	"""
 	Starts the merge and returns immediately; completion arrives over the
 	websocket, and `mergeStatus` is the polling fallback for a lost event.
 	"""
 	mergeChunks(fileId: String!, totalChunks: Int!, path: String!, replace: Boolean!, totalSize: Long!): MergeTask!
+	moveFiles(src: [String!]!, dst: String!, overwrite: Boolean! = false): FileTask!
 	moveMediaItems(type: MediaDataType!, query: String!, destDir: String!): ActionResult!
 	releaseAppFile(fileId: String!): Boolean!
 	renameFile(path: String!, name: String!): String
-	restoreFiles(paths: [String!]!): ActionResult!
+	restoreFiles(paths: [String!]!): FileTask!
 	restoreMediaItems(type: MediaDataType!, query: String!): ActionResult!
 	"""
 	Save a local folder access bookmark or refresh it by volume ID.
 	"""
 	saveVolumeBookmark(id: ID, path: String!, bookmark: String!): VolumeBookmark!
-	trashFiles(paths: [String!]!): ActionResult!
+	trashFiles(paths: [String!]!): FileTask!
 	trashMediaItems(type: MediaDataType!, query: String!): ActionResult!
 	writeTextFile(path: String!, content: String!, overwrite: Boolean!): File!
 }

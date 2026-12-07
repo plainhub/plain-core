@@ -48,10 +48,21 @@ async fn strict_native_rename_and_delete_rebind_and_clean_generic_file_reference
     let destination = directory.path().join("renamed.txt");
     std::fs::write(&source, b"source").unwrap();
     std::fs::write(&collision, b"existing").unwrap();
-    state.db.with_conn(|connection| connection.execute_batch("INSERT INTO tags VALUES('file','file','FILE','t','t')")).unwrap();
-    state.db.with_conn(|connection| connection.execute(
-        "INSERT INTO tag_relations(tag_id,target_key,created_at) VALUES('file',?1,'first')", [source.to_str().unwrap()]
-    )).unwrap();
+    state
+        .db
+        .with_conn(|connection| {
+            connection.execute_batch("INSERT INTO tags VALUES('file','file','FILE','t','t')")
+        })
+        .unwrap();
+    state
+        .db
+        .with_conn(|connection| {
+            connection.execute(
+                "INSERT INTO tag_relations(tag_id,target_key,created_at) VALUES('file',?1,'first')",
+                [source.to_str().unwrap()],
+            )
+        })
+        .unwrap();
     for name in ["existing.txt", "..", "../escape", ""] {
         let response = rename(&core, &source, name).await;
         assert!(response.errors.is_empty(), "{name}: {:?}", response.errors);
@@ -75,15 +86,20 @@ async fn strict_native_rename_and_delete_rebind_and_clean_generic_file_reference
         .native_graphql()
         .unwrap()
         .execute(
-            Request::new("mutation($paths:[String!]!){deleteFiles(paths:$paths){affectedCount}}")
-                .variables(plain_graphql::Variables::from_json(
-                    json!({"paths":[destination]}),
-                )),
+            Request::new(
+                "mutation($paths:[String!]!){deleteFiles(paths:$paths){status completedPaths}}",
+            )
+            .variables(plain_graphql::Variables::from_json(
+                json!({"paths":[destination]}),
+            )),
         )
         .await;
     assert!(deleted.errors.is_empty(), "{:?}", deleted.errors);
     assert_eq!(
-        deleted.data.into_json().unwrap()["deleteFiles"]["affectedCount"],
+        deleted.data.into_json().unwrap()["deleteFiles"]["completedPaths"]
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
     assert!(!destination.exists());
@@ -111,10 +127,21 @@ async fn rename_postprocessing_failure_preserves_physical_receipt_and_does_not_r
     let source = directory.path().join("source.txt");
     let destination = directory.path().join("renamed.txt");
     std::fs::write(&source, b"fixture").unwrap();
-    state.db.with_conn(|connection| connection.execute_batch("INSERT INTO tags VALUES('file','file','FILE','t','t')")).unwrap();
-    state.db.with_conn(|connection| connection.execute(
-        "INSERT INTO tag_relations(tag_id,target_key,created_at) VALUES('file',?1,'first')", [source.to_str().unwrap()]
-    )).unwrap();
+    state
+        .db
+        .with_conn(|connection| {
+            connection.execute_batch("INSERT INTO tags VALUES('file','file','FILE','t','t')")
+        })
+        .unwrap();
+    state
+        .db
+        .with_conn(|connection| {
+            connection.execute(
+                "INSERT INTO tag_relations(tag_id,target_key,created_at) VALUES('file',?1,'first')",
+                [source.to_str().unwrap()],
+            )
+        })
+        .unwrap();
     state.media_scans.close().unwrap();
     let response = rename(&first, &source, "renamed.txt").await;
     assert_eq!(response.errors.len(), 1);
@@ -187,7 +214,12 @@ async fn native_rename_and_delete_follow_actual_catalog_identities() {
         .unwrap()
         .record_files(&[read.metadata])
         .unwrap();
-    state.db.with_conn(|connection| connection.execute_batch("INSERT INTO tags VALUES('image','image','IMAGE','t','t')")).unwrap();
+    state
+        .db
+        .with_conn(|connection| {
+            connection.execute_batch("INSERT INTO tags VALUES('image','image','IMAGE','t','t')")
+        })
+        .unwrap();
     state.db.with_conn(|connection| connection.execute(
         "INSERT INTO tag_relations(tag_id,target_key,created_at) VALUES('image',?1,'first')", [&rows[0].id]
     )).unwrap();
@@ -246,19 +278,23 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         destination.to_string_lossy().as_ref()
     );
     assert_eq!(std::fs::read(&destination).unwrap(), b"copied bytes");
-    std::fs::write(&source, b"replacement").unwrap();
+    let replacement = directory.path().join("saved.txt");
+    std::fs::write(&replacement, b"replacement").unwrap();
     let response = native
         .execute(
             Request::new(
-                "mutation($src:String!,$dst:String!){createFileTask(type:COPY,ops:[{src:$src,dst:$dst,overwrite:true}],waitForCompletion:true){status error completedOps{src dst}}}",
+                "mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst,overwrite:true){status error completedPaths}}",
             )
             .variables(plain_graphql::Variables::from_json(
-                json!({"src":source,"dst":destination}),
+                json!({"src":[replacement],"dst":target}),
             )),
         )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(response.data.into_json().unwrap()["createFileTask"]["status"], "DONE");
+    assert_eq!(
+        response.data.into_json().unwrap()["copyFiles"]["status"],
+        "DONE"
+    );
     assert_eq!(std::fs::read(&destination).unwrap(), b"replacement");
     assert!(!target.join("saved (1).txt").exists());
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -289,22 +325,27 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         .prefs
         .set("api_permissions", json!(["FILES"]))
         .unwrap();
-    let foreign_destination = target.join("foreign.txt");
+    let foreign_target = directory.path().join("foreign");
+    std::fs::create_dir(&foreign_target).unwrap();
+    let foreign_destination = foreign_target.join(source.file_name().unwrap());
     let response = core
         .runtime_state()
         .public
         .execute(
             Request::new(
-                "mutation($src:String!,$dst:String!){createFileTask(type:COPY,ops:[{src:$src,dst:$dst,overwrite:true}],waitForCompletion:true){status error completedOps{src dst}}}",
+                "mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst,overwrite:true){status error completedPaths}}",
             )
             .data("copy-request-owner".to_owned())
             .variables(plain_graphql::Variables::from_json(
-                json!({"src":source,"dst":foreign_destination}),
+                json!({"src":[source],"dst":foreign_target}),
             )),
         )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(response.data.into_json().unwrap()["createFileTask"]["status"], "DONE");
+    assert_eq!(
+        response.data.into_json().unwrap()["copyFiles"]["status"],
+        "DONE"
+    );
     let foreign = state
         .files
         .list("copy-request-owner".to_owned())
@@ -313,7 +354,7 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
     assert_eq!(foreign.len(), 1);
     assert_eq!(foreign[0].client_id, "copy-request-owner");
     assert_eq!(state.files.list(owner).await.unwrap().len(), 2);
-    assert_eq!(std::fs::read(foreign_destination).unwrap(), b"replacement");
+    assert_eq!(std::fs::read(foreign_destination).unwrap(), b"copied bytes");
     for name in ["", "..", "../outside", "a/b", "a\\b"] {
         let response = native.execute(Request::new("mutation($src:String!,$directory:String!,$name:String!){copyFileToDirectory(src:$src,directory:$directory,name:$name)}")
             .variables(plain_graphql::Variables::from_json(json!({"src":source,"directory":target,"name":name})))).await;
@@ -336,7 +377,7 @@ async fn main_batch_delete_validates_all_paths_before_effects_and_counts_actual_
     std::fs::write(&first, b"first").unwrap();
     std::fs::write(&second, b"second").unwrap();
     let native = core.native_graphql().unwrap();
-    let document = "mutation($paths:[String!]!){deleteFiles(paths:$paths){affectedCount}}";
+    let document = "mutation($paths:[String!]!){deleteFiles(paths:$paths){status completedPaths}}";
     for invalid in ["relative", "/"] {
         let response = native
             .execute(
@@ -345,7 +386,11 @@ async fn main_batch_delete_validates_all_paths_before_effects_and_counts_actual_
                 )),
             )
             .await;
-        assert!(!response.errors.is_empty());
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(
+            response.data.into_json().unwrap()["deleteFiles"]["status"],
+            "ERROR"
+        );
         assert_eq!(std::fs::read(&first).unwrap(), b"first");
         assert_eq!(std::fs::read(&second).unwrap(), b"second");
     }
@@ -358,7 +403,10 @@ async fn main_batch_delete_validates_all_paths_before_effects_and_counts_actual_
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["deleteFiles"]["affectedCount"],
+        response.data.into_json().unwrap()["deleteFiles"]["completedPaths"]
+            .as_array()
+            .unwrap()
+            .len(),
         2
     );
     assert!(!first.exists());

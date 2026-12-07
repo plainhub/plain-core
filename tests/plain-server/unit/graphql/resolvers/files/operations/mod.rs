@@ -45,7 +45,9 @@ fn fixture_with(
             json!(plain_libs::serde_json::from_str::<Vec<String>>(permissions).unwrap()),
         )
         .unwrap();
-    prefs.set("client_id", "706c6169-3c49-873c-ad12-6bcff602a9bd").unwrap();
+    prefs
+        .set("client_id", "706c6169-3c49-873c-ad12-6bcff602a9bd")
+        .unwrap();
     let db = Arc::new(Db::open(&dir.path().join("data.db")).unwrap());
     let host = Arc::new(Host::default());
     stub(host.clone(), handler);
@@ -118,12 +120,12 @@ fn seed_media(
 async fn file_writes_are_gated_on_storage_permission() {
     let (_dir, schema) = fixture("[]");
     for operation in [
-        r#"deleteFiles(paths:["/a"]) { affectedCount }"#,
+        r#"deleteFiles(paths:["/a"]) { completedPaths }"#,
         r#"createDir(path:"/a/b") { name }"#,
         r#"renameFile(path:"/a", name:"c")"#,
         r#"writeTextFile(path:"/a/b.txt", content:"x", overwrite:false) { name }"#,
-        r#"createFileTask(type:COPY,ops:[{src:"/a",dst:"/b",overwrite:false}],waitForCompletion:true) { status error }"#,
-        r#"createFileTask(type:MOVE,ops:[{src:"/a",dst:"/b",overwrite:false}],waitForCompletion:true) { status error }"#,
+        r#"copyFiles(src:["/a"],dst:"/b") { status error }"#,
+        r#"moveFiles(src:["/a"],dst:"/b") { status error }"#,
     ] {
         let response = schema.execute(format!("mutation {{ {operation} }}")).await;
         assert_eq!(
@@ -148,14 +150,18 @@ async fn delete_files_reports_what_was_actually_removed() {
     let response = schema
         .execute(
             plain_graphql::Request::new(
-                "mutation($paths:[String!]!) {deleteFiles(paths:$paths){affectedCount}}",
+                "mutation($paths:[String!]!) {deleteFiles(paths:$paths){completedPaths}}",
             )
-            .variables(plain_graphql::Variables::from_json(json!({"paths":paths}))),
+            .variables(plain_graphql::Variables::from_json(json!({"paths":paths})))
+            .data("fixture".to_owned()),
         )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["deleteFiles"]["affectedCount"],
+        response.data.into_json().unwrap()["deleteFiles"]["completedPaths"]
+            .as_array()
+            .unwrap()
+            .len(),
         2
     );
     assert!(paths.iter().all(|path| !path.exists()));
@@ -168,11 +174,17 @@ async fn deleting_no_paths_is_a_no_op() {
         other => panic!("the platform must not be asked: {other}"),
     });
     let response = schema
-        .execute(r#"mutation { deleteFiles(paths:[]) { affectedCount } }"#)
+        .execute(
+            plain_graphql::Request::new(r#"mutation { deleteFiles(paths:[]) { completedPaths } }"#)
+                .data("fixture".to_owned()),
+        )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["deleteFiles"]["affectedCount"],
+        response.data.into_json().unwrap()["deleteFiles"]["completedPaths"]
+            .as_array()
+            .unwrap()
+            .len(),
         0
     );
 }
@@ -218,22 +230,21 @@ async fn a_refused_rename_reports_false() {
 async fn copy_and_move_use_the_shared_file_tasks() {
     let (dir, schema) = fixture(GRANTED);
     let source = dir.path().join("a");
-    let destination = dir.path().join("b");
-    for kind in ["COPY", "MOVE"] {
+    let target = dir.path().join("b");
+    std::fs::create_dir(&target).unwrap();
+    let destination = target.join("a");
+    for action in ["copyFiles", "moveFiles"] {
         std::fs::write(&source, "new").unwrap();
         std::fs::write(&destination, "old").unwrap();
-        let response = schema.execute(plain_graphql::Request::new(format!("mutation($src:String!,$dst:String!){{createFileTask(type:{kind},ops:[{{src:$src,dst:$dst,overwrite:true}}],waitForCompletion:true){{id status error completedOps{{src dst}}}}}}"))
-            .variables(plain_graphql::Variables::from_json(json!({"src":source,"dst":destination}))).data("706c6169-3c49-873c-ad12-6bcff602a9bd".to_owned())).await;
+        let response = schema.execute(plain_graphql::Request::new(format!("mutation($src:[String!]!,$dst:String!){{{action}(src:$src,dst:$dst,overwrite:true){{id status error completedPaths}}}}"))
+            .variables(plain_graphql::Variables::from_json(json!({"src":[source],"dst":target}))).data("706c6169-3c49-873c-ad12-6bcff602a9bd".to_owned())).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
-        let task = response.data.into_json().unwrap()["createFileTask"].clone();
+        let task = response.data.into_json().unwrap()[action].clone();
         assert_eq!(task["status"], "DONE");
         assert_eq!(task["error"], "");
-        assert_eq!(
-            task["completedOps"][0]["dst"],
-            destination.to_string_lossy().as_ref()
-        );
+        assert_eq!(task["completedPaths"][0], source.to_string_lossy().as_ref());
         assert_eq!(std::fs::read_to_string(&destination).unwrap(), "new");
-        assert_eq!(source.exists(), kind == "COPY");
+        assert_eq!(source.exists(), action == "copyFiles");
         let tasks = schema
             .data::<Arc<plain_rs::features::services::files::file_tasks::FileTasks>>()
             .unwrap()
@@ -255,7 +266,10 @@ async fn trash_actions_work_without_a_separate_remote_storage_grant() {
             ))
             .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
-        assert_eq!(response.data.into_json().unwrap()[action]["affectedCount"], 0);
+        assert_eq!(
+            response.data.into_json().unwrap()[action]["affectedCount"],
+            0
+        );
     }
 }
 
@@ -384,16 +398,23 @@ async fn wait_merge(schema: &PublicSchema, id: &str) -> Value {
 #[tokio::test]
 async fn graphql_uploads_list_merge_and_recover_the_same_rust_job() {
     let (temp, schema, base) = upload_fixture();
-    assert!(schema.sdl().contains("uploadedChunks(fileId: String!): [UploadedChunk!]!"));
+    assert!(
+        schema
+            .sdl()
+            .contains("uploadedChunks(fileId: String!): [UploadedChunk!]!")
+    );
     let fields = schema
         .execute(r#"{__type(name:"UploadedChunk"){fields{name type{kind ofType{name}}}}}"#)
         .await;
     assert!(fields.errors.is_empty(), "{:?}", fields.errors);
     let fields = fields.data.into_json().unwrap();
-    assert_eq!(fields["__type"]["fields"], json!([
-        {"name":"index","type":{"kind":"NON_NULL","ofType":{"name":"Int"}}},
-        {"name":"sizeBytes","type":{"kind":"NON_NULL","ofType":{"name":"Long"}}}
-    ]));
+    assert_eq!(
+        fields["__type"]["fields"],
+        json!([
+            {"name":"index","type":{"kind":"NON_NULL","ofType":{"name":"Int"}}},
+            {"name":"sizeBytes","type":{"kind":"NON_NULL","ofType":{"name":"Long"}}}
+        ])
+    );
     let chunks = base.join("abc");
     tokio::fs::create_dir_all(&chunks).await.unwrap();
     tokio::fs::write(chunks.join("chunk_1"), b"def")
@@ -402,7 +423,9 @@ async fn graphql_uploads_list_merge_and_recover_the_same_rust_job() {
     tokio::fs::write(chunks.join("chunk_0"), b"abc")
         .await
         .unwrap();
-    let response = schema.execute(r#"{uploadedChunks(fileId:"abc"){index sizeBytes}}"#).await;
+    let response = schema
+        .execute(r#"{uploadedChunks(fileId:"abc"){index sizeBytes}}"#)
+        .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
         response.data.into_json().unwrap()["uploadedChunks"],
@@ -563,17 +586,18 @@ async fn media_batches_commit_successes_and_notify_only_confirmed_ids() {
         "mp4",
     );
     let stored = plain_rs::features::files::trash::Trash::new(database(&schema).clone())
-        .trash_paths(rows.iter().map(|row| row.path.clone()).collect()).await.unwrap();
+        .trash_paths(rows.iter().map(|row| row.path.clone()).collect())
+        .await
+        .unwrap();
     let selected = plain_rs::features::services::files::catalog::MediaCatalog::new(
         database(&schema).clone(),
         schema.data::<Arc<Host>>().unwrap().clone(),
-        schema.data::<Arc<plain_rs::features::prefs::Prefs>>().unwrap().clone(),
+        schema
+            .data::<Arc<plain_rs::features::prefs::Prefs>>()
+            .unwrap()
+            .clone(),
     )
-    .ids(
-        plain_rs::features::enums::DataType::Video,
-        "all:true",
-        true,
-    )
+    .ids(plain_rs::features::enums::DataType::Video, "all:true", true)
     .await
     .unwrap();
     let casualty = selected[6].clone();
@@ -694,7 +718,9 @@ async fn existing_media_delete_uses_shared_batches_and_refuses_blank_queries_bef
         "mp4",
     );
     let stored = plain_rs::features::files::trash::Trash::new(database(&schema).clone())
-        .trash_paths(rows.iter().map(|row| row.path.clone()).collect()).await.unwrap();
+        .trash_paths(rows.iter().map(|row| row.path.clone()).collect())
+        .await
+        .unwrap();
     let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
     let document =
         r#"mutation($query:String!){deleteMediaItems(type:VIDEO,query:$query){affectedCount}}"#;
@@ -708,7 +734,8 @@ async fn existing_media_delete_uses_shared_batches_and_refuses_blank_queries_bef
         assert_eq!(response.errors.len(), 1, "blank query must be rejected");
     }
     assert!(
-        stored.iter()
+        stored
+            .iter()
             .all(|path| std::path::Path::new(path).exists())
     );
     for index in [6, 500] {
@@ -741,7 +768,8 @@ async fn existing_media_delete_uses_shared_batches_and_refuses_blank_queries_bef
         .unwrap();
     assert_eq!(remaining, 2);
     assert!(
-        stored.iter()
+        stored
+            .iter()
             .all(|path| !std::path::Path::new(path).exists())
     );
 }
