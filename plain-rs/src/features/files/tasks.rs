@@ -3,13 +3,13 @@ use plain_libs::anyhow::{Result, anyhow, bail};
 use plain_libs::chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     future::Future,
     path::Path,
     pin::Pin,
     sync::{Arc, Mutex},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[cfg_attr(feature = "graphql", derive(plain_graphql::Enum))]
@@ -100,6 +100,19 @@ enum Work {
 struct Request {
     task: FileTask,
     work: Work,
+    completion: oneshot::Sender<Result<FileTask>>,
+}
+
+#[derive(Debug)]
+pub struct TaskRun {
+    pub id: String,
+    completion: oneshot::Receiver<Result<FileTask>>,
+}
+
+impl TaskRun {
+    pub async fn wait(self) -> Result<FileTask> {
+        self.completion.await?
+    }
 }
 type Tasks = Arc<Mutex<HashMap<String, FileTask>>>;
 pub struct Service {
@@ -118,7 +131,9 @@ impl Service {
         let emitter = events.clone();
         tokio::spawn(async move {
             while let Some(request) = receiver.recv().await {
-                execute(request, &state, &emitter, &hooks).await;
+                let Request { task, work, completion } = request;
+                let result = execute(task, work, &state, &emitter, &hooks).await;
+                let _ = completion.send(result);
             }
         });
         Self {
@@ -132,13 +147,13 @@ impl Service {
         client_id: &str,
         kind: FileTaskType,
         ops: Vec<FileTaskOp>,
-    ) -> Result<FileTask> {
+    ) -> Result<TaskRun> {
         if ops.is_empty() || !matches!(kind, FileTaskType::Copy | FileTaskType::Move) {
             bail!("invalid transfer task");
         }
         self.admit(client_id, kind, Work::Transfer { ops, rename: false })
     }
-    pub fn rename(&self, client_id: &str, src: String, dst: String) -> Result<FileTask> {
+    pub fn rename(&self, client_id: &str, src: String, dst: String) -> Result<TaskRun> {
         self.admit(
             client_id,
             FileTaskType::Move,
@@ -157,11 +172,11 @@ impl Service {
         client_id: &str,
         kind: FileTaskType,
         job: impl Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
-    ) -> Result<FileTask> {
+    ) -> Result<TaskRun> {
         self.admit(client_id, kind, Work::Job(Box::pin(job)))
     }
 
-    fn admit(&self, client_id: &str, kind: FileTaskType, work: Work) -> Result<FileTask> {
+    fn admit(&self, client_id: &str, kind: FileTaskType, work: Work) -> Result<TaskRun> {
         if client_id.is_empty() {
             bail!(AccessErrorCode::Unauthorized);
         }
@@ -186,19 +201,36 @@ impl Service {
             completed_paths: Vec::new(),
         };
         save(&task, &self.tasks, &self.events)?;
-        permit.send(Request {
-            task: task.clone(),
-            work,
-        });
-        Ok(task)
+        let (completion, receipt) = oneshot::channel();
+        let id = task.id.clone();
+        permit.send(Request { task, work, completion });
+        Ok(TaskRun { id, completion: receipt })
     }
-    pub fn get(&self, id: &str) -> Result<Option<FileTask>> {
+    #[cfg(test)]
+    fn get(&self, id: &str) -> Result<Option<FileTask>> {
         Ok(self
             .tasks
             .lock()
             .map_err(|_| anyhow!("file task state poisoned"))?
             .get(id)
             .cloned())
+    }
+    pub fn delete_finished(&self, client_id: &str, ids: Vec<String>) -> Result<bool> {
+        if client_id.is_empty() {
+            bail!(AccessErrorCode::Unauthorized);
+        }
+        let mut tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?;
+        let mut removed = false;
+        for id in ids {
+            if let Entry::Occupied(entry) = tasks.entry(id)
+                && entry.get().client_id == client_id
+                && matches!(entry.get().status, FileTaskStatus::Done | FileTaskStatus::Error)
+            {
+                entry.remove();
+                removed = true;
+            }
+        }
+        Ok(removed)
     }
     pub fn list(&self, client_id: &str) -> Result<Vec<FileTask>> {
         if client_id.is_empty() {
@@ -229,24 +261,20 @@ fn save(task: &FileTask, tasks: &Tasks, events: &Arc<dyn Events>) -> Result<()> 
     Ok(())
 }
 async fn execute(
-    request: Request,
+    mut task: FileTask,
+    work: Work,
     tasks: &Tasks,
     events: &Arc<dyn Events>,
     hooks: &Arc<dyn Hooks>,
-) {
-    let mut task = request.task;
-    let (ops, rename) = match request.work {
+) -> Result<FileTask> {
+    let (ops, rename) = match work {
         Work::Job(job) => {
             task.status = FileTaskStatus::Running;
             task.updated_at = Utc::now();
-            if let Err(error) = save(&task, tasks, events) {
-                log::error!("file task state: {error}");
-                return;
-            }
+            save(&task, tasks, events)?;
             let (paths, result) = job.await;
             task.completed_paths = paths;
-            finish(task, result, tasks, events);
-            return;
+            return finish(task, result, tasks, events);
         }
         Work::Transfer { ops, rename } => (ops, rename),
     };
@@ -378,10 +406,10 @@ async fn execute(
         }
         Ok(())
     });
-    finish(task, result, tasks, events);
+    finish(task, result, tasks, events)
 }
 
-fn finish(mut task: FileTask, result: Result<()>, tasks: &Tasks, events: &Arc<dyn Events>) {
+fn finish(mut task: FileTask, result: Result<()>, tasks: &Tasks, events: &Arc<dyn Events>) -> Result<FileTask> {
     task.updated_at = Utc::now();
     match result {
         Ok(()) => {
@@ -393,9 +421,8 @@ fn finish(mut task: FileTask, result: Result<()>, tasks: &Tasks, events: &Arc<dy
             task.error = error.to_string();
         }
     }
-    if let Err(error) = save(&task, tasks, events) {
-        log::error!("file task state: {error}");
-    }
+    save(&task, tasks, events)?;
+    Ok(task)
 }
 #[cfg(test)]
 #[path = "../../../../tests/plain-rs/unit/features/files/tasks.rs"]

@@ -8,7 +8,7 @@ use crate::features::files::tasks::FileTaskType;
 use crate::features::files::tasks::HookResult;
 use crate::features::files::tasks::Hooks;
 use crate::features::files::tasks::PrepareResult;
-use crate::features::files::tasks::Service;
+use crate::features::files::tasks::{Service, TaskRun};
 use crate::features::services::files::platform::FilePlatform;
 use crate::infrastructure::db::Db;
 use crate::infrastructure::events::WsEvent;
@@ -20,7 +20,6 @@ use std::{
 use tokio::sync::broadcast;
 pub struct FileTasks {
     media_actions: Arc<super::media_actions::MediaActions>,
-    completion: Arc<tokio::sync::Notify>,
     deletion_lock: tokio::sync::Mutex<()>,
     events: broadcast::Sender<WsEvent>,
     service: Mutex<Option<Arc<Service>>>,
@@ -38,7 +37,6 @@ impl FileTasks {
     ) -> Self {
         Self {
             media_actions,
-            completion: Arc::new(tokio::sync::Notify::new()),
             hooks: Arc::new(NativeHooks {
                 platform,
                 audio,
@@ -213,7 +211,6 @@ impl FileTasks {
         let next = Arc::new(Service::with_hooks(
             Arc::new(Changes {
                 events: self.events.clone(),
-                completion: self.completion.clone(),
             }),
             self.hooks.clone(),
         ));
@@ -225,7 +222,7 @@ impl FileTasks {
         client_id: &str,
         kind: FileTaskType,
         ops: Vec<FileTaskOp>,
-    ) -> Result<FileTask> {
+    ) -> Result<TaskRun> {
         if client_id.is_empty() {
             bail!(AccessErrorCode::Unauthorized);
         }
@@ -246,8 +243,7 @@ impl FileTasks {
         kind: FileTaskType,
         ops: Vec<FileTaskOp>,
     ) -> Result<FileTask> {
-        let task = self.create(client_id, kind, ops).await?;
-        self.wait(task).await
+        self.create(client_id, kind, ops).await?.wait().await
     }
     pub async fn run(
         &self,
@@ -255,21 +251,10 @@ impl FileTasks {
         kind: FileTaskType,
         job: impl std::future::Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
     ) -> Result<FileTask> {
-        self.wait(self.service()?.enqueue(client_id, kind, job)?)
-            .await
+        self.service()?.enqueue(client_id, kind, job)?.wait().await
     }
-    async fn wait(&self, task: FileTask) -> Result<FileTask> {
-        let service = self.service()?;
-        wait_for_completion(&self.completion, || {
-            let current = service
-                .get(&task.id)?
-                .ok_or_else(|| anyhow!("file task unavailable"))?;
-            Ok(
-                matches!(current.status, FileTaskStatus::Done | FileTaskStatus::Error)
-                    .then_some(current),
-            )
-        })
-        .await
+    pub fn delete_finished(&self, client_id: &str, ids: Vec<String>) -> Result<bool> {
+        self.service()?.delete_finished(client_id, ids)
     }
     pub async fn copy_to_directory(
         &self,
@@ -333,23 +318,8 @@ pub fn named_directory(directory: &str, name: &str) -> Result<PathBuf> {
     Ok(directory)
 }
 
-async fn wait_for_completion<T>(
-    completion: &tokio::sync::Notify,
-    mut read: impl FnMut() -> Result<Option<T>>,
-) -> Result<T> {
-    loop {
-        let notification = completion.notified();
-        tokio::pin!(notification);
-        notification.as_mut().enable();
-        if let Some(value) = read()? {
-            return Ok(value);
-        }
-        notification.await;
-    }
-}
 struct Changes {
     events: broadcast::Sender<WsEvent>,
-    completion: Arc<tokio::sync::Notify>,
 }
 impl Events for Changes {
     fn changed(&self, task: &FileTask) {
@@ -369,7 +339,6 @@ impl Events for Changes {
             if !task.completed_ops.is_empty() {
                 let _ = self.events.send(WsEvent::volume_changed());
             }
-            self.completion.notify_waiters();
         }
     }
 }

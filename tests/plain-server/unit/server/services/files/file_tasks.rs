@@ -541,6 +541,13 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
 
     let tasks = execute(format!("{{fileTasks(offset:0,limit:20){{{selection}}}}}")).await;
     assert!(tasks["fileTasks"].as_array().unwrap().contains(&deleted["deleteFiles"]));
+    let id = &extracted["extractZip"]["id"];
+    let removal = format!("mutation {{deleteFileTasks(ids:[{id}])}}");
+    assert_eq!(execute(removal.clone()).await["deleteFileTasks"], true);
+    assert_eq!(execute(removal).await["deleteFileTasks"], false);
+    let remaining = execute("{fileTasks(offset:0,limit:20){id}}".to_owned()).await;
+    assert!(!remaining["fileTasks"].as_array().unwrap().iter().any(|task| task["id"] == *id));
+    assert_eq!(std::fs::read(unpacked.join("source.txt")).unwrap(), b"synthetic");
     server.shutdown().await;
 }
 

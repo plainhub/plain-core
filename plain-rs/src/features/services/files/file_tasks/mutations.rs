@@ -46,18 +46,7 @@ impl FileTasks {
         if client_id.is_empty() {
             bail!(AccessErrorCode::Unauthorized);
         }
-        let service = self.service()?;
-        let task = service.rename(client_id, path, destination.clone())?;
-        let current = wait_for_completion(&self.completion, || {
-            let current = service
-                .get(&task.id)?
-                .ok_or_else(|| anyhow!("rename task unavailable"))?;
-            Ok(
-                matches!(current.status, FileTaskStatus::Done | FileTaskStatus::Error)
-                    .then_some(current),
-            )
-        })
-        .await?;
+        let current = self.service()?.rename(client_id, path, destination.clone())?.wait().await?;
         if current.status == FileTaskStatus::Error {
             if current.completed_ops.is_empty() {
                 return Ok(None);

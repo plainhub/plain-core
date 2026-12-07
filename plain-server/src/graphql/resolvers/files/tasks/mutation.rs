@@ -1,5 +1,5 @@
 use super::{FileTaskResult, caller};
-use plain_graphql::{Context, Object, Result};
+use plain_graphql::{Context, ID, Object, Result};
 use plain_rs::features::access::AccessFeature;
 use plain_rs::features::files::tasks::{FileTaskOp, FileTaskType};
 use plain_rs::features::services::files::{archive_operations, file_tasks::FileTasks};
@@ -36,6 +36,11 @@ impl FileTaskMutation {
 
     async fn delete_files(&self, ctx: &Context<'_>, paths: Vec<String>) -> Result<FileTaskResult> {
         selection(ctx, FileTaskType::Delete, paths).await
+    }
+
+    async fn delete_file_tasks(&self, ctx: &Context<'_>, ids: Vec<ID>) -> Result<Option<bool>> {
+        let (client, tasks) = context(ctx)?;
+        Ok(Some(tasks.delete_finished(&client, ids.into_iter().map(|id| id.0).collect())?))
     }
 
     async fn restore_files(&self, ctx: &Context<'_>, paths: Vec<String>) -> Result<FileTaskResult> {

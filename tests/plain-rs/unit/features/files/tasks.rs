@@ -414,3 +414,51 @@ async fn failed_postprocessing_preserves_partial_results_and_stops_remaining_ope
     );
     assert!(!temp.path().join("third-moved").exists());
 }
+
+#[tokio::test]
+async fn deleting_finished_rows_preserves_other_tasks_and_the_completion_receipt() {
+    use tokio::sync::oneshot;
+
+    let service = Service::new(Arc::new(Recorder::default()));
+    let done = service
+        .enqueue("owner", FileTaskType::Restore, async { (vec![], Ok(())) })
+        .unwrap();
+    let failed = service
+        .enqueue("owner", FileTaskType::Restore, async {
+            (vec![], Err(anyhow!("failed fixture")))
+        })
+        .unwrap();
+    let foreign = service
+        .enqueue("other", FileTaskType::Restore, async { (vec![], Ok(())) })
+        .unwrap()
+        .wait()
+        .await
+        .unwrap();
+
+    let (entered, started) = oneshot::channel();
+    let (release, gate) = oneshot::channel();
+    let running = service
+        .enqueue("owner", FileTaskType::Restore, async {
+            entered.send(()).unwrap();
+            gate.await.unwrap();
+            (vec![], Ok(()))
+        })
+        .unwrap();
+    started.await.unwrap();
+    let queued = service
+        .enqueue("owner", FileTaskType::Restore, async { (vec![], Ok(())) })
+        .unwrap();
+
+    assert!(!service.delete_finished("owner", vec![foreign.id.clone()]).unwrap());
+    assert!(!service.delete_finished("owner", vec![running.id.clone(), queued.id.clone()]).unwrap());
+    assert!(service.delete_finished("owner", vec![done.id.clone(), failed.id.clone(), foreign.id.clone()]).unwrap());
+    assert!(service.get(&done.id).unwrap().is_none());
+    assert!(service.get(&failed.id).unwrap().is_none());
+    assert!(service.get(&foreign.id).unwrap().is_some());
+    assert_eq!(done.wait().await.unwrap().status, FileTaskStatus::Done);
+    assert_eq!(failed.wait().await.unwrap().status, FileTaskStatus::Error);
+
+    release.send(()).unwrap();
+    assert_eq!(running.wait().await.unwrap().status, FileTaskStatus::Done);
+    assert_eq!(queued.wait().await.unwrap().status, FileTaskStatus::Done);
+}

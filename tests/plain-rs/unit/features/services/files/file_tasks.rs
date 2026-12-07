@@ -2,62 +2,6 @@ use super::*;
 use crate::test_runtime::Core as ContentServer;
 use plain_libs::serde_json::json;
 
-#[tokio::test(start_paused = true)]
-async fn synchronous_completion_waits_for_notification_without_periodic_reads() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    let notification = Arc::new(tokio::sync::Notify::new());
-    let ready = Arc::new(AtomicBool::new(false));
-    let reads = Arc::new(AtomicUsize::new(0));
-    let (started, pending) = tokio::sync::oneshot::channel();
-    let worker = {
-        let notification = notification.clone();
-        let ready = ready.clone();
-        let reads = reads.clone();
-        tokio::spawn(async move {
-            let mut started = Some(started);
-            wait_for_completion(&notification, || {
-                reads.fetch_add(1, Ordering::SeqCst);
-                if let Some(started) = started.take() {
-                    started.send(()).unwrap();
-                }
-                Ok(ready.load(Ordering::SeqCst).then_some(7))
-            })
-            .await
-        })
-    };
-    pending.await.unwrap();
-    tokio::time::advance(std::time::Duration::from_secs(10)).await;
-    tokio::task::yield_now().await;
-    assert_eq!(reads.load(Ordering::SeqCst), 1);
-    ready.store(true, Ordering::SeqCst);
-    notification.notify_waiters();
-    assert_eq!(worker.await.unwrap().unwrap(), 7);
-    assert_eq!(reads.load(Ordering::SeqCst), 2);
-}
-
-#[tokio::test(start_paused = true)]
-async fn completion_between_state_read_and_wait_is_not_lost() {
-    let notification = tokio::sync::Notify::new();
-    let mut reads = 0;
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        wait_for_completion(&notification, || {
-            reads += 1;
-            if reads == 1 {
-                notification.notify_waiters();
-                Ok(None)
-            } else {
-                Ok(Some("done"))
-            }
-        }),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(result, "done");
-    assert_eq!(reads, 2);
-}
-
 #[tokio::test]
 async fn destructive_path_batches_validate_every_target_before_touching_any_file_or_host() {
     let directory = plain_libs::temporary::tempdir().unwrap();

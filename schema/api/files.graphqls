@@ -181,6 +181,7 @@ extend type Mutation {
 	createZip(paths: [String!]!, target: String!): FileTask!
 	deleteChunks(fileId: String!): Boolean!
 	deleteFiles(paths: [String!]!): FileTask!
+	deleteFileTasks(ids: [ID!]!): Boolean
 	"""
 	Deletes only items in the media Trash. System photos require confirmation on the iPhone.
 	A blank query would match the whole library, and a bulk delete is
