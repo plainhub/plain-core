@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path};
 
 mod paths;
+mod trash_update;
 pub(crate) use paths::{CatalogPath, catalog_at_paths, catalog_under_path, path_ranges, volume_paths, volume_prefix};
 
 pub const COLUMNS: &str = "id,volume_id,path,file_name,kind,file_identity,mime_type,size_bytes,created_at,updated_at,missing,favorited,trashed_at,original_path,duration_ms,width,height,rotation,taken_at,title,artist,album,album_artist,indexed";
@@ -363,6 +364,9 @@ pub(crate) fn change_paths(
     destination: &str,
     change: PathChange,
 ) -> plain_libs::rusqlite::Result<()> {
+    if matches!(change, PathChange::Trash) && trash_update::trash_directory(conn, source, destination)? {
+        return Ok(());
+    }
     let prefix = format!("{}/", source.trim_end_matches('/'));
     let mut rows = catalog_under_path(conn, source, &prefix)?;
     rows.sort_unstable_by(|left, right| left.id.cmp(&right.id));

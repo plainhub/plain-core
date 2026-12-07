@@ -378,3 +378,80 @@ async fn invalid_or_missing_sidecars_never_move_the_payload() {
     assert!(!file.exists());
     assert_eq!(std::fs::read(moved).unwrap(), b"keep");
 }
+
+#[tokio::test]
+async fn directory_trash_rewrites_catalog_paths_without_resampling_file_identity() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let source = directory.path().join("Album Ω");
+    let nested = source.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    let child = nested.join("cover.jpg");
+    let sibling = directory.path().join("Album Ω-extra");
+    for path in [&child, &sibling] {
+        std::fs::write(path, b"test").unwrap();
+    }
+    let paths = [&source, &nested, &child, &sibling].map(|path| path.to_str().unwrap().to_owned());
+    let trash = store(directory.path());
+    let rows = trash.db.record_file_paths(&paths, None).unwrap();
+    let photo = &rows[2];
+    let old_child = child.canonicalize().unwrap().to_str().unwrap().to_owned();
+    trash.db.with_conn(|conn| {
+        conn.execute("UPDATE files SET favorited=1 WHERE id=?1", [&photo.id])?;
+        conn.execute("INSERT INTO tags (id,name,type,created_at,updated_at) VALUES('tag','Fixture',?1,'2026','2026')",
+            [crate::features::enums::DataType::File])?;
+        conn.execute("INSERT INTO tag_relations VALUES('tag',?1,'2026')", [&old_child])?;
+        conn.execute("INSERT INTO image_embeddings VALUES(?1,?2,X'01')", [&photo.id, &old_child])?;
+        conn.execute_batch("CREATE TRIGGER no_identity_resampling BEFORE UPDATE OF file_identity ON files
+            WHEN NEW.trashed_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'must preserve same-volume identity'); END;")
+    }).unwrap();
+
+    let moved = trash.trash_paths(vec![paths[0].clone()]).await.unwrap().remove(0);
+    let new_child = Path::new(&moved).join("nested/cover.jpg");
+    assert!(new_child.is_file());
+    assert!(!source.exists());
+    for row in &rows[..3] {
+        let after = trash.db.file(&row.id).unwrap().unwrap();
+        assert_eq!(after.original_path.as_deref(), Some(row.path.as_str()));
+        assert_eq!(after.file_identity, row.file_identity);
+        assert!(!after.missing);
+    }
+    assert_eq!(trash.db.file(&rows[3].id).unwrap().unwrap().path, rows[3].path);
+    assert!(trash.db.file(&photo.id).unwrap().unwrap().favorited);
+    trash.db.with_conn(|conn| {
+        let tag: String = conn.query_row("SELECT target_key FROM tag_relations WHERE tag_id='tag'", [], |row| row.get(0))?;
+        let embedded: String = conn.query_row("SELECT path FROM image_embeddings WHERE file_id=?1", [&photo.id], |row| row.get(0))?;
+        assert_eq!(Path::new(&tag), new_child);
+        assert_eq!(Path::new(&embedded), new_child);
+        Ok::<_, plain_libs::rusqlite::Error>(())
+    }).unwrap();
+    assert_eq!(trash.trash_count("").unwrap(), 1);
+}
+
+#[tokio::test]
+#[ignore = "local synthetic directory trash benchmark"]
+async fn benchmark_directory_trash_catalog() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let source = directory.path().join("tree");
+    std::fs::create_dir(&source).unwrap();
+    let mut paths = Vec::new();
+    for group in 0..300 {
+        let branch = source.join(format!("group-{group}"));
+        std::fs::create_dir(&branch).unwrap();
+        paths.push(branch.to_str().unwrap().to_owned());
+        for i in 0..100 {
+            let child = branch.join(format!("item-{i}.txt"));
+            std::fs::write(&child, []).unwrap();
+            paths.push(child.to_str().unwrap().to_owned());
+        }
+    }
+    let trash = store(directory.path());
+    trash.db.record_file_paths(&paths, None).unwrap();
+    let started = std::time::Instant::now();
+    trash.trash_paths(vec![source.to_str().unwrap().to_owned()]).await.unwrap();
+    let duration = started.elapsed();
+    assert_eq!(trash.trash_count("").unwrap(), 1);
+    assert_eq!(trash.db.with_conn(|conn| conn.query_row(
+        "SELECT count(*) FROM files WHERE trashed_at IS NOT NULL", [], |row| row.get::<_, i64>(0),
+    )).unwrap(), paths.len() as i64 + 1);
+    eprintln!("directory_trash entries={} elapsed_ms={}", paths.len(), duration.as_millis());
+}
