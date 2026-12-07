@@ -266,10 +266,6 @@ impl MediaActions {
         if result.affected_count != 1 {
             plain_libs::anyhow::bail!("Media provider did not complete the selected file operation");
         }
-        // File restore tasks publish once after all paths are processed.
-        if action != Action::Restore {
-            self.notify_content_changed();
-        }
         Ok(())
     }
 

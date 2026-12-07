@@ -54,22 +54,25 @@ impl FileTasks {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if action == Action::Restore {
-                let count = self.restore_paths(paths, &mut Vec::new()).await?;
-                let _ = self.events.send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
-                count
+                self.restore_paths(paths, &mut Vec::new()).await?
             } else {
                 self.purge_media_paths(paths).await?
             }
         };
         if count != 0 {
+            self.notify_content_changed();
             crate::features::services::files::catalog_events::publish(&self.events, [kind.kind()]);
         }
         Ok(MediaActionReceipt::completed(count.try_into()?))
     }
 
     pub async fn trash_paths(&self, paths: Vec<String>) -> Result<usize> {
-        self.trash_paths_with_media_type(paths, None, &mut Vec::new())
-            .await
+        let mut done = Vec::new();
+        let result = self.trash_paths_with_media_type(paths, None, &mut done).await;
+        if !done.is_empty() {
+            self.notify_content_changed();
+        }
+        result
     }
 
     pub async fn trash_selection(
@@ -140,9 +143,6 @@ impl FileTasks {
             self.hooks
                 .duration_cache
                 .invalidate_paths(&[], &[root.clone()])?;
-            let _ = self
-                .events
-                .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
             let prefs = self.hooks.prefs.clone();
             self.hooks
                 .audio
@@ -263,9 +263,6 @@ impl FileTasks {
             .authorize(&item.path.to_string_lossy(), true)
             .await?;
         trash.delete_trash_by_path(&item.id).await?;
-        let _ = self
-            .events
-            .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
         Ok(true)
     }
 
@@ -275,20 +272,48 @@ impl FileTasks {
         limit: usize,
         query: String,
     ) -> Result<Vec<plain_libs::filesystem::record::FileRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         let db = self.hooks.platform.db.clone();
         let provider = self.provider_trash().await?.into_iter().map(|(row, _)| row).collect();
         let rows = tokio::task::spawn_blocking(move || {
-            let trash = Trash::new(db);
-            trash.list_with(provider, offset, limit, &query)
+            Trash::new(db).list_with(provider, 0, usize::MAX, &query)
         })
         .await??;
         let platform = &self.hooks.platform;
-        let paths = rows.iter().map(|row| row.path.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        platform.authorize_metadata_paths(&paths).await?;
-        let excluded = platform.protected_files();
-        tokio::task::spawn_blocking(move || rows.into_iter().map(|row| {
-            Ok(excluded.file_row(&row.path, row.name().to_owned(), true)?)
-        }).collect()).await?
+        let mut candidates = rows.into_iter();
+        let mut skip = offset;
+        let mut records = Vec::new();
+        while records.len() < limit {
+            let batch: Vec<_> = candidates.by_ref()
+                .take(skip.saturating_add(limit - records.len()))
+                .collect();
+            if batch.is_empty() {
+                break;
+            }
+            let paths = batch.iter().map(|row| row.path.to_string_lossy().into_owned()).collect::<Vec<_>>();
+            platform.authorize_metadata_paths(&paths).await?;
+            let excluded = platform.protected_files();
+            (skip, records) = tokio::task::spawn_blocking(move || {
+                for row in batch {
+                    let result = if skip > 0 {
+                        std::fs::symlink_metadata(&row.path).map(|_| None)
+                    } else {
+                        excluded.file_row(&row.path, row.name().to_owned(), true).map(Some)
+                    };
+                    match result {
+                        Ok(Some(record)) => records.push(record),
+                        Ok(None) => skip -= 1,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok((skip, records))
+            })
+            .await??;
+        }
+        Ok(records)
     }
     pub async fn trash_count(&self, query: String) -> Result<usize> {
         let db = self.hooks.platform.db.clone();

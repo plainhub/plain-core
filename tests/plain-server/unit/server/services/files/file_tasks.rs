@@ -637,3 +637,72 @@ async fn android_provider_restore_notifies_content_once() {
     let _ = worker.await;
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn trash_and_delete_batches_notify_only_on_completion() {
+    let temp = plain_libs::temporary::tempdir().unwrap();
+    let server = ContentServer::open(&temp.path().join("core")).unwrap();
+    let native = server.native_graphql().unwrap();
+    let execute = |document: String| {
+        let native = &native;
+        async move {
+            let response = native.execute(plain_graphql::Request::new(document)).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            response.data.into_json().unwrap()
+        }
+    };
+    let paths = ["first.txt", "second.txt"].map(|name| {
+        let path = temp.path().join(name);
+        std::fs::write(&path, b"fixture").unwrap();
+        path
+    });
+    let mut events = server.runtime_state().events.subscribe();
+    let trash = execute(format!("mutation {{trashFiles(paths:{}){{status}}}}", json!(paths))).await;
+    assert_eq!(trash["trashFiles"]["status"], "DONE", "{trash}");
+    let mut trash_updates = 0;
+    while let Ok(event) = events.try_recv() {
+        trash_updates += usize::from(event.event_type == "CONTENT_CHANGED");
+    }
+    let rows = execute("{trashedFiles(query:\"\",offset:0,limit:10){path}}".to_owned()).await;
+    let paths = rows["trashedFiles"].as_array().unwrap().iter()
+        .map(|row| row["path"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(paths.len(), 2);
+    let removed = execute(format!("mutation {{deleteFiles(paths:{}){{status completedPaths}}}}", json!(paths))).await;
+    assert_eq!(removed["deleteFiles"]["status"], "DONE", "{removed}");
+    assert_eq!(removed["deleteFiles"]["completedPaths"], json!(paths));
+    let mut delete_updates = 0;
+    while let Ok(event) = events.try_recv() {
+        delete_updates += usize::from(event.event_type == "CONTENT_CHANGED");
+    }
+    assert_eq!((trash_updates, delete_updates), (1, 1));
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn trashed_files_skips_missing_paths_before_pagination() {
+    let temp = plain_libs::temporary::tempdir().unwrap();
+    let server = ContentServer::open(&temp.path().join("core")).unwrap();
+    let native = server.native_graphql().unwrap();
+    let execute = |document: String| {
+        let native = &native;
+        async move {
+            let response = native.execute(plain_graphql::Request::new(document)).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            response.data.into_json().unwrap()
+        }
+    };
+    let paths = ["a-gone.txt", "b-present.txt", "c-present.txt"].map(|name| {
+        let path = temp.path().join(name);
+        std::fs::write(&path, b"fixture").unwrap();
+        path
+    });
+    let trash = execute(format!("mutation {{trashFiles(paths:{}){{status}}}}", json!(paths))).await;
+    assert_eq!(trash["trashFiles"]["status"], "DONE", "{trash}");
+    let rows = execute("{trashedFiles(query:\"\",offset:0,limit:10){path}}".to_owned()).await;
+    std::fs::remove_file(rows["trashedFiles"][0]["path"].as_str().unwrap()).unwrap();
+    for (offset, name) in ["b-present.txt", "c-present.txt"].into_iter().enumerate() {
+        let rows = execute(format!("{{trashedFiles(query:\"\",offset:{offset},limit:1){{name}}}}")).await;
+        assert_eq!(rows["trashedFiles"], json!([{"name":name}]));
+    }
+    server.shutdown().await;
+}
