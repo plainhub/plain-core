@@ -15,6 +15,10 @@ pub struct Link {
 impl Link {
     pub fn parse(raw: &str) -> Result<(Self, String)> {
         let url = http_client::Url::parse(raw)?;
+        ensure!(url.query().is_none(), "Invalid share URL");
+        Self::from_url(&url)
+    }
+    pub(crate) fn from_url(url: &http_client::Url) -> Result<(Self, String)> {
         let segments: Vec<_> = url
             .path_segments()
             .into_iter()
@@ -25,7 +29,6 @@ impl Link {
             url.scheme() == "https"
                 && url.username().is_empty()
                 && url.password().is_none()
-                && url.query().is_none()
                 && segments.len() >= 2
                 && segments[0] == "s"
                 && !segments[1].is_empty(),
@@ -101,9 +104,8 @@ impl Link {
         ensure!(key.len() == 32, "Invalid share token");
         Ok(key)
     }
-    pub fn request(&self, relative_path: Option<&str>) -> Result<Vec<u8>> {
-        let query = "query($relativePath: String) { sharedInfo(relativePath: $relativePath) { name readOnly requiresPassword expiresAt urlToken entries { name relativePath isDir size mimeType hasThumb createdAt updatedAt } } }";
-        let body = json!({"query":query,"variables":{"relativePath":relative_path}}).to_string();
+    pub(crate) fn request(&self, query: &str, variables: Value) -> Result<Vec<u8>> {
+        let body = json!({"query":query,"variables":variables}).to_string();
         crate::infrastructure::transport::http_request::encrypt(
             &self.key()?,
             "/guest_graphql",
@@ -111,7 +113,7 @@ impl Link {
         )
         .map_err(|_| plain_libs::anyhow::anyhow!("Cannot encrypt shared request"))
     }
-    pub fn response(&self, request: &[u8], bytes: &[u8]) -> Result<Info> {
+    pub(crate) fn response(&self, request: &[u8], bytes: &[u8]) -> Result<Value> {
         let plain = crate::infrastructure::transport::http_response::Context::new(request)
             .decrypt(&self.key()?, bytes)
             .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid shared response authentication"))?;
@@ -126,15 +128,9 @@ impl Link {
                 error["message"].as_str().unwrap_or("Share request failed")
             );
         }
-        let info: Info =
-            plain_libs::serde_json::from_value(response["data"]["sharedInfo"].clone())?;
-        ensure!(
-            plain_libs::utils::base64::base64_decode_checked(&info.url_token)?.len() == 32,
-            "Invalid shared file token"
-        );
-        Ok(info)
+        Ok(response["data"]["sharedInfo"].clone())
     }
-    pub fn file_url(&self, url_token: &str, relative_path: &str, zip: bool) -> Result<String> {
+    pub fn file_url(&self, url_token: &str, relative_path: &str) -> Result<http_client::Url> {
         let key = plain_libs::utils::base64::base64_decode_checked(url_token)?;
         ensure!(key.len() == 32, "Invalid shared file token");
         let id = crate::features::files::resource_link::seal(
@@ -145,9 +141,9 @@ impl Link {
                 id: relative_path.into(),
             },
         )?;
-        let mut url = self.url(if zip { "/zip/dir" } else { "/fs" })?;
+        let mut url = self.url("/fs")?;
         url.query_pairs_mut().append_pair("id", &id);
-        Ok(url.to_string())
+        Ok(url)
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -157,8 +153,6 @@ pub struct File {
     pub relative_path: String,
     pub is_dir: bool,
     pub size: i64,
-    pub mime_type: String,
-    pub has_thumb: bool,
     pub created_at: Option<crate::infrastructure::types::Instant>,
     pub updated_at: crate::infrastructure::types::Instant,
 }
@@ -166,10 +160,7 @@ pub struct File {
 #[serde(rename_all = "camelCase")]
 pub struct Info {
     pub name: String,
-    pub read_only: bool,
-    pub requires_password: bool,
     pub expires_at: Option<crate::infrastructure::types::Instant>,
-    pub url_token: String,
     pub entries: Vec<File>,
 }
 #[cfg(test)]

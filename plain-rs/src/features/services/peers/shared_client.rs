@@ -4,8 +4,12 @@ use crate::features::files::shares::client::Info;
 use crate::features::files::shares::client::Link;
 use crate::runtime::Runtime as CoreRuntime;
 use plain_libs::anyhow::{Result, ensure};
+use plain_libs::protocols::http_client;
 use plain_libs::serde_json::{Value, json};
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 fn add(
     links: &mut Vec<Link>,
     seen: &mut HashSet<(String, u16)>,
@@ -86,9 +90,14 @@ fn discovery_candidates(
         }
     }
 }
-pub async fn fetch(state: &CoreRuntime, link: &Link, path: Option<&str>) -> Result<Info> {
+async fn guest_query(
+    state: &CoreRuntime,
+    link: &Link,
+    query: &str,
+    variables: Value,
+) -> Result<Value> {
     let _permit = state.lan.capacity.clone().acquire_owned().await?;
-    let request = link.request(path)?;
+    let request = link.request(query, variables)?;
 
     let response = state
         .lan
@@ -109,6 +118,13 @@ pub async fn fetch(state: &CoreRuntime, link: &Link, path: Option<&str>) -> Resu
         crate::features::services::peers::peer_lan::limited(response, 4 * 1024 * 1024).await?;
     link.response(&request, &bytes)
 }
+async fn fetch(state: &CoreRuntime, link: &Link, path: Option<&str>) -> Result<Info> {
+    let query = "query($relativePath: String) { sharedInfo(relativePath: $relativePath) { name expiresAt entries { name relativePath isDir size createdAt updatedAt } } }";
+    Ok(plain_libs::serde_json::from_value(
+        guest_query(state, link, query, json!({"relativePath": path})).await?,
+    )?)
+}
+
 async fn browse_current(
     state: &CoreRuntime,
     id: &str,
@@ -225,15 +241,9 @@ pub async fn files(
 ) -> Result<plain_libs::serde_json::Value> {
     use plain_libs::filesystem::record::FileRecord;
     #[derive(serde::Serialize)]
-    struct File {
-        #[serde(flatten)]
-        record: FileRecord,
-        url: String,
-    }
-    #[derive(serde::Serialize)]
     struct Page {
         count: usize,
-        items: Vec<File>,
+        items: Vec<FileRecord>,
     }
     let (link, path) = Link::parse(&input.root)?;
     input.root = format!("/{path}");
@@ -264,22 +274,72 @@ pub async fn files(
         });
     }
     let page = plan.records_page(records);
-    let items = page
-        .items
-        .into_iter()
-        .map(|record| -> Result<_> {
-            let (_, path) = Link::parse(&record.path)?;
-            let url = format!(
-                "{}&action=DOWNLOAD",
-                link.file_url(&info.url_token, &path, false)?
-            );
-            Ok(File { record, url })
-        })
-        .collect::<Result<Vec<_>>>()?;
     Ok(plain_libs::serde_json::to_value(Page {
         count: page.count,
-        items,
+        items: page.items,
     })?)
+}
+
+pub(crate) async fn resource_url(
+    state: &CoreRuntime,
+    raw: &str,
+    keys: &mut HashMap<String, String>,
+    allow_thumbnail: bool,
+) -> Result<Option<http_client::Url>> {
+    let Ok(url) = http_client::Url::parse(raw) else {
+        return Ok(None);
+    };
+    let Ok((link, path)) = Link::from_url(&url) else {
+        return Ok(None);
+    };
+    ensure!(!path.is_empty(), "Shared entry path required");
+    let fields: Vec<_> = url.query_pairs().collect();
+    let value = |name: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_ref())
+    };
+    let version = match (fields.len(), value("action"), value("size"), value("v")) {
+        (0, _, _, _) => None,
+        (3, Some("PREVIEW"), Some("SM"), Some(version)) if allow_thumbnail => {
+            Some(version.parse::<i64>()?)
+        }
+        _ => plain_libs::anyhow::bail!("Invalid shared preview request"),
+    };
+    let key = match keys.entry(link.page_url.clone()) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            let info = request(
+                state,
+                guest_query(state, &link, "{ sharedInfo { urlToken } }", json!({})),
+            )
+            .await?;
+            entry.insert(
+                info["urlToken"]
+                    .as_str()
+                    .ok_or_else(|| plain_libs::anyhow::anyhow!("Missing shared file token"))?
+                    .to_owned(),
+            )
+        }
+    };
+    let mut target = link.file_url(key, &path)?;
+    let mut query = target.query_pairs_mut();
+    query.append_pair(
+        "action",
+        if version.is_some() {
+            "PREVIEW"
+        } else {
+            "DOWNLOAD"
+        },
+    );
+    if let Some(version) = version {
+        query
+            .append_pair("size", "SM")
+            .append_pair("v", &version.to_string());
+    }
+    drop(query);
+    Ok(Some(target))
 }
 
 #[cfg(test)]

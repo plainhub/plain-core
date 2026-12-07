@@ -354,18 +354,22 @@ async fn generic_downloads_use_remote_file_urls_and_preserve_pinning_and_managem
     std::fs::create_dir(&directory).unwrap();
     let bytes: Vec<u8> = (0..128 * 1024).map(|index| (index % 251) as u8).collect();
     std::fs::write(directory.join("source.bin"), &bytes).unwrap();
-    let response = fixture.local.native_graphql().unwrap().execute_peer_scoped(&fixture.peer.id, plain_graphql::Request::new("query($root:String!){files(root:$root,query:\"\",offset:0,limit:10,sortBy:NAME_ASC){name url}}").variables(plain_graphql::Variables::from_json(plain_libs::serde_json::json!({"root":directory.to_str().unwrap()}))), Default::default(), std::time::Duration::from_secs(30)).await.unwrap();
+    let response = fixture.local.native_graphql().unwrap().execute_peer_scoped(&fixture.peer.id, plain_graphql::Request::new("query($root:String!){files(root:$root,query:\"\",offset:0,limit:10,sortBy:NAME_ASC){name path}}").variables(plain_graphql::Variables::from_json(plain_libs::serde_json::json!({"root":directory.to_str().unwrap()}))), Default::default(), std::time::Duration::from_secs(30)).await.unwrap();
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let data = response.data.into_json().unwrap();
-    let reference = data["files"][0]["url"].as_str().unwrap();
-    assert!(reference.starts_with("/fs?"));
+    let reference = data["files"][0]["path"].as_str().unwrap();
     let state = fixture.local.runtime_state();
     let route = state
         .managed_resources
         .route(&state, &fixture.peer.id)
         .await
         .unwrap();
-    let url = route.base.join(reference).unwrap().to_string();
+    let id = plain_rs::features::files::resource_link::seal(
+        &plain_rs::features::files::resource_link::Scope::Session(route.client_id.clone()),
+        &route.url_key,
+        &plain_rs::features::files::resource_link::Resource::reference(reference),
+    ).unwrap();
+    let url = route.base.join(&plain_rs::features::services::files::links::download_url(&id)).unwrap().to_string();
     let target = fixture.root.path().join("saved");
     let id = resource_download(&fixture, &url, &target).await;
     let completed = terminal_download(&fixture, &id).await;

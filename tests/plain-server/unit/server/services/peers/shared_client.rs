@@ -24,7 +24,7 @@ async fn authenticated_main_browse_caches_and_queues_real_tls_files_without_host
     let row = save_card(&state, &expected);
     let client = http_client::builder().build().unwrap();
     let link = Link::new("127.0.0.1", port, "fixture", &expected.url_token).unwrap();
-    let query = "query($root:String!){files(root:$root,query:\"\",offset:0,limit:10,sortBy:NAME_ASC){name path url size updatedAt}}";
+    let query = "query($root:String!){files(root:$root,query:\"\",offset:0,limit:10,sortBy:NAME_ASC){name path size updatedAt}}";
     let variables = json!({"root":link.page_url});
     assert_eq!(
         client
@@ -41,6 +41,7 @@ async fn authenticated_main_browse_caches_and_queues_real_tls_files_without_host
     assert!(response.get("errors").is_none(), "{response}");
     let file = &response["data"]["files"][0];
     assert_eq!(file["name"], "a 中文.txt");
+    assert!(!file.as_object().unwrap().contains_key("url"));
     assert_eq!(file["size"], 8);
     assert_eq!(file["updatedAt"], "2026-01-01T00:00:00.000Z");
     let changed = plain_rs::infrastructure::db::chat_store::messages::get(&state.db, &row.id)
@@ -50,12 +51,17 @@ async fn authenticated_main_browse_caches_and_queues_real_tls_files_without_host
     assert_eq!(card["value"]["name"], "current");
     assert!(card["value"]["expiresAt"].is_null());
     let previews = directory.path().join("previews");
-    let cached=graphql_http_variables(server.port,&token,"mutation($src:String!,$directory:String!){copyFileToDirectory(src:$src,directory:$directory,name:\"preview.txt\")}",json!({"src":file["url"],"directory":previews})).await;
+    let cached=graphql_http_variables(server.port,&token,"mutation($src:String!,$directory:String!){copyFileToDirectory(src:$src,directory:$directory,name:\"preview.txt\")}",json!({"src":file["path"],"directory":previews})).await;
     assert!(cached.get("errors").is_none(), "{cached}");
     assert_eq!(
         std::fs::read(cached["data"]["copyFileToDirectory"].as_str().unwrap()).unwrap(),
         b"download"
     );
+    let mut thumbnail = http_client::Url::parse(file["path"].as_str().unwrap()).unwrap();
+    thumbnail.set_query(Some("v=1767225600000&size=SM&action=PREVIEW"));
+    let preview = graphql_http_variables(server.port, &token, "mutation($src:String!,$directory:String!){copyFileToDirectory(src:$src,directory:$directory,name:\"thumbnail\")}", json!({"src":thumbnail.as_str(),"directory":previews})).await;
+    assert!(preview.get("errors").is_none(), "{preview}");
+    assert_eq!(std::fs::read(preview["data"]["copyFileToDirectory"].as_str().unwrap()).unwrap(), b"thumbnail");
     let repeated = graphql_http_variables(server.port, &token, query, variables).await;
     assert!(repeated.get("errors").is_none(), "{repeated}");
     let link = Link::new(
@@ -69,13 +75,17 @@ async fn authenticated_main_browse_caches_and_queues_real_tls_files_without_host
     let queued = graphql_http_variables(
         server.port,
         &token,
-        "mutation($input: DownloadInput!) { createDownload(input: $input) { id } }",
+        "mutation($input: DownloadInput!) { createDownload(input: $input) { id source { ... on ResourceDownloadSource { urls } } } }",
         json!({"input":{"resources":{
-            "urls":[format!("{}&action=DOWNLOAD", link.file_url(&plain_libs::utils::base64::base64_encode(&[8;32]), "root", false).unwrap())],
+            "urls":[link.directory_url("root").unwrap()],
             "targetDir":target.to_str().unwrap()
         }}}),
     ).await;
     assert!(queued.get("errors").is_none(), "{queued}");
+    let source = queued["data"]["createDownload"]["source"]["urls"][0].as_str().unwrap();
+    let source = http_client::Url::parse(source).unwrap();
+    assert_eq!(source.path(), "/fs");
+    assert!(source.fragment().is_none());
     let id = queued["data"]["createDownload"]["id"].as_str().unwrap();
     let mut changed = state.downloads.changed.subscribe();
     let completed = tokio::time::timeout(Duration::from_secs(5), async {

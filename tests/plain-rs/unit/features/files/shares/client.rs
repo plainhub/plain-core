@@ -1,5 +1,4 @@
 use super::*;
-use plain_libs::protocols::http_client;
 #[test]
 fn guest_wire_and_file_ids_use_existing_xchacha_contract_and_exact_query_encoding() {
     let link = Link::new(
@@ -10,8 +9,8 @@ fn guest_wire_and_file_ids_use_existing_xchacha_contract_and_exact_query_encodin
     )
     .unwrap();
     assert!(link.page_url.starts_with("https://[::1]:8443/s/share"));
-    let first = link.request(Some("folder/quoted\" 中文%")).unwrap();
-    let second = link.request(None).unwrap();
+    let first = link.request("query($relativePath: String) { sharedInfo(relativePath: $relativePath) { urlToken } }", json!({"relativePath":"folder/quoted\" 中文%"})).unwrap();
+    let second = link.request("{ sharedInfo { urlToken } }", json!({})).unwrap();
     assert_ne!(&first[..24], &second[..24]);
     let plain = String::from_utf8(
         crate::infrastructure::transport::http_request::decrypt_raw(
@@ -40,10 +39,8 @@ fn guest_wire_and_file_ids_use_existing_xchacha_contract_and_exact_query_encodin
         .file_url(
             &plain_libs::utils::base64::base64_encode(&[8; 32]),
             "folder/+/?#中文%",
-            false,
         )
         .unwrap();
-    let url = http_client::Url::parse(&url).unwrap();
     let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
     assert!(!query.contains_key("sid"));
     let (scope, payload) = crate::features::files::resource_link::parse(&query["id"]).unwrap();
@@ -59,7 +56,7 @@ fn guest_wire_and_file_ids_use_existing_xchacha_contract_and_exact_query_encodin
             id: "folder/+/?#中文%".into()
         }
     );
-    assert!(link.file_url("bad", "", false).is_err());
+    assert!(link.file_url("bad", "").is_err());
     for host in ["localhost/path", "evil@localhost", "a,b", "a?b", "a\\b"] {
         assert!(
             Link::new(
@@ -73,7 +70,7 @@ fn guest_wire_and_file_ids_use_existing_xchacha_contract_and_exact_query_encodin
     }
 }
 #[test]
-fn guest_response_never_accepts_unauthenticated_data_or_invalid_file_tokens() {
+fn guest_response_never_accepts_unauthenticated_data() {
     let link = Link::new(
         "localhost",
         443,
@@ -82,7 +79,7 @@ fn guest_response_never_accepts_unauthenticated_data_or_invalid_file_tokens() {
     )
     .unwrap();
     let plain=json!({"data":{"sharedInfo":{"name":"share","readOnly":true,"requiresPassword":false,"expiresAt":null,"urlToken":plain_libs::utils::base64::base64_encode(&[8;32]),"entries":[]}}}).to_string();
-    let request = link.request(None).unwrap();
+    let request = link.request("{ sharedInfo { urlToken } }", json!({})).unwrap();
     let context = crate::infrastructure::transport::http_response::Context::new(&request);
     assert!(link.response(&request, plain.as_bytes()).is_err());
     assert_eq!(
@@ -91,7 +88,7 @@ fn guest_response_never_accepts_unauthenticated_data_or_invalid_file_tokens() {
             &context.encrypt(&[7; 32], plain.as_bytes()).unwrap()
         )
         .unwrap()
-        .name,
+        ["name"],
         "share"
     );
     assert!(

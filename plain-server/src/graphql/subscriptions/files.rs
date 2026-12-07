@@ -120,7 +120,6 @@ fn batches(
         }
         bytes += size;
         batch.items.push(File {
-            resource_url: None,
             permission: item.permission,
             file_id: (!item.file_id.is_empty()).then(|| item.file_id.into()),
             name: item.name,

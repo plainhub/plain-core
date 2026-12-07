@@ -18,6 +18,12 @@ use fixtures::*;
 async fn discovery_selects_complete_matching_records_and_safe_ipv6_urls() {
     let (_directory, core, _) = root();
     let state = core.runtime_state();
+    for url in [
+        "https://example.invalid/s/manual.pdf",
+        "https://example.invalid/s/manual.pdf#installation",
+    ] {
+        assert!(resource_url(&state, url, &mut Default::default(), true).await.unwrap().is_none());
+    }
     let expected = card(443);
     let mut links = vec![];
     let mut seen = HashSet::new();
@@ -38,8 +44,7 @@ async fn discovery_selects_complete_matching_records_and_safe_ipv6_urls() {
     let url = link
         .file_url(
             &plain_libs::utils::base64::base64_encode(&[8; 32]),
-            "folder/file",
-            false,
+            "folder/file"
         )
         .unwrap();
     assert!(download_url(&state, &format!("{url}&action=DOWNLOAD")).is_ok());
@@ -270,8 +275,7 @@ async fn generic_preview_copy_reuses_named_thumbnail_bytes_without_reusing_obsol
     let url = link
         .file_url(
             &plain_libs::utils::base64::base64_encode(&[8; 32]),
-            "folder/ +?#中文%",
-            false,
+            "folder/ +?#中文%"
         )
         .unwrap();
     let target = directory.path().join("previews");

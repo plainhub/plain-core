@@ -121,8 +121,7 @@ async fn enqueue(
         "{}&action=DOWNLOAD",
         link.file_url(
             &plain_libs::utils::base64::base64_encode(&[8; 32]),
-            path,
-            false
+            path
         )
         .unwrap()
     );

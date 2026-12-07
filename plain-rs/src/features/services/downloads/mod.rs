@@ -32,7 +32,7 @@ pub fn target_directory(state: &CoreRuntime, target: &str) -> Result<String> {
 
 pub async fn create(
     state: &CoreRuntime,
-    source: Source,
+    mut source: Source,
     target: Option<String>,
     zip_name: Option<String>,
 ) -> Result<Download> {
@@ -48,10 +48,6 @@ pub async fn create(
                 urls.iter().collect::<std::collections::HashSet<_>>().len() == urls.len(),
                 "Duplicate download resource"
             );
-            for url in urls {
-                resources::url(state, url)?;
-            }
-            peers = resources::access::prepare(state, urls)?;
             let target = target_directory(
                 state,
                 target
@@ -97,7 +93,8 @@ pub async fn create(
                 crate::infrastructure::db::chat_store::peers::get(&state.db, peer_id)?
                     .ok_or_else(|| plain_libs::anyhow::anyhow!("Peer unavailable"))?,
             );
-            let (_, files) = chat::files(state, message_id, peer_id, file_ids, &Default::default())?;
+            let (_, files) =
+                chat::files(state, message_id, peer_id, file_ids, &Default::default())?;
             let title = files[0].name.clone();
             attachments = files;
             (
@@ -106,6 +103,20 @@ pub async fn create(
             )
         }
     };
+    if let Source::Resources { urls } = &mut source {
+        let mut keys = std::collections::HashMap::new();
+        for url in urls.iter_mut() {
+            if let Some(target) = crate::features::services::peers::shared_client::resource_url(
+                state, url, &mut keys, false,
+            )
+            .await?
+            {
+                *url = target.to_string();
+            }
+            resources::url(state, url)?;
+        }
+        peers = resources::access::prepare(state, urls)?;
+    }
     state
         .downloads
         .create(source, target, zip_name, title, peers, attachments)

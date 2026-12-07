@@ -13,7 +13,15 @@ pub async fn copy(
     tokio::spawn(async move {
         let _cache = state.cache_changes.read().await;
         plain_libs::anyhow::ensure!(!*state.stop.borrow(), "Rust core stopped");
-        let cached = if let Some(url) = shared_resource(&source) {
+        let shared = crate::features::services::peers::shared_client::resource_url(
+            &state,
+            &source,
+            &mut Default::default(),
+            true,
+        )
+        .await?
+        .or_else(|| shared_resource(&source));
+        let cached = if let Some(url) = shared {
             let thumbnail = url
                 .query_pairs()
                 .any(|(key, value)| key == "action" && value == "PREVIEW");
@@ -21,7 +29,7 @@ pub async fn copy(
                 state
                     .remote_cache
                     .download(
-                        &source,
+                        url.as_str(),
                         &name,
                         thumbnail.then_some(source.as_str()),
                         state.stop.clone(),

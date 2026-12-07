@@ -128,5 +128,14 @@ async fn guest_password_protects_entries_and_file_credentials() {
     assert_eq!(data["sharedInfo"]["entries"][0]["name"], "public.txt");
     assert_eq!(data["sharedInfo"]["entries"][0]["size"], 8);
     assert_eq!(data["sharedInfo"]["urlToken"], row.url_token);
+    assert!(!schema.execute("{sharedInfo{urlToken}}").await.errors.is_empty());
+    // Malformed stored paths only affect a query that actually lists entries.
+    server.runtime_state().db.with_conn(|conn| {
+        conn.execute("UPDATE shares SET data = ?1 WHERE id = ?2", ("not json", &row.id))
+    }).unwrap();
+    let result = schema.execute("{sharedInfo(password:\"secret\"){urlToken}}").await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.data.into_json().unwrap()["sharedInfo"]["urlToken"], row.url_token);
+    assert!(!schema.execute("{sharedInfo(password:\"secret\"){entries{name}}}").await.errors.is_empty());
     server.shutdown().await;
 }

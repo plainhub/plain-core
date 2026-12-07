@@ -345,7 +345,6 @@ async fn read_page(ctx: &Context<'_>, request: Request) -> Result<Value, String>
 
 fn file(item: &Value) -> File {
     File {
-        resource_url: item["url"].as_str().map(str::to_owned),
         permission: text(item, "permission"),
         file_id: item["mediaId"]
             .as_str()

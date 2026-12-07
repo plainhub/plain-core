@@ -41,7 +41,6 @@ type File {
 	size: Long!
 	isDir: Boolean!
 	childCount: Int!
-	url: String!
 	isSystem: Boolean!
 }
 

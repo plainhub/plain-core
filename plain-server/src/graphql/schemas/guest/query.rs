@@ -53,10 +53,14 @@ impl Query {
         }
         let id = guest.id.clone();
         let path = relative_path.unwrap_or_default();
-        let (share, roots) = tokio::task::spawn_blocking(move || service.browse(&id, &path))
-            .await
-            .map_err(|e| plain_graphql::Error::from(e))?
-            .map_err(|e| plain_graphql::Error::from(e))?;
+        let (share, roots) = if path.is_empty() && !ctx.look_ahead().field("entries").exists() {
+            (share, Vec::new())
+        } else {
+            tokio::task::spawn_blocking(move || service.browse(&id, &path))
+                .await
+                .map_err(plain_graphql::Error::from)?
+                .map_err(plain_graphql::Error::from)?
+        };
         let mut entries = Vec::new();
         for root in roots {
             let name = root

@@ -67,6 +67,10 @@ pub(super) async fn tls() -> (
                 started.notify_one();
                 release.notified().await;
             }
+            if request["query"] == "{ sharedInfo { urlToken } }" {
+                let info = json!({"data":{"sharedInfo":{"urlToken":plain_libs::utils::base64::base64_encode(&[8;32])}}});
+                return plain_rs::infrastructure::transport::http_response::Context::new(&body).encrypt(&[7;32], info.to_string().as_bytes()).unwrap();
+            }
             let info = json!({"data":{"sharedInfo":{"name":"current","readOnly":true,"requiresPassword":false,"expiresAt":null,"urlToken":plain_libs::utils::base64::base64_encode(&[8;32]),"entries":[{"name":"a 中文.txt","relativePath":"folder/ +?#中文%","isDir":false,"size":8,"mimeType":"text/plain","hasThumb":false,"createdAt":null,"updatedAt":"2026-01-01T00:00:00.000Z"}]}}});
             plain_rs::infrastructure::transport::http_response::Context::new(&body).encrypt(&[7;32], info.to_string().as_bytes()).unwrap()
         }
@@ -88,6 +92,10 @@ pub(super) async fn tls() -> (
             return plain_libs::axum::Json(json!({"entry":entry,"children":if root { vec![child] } else { vec![] }})).into_response();
         }
         assert_eq!(resource.id,"folder/ +?#中文%");
+        if params.get("action").map(String::as_str) == Some("PREVIEW") {
+            assert_eq!(params.get("size").or_else(|| params.get("s")).map(String::as_str), Some("SM"));
+            return "thumbnail".into_response();
+        }
         "download".into_response()
     }));
     let task = tokio::spawn(async move {
