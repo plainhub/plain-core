@@ -119,7 +119,6 @@ async fn whole_selection_preflight_case(sdk: bool) {
             .create(
                 &client,
                 kind,
-                "whole-selection",
                 vec![
                     FileTaskOp {
                         src: source.to_string_lossy().into_owned(),

@@ -47,7 +47,6 @@ async fn owned_services_execute_multi_op_copy_and_directory_move_with_exact_cumu
         .create(
             "owner",
             FileTaskType::Copy,
-            "copy",
             vec![
                 op(&a, &temp.path().join("a-copy")),
                 op(&b, &temp.path().join("b-copy")),
@@ -77,7 +76,6 @@ async fn owned_services_execute_multi_op_copy_and_directory_move_with_exact_cumu
         .create(
             "owner",
             FileTaskType::Move,
-            "move",
             vec![op(&directory, &temp.path().join("moved"))],
         )
         .unwrap();
@@ -114,7 +112,6 @@ async fn bounded_admission_never_records_a_rejected_task() {
         match service.create(
             "owner",
             FileTaskType::Copy,
-            "copy",
             vec![op(&temp.path().join("absent"), &temp.path().join("out"))],
         ) {
             Ok(_) => {
@@ -141,7 +138,6 @@ fn a_closed_worker_queue_rejects_new_work_without_queued_records() {
             .create(
                 "owner",
                 FileTaskType::Copy,
-                "copy",
                 vec![FileTaskOp {
                     src: "/synthetic/source".into(),
                     dst: "/synthetic/destination".into(),
@@ -174,7 +170,6 @@ async fn completed_operations_keep_resolved_collision_paths_when_native_scan_fai
         .create(
             "owner",
             FileTaskType::Copy,
-            "copy",
             vec![op(&source, &target)],
         )
         .unwrap();
@@ -228,7 +223,6 @@ async fn permission_revoked_after_measurement_prevents_physical_execution() {
         .create(
             "owner",
             FileTaskType::Move,
-            "move",
             vec![op(&source, &target)],
         )
         .unwrap();
@@ -251,7 +245,6 @@ async fn special_files_fail_without_blocking_the_worker() {
         .create(
             "owner",
             FileTaskType::Copy,
-            "copy",
             vec![op(&source, &target)],
         )
         .unwrap();
@@ -273,7 +266,6 @@ async fn tasks_are_lost_when_the_service_is_recreated_and_failures_are_not_retri
         .create(
             "owner",
             FileTaskType::Move,
-            "move",
             vec![op(&source, &target)],
         )
         .unwrap();
@@ -312,7 +304,6 @@ async fn invalid_sources_fail_and_later_tasks_still_run() {
         .create(
             "owner",
             FileTaskType::Copy,
-            "copy",
             vec![op(&absent, &target)],
         )
         .unwrap();
@@ -330,7 +321,6 @@ async fn invalid_sources_fail_and_later_tasks_still_run() {
         .create(
             "owner",
             FileTaskType::Copy,
-            "copy",
             vec![op(&absent, &target)],
         )
         .unwrap();
@@ -400,7 +390,7 @@ async fn failed_postprocessing_preserves_partial_results_and_stops_remaining_ope
         operations.push(op(&source, &temp.path().join(format!("{name}-moved"))));
     }
     let task = service
-        .create("owner", FileTaskType::Move, "move", operations)
+        .create("owner", FileTaskType::Move, operations)
         .unwrap();
     let failed = terminal(&service, "owner", &task.id).await;
     assert_eq!(failed.status, FileTaskStatus::Error);

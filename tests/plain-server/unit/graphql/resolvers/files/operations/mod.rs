@@ -122,8 +122,8 @@ async fn file_writes_are_gated_on_storage_permission() {
         r#"createDir(path:"/a/b") { name }"#,
         r#"renameFile(path:"/a", name:"c")"#,
         r#"writeTextFile(path:"/a/b.txt", content:"x", overwrite:false) { name }"#,
-        r#"createFileTask(type:COPY,title:"COPY",ops:[{src:"/a",dst:"/b",overwrite:false}],waitForCompletion:true) { status error }"#,
-        r#"createFileTask(type:MOVE,title:"MOVE",ops:[{src:"/a",dst:"/b",overwrite:false}],waitForCompletion:true) { status error }"#,
+        r#"createFileTask(type:COPY,ops:[{src:"/a",dst:"/b",overwrite:false}],waitForCompletion:true) { status error }"#,
+        r#"createFileTask(type:MOVE,ops:[{src:"/a",dst:"/b",overwrite:false}],waitForCompletion:true) { status error }"#,
     ] {
         let response = schema.execute(format!("mutation {{ {operation} }}")).await;
         assert_eq!(
@@ -222,7 +222,7 @@ async fn copy_and_move_use_the_shared_file_tasks() {
     for kind in ["COPY", "MOVE"] {
         std::fs::write(&source, "new").unwrap();
         std::fs::write(&destination, "old").unwrap();
-        let response = schema.execute(plain_graphql::Request::new(format!("mutation($src:String!,$dst:String!){{createFileTask(type:{kind},title:\"{kind}\",ops:[{{src:$src,dst:$dst,overwrite:true}}],waitForCompletion:true){{status error completedOps{{src dst}}}}}}"))
+        let response = schema.execute(plain_graphql::Request::new(format!("mutation($src:String!,$dst:String!){{createFileTask(type:{kind},ops:[{{src:$src,dst:$dst,overwrite:true}}],waitForCompletion:true){{id status error completedOps{{src dst}}}}}}"))
             .variables(plain_graphql::Variables::from_json(json!({"src":source,"dst":destination}))).data("706c6169-3c49-873c-ad12-6bcff602a9bd".to_owned())).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         let task = response.data.into_json().unwrap()["createFileTask"].clone();
@@ -240,7 +240,7 @@ async fn copy_and_move_use_the_shared_file_tasks() {
             .list("706c6169-3c49-873c-ad12-6bcff602a9bd".into())
             .await
             .unwrap();
-        assert!(tasks.iter().any(|task| task.title == kind));
+        assert!(tasks.iter().any(|entry| task["id"] == entry.id));
     }
 }
 

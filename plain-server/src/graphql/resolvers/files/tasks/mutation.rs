@@ -21,18 +21,16 @@ impl FileTaskMutation {
         &self,
         ctx: &Context<'_>,
         r#type: FileTaskType,
-        title: String,
         ops: Vec<FileTaskOpInput>,
         #[graphql(default)] wait_for_completion: bool,
     ) -> Result<FileTaskResult> {
-        create(ctx, r#type, title, ops, wait_for_completion).await
+        create(ctx, r#type, ops, wait_for_completion).await
     }
 }
 
 async fn create(
     ctx: &Context<'_>,
     r#type: FileTaskType,
-    title: String,
     ops: Vec<FileTaskOpInput>,
     wait_for_completion: bool,
 ) -> Result<FileTaskResult> {
@@ -53,10 +51,10 @@ async fn create(
         .collect();
     let task = if wait_for_completion {
         tasks
-            .create_and_wait(&client_id, r#type, &title, ops)
+            .execute(&client_id, r#type, ops)
             .await?
     } else {
-        tasks.create(&client_id, r#type, &title, ops).await?
+        tasks.create(&client_id, r#type, ops).await?
     };
     Ok(task.into())
 }

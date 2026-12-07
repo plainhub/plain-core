@@ -87,7 +87,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
     std::fs::write(&src, b"synthetic").unwrap();
     std::fs::write(&dst, b"existing").unwrap();
     let document = format!(
-        "mutation {{ createFileTask(type:COPY,title:\"copy\",ops:[{{src:{},dst:{},overwrite:false}}]) {{ id status }} }}",
+        "mutation {{ createFileTask(type:COPY,ops:[{{src:{},dst:{},overwrite:false}}]) {{ id status }} }}",
         json!(src.to_str().unwrap()),
         json!(dst.to_str().unwrap())
     );
@@ -96,7 +96,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
     let id = queued["data"]["createFileTask"]["id"].as_str().unwrap();
     let done = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let result = call(server.port,&token,"query { fileTasks(query:\"\",offset:0,limit:2147483647) { id status error doneBytes completedOps { src dst } } }".to_owned()).await;
+            let result = call(server.port,&token,"query { fileTasks(offset:0,limit:2147483647) { id status error doneBytes completedOps { src dst } } }".to_owned()).await;
             assert!(result.get("errors").is_none(),"{result}");
             let task = find_task(&result, id);
             if task["status"] == "DONE" || task["status"] == "ERROR" { break task; }
@@ -119,7 +119,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
         .public
         .execute(
             plain_graphql::Request::new(
-                "{ fileTasks(query:\"\",offset:0,limit:2147483647) { id } }",
+                "{ fileTasks(offset:0,limit:2147483647) { id } }",
             )
             .data("foreign".to_owned()),
         )
@@ -296,7 +296,7 @@ async fn media_move_case(missing_destination: bool) {
                 .unwrap();
         }
     });
-    let queued = call(server.port,&token,format!("mutation {{ createFileTask(type:MOVE,title:\"move\",ops:[{{src:{},dst:{},overwrite:false}}]) {{ id }} }}",json!(source.to_str().unwrap()),json!(destination.to_str().unwrap()))).await;
+    let queued = call(server.port,&token,format!("mutation {{ createFileTask(type:MOVE,ops:[{{src:{},dst:{},overwrite:false}}]) {{ id }} }}",json!(source.to_str().unwrap()),json!(destination.to_str().unwrap()))).await;
     assert!(queued.get("errors").is_none(), "{queued}");
     let id = queued["data"]["createFileTask"]["id"].as_str().unwrap();
     let task = tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -304,7 +304,7 @@ async fn media_move_case(missing_destination: bool) {
             let row = call(
                 server.port,
                 &token,
-                "query { fileTasks(query:\"\",offset:0,limit:2147483647) { id status error completedOps { src dst } } }".to_owned(),
+                "query { fileTasks(offset:0,limit:2147483647) { id status error completedOps { src dst } } }".to_owned(),
             )
             .await;
             let task = find_task(&row, id);
@@ -345,7 +345,7 @@ async fn media_move_case(missing_destination: bool) {
         let row = call(
             server.port,
             &token,
-            "query { fileTasks(query:\"\",offset:0,limit:2147483647) { id status } }".to_owned(),
+            "query { fileTasks(offset:0,limit:2147483647) { id status } }".to_owned(),
         )
         .await;
         assert_eq!(find_task(&row, id)["status"], "ERROR");
@@ -428,7 +428,7 @@ async fn main_create_task_can_wait_for_completion_and_returns_partial_failure_re
     std::fs::write(&source, b"source").unwrap();
     let copied = temp.path().join("copied.txt");
     let native = server.native_graphql().unwrap();
-    let document = r#"mutation($ops:[FileTaskOpInput!]!){createFileTask(type:COPY,title:"Paste selection",ops:$ops,waitForCompletion:true){id title status error doneBytes completedOps{src dst}}}"#;
+    let document = r#"mutation($ops:[FileTaskOpInput!]!){createFileTask(type:COPY,ops:$ops,waitForCompletion:true){id status error doneBytes completedOps{src dst}}}"#;
     let response = native
         .execute(plain_graphql::Request::new(document).variables(
             plain_graphql::Variables::from_json(
@@ -440,7 +440,6 @@ async fn main_create_task_can_wait_for_completion_and_returns_partial_failure_re
     let result = response.data.into_json().unwrap();
     let task = &result["createFileTask"];
     assert_eq!(task["status"], "DONE");
-    assert_eq!(task["title"], "Paste selection");
     assert_eq!(task["doneBytes"], 6);
     assert_eq!(task["completedOps"], json!([{"src":source,"dst":copied}]));
     assert_eq!(std::fs::read(&copied).unwrap(), b"source");

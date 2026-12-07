@@ -250,7 +250,7 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
     let response = native
         .execute(
             Request::new(
-                "mutation($src:String!,$dst:String!){createFileTask(type:COPY,title:\"COPY\",ops:[{src:$src,dst:$dst,overwrite:true}],waitForCompletion:true){status error completedOps{src dst}}}",
+                "mutation($src:String!,$dst:String!){createFileTask(type:COPY,ops:[{src:$src,dst:$dst,overwrite:true}],waitForCompletion:true){status error completedOps{src dst}}}",
             )
             .variables(plain_graphql::Variables::from_json(
                 json!({"src":source,"dst":destination}),
@@ -295,7 +295,7 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         .public
         .execute(
             Request::new(
-                "mutation($src:String!,$dst:String!){createFileTask(type:COPY,title:\"COPY\",ops:[{src:$src,dst:$dst,overwrite:true}],waitForCompletion:true){status error completedOps{src dst}}}",
+                "mutation($src:String!,$dst:String!){createFileTask(type:COPY,ops:[{src:$src,dst:$dst,overwrite:true}],waitForCompletion:true){status error completedOps{src dst}}}",
             )
             .data("copy-request-owner".to_owned())
             .variables(plain_graphql::Variables::from_json(

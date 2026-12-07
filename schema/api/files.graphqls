@@ -61,7 +61,6 @@ type FileTask {
 	id: ID!
 	clientId: ID!
 	type: FileTaskType!
-	title: String!
 	status: FileTaskStatus!
 	error: String!
 	totalBytes: Long!
@@ -192,7 +191,7 @@ extend type Mutation {
 	copyFileToDirectory(src: String!, directory: String!, name: String!): String!
 	createDir(path: String!): File!
 	createFile(path: String!): File!
-	createFileTask(type: FileTaskType!, title: String!, ops: [FileTaskOpInput!]!, waitForCompletion: Boolean! = false): FileTask!
+	createFileTask(type: FileTaskType!, ops: [FileTaskOpInput!]!, waitForCompletion: Boolean! = false): FileTask!
 	createZipArchive(paths: [String!]!, target: String!): String!
 	deleteChunks(fileId: String!): Boolean!
 	deleteFiles(paths: [String!]!): ActionResult!
@@ -237,7 +236,7 @@ extend type Query {
 	"""
 	fileCount(root: String!, query: String!): Int!
 	fileInfo(path: String!): FileInfo
-	fileTasks(query: String!, offset: Int!, limit: Int!): [FileTask!]!
+	fileTasks(offset: Int!, limit: Int!): [FileTask!]!
 	"""
 	One page of a directory listing, filtered and sorted by the search
 	DSL. `query` may carry a `parent` field to redirect the root, which

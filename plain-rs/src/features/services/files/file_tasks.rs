@@ -223,7 +223,6 @@ impl FileTasks {
         &self,
         client_id: &str,
         kind: FileTaskType,
-        title: &str,
         ops: Vec<FileTaskOp>,
     ) -> Result<FileTask> {
         if client_id.is_empty() {
@@ -238,7 +237,7 @@ impl FileTasks {
         }
         self.hooks.authorize(kind, &ops).await?;
         preflight_sources(&ops).await?;
-        self.service()?.create(client_id, kind, title, ops)
+        self.service()?.create(client_id, kind, ops)
     }
     pub async fn execute(
         &self,
@@ -246,17 +245,7 @@ impl FileTasks {
         kind: FileTaskType,
         ops: Vec<FileTaskOp>,
     ) -> Result<FileTask> {
-        self.create_and_wait(client_id, kind, &format!("{kind:?}").to_uppercase(), ops)
-            .await
-    }
-    pub async fn create_and_wait(
-        &self,
-        client_id: &str,
-        kind: FileTaskType,
-        title: &str,
-        ops: Vec<FileTaskOp>,
-    ) -> Result<FileTask> {
-        let task = self.create(client_id, kind, title, ops).await?;
+        let task = self.create(client_id, kind, ops).await?;
         let service = self.service()?;
         wait_for_completion(&self.completion, || {
             let current = service

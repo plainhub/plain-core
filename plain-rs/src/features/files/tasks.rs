@@ -46,7 +46,6 @@ pub struct FileTask {
     pub client_id: String,
     #[serde(rename = "type")]
     pub kind: FileTaskType,
-    pub title: String,
     pub status: FileTaskStatus,
     pub error: String,
     pub total_bytes: i64,
@@ -121,16 +120,14 @@ impl Service {
         &self,
         client_id: &str,
         kind: FileTaskType,
-        title: &str,
         ops: Vec<FileTaskOp>,
     ) -> Result<FileTask> {
-        self.admit(client_id, kind, title, ops, false)
+        self.admit(client_id, kind, ops, false)
     }
     pub fn rename(&self, client_id: &str, src: String, dst: String) -> Result<FileTask> {
         self.admit(
             client_id,
             FileTaskType::Move,
-            "rename",
             vec![FileTaskOp {
                 src,
                 dst,
@@ -143,7 +140,6 @@ impl Service {
         &self,
         client_id: &str,
         kind: FileTaskType,
-        title: &str,
         ops: Vec<FileTaskOp>,
         rename: bool,
     ) -> Result<FileTask> {
@@ -162,7 +158,6 @@ impl Service {
             id: plain_libs::utils::uuid::Uuid::new_v4().into_string(),
             client_id: client_id.into(),
             kind,
-            title: title.into(),
             status: FileTaskStatus::Queued,
             error: String::new(),
             total_bytes: 0,
