@@ -184,6 +184,7 @@ impl<'a> Preferences<'a> {
             if before.remote_access && !after.remote_access {
                 state.clients.close(None);
             }
+            #[cfg(not(target_os = "android"))]
             if before.dlna != after.dlna {
                 crate::features::services::casting::receiver::lifecycle::reconcile(state)
                     .await

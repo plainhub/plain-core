@@ -69,6 +69,7 @@ impl ServerState {
         });
         crate::http::listeners::lifecycle::monitor(self.clone(), failure, receiver);
         drop(guard);
+        #[cfg(not(target_os = "android"))]
         if let Err(error) =
             plain_rs::features::services::casting::receiver::lifecycle::reconcile(self).await
         {

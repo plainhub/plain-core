@@ -22,8 +22,14 @@ impl NativeManagement {
         Ok(snapshot)
     }
 
+    #[cfg(not(target_os = "android"))]
     pub async fn retry_dlna_receiver(&self) -> Result<Value, String> {
         self.receiver(Request::Retry {}).await
+    }
+
+    #[cfg(target_os = "android")]
+    pub async fn reconcile_dlna_receiver(&self, enabled: bool) -> Result<Value, String> {
+        self.receiver(Request::Reconcile { enabled }).await
     }
 
     pub async fn remove_dlna_rule(&self, ip: String, allowed: bool) -> Result<Value, String> {

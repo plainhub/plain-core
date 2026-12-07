@@ -1,4 +1,6 @@
+#[cfg(not(target_os = "android"))]
 use crate::features::services::casting::dlna_sender_runtime::acquire_permission;
+#[cfg(not(target_os = "android"))]
 use crate::features::services::casting::dlna_sender_runtime::release_permission;
 use crate::runtime::Runtime as CoreRuntime;
 use std::sync::atomic::Ordering;
@@ -15,22 +17,27 @@ fn active_port(state: &CoreRuntime) -> Option<u16> {
 pub async fn stop_locked(state: &CoreRuntime) {
     state.dlna.stop().await;
     state.dlna.set_retrying(false).await;
+    #[cfg(not(target_os = "android"))]
     release_permission(state, &state.cast.receiver_lease).await;
 }
 
 async fn start_locked(state: &CoreRuntime, port: u16) -> Result<(), String> {
     let result: Result<(), String> = async {
+        #[cfg(not(target_os = "android"))]
         acquire_permission(state, &state.cast.receiver_lease).await?;
         if active_port(state) != Some(port) {
+            #[cfg(not(target_os = "android"))]
             release_permission(state, &state.cast.receiver_lease).await;
             return Err("Public HTTP listener changed".into());
         }
+        #[cfg(not(target_os = "android"))]
         if state.dlna.is_running() && state.dlna.state.read().await.port != port {
             stop_locked(state).await;
             acquire_permission(state, &state.cast.receiver_lease).await?;
         }
         state.dlna.start(port).await;
         if !state.dlna.is_running() {
+            #[cfg(not(target_os = "android"))]
             release_permission(state, &state.cast.receiver_lease).await;
             return Err(state.dlna.state.read().await.start_error.clone());
         }
@@ -43,12 +50,19 @@ async fn start_locked(state: &CoreRuntime, port: u16) -> Result<(), String> {
     result
 }
 
-async fn reconcile_locked(state: &CoreRuntime) -> Result<(), String> {
+pub(super) async fn reconcile_locked(state: &CoreRuntime, enabled: bool) -> Result<(), String> {
     if *state.stop.borrow() {
         return Err("Core stopped".into());
     }
-    if crate::features::prefs::dlna::enabled(&state.prefs) {
+    if enabled && crate::features::prefs::dlna::enabled(&state.prefs) {
         if let Some(port) = active_port(state) {
+            #[cfg(target_os = "android")]
+            if state.dlna.is_running() {
+                if state.dlna.state.read().await.port == port {
+                    return Ok(());
+                }
+                stop_locked(state).await;
+            }
             return start_locked(state, port).await;
         }
     }
@@ -59,18 +73,21 @@ async fn reconcile_locked(state: &CoreRuntime) -> Result<(), String> {
         || renderer.is_retrying
         || !renderer.start_error.is_empty();
     drop(renderer);
-    let lease_held = state.cast.receiver_lease.lock().unwrap().is_some();
-    if needs_stop || lease_held {
+    #[cfg(not(target_os = "android"))]
+    let needs_stop = needs_stop || state.cast.receiver_lease.lock().unwrap().is_some();
+    if needs_stop {
         stop_locked(state).await;
     }
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 pub async fn reconcile(state: &CoreRuntime) -> Result<(), String> {
     let _operation = state.cast.receiver_operations.lock().await;
-    reconcile_locked(state).await
+    reconcile_locked(state, true).await
 }
 
+#[cfg(not(target_os = "android"))]
 pub async fn retry_locked(state: &CoreRuntime) -> Result<(), String> {
     if !crate::features::prefs::dlna::enabled(&state.prefs) {
         return Err("DLNA receiver is disabled".into());
@@ -83,6 +100,7 @@ pub async fn retry_locked(state: &CoreRuntime) -> Result<(), String> {
     result
 }
 
+#[cfg(not(target_os = "android"))]
 pub async fn host_connected(state: CoreRuntime, generation: u64) {
     if !crate::features::prefs::dlna::enabled(&state.prefs) {
         return;
@@ -91,7 +109,7 @@ pub async fn host_connected(state: CoreRuntime, generation: u64) {
     if *state.stop.borrow() || !state.host.is_current(generation) {
         return;
     }
-    if let Err(error) = reconcile_locked(&state).await {
+    if let Err(error) = reconcile_locked(&state, true).await {
         log::warn!("DLNA receiver host recovery: {error}");
     }
 }

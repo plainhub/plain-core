@@ -36,7 +36,10 @@ pub fn emit(state: &CoreRuntime, renderer: &DlnaRendererState) {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "SCREAMING_SNAKE_CASE", deny_unknown_fields)]
 pub enum Request {
+    #[cfg(not(target_os = "android"))]
     Retry {},
+    #[cfg(target_os = "android")]
+    Reconcile { enabled: bool },
     Snapshot {},
     Rules {},
     RemoveRule { ip: String, allowed: bool },
@@ -65,8 +68,14 @@ pub async fn execute(state: &CoreRuntime, request: Request) -> Result<Value, Str
             );
             Ok(rules(state))
         }
+        #[cfg(not(target_os = "android"))]
         Request::Retry {} => {
             crate::features::services::casting::receiver::lifecycle::retry_locked(state).await?;
+            Ok(snapshot(&engine.snapshot().await))
+        }
+        #[cfg(target_os = "android")]
+        Request::Reconcile { enabled } => {
+            super::lifecycle::reconcile_locked(state, enabled).await?;
             Ok(snapshot(&engine.snapshot().await))
         }
         Request::Snapshot {} => Ok(snapshot(&engine.snapshot().await)),
