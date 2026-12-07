@@ -360,6 +360,7 @@ impl Events for Changes {
                     | FileTaskType::Move
                     | FileTaskType::CreateZip
                     | FileTaskType::ExtractZip
+                    | FileTaskType::Restore
             ) {
                 let _ = self
                     .events

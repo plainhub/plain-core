@@ -543,3 +543,90 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
     assert!(tasks["fileTasks"].as_array().unwrap().contains(&deleted["deleteFiles"]));
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn android_provider_restore_notifies_content_once() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let trashed = root.join(".trash-storage/.trashed-1799253307-clip.mp4");
+    let restored = root.join("clip.mp4");
+    std::fs::create_dir_all(trashed.parent().unwrap()).unwrap();
+    std::fs::write(&trashed, b"fixture").unwrap();
+    let token = plain_libs::utils::base64::base64_encode(&[27; 32]);
+    let server = ContentServer::start_with_config(
+        &root.join("core"),
+        &token,
+        Arc::new(plain_rs::features::prefs::Prefs::load(&root.join("prefs.json")).unwrap()),
+        plain_rs::infrastructure::host::startup::StartupConfig {
+            system_media_catalog: true,
+            system_media_trash: true,
+            ..plain_rs::infrastructure::platform::startup::config()
+        },
+    )
+    .unwrap();
+    let mut socket = crate::host::events::TestHost::new(&server);
+    let source = trashed.clone();
+    let target = restored.clone();
+    let worker = tokio::spawn(async move {
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let request: Value = plain_libs::serde_json::from_str(&text).unwrap();
+            let result = match request["method"].as_str().unwrap() {
+                "systemCapabilities" => json!([]),
+                "mdnsMulticast" => json!(false),
+                "mediaProviderTrashRows" => json!([{
+                    "id":"42", "path":source, "displayName":"clip.mp4",
+                    "volumeRoot":root, "mediaType":3, "mimeType":"video/mp4"
+                }]),
+                "mediaProviderRows" => json!([{
+                    "id":"42", "path":source, "trashed":true,
+                    "mimeType":"video/mp4", "volumeRoot":root
+                }]),
+                "mediaProviderWrite" => {
+                    let write = &request["params"]["writes"][0];
+                    assert_eq!(write["expectedPath"], json!(source));
+                    assert_eq!(write["setTrash"], false);
+                    std::fs::rename(&source, &target).unwrap();
+                    json!([{"id":"42","count":1,"row":{
+                        "id":"42","path":target,"trashed":false,"mimeType":"video/mp4","volumeRoot":root
+                    }}])
+                }
+                method => panic!("unexpected method {method}"),
+            };
+            socket
+                .send(Message::Text(json!({"id":request["id"],"result":result}).to_string().into()))
+                .await
+                .unwrap();
+        }
+    });
+    let mut events = server.runtime_state().events.subscribe();
+    let response = call(
+        server.port,
+        &token,
+        format!("mutation {{restoreFiles(paths:[{}]){{status error completedPaths}}}}", json!(trashed)),
+    )
+    .await;
+    assert_eq!(response["data"]["restoreFiles"]["status"], "DONE", "{response}");
+    assert_eq!(response["data"]["restoreFiles"]["completedPaths"], json!([trashed]));
+    assert!(!trashed.exists());
+    assert!(restored.is_file());
+    let mut content = 0;
+    let mut videos = 0;
+    while let Ok(event) = events.try_recv() {
+        if event.event_type == "CONTENT_CHANGED" {
+            content += 1;
+        }
+        if event.event_type == plain_rs::infrastructure::events::MEDIA_UPDATED
+            && plain_rs::features::services::files::catalog_events::includes(
+                &event.payload,
+                plain_rs::features::enums::DataType::Video,
+            )
+        {
+            videos += 1;
+        }
+    }
+    assert_eq!(videos, 1, "the video library still needs its own update");
+    assert_eq!(content, 1, "a restore task must refresh general content only once");
+    worker.abort();
+    let _ = worker.await;
+    server.shutdown().await;
+}

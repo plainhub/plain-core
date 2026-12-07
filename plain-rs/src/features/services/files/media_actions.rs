@@ -242,6 +242,9 @@ impl MediaActions {
             let result = self
                 .apply(kind, action, batch.to_vec(), from_trash, dest_dir.clone(), None)
                 .await?;
+            if result.affected_count > 0 {
+                self.notify_content_changed();
+            }
             completed.affected_count = completed
                 .affected_count
                 .checked_add(result.affected_count)
@@ -263,7 +266,15 @@ impl MediaActions {
         if result.affected_count != 1 {
             plain_libs::anyhow::bail!("Media provider did not complete the selected file operation");
         }
+        // File restore tasks publish once after all paths are processed.
+        if action != Action::Restore {
+            self.notify_content_changed();
+        }
         Ok(())
+    }
+
+    fn notify_content_changed(&self) {
+        let _ = self.events.send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
     }
 
     async fn apply(
@@ -370,12 +381,6 @@ impl MediaActions {
                 &self.events,
                 [r#type.kind()],
             );
-            let _ = self
-                .events
-                .send(crate::infrastructure::events::WsEvent::broadcast(
-                    "CONTENT_CHANGED",
-                    "{}".into(),
-                ));
         }
         Ok(Completed {
             affected_count: affected.try_into()?,

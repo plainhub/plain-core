@@ -54,7 +54,9 @@ impl FileTasks {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if action == Action::Restore {
-                self.restore_paths(paths, &mut Vec::new()).await?
+                let count = self.restore_paths(paths, &mut Vec::new()).await?;
+                let _ = self.events.send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
+                count
             } else {
                 self.purge_media_paths(paths).await?
             }
@@ -225,9 +227,6 @@ impl FileTasks {
                 .await?;
             count += 1;
         }
-        let _ = self
-            .events
-            .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
         Ok(count)
     }
     async fn purge_media_paths(&self, paths: Vec<String>) -> Result<usize> {
