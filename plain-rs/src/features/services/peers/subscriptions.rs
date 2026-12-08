@@ -157,6 +157,9 @@ impl PeerSubscription {
                 .exchange(&peer, pin, &mut commands, outgoing, &mut operations)
                 .await;
             let Err(error) = result else { return result };
+            if operations.values().any(is_terminal_subscription) {
+                return Err(error);
+            }
             let latest = recovery::current(&self.state, &self.peer)?;
             if recovery::tls_rejection(&error)
                 || (!recovery::moved(&latest, &peer) && !transport_interrupted(&error))
@@ -310,3 +313,24 @@ fn transport_interrupted(error: &plain_libs::anyhow::Error) -> bool {
 #[cfg(test)]
 #[path = "../../../../../tests/plain-rs/unit/features/services/peers/subscriptions.rs"]
 mod tests;
+
+fn is_terminal_subscription(message: &ClientMessage) -> bool {
+    use crate::infrastructure::protocols::graphql::messages::root_fields;
+    use plain_graphql::parser::{parse_query, types::OperationType};
+    let ClientMessage::Subscribe { payload, .. } = message else {
+        return false;
+    };
+    let Ok(document) = parse_query(&payload.query) else {
+        return false;
+    };
+    document.operations.iter().any(|(name, operation)| {
+        operation.node.ty == OperationType::Subscription
+            && payload
+                .operation_name
+                .as_deref()
+                .is_none_or(|selected| name.is_some_and(|name| name.as_str() == selected))
+            && root_fields(&document, &operation.node)
+                .iter()
+                .any(|(_, field)| *field == "terminal")
+    })
+}

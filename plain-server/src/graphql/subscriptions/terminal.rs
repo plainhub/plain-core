@@ -7,7 +7,7 @@ use futures_util::{
     stream::{self, BoxStream},
 };
 use plain_graphql::{Context, Enum, Error, ID, Object, Result, SimpleObject, Subscription};
-use plain_libs::serde_json::json;
+use plain_libs::{serde_json::json, utils::base64::base64_decode_standard};
 use plain_rs::{
     features::{
         access_error::AccessErrorCode,
@@ -20,15 +20,17 @@ use std::{
     sync::{Arc, Mutex},
 };
 use subtle::ConstantTimeEq;
-use tokio::sync::watch;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 
-const RETAINED_COMMANDS: usize = 4;
-const OUTPUT_EVENTS: usize = 64;
-const MAX_TEXT_BYTES: usize = 8192;
+const MAX_CHUNK_BYTES: usize = 8192;
+const MAX_ENCODED_BYTES: usize = MAX_CHUNK_BYTES.div_ceil(3) * 4;
+const MAX_DIMENSION: i32 = 1000;
+// Enough for xterm's visible screen and 1000-line scrollback, without an unbounded command log.
+const MAX_SCROLLBACK_BYTES: usize = 8 * 1024 * 1024;
 const NO_PERMISSION: AccessErrorCode = AccessErrorCode::NoPermission;
 
 pub(super) const SPEC: EventSpec = EventSpec {
-    field: "cmdEvents",
+    field: "terminal",
     event: "",
     aliases: &[],
     invalidation: false,
@@ -37,54 +39,56 @@ pub(super) const SPEC: EventSpec = EventSpec {
     capability: None,
 };
 
-#[derive(Clone, Copy, Enum, Eq, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum CmdEventType {
-    Stdout,
-    Stderr,
+#[derive(Clone, Copy, Enum, Eq, PartialEq)]
+pub enum TerminalEventType {
+    Opened,
+    Output,
+    Resized,
+    Replayed,
     Exited,
-    Stopped,
-    TimedOut,
-    OutputTruncated,
 }
 
-#[derive(Clone, SimpleObject, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CmdEvent {
-    r#type: CmdEventType,
-    text: Option<String>,
+#[derive(Clone, SimpleObject)]
+pub struct TerminalEvent {
+    r#type: TerminalEventType,
+    id: Option<ID>,
+    data: Option<String>,
     exit_code: Option<i32>,
+    cols: Option<i32>,
+    rows: Option<i32>,
 }
-impl CmdEvent {
-    fn checked(self) -> Option<Self> {
-        let valid = match self.r#type {
-            CmdEventType::Stdout | CmdEventType::Stderr => {
-                self.exit_code.is_none()
-                    && self
-                        .text
-                        .as_ref()
-                        .is_some_and(|s| s.len() <= MAX_TEXT_BYTES)
-            }
-            CmdEventType::Exited => self.text.is_none() && self.exit_code.is_some(),
-            _ => self.text.is_none() && self.exit_code.is_none(),
-        };
-        valid.then_some(self)
-    }
 
-    fn terminal(&self) -> bool {
-        matches!(
-            self.r#type,
-            CmdEventType::Exited | CmdEventType::Stopped | CmdEventType::TimedOut
-        )
-    }
-
-    fn truncated() -> Self {
+impl TerminalEvent {
+    fn new(r#type: TerminalEventType) -> Self {
         Self {
-            r#type: CmdEventType::OutputTruncated,
-            text: None,
+            r#type,
+            id: None,
+            data: None,
             exit_code: None,
+            cols: None,
+            rows: None,
         }
     }
+
+    fn size(r#type: TerminalEventType, (cols, rows): (i32, i32)) -> Self {
+        Self {
+            cols: Some(cols),
+            rows: Some(rows),
+            ..Self::new(r#type)
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
+enum HostEvent {
+    Output {
+        data: String,
+    },
+    Exited {
+        #[serde(rename = "exitCode")]
+        exit_code: i32,
+    },
 }
 
 #[derive(Clone)]
@@ -134,247 +138,359 @@ impl Owner {
 }
 
 #[derive(Default)]
-struct Output {
-    offset: usize,
-    events: VecDeque<CmdEvent>,
-    done: bool,
-    failed: bool,
+struct TerminalTranscript {
+    opened: bool,
+    scrollback: VecDeque<TerminalEvent>,
+    first_size: Option<(i32, i32)>,
+    bytes: usize,
+    first: usize,
+    end: Option<Result<TerminalEvent>>,
 }
-impl Output {
-    fn push(&mut self, event: CmdEvent) {
-        if self.events.len() == OUTPUT_EVENTS {
-            self.events.pop_front();
-            self.offset += 1;
+
+impl TerminalTranscript {
+    fn push(&mut self, event: TerminalEvent) {
+        self.bytes += Self::record_size(&event);
+        self.scrollback.push_back(event);
+        while self.bytes > MAX_SCROLLBACK_BYTES {
+            let old = self.scrollback.pop_front().unwrap();
+            self.bytes -= Self::record_size(&old);
+            if let Some(size) = old.cols.zip(old.rows) {
+                self.first_size = Some(size);
+            }
+            self.first += 1;
         }
-        self.done = event.terminal();
-        self.events.push_back(event);
     }
 
-    fn read(&self, position: &mut usize) -> Option<Result<CmdEvent>> {
-        if *position < self.offset {
-            *position = self.offset;
-            return Some(Ok(CmdEvent::truncated()));
-        }
-        if let Some(event) = self.events.get(*position - self.offset) {
-            *position += 1;
-            return Some(Ok(event.clone()));
-        }
-        self.failed
-            .then(|| Err(Error::new("Command connection closed")))
+    fn record_size(event: &TerminalEvent) -> usize {
+        size_of::<TerminalEvent>() + event.data.as_ref().map_or(0, String::len)
     }
 }
 
-struct Command {
+struct Shell {
     id: ID,
     owner: Owner,
-    output: Mutex<Output>,
-    changed: watch::Sender<()>,
+    generation: u64,
+    original_size: (i32, i32),
+    size: AsyncMutex<(i32, i32)>,
+    updates: watch::Sender<()>,
+    transcript: Mutex<TerminalTranscript>,
 }
-impl Command {
-    fn publish(&self, event: CmdEvent) -> bool {
-        let done = event.terminal();
-        self.output.lock().unwrap().push(event);
-        self.changed.send_replace(());
-        done
+
+impl Shell {
+    fn update(&self, apply: impl FnOnce(&mut TerminalTranscript)) {
+        apply(&mut self.transcript.lock().unwrap());
+        self.updates.send_replace(());
     }
 
-    fn fail(&self) {
-        let mut output = self.output.lock().unwrap();
-        output.failed = true;
-        output.done = true;
-        self.changed.send_replace(());
-    }
-
-    fn done(&self) -> bool {
-        self.output.lock().unwrap().done
+    fn follow(self: Arc<Self>, state: ServerState) -> BoxStream<'static, Result<TerminalEvent>> {
+        let updates = self.updates.subscribe();
+        let replay_end = {
+            let transcript = self.transcript.lock().unwrap();
+            transcript.first + transcript.scrollback.len()
+        };
+        stream::unfold(
+            (self, state, updates, Some(0usize), false, false),
+            move |(shell, state, mut updates, mut cursor, mut opened, mut replayed)| async move {
+                let mut next = cursor?;
+                loop {
+                    let event = if !shell.owner.current(&state) {
+                        cursor = None;
+                        Some(Err(NO_PERMISSION.into()))
+                    } else {
+                        let transcript = shell.transcript.lock().unwrap();
+                        if !opened && transcript.opened {
+                            opened = true;
+                            Some(Ok(TerminalEvent {
+                                id: Some(shell.id.clone()),
+                                ..TerminalEvent::size(
+                                    TerminalEventType::Opened,
+                                    shell.original_size,
+                                )
+                            }))
+                        } else if next < transcript.first {
+                            cursor = Some(transcript.first);
+                            if let Some(size) = transcript.first_size {
+                                Some(Ok(TerminalEvent::size(TerminalEventType::Resized, size)))
+                            } else {
+                                // Only output was trimmed, so the geometry is unchanged.
+                                next = transcript.first;
+                                continue;
+                            }
+                        } else if opened && !replayed && next >= replay_end {
+                            replayed = true;
+                            Some(Ok(TerminalEvent::new(TerminalEventType::Replayed)))
+                        } else if let Some(event) =
+                            transcript.scrollback.get(next - transcript.first)
+                        {
+                            cursor = Some(next + 1);
+                            Some(Ok(event.clone()))
+                        } else if let Some(end) = &transcript.end {
+                            cursor = None;
+                            Some(end.clone())
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(event) = event {
+                        return Some((event, (shell, state, updates, cursor, opened, replayed)));
+                    }
+                    updates.changed().await.ok()?;
+                }
+            },
+        )
+        .boxed()
     }
 }
 
 #[derive(Default)]
-pub(crate) struct Commands(Mutex<VecDeque<Arc<Command>>>);
-impl Commands {
-    fn reserve(&self, owner: Owner) -> Result<Arc<Command>> {
-        let mut commands = self.0.lock().unwrap();
-        if commands.back().is_some_and(|command| !command.done()) {
-            return Err(Error::new("A command is already running"));
+pub(crate) struct Shells(Mutex<Option<Arc<Shell>>>);
+
+impl Shells {
+    fn get_or_reserve(
+        &self,
+        owner: Owner,
+        generation: u64,
+        size: (i32, i32),
+    ) -> Result<(Arc<Shell>, bool)> {
+        let mut active = self.0.lock().unwrap();
+        if let Some(shell) = active.as_ref() {
+            return if shell.generation == generation && shell.owner.same_session(&owner) {
+                Ok((shell.clone(), false))
+            } else {
+                Err(Error::new("A terminal is already open"))
+            };
         }
-        if commands.len() == RETAINED_COMMANDS {
-            commands.pop_front();
-        }
-        let command = Arc::new(Command {
+        let shell = Arc::new(Shell {
             id: ID(plain_libs::utils::uuid::Uuid::new_v4().into_string()),
             owner,
-            output: Mutex::default(),
-            changed: watch::channel(()).0,
+            generation,
+            original_size: size,
+            size: AsyncMutex::new(size),
+            updates: watch::channel(()).0,
+            transcript: Mutex::default(),
         });
-        commands.push_back(command.clone());
-        Ok(command)
+        *active = Some(shell.clone());
+        Ok((shell, true))
     }
 
-    fn owned(&self, id: &ID, owner: &Owner) -> Result<Arc<Command>> {
+    fn owned(&self, id: &ID, owner: &Owner) -> Result<Arc<Shell>> {
         self.0
             .lock()
             .unwrap()
-            .iter()
-            .find(|command| command.id == *id && command.owner.same_session(owner))
+            .as_ref()
+            .filter(|shell| shell.id == *id && shell.owner.same_session(owner))
             .cloned()
             .ok_or_else(|| NO_PERMISSION.into())
     }
+
+    fn release(&self) {
+        self.0.lock().unwrap().take();
+    }
 }
 
-async fn stop(state: &ServerState, command: &Command) -> bool {
-    if command.done() {
-        return false;
+fn dimensions(cols: i32, rows: i32) -> Result<()> {
+    if (1..=MAX_DIMENSION).contains(&cols) && (1..=MAX_DIMENSION).contains(&rows) {
+        Ok(())
+    } else {
+        Err(Error::new("Invalid terminal dimensions"))
     }
+}
+
+fn valid_data(data: &str) -> bool {
+    !data.is_empty()
+        && data.len() <= MAX_ENCODED_BYTES
+        && base64_decode_standard(data.as_bytes()).is_ok_and(|bytes| bytes.len() <= MAX_CHUNK_BYTES)
+}
+
+fn terminal_host_error(error: String) -> Error {
+    if error == NO_PERMISSION.as_str() {
+        NO_PERMISSION.into()
+    } else {
+        Error::new("Terminal unavailable")
+    }
+}
+
+async fn stream_shell(state: &ServerState, shell: &Shell) -> Result<i32> {
+    let (cols, rows) = shell.original_size;
+    if !shell.owner.current(state) {
+        return Err(NO_PERMISSION.into());
+    }
+    let started = state
+        .host
+        .call_current(
+            shell.generation,
+            "terminalStart",
+            json!({"id": shell.id.as_str(), "cols": cols, "rows": rows}),
+        )
+        .await
+        .map_err(terminal_host_error)?;
+    if started.as_bool() != Some(true) {
+        return Err(Error::new("Terminal unavailable"));
+    }
+    if !shell.owner.current(state) {
+        return Err(NO_PERMISSION.into());
+    }
+    shell.update(|transcript| transcript.opened = true);
+
+    loop {
+        // Record each host read in the same order as the resize calls.
+        let _size = shell.size.lock().await;
+        if !shell.owner.current(state) {
+            return Err(NO_PERMISSION.into());
+        }
+        let reply = state
+            .host
+            .call_current(
+                shell.generation,
+                "terminalRead",
+                json!({"id": shell.id.as_str()}),
+            )
+            .await
+            .map_err(terminal_host_error)?;
+        if !shell.owner.current(state) {
+            return Err(NO_PERMISSION.into());
+        }
+        if reply.is_null() {
+            continue;
+        }
+        match plain_libs::serde_json::from_value::<HostEvent>(reply) {
+            Ok(HostEvent::Output { data }) if valid_data(&data) => {
+                shell.update(|transcript| {
+                    transcript.push(TerminalEvent {
+                        data: Some(data),
+                        ..TerminalEvent::new(TerminalEventType::Output)
+                    })
+                });
+            }
+            Ok(HostEvent::Exited { exit_code }) => return Ok(exit_code),
+            _ => return Err(Error::new("Invalid terminal response")),
+        }
+    }
+}
+
+async fn drive(state: ServerState, shell: Arc<Shell>) {
+    let result = stream_shell(&state, &shell).await;
+    if result.is_err() {
+        let _ = state
+            .host
+            .call_current(
+                shell.generation,
+                "terminalStop",
+                json!({"id": shell.id.as_str()}),
+            )
+            .await;
+    }
+    state.terminal.release();
+    shell.update(|transcript| {
+        transcript.end = Some(result.map(|exit_code| TerminalEvent {
+            exit_code: Some(exit_code),
+            ..TerminalEvent::new(TerminalEventType::Exited)
+        }));
+    });
+}
+
+async fn call_host(
+    state: &ServerState,
+    shell: &Shell,
+    operation: &str,
+    params: plain_libs::serde_json::Value,
+) -> Result<bool> {
     state
         .host
-        .call("terminalStop", json!({"id": command.id.as_str()}))
+        .call_current(shell.generation, operation, params)
         .await
-        .ok()
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false)
-}
-
-async fn collect(state: ServerState, command: Arc<Command>) {
-    loop {
-        if !command.owner.current(&state) {
-            break;
-        }
-        let received = state
-            .host
-            .call("terminalRead", json!({"id": command.id.as_str()}))
-            .await;
-        match received {
-            Ok(value) if value.is_null() => {}
-            Ok(value) => match plain_libs::serde_json::from_value::<CmdEvent>(value)
-                .ok()
-                .and_then(CmdEvent::checked)
-            {
-                Some(event) => {
-                    if command.publish(event) {
-                        return;
-                    }
-                }
-                None => break,
-            },
-            Err(_) => break,
-        }
-    }
-    stop(&state, &command).await;
-    command.fail();
-}
-
-struct Listener {
-    state: ServerState,
-    command: Arc<Command>,
-    changed: watch::Receiver<()>,
-    position: usize,
-    ended: bool,
-}
-impl Drop for Listener {
-    fn drop(&mut self) {
-        if !self.command.done() {
-            let state = self.state.clone();
-            let command = self.command.clone();
-            tokio::spawn(async move {
-                stop(&state, &command).await;
-            });
-        }
-    }
+        .map_err(terminal_host_error)?
+        .as_bool()
+        .ok_or_else(|| Error::new("Invalid terminal response"))
 }
 
 #[derive(Default)]
-pub struct CmdMutation;
+pub struct TerminalMutation;
 
 #[Object]
-impl CmdMutation {
-    async fn run_cmd(&self, ctx: &Context<'_>, command: String) -> Result<ID> {
-        let state = ctx.data::<ServerState>()?;
-        let owner = Owner::from_request(ctx, state)?;
-        if command.trim().is_empty() || command.len() > 4096 || command.contains('\0') {
-            return Err(Error::new("Invalid command"));
+impl TerminalMutation {
+    async fn terminal_input(&self, ctx: &Context<'_>, id: ID, data: String) -> Result<bool> {
+        if !valid_data(&data) {
+            return Err(Error::new("Invalid terminal input"));
         }
-        let entry = state.terminal.reserve(owner)?;
-        let id = entry.id.clone();
-        // Own startup independently of the HTTP request so a dropped reply does
-        // not strand the single running slot or leave an untracked process.
-        let state = state.clone();
-        tokio::spawn(async move {
-            let started = state
-                .host
-                .call(
-                    "terminalStart",
-                    json!({"id": entry.id.as_str(), "command": command}),
-                )
-                .await;
-            if started.ok().and_then(|value| value.as_bool()) != Some(true) {
-                stop(&state, &entry).await;
-                entry.fail();
-                return Err(Error::new("Terminal unavailable"));
-            }
-            tokio::spawn(collect(state, entry));
-            Ok(())
-        })
-        .await
-        .map_err(|_| Error::new("Terminal unavailable"))??;
-        Ok(id)
-    }
-
-    async fn stop_cmd(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
         let state = ctx.data::<ServerState>()?;
-        let owner = Owner::from_request(ctx, state)?;
-        let command = state.terminal.owned(&id, &owner)?;
-        Ok(stop(state, &command).await)
+        let shell = state
+            .terminal
+            .owned(&id, &Owner::from_request(ctx, state)?)?;
+        call_host(
+            state,
+            &shell,
+            "terminalInput",
+            json!({"id": id.as_str(), "data": data}),
+        )
+        .await
     }
-}
 
-#[derive(Default)]
-pub struct CmdSubscriptions;
-
-#[Subscription]
-impl CmdSubscriptions {
-    async fn cmd_events(
+    async fn terminal_resize(
         &self,
         ctx: &Context<'_>,
         id: ID,
-    ) -> Result<BoxStream<'static, Result<CmdEvent>>> {
+        cols: i32,
+        rows: i32,
+    ) -> Result<bool> {
+        dimensions(cols, rows)?;
+        let state = ctx.data::<ServerState>()?;
+        let shell = state
+            .terminal
+            .owned(&id, &Owner::from_request(ctx, state)?)?;
+        let mut current_size = shell.size.lock().await;
+        if !shell.owner.current(state) {
+            return Err(NO_PERMISSION.into());
+        }
+        let resized = call_host(
+            state,
+            &shell,
+            "terminalResize",
+            json!({"id": id.as_str(), "cols": cols, "rows": rows}),
+        )
+        .await?;
+        if resized && *current_size != (cols, rows) {
+            *current_size = (cols, rows);
+            shell.update(|transcript| {
+                transcript.push(TerminalEvent::size(
+                    TerminalEventType::Resized,
+                    (cols, rows),
+                ));
+            });
+        }
+        Ok(resized)
+    }
+}
+
+#[derive(Default)]
+pub struct TerminalSubscriptions;
+
+#[Subscription]
+impl TerminalSubscriptions {
+    async fn terminal(
+        &self,
+        ctx: &Context<'_>,
+        cols: i32,
+        rows: i32,
+    ) -> Result<BoxStream<'static, Result<TerminalEvent>>> {
         let state = ctx.data::<ServerState>()?;
         let owner = Owner::from_request(ctx, state)?;
-        let command = state.terminal.owned(&id, &owner)?;
-        let changed = command.changed.subscribe();
+        dimensions(cols, rows)?;
+        let generation = state
+            .host
+            .generation()
+            .ok_or_else(|| Error::new("Terminal unavailable"))?;
+        let (shell, created) = state
+            .terminal
+            .get_or_reserve(owner, generation, (cols, rows))?;
+        let events = shell.clone().follow(state.clone());
+        if created {
+            tokio::spawn(drive(state.clone(), shell));
+        }
         if let Some(ready) = ctx.data_opt::<super::session::SubscriptionReady>() {
             ready.0.send_replace(true);
         }
-        Ok(stream::unfold(
-            Listener {
-                state: state.clone(),
-                command,
-                changed,
-                position: 0,
-                ended: false,
-            },
-            |mut listener| async move {
-                while !listener.ended {
-                    if !listener.command.owner.current(&listener.state) {
-                        listener.ended = true;
-                        return Some((Err(NO_PERMISSION.into()), listener));
-                    }
-                    let next = listener
-                        .command
-                        .output
-                        .lock()
-                        .unwrap()
-                        .read(&mut listener.position);
-                    if let Some(event) = next {
-                        listener.ended = event.as_ref().map_or(true, CmdEvent::terminal);
-                        return Some((event, listener));
-                    }
-                    listener.changed.changed().await.ok()?;
-                }
-                None
-            },
-        )
-        .boxed())
+        Ok(events)
     }
 }
 

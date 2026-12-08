@@ -1,23 +1,25 @@
-type CmdEvent {
-	type: CmdEventType!
-	text: String
+type TerminalEvent {
+	type: TerminalEventType!
+	id: ID
+	data: String
 	exitCode: Int
+	cols: Int
+	rows: Int
 }
 
-enum CmdEventType {
-	STDOUT
-	STDERR
+enum TerminalEventType {
+	OPENED
+	OUTPUT
+	RESIZED
+	REPLAYED
 	EXITED
-	STOPPED
-	TIMED_OUT
-	OUTPUT_TRUNCATED
 }
 
 extend type Mutation {
-	runCmd(command: String!): ID!
-	stopCmd(id: ID!): Boolean!
+	terminalInput(id: ID!, data: String!): Boolean!
+	terminalResize(id: ID!, cols: Int!, rows: Int!): Boolean!
 }
 
 extend type Subscription {
-	cmdEvents(id: ID!): CmdEvent!
+	terminal(cols: Int!, rows: Int!): TerminalEvent!
 }

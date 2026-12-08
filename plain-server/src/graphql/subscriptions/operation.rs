@@ -3,10 +3,7 @@ use plain_rs::infrastructure::protocols::graphql::events::EVENTS;
 use plain_rs::infrastructure::protocols::graphql::events::EventSpec;
 
 pub(crate) fn spec(request: &Request) -> Result<&'static EventSpec, String> {
-    use plain_graphql::parser::{
-        parse_query,
-        types::OperationType,
-    };
+    use plain_graphql::parser::{parse_query, types::OperationType};
     let document = parse_query(&request.query).map_err(|error| error.to_string())?;
     let operations = document
         .operations
@@ -21,7 +18,10 @@ pub(crate) fn spec(request: &Request) -> Result<&'static EventSpec, String> {
     if operations.len() != 1 || operations[0].1.node.ty != OperationType::Subscription {
         return Err("Subscription document required".into());
     }
-    let names = crate::graphql::executor::root_fields(&document, &operations[0].1.node);
+    let names = plain_rs::infrastructure::protocols::graphql::messages::root_fields(
+        &document,
+        &operations[0].1.node,
+    );
     if names.len() != 1 {
         return Err("Subscription requires one root field".into());
     }

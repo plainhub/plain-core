@@ -17,7 +17,7 @@ pub enum PairingApproval {
 #[derive(Clone)]
 pub(crate) struct ServerState {
     pub(crate) core: plain_rs::runtime::Runtime,
-    pub(crate) terminal: Arc<crate::graphql::subscriptions::terminal::Commands>,
+    pub(crate) terminal: Arc<crate::graphql::subscriptions::terminal::Shells>,
     pub(crate) managed_proxy: Arc<crate::http::managed_proxy::ManagedProxy>,
     pub(crate) peer_status_capacity: Arc<tokio::sync::Semaphore>,
     #[cfg(feature = "http_transport")]

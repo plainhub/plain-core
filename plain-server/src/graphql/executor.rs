@@ -215,44 +215,8 @@ pub async fn execute_graphql<
     response
 }
 
-pub(crate) fn root_fields<'a>(
-    document: &'a plain_graphql::parser::types::ExecutableDocument,
-    operation: &'a plain_graphql::parser::types::OperationDefinition,
-) -> std::collections::HashSet<(&'a str, &'a str)> {
-    use plain_graphql::parser::types::Selection;
-    let mut pending = operation
-        .selection_set
-        .node
-        .items
-        .iter()
-        .collect::<Vec<_>>();
-    let mut visited = std::collections::HashSet::new();
-    let mut names = std::collections::HashSet::new();
-    while let Some(selection) = pending.pop() {
-        match &selection.node {
-            Selection::Field(field) => {
-                names.insert((
-                    field.node.response_key().node.as_str(),
-                    field.node.name.node.as_str(),
-                ));
-            }
-            Selection::InlineFragment(fragment) => {
-                pending.extend(&fragment.node.selection_set.node.items)
-            }
-            Selection::FragmentSpread(spread) => {
-                let name = &spread.node.fragment_name.node;
-                if visited.insert(name.clone()) {
-                    if let Some(fragment) = document.fragments.get(name) {
-                        pending.extend(&fragment.node.selection_set.node.items);
-                    }
-                }
-            }
-        }
-    }
-    names
-}
-
 pub(crate) fn content_changes(request: &Request) -> bool {
+    use plain_rs::infrastructure::protocols::graphql::messages::root_fields;
     use plain_graphql::parser::{
         parse_query,
         types::OperationType,
@@ -307,6 +271,8 @@ pub(crate) fn content_changes(request: &Request) -> bool {
                     | "startPomodoro"
                     | "pausePomodoro"
                     | "stopPomodoro"
+                    | "terminalInput"
+                    | "terminalResize"
                 )
             })
         })

@@ -25,5 +25,5 @@ pub struct Subscription(
     library::LibrarySubscriptions,
     files::FileSubscriptions,
     sms::SmsSubscriptions,
-    terminal::CmdSubscriptions,
+    terminal::TerminalSubscriptions,
 );

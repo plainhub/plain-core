@@ -159,3 +159,17 @@ async fn request_limit_fills_exactly_one_mib_encrypted_frame() {
     session.close();
     server.shutdown().await;
 }
+
+#[test]
+fn terminal_is_not_replayed_even_when_selected_through_alias_and_fragment() {
+    let query = "subscription Media { contentChanged } subscription Shell { ...Fields } fragment Fields on PublicSubscription { shell: terminal(cols: 80, rows: 24) { type } }";
+    let selected = |name| ClientMessage::Subscribe {
+        id: "fixture".into(),
+        payload: plain_graphql::Request::new(query).operation_name(name),
+    };
+    assert!(is_terminal_subscription(&selected("Shell")));
+    assert!(!is_terminal_subscription(&selected("Media")));
+    assert!(!is_terminal_subscription(&ClientMessage::Ping {
+        payload: None
+    }));
+}

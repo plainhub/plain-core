@@ -74,7 +74,7 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
     group!(
         "Mutation",
         "terminal",
-        crate::graphql::subscriptions::terminal::CmdMutation
+        crate::graphql::subscriptions::terminal::TerminalMutation
     );
     group!("Query", "settings", resolvers::settings::query::PrefsQuery);
     group!(
@@ -356,7 +356,7 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
                 let field = line.trim_start().split(['(', ':']).next().unwrap();
                 let group = match field {
                     "channelsChanged" => "chat_channel",
-                    "cmdEvents" => "terminal",
+                    "terminal" => "terminal",
                     _ => {
                         common.push(line);
                         continue;
@@ -422,7 +422,7 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
             assert!(pending.iter().all(|line| line.trim().is_empty()));
         } else {
             let group = match name {
-                "CmdEvent" | "CmdEventType" => "terminal",
+                "TerminalEvent" | "TerminalEventType" => "terminal",
                 "ChannelChange"
                 | "ChannelInvite"
                 | "ChannelInviteCancellation"
