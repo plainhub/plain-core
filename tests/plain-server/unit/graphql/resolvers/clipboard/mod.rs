@@ -78,6 +78,22 @@ async fn delete_clipboard_items_rejects_a_blank_query() {
 }
 
 #[tokio::test]
+async fn invalid_clipboard_filter_preserves_every_record() {
+    let (_dir, schema, db) = fixture(json!(["CLIPBOARD"]));
+    plain_rs::features::clipboard::record(&db, "unselected", "", "", false).unwrap();
+    let list = r#"{ clipboardItems(offset:0,limit:10,query:"") { id text } }"#;
+    let original = schema.execute(list).await.data.into_json().unwrap();
+    assert_eq!(original["clipboardItems"].as_array().unwrap().len(), 2);
+    for filter in ["unknown:value", "text:", r#"text:"   ""#, "ids:", "ids:missing,", "NOT all:true"] {
+        let response = schema.execute(format!(
+            "mutation {{ deleteClipboardItems(query:{}) {{ affectedCount }} }}", json!(filter)
+        )).await;
+        assert_eq!(response.errors.len(), 1, "{filter:?}");
+        assert_eq!(schema.execute(list).await.data.into_json().unwrap(), original, "{filter:?}");
+    }
+}
+
+#[tokio::test]
 async fn clipboard_id_selection_deletes_only_selected_rows() {
     let (_dir, schema, db) = fixture(json!(["CLIPBOARD"]));
     let response = schema
@@ -91,7 +107,6 @@ async fn clipboard_id_selection_deletes_only_selected_rows() {
     plain_rs::features::clipboard::record(&db, "unselected", "", "", false).unwrap();
     for selection in [
         "ids:missing".to_owned(),
-        "ids:".to_owned(),
         format!("ids:{id},{id},missing"),
     ] {
         let query = format!(

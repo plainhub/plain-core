@@ -110,11 +110,8 @@ pub fn validate_targets(targets: &[String]) -> Result<Vec<(String, String)>> {
 }
 
 pub fn delete_query(state: &CoreRuntime, query: &str) -> Result<usize> {
-    let ids = if query.trim().is_empty() {
-        vec![]
-    } else {
-        crate::infrastructure::db::chat_store::messages::ids(&state.db, query)?
-    };
+    ensure!(!query.trim().is_empty(), "explicit query required");
+    let ids = crate::infrastructure::db::chat_store::messages::ids(&state.db, query)?;
     delete(state, ids)
 }
 

@@ -468,28 +468,30 @@ fn validate_page(offset: i64, limit: i64) -> DomainResult<()> {
 }
 
 pub fn matches_query(track: &AudioTrack, query: &str) -> bool {
-    plain_libs::utils::search_dsl::parse(query)
-        .iter()
-        .all(|field| {
-            let matched = match field.name.as_str() {
-                "ids" => track
-                    .file_id
-                    .as_ref()
-                    .is_some_and(|id| field.value.split(',').any(|value| value == id)),
-                "text" => {
-                    let needle = field.value.to_lowercase();
-                    [&track.title, &track.artist, &track.path]
-                        .iter()
-                        .any(|value| value.to_lowercase().contains(&needle))
-                }
-                _ => return true,
-            };
-            if matches!(field.op.as_str(), "!=" | "nin" | "NOT") {
-                !matched
-            } else {
-                matched
+    matches_fields(track, &plain_libs::utils::search_dsl::parse(query))
+}
+
+fn matches_fields(track: &AudioTrack, fields: &[plain_libs::utils::search_dsl::FilterField]) -> bool {
+    fields.iter().all(|field| {
+        let matched = match field.name.as_str() {
+            "ids" => track
+                .file_id
+                .as_ref()
+                .is_some_and(|id| field.value.split(',').any(|value| value == id)),
+            "text" => {
+                let needle = field.value.to_lowercase();
+                [&track.title, &track.artist, &track.path]
+                    .iter()
+                    .any(|value| value.to_lowercase().contains(&needle))
             }
-        })
+            _ => return true,
+        };
+        if matches!(field.op.as_str(), "!=" | "nin" | "NOT") {
+            !matched
+        } else {
+            matched
+        }
+    })
 }
 
 pub fn track_by_id(db: &Db, file_id: &str) -> DomainResult<AudioTrack> {
@@ -641,13 +643,21 @@ pub fn playlist_filtered_count(db: &Db, playlist_id: &str, query: &str) -> Domai
 }
 
 pub fn remove_playlist_query(db: &Db, playlist_id: &str, query: &str) -> DomainResult<usize> {
-    if query.trim().is_empty() {
+    let fields = plain_libs::utils::search_dsl::parse(query);
+    let explicit_all = query.trim() == "all:true";
+    let valid_filter = !fields.is_empty()
+        && fields.iter().all(|field| match (field.name.as_str(), field.op.as_str()) {
+            ("text", "=" | "" | "!=") => !field.value.trim().is_empty(),
+            ("ids", "=" | "!=") => field.value.split(',').all(|id| !id.trim().is_empty()),
+            _ => false,
+        });
+    if !explicit_all && !valid_filter {
         return Err(crate::features::media::audio::error::AudioQueueErrorCode::BulkQueryRequired.into());
     }
     transaction(db, |c, _| {
         let mut count = 0;
         for row in io::playlist_items(c, playlist_id)? {
-            if matches_query(&AudioTrack::from(&row), query) {
+            if explicit_all || matches_fields(&AudioTrack::from(&row), &fields) {
                 count += c.execute(
                     "DELETE FROM audio_playlist_items WHERE playlist_id=?1 AND file_id=?2",
                     plain_libs::rusqlite::params![playlist_id, row.file_id],

@@ -70,7 +70,15 @@ async fn local_messages_edit_forward_and_clear_through_native_executor() {
         r#"{"type":"MESSAGE","value":{"format":"PLAIN","items":[],"text":"keep"}}"#,
     )
     .unwrap();
-    for query in crate::test_support::BLANK_QUERY_INPUTS.into_iter().chain(["unknown:value", "text:edited"]) {
+    for query in crate::test_support::BLANK_QUERY_INPUTS {
+        let response = server.graphql_executor().execute(Request::new(format!(
+            "mutation {{ deleteChatItems(query:{}) {{ affectedCount }} }}", json!(query)
+        ))).await;
+        assert_eq!(response.errors.len(), 1, "{query:?}");
+        assert_eq!(response.errors[0].message, "explicit query required");
+        assert_eq!(state.db.get_all_chats().len(), 3);
+    }
+    for query in ["unknown:value", "text:edited"] {
         let result = execute(
             &server,
             format!(

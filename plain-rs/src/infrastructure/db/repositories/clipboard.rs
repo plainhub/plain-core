@@ -185,39 +185,33 @@ fn bulk_filter(query: &str) -> Result<(String, Vec<Value>), String> {
     if query.trim().is_empty() {
         return Err("query is required for bulk mutations — pass 'all:true' to explicitly target everything".into());
     }
+    if query.trim() == "all:true" {
+        return Ok(("1=1".into(), vec![]));
+    }
     let mut clauses = vec![];
     let mut values = vec![];
     for field in plain_libs::utils::search_dsl::parse(query) {
-        match field.name.as_str() {
-            "all" if field.value == "true" => {}
-            "text" => {
+        match (field.name.as_str(), field.op.as_str()) {
+            ("text", "=" | "") if !field.value.trim().is_empty() => {
                 clauses.push("text LIKE ? ESCAPE '\\'".into());
                 values.push(pattern(&field.value));
             }
-            "ids" => {
-                let ids = field
-                    .value
-                    .split(',')
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
+            ("ids", "=") => {
+                let ids = field.value.split(',').map(str::to_owned).collect::<Vec<_>>();
+                if ids.iter().any(|id| id.trim().is_empty()) {
+                    return Err("clipboard IDs must not be empty".into());
+                }
                 let (clause, arguments) = in_clause("id", &ids);
                 clauses.push(clause);
                 values.extend(arguments);
             }
-            _ => return Err(format!("unsupported clipboard filter: {}", field.name)),
+            _ => return Err("invalid clipboard filter".into()),
         }
     }
-    if clauses.is_empty() && plain_libs::utils::search_dsl::parse(query).is_empty() {
+    if clauses.is_empty() {
         return Err("clipboard filter is required".into());
     }
-    Ok((
-        if clauses.is_empty() {
-            "1=1".into()
-        } else {
-            clauses.join(" AND ")
-        },
-        values,
-    ))
+    Ok((clauses.join(" AND "), values))
 }
 
 fn in_clause(column: &str, values: &[String]) -> (String, Vec<Value>) {

@@ -924,11 +924,28 @@ async fn playlist_query_removal_reports_actual_count_without_changing_other_list
         assert_eq!(remaining, existing, "{filter:?}");
         assert_eq!(domain::playlist_item_count(db, &second.id).unwrap(), 2);
     }
+    for filter in ["unknown:value", "text:", r#"text:"   ""#, "ids:", "ids:missing,", "NOT all:true"] {
+        let document = format!(
+            "mutation {{ removeAudioPlaylistItems(id:{},query:{}) {{ affectedCount }} }}", json!(first.id), json!(filter)
+        );
+        let result = query(&schema, &document).await;
+        assert_eq!(result["errors"][0]["message"], "BULK_QUERY_REQUIRED", "{filter:?}: {result}");
+        let remaining = domain::playlist_items_page(db, &first.id, 0, 10, "").unwrap()
+            .into_iter().map(|item| item.path).collect::<Vec<_>>();
+        assert_eq!(remaining, existing, "{filter:?}");
+        assert_eq!(domain::playlist_item_count(db, &second.id).unwrap(), 2);
+    }
     let removed=query(&schema,&format!(r#"mutation {{ removeAudioPlaylistItems(id:"{}",query:"ids:test:/one,test:/absent") {{ affectedCount }} }}"#,first.id)).await;
     assert_eq!(
         removed["data"]["removeAudioPlaylistItems"]["affectedCount"], 1,
         "{removed}"
     );
+    let all = query(&schema, &format!(
+        "mutation {{ removeAudioPlaylistItems(id:{},query:{}) {{ affectedCount }} }}",
+        json!(first.id), json!("all:true")
+    )).await;
+    assert_eq!(all["data"]["removeAudioPlaylistItems"]["affectedCount"], 1, "{all}");
+    assert_eq!(domain::playlist_item_count(db, &first.id).unwrap(), 0);
     assert_eq!(domain::playlist_item_count(db, &second.id).unwrap(), 2);
 }
 

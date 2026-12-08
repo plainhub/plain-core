@@ -51,7 +51,7 @@ fn destructive_queries_require_explicit_valid_target() {
         assert!(db.clipboard_delete_query(invalid).is_err(), "{invalid}");
     }
     assert_eq!(db.clipboard_delete_by_ids(&[]).unwrap(), 0);
-    assert_eq!(db.clipboard_delete_query("ids:").unwrap(), 0);
+    assert!(db.clipboard_delete_query("ids:").is_err());
     assert_eq!(db.clipboard_delete_query("text:\"100%_a\"").unwrap(), 1);
     assert_eq!(db.clipboard_delete_query("ids:b text:missing").unwrap(), 0);
     assert_eq!(db.clipboard_delete_query("100xxxa").unwrap(), 1);
