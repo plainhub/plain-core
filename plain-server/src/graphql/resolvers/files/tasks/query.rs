@@ -11,6 +11,7 @@ impl FileTaskQuery {
     async fn file_tasks(
         &self,
         ctx: &Context<'_>,
+        query: String,
         offset: i32,
         limit: i32,
     ) -> Result<Vec<FileTaskResult>> {
@@ -18,7 +19,7 @@ impl FileTaskQuery {
         crate::graphql::resolvers::common::validate_pagination(offset, limit)?;
         Ok(ctx
             .data::<Arc<FileTasks>>()?
-            .list(client_id)
+            .list(client_id, query)
             .await?
             .into_iter()
             .skip(offset as usize)

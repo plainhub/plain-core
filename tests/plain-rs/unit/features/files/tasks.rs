@@ -20,7 +20,7 @@ async fn terminal(service: &Service, cid: &str, id: &str) -> FileTask {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let task = service
-                .list(cid)
+                .list(cid, "")
                 .unwrap()
                 .into_iter()
                 .find(|t| t.id == id)
@@ -88,7 +88,7 @@ async fn owned_services_execute_multi_op_copy_and_directory_move_with_exact_cumu
         b"directory"
     );
     assert!(temp.path().join("moved/empty").is_dir());
-    assert!(service.list("other").unwrap().is_empty());
+    assert!(service.list("other", "").unwrap().is_empty());
     let snapshots = events.events.lock().unwrap();
     let events = snapshots
         .iter()
@@ -124,7 +124,7 @@ async fn bounded_admission_never_records_a_rejected_task() {
             }
         }
     }
-    assert_eq!(service.list("owner").unwrap().len(), admitted);
+    assert_eq!(service.list("owner", "").unwrap().len(), admitted);
     assert_eq!(events.events.lock().unwrap().len(), admitted);
 }
 #[test]
@@ -146,7 +146,7 @@ fn a_closed_worker_queue_rejects_new_work_without_queued_records() {
             )
             .is_err()
     );
-    assert!(service.list("owner").unwrap().is_empty());
+    assert!(service.list("owner", "").unwrap().is_empty());
     assert!(events.events.lock().unwrap().is_empty());
 }
 struct ScanFailure;
@@ -186,8 +186,8 @@ async fn completed_operations_keep_resolved_collision_paths_when_native_scan_fai
         std::fs::read(&task.completed_ops[0].dst).unwrap(),
         b"synthetic"
     );
-    assert!(service.list("foreign").unwrap().is_empty());
-    let retained = service.list("owner").unwrap();
+    assert!(service.list("foreign", "").unwrap().is_empty());
+    let retained = service.list("owner", "").unwrap();
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0].id, task.id);
     assert_eq!(retained[0].completed_ops.len(), task.completed_ops.len());
@@ -288,10 +288,10 @@ async fn tasks_are_lost_when_the_service_is_recreated_and_failures_are_not_retri
         service.get(&queued.id).unwrap().unwrap().error,
         failed.error
     );
-    assert!(service.list("foreign").unwrap().is_empty());
+    assert!(service.list("foreign", "").unwrap().is_empty());
     drop(service);
     let restarted = Service::new(Arc::new(Recorder::default()));
-    assert!(restarted.list("owner").unwrap().is_empty());
+    assert!(restarted.list("owner", "").unwrap().is_empty());
     assert!(restarted.get(&queued.id).unwrap().is_none());
 }
 #[tokio::test]
@@ -449,9 +449,17 @@ async fn deleting_finished_rows_preserves_other_tasks_and_the_completion_receipt
         .enqueue("owner", FileTaskType::Restore, async { (vec![], Ok(())) })
         .unwrap();
 
-    assert!(!service.delete_finished("owner", vec![foreign.id.clone()]).unwrap());
-    assert!(!service.delete_finished("owner", vec![running.id.clone(), queued.id.clone()]).unwrap());
-    assert!(service.delete_finished("owner", vec![done.id.clone(), failed.id.clone(), foreign.id.clone()]).unwrap());
+    assert!(!service.delete_finished("owner", &format!("ids:{}", foreign.id)).unwrap());
+    assert!(!service.delete_finished("owner", "status:RUNNING").unwrap());
+    assert!(!service.delete_finished("owner", "status:QUEUED").unwrap());
+    assert!(service.delete_finished("owner", "").is_err());
+    assert!(service.delete_finished("owner", "all:true").is_err());
+    assert!(service.delete_finished("owner", "status:unknown").is_err());
+    assert_eq!(service.list("owner", "status:DONE").unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>(), vec![done.id.clone()]);
+    assert!(service.delete_finished("owner", "status:DONE").unwrap());
+    assert!(!service.delete_finished("owner", "status:DONE").unwrap());
+    assert!(service.get(&failed.id).unwrap().is_some());
+    assert!(service.delete_finished("owner", &format!("ids:{}", failed.id)).unwrap());
     assert!(service.get(&done.id).unwrap().is_none());
     assert!(service.get(&failed.id).unwrap().is_none());
     assert!(service.get(&foreign.id).unwrap().is_some());

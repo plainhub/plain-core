@@ -103,7 +103,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
             let result = call(
                 server.port,
                 &token,
-                "query { fileTasks(offset:0,limit:2147483647) { id status error completedPaths } }"
+                "query { fileTasks(query:\"\",offset:0,limit:2147483647) { id status error completedPaths } }"
                     .to_owned(),
             )
             .await;
@@ -132,7 +132,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
         .runtime_state()
         .public
         .execute(
-            plain_graphql::Request::new("{ fileTasks(offset:0,limit:2147483647) { id } }")
+            plain_graphql::Request::new("{ fileTasks(query:\"\",offset:0,limit:2147483647) { id } }")
                 .data("foreign".to_owned()),
         )
         .await;
@@ -146,7 +146,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
         .runtime_state()
         .core
         .files
-        .list(server.runtime_state().core.native_client_id().unwrap())
+        .list(server.runtime_state().core.native_client_id().unwrap(), String::new())
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
@@ -163,7 +163,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
             .runtime_state()
             .core
             .files
-            .list(server.runtime_state().core.native_client_id().unwrap())
+            .list(server.runtime_state().core.native_client_id().unwrap(), String::new())
             .await
             .unwrap()
             .len(),
@@ -327,7 +327,7 @@ async fn media_move_case(missing_destination: bool) {
             let row = call(
                 server.port,
                 &token,
-                "query { fileTasks(offset:0,limit:2147483647) { id status error completedPaths } }"
+                "query { fileTasks(query:\"\",offset:0,limit:2147483647) { id status error completedPaths } }"
                     .to_owned(),
             )
             .await;
@@ -369,7 +369,7 @@ async fn media_move_case(missing_destination: bool) {
         let row = call(
             server.port,
             &token,
-            "query { fileTasks(offset:0,limit:2147483647) { id status } }".to_owned(),
+            "query { fileTasks(query:\"\",offset:0,limit:2147483647) { id status } }".to_owned(),
         )
         .await;
         assert_eq!(find_task(&row, id)["status"], "ERROR");
@@ -539,13 +539,13 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
     assert!(!std::path::Path::new(trash).exists());
     assert_eq!(std::fs::read(unpacked.join("source.txt")).unwrap(), b"synthetic");
 
-    let tasks = execute(format!("{{fileTasks(offset:0,limit:20){{{selection}}}}}")).await;
+    let tasks = execute(format!("{{fileTasks(query:\"\",offset:0,limit:20){{{selection}}}}}")).await;
     assert!(tasks["fileTasks"].as_array().unwrap().contains(&deleted["deleteFiles"]));
     let id = &extracted["extractZip"]["id"];
-    let removal = format!("mutation {{deleteFileTasks(ids:[{id}])}}");
+    let removal = format!("mutation {{deleteFileTasks(query:{})}}", json!(format!("ids:{}", id.as_str().unwrap())));
     assert_eq!(execute(removal.clone()).await["deleteFileTasks"], true);
     assert_eq!(execute(removal).await["deleteFileTasks"], false);
-    let remaining = execute("{fileTasks(offset:0,limit:20){id}}".to_owned()).await;
+    let remaining = execute("{fileTasks(query:\"\",offset:0,limit:20){id}}".to_owned()).await;
     assert!(!remaining["fileTasks"].as_array().unwrap().iter().any(|task| task["id"] == *id));
     assert_eq!(std::fs::read(unpacked.join("source.txt")).unwrap(), b"synthetic");
     server.shutdown().await;

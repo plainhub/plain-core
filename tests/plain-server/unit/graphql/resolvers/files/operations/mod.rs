@@ -248,7 +248,7 @@ async fn copy_and_move_use_the_shared_file_tasks() {
         let tasks = schema
             .data::<Arc<plain_rs::features::services::files::file_tasks::FileTasks>>()
             .unwrap()
-            .list("706c6169-3c49-873c-ad12-6bcff602a9bd".into())
+            .list("706c6169-3c49-873c-ad12-6bcff602a9bd".into(), String::new())
             .await
             .unwrap();
         assert!(tasks.iter().any(|entry| task["id"] == entry.id));

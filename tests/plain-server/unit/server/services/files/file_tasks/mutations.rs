@@ -153,7 +153,7 @@ async fn rename_postprocessing_failure_preserves_physical_receipt_and_does_not_r
     assert!(!source.exists());
     assert_eq!(std::fs::read(&destination).unwrap(), b"fixture");
     let owner = state.native_client_id().unwrap();
-    let failed = state.files.list(owner.clone()).await.unwrap().remove(0);
+    let failed = state.files.list(owner.clone(), String::new()).await.unwrap().remove(0);
     assert_eq!(
         failed.status,
         plain_rs::features::files::tasks::FileTaskStatus::Error
@@ -171,7 +171,7 @@ async fn rename_postprocessing_failure_preserves_physical_receipt_and_does_not_r
             .runtime_state()
             .core
             .files
-            .list(owner)
+            .list(owner, String::new())
             .await
             .unwrap()
             .is_empty()
@@ -318,7 +318,7 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         .get::<String>(plain_rs::features::prefs::pref_keys::CLIENT_ID)
         .unwrap()
         .unwrap();
-    let rows = state.files.list(owner.clone()).await.unwrap();
+    let rows = state.files.list(owner.clone(), String::new()).await.unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|task| task.client_id == owner));
     state
@@ -348,12 +348,12 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
     );
     let foreign = state
         .files
-        .list("copy-request-owner".to_owned())
+        .list("copy-request-owner".to_owned(), String::new())
         .await
         .unwrap();
     assert_eq!(foreign.len(), 1);
     assert_eq!(foreign[0].client_id, "copy-request-owner");
-    assert_eq!(state.files.list(owner).await.unwrap().len(), 2);
+    assert_eq!(state.files.list(owner, String::new()).await.unwrap().len(), 2);
     assert_eq!(std::fs::read(foreign_destination).unwrap(), b"copied bytes");
     for name in ["", "..", "../outside", "a/b", "a\\b"] {
         let response = native.execute(Request::new("mutation($src:String!,$directory:String!,$name:String!){copyFileToDirectory(src:$src,directory:$directory,name:$name)}")

@@ -180,8 +180,8 @@ extend type Mutation {
 	createFile(path: String!): File!
 	createZip(paths: [String!]!, target: String!): FileTask!
 	deleteChunks(fileId: String!): Boolean!
+	deleteFileTasks(query: String!): Boolean
 	deleteFiles(paths: [String!]!): FileTask!
-	deleteFileTasks(ids: [ID!]!): Boolean
 	"""
 	Deletes only items in the media Trash. System photos require confirmation on the iPhone.
 	A blank query would match the whole library, and a bulk delete is
@@ -223,7 +223,7 @@ extend type Query {
 	"""
 	fileCount(root: String!, query: String!): Int!
 	fileInfo(path: String!): FileInfo
-	fileTasks(offset: Int!, limit: Int!): [FileTask!]!
+	fileTasks(query: String!, offset: Int!, limit: Int!): [FileTask!]!
 	"""
 	One page of a directory listing, filtered and sorted by the search
 	DSL. `query` may carry a `parent` field to redirect the root, which

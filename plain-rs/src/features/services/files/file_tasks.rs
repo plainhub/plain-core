@@ -258,8 +258,8 @@ impl FileTasks {
     ) -> Result<FileTask> {
         self.service()?.enqueue(client_id, kind, job)?.wait().await
     }
-    pub fn delete_finished(&self, client_id: &str, ids: Vec<String>) -> Result<bool> {
-        self.service()?.delete_finished(client_id, ids)
+    pub fn delete_finished(&self, client_id: &str, query: &str) -> Result<bool> {
+        self.service()?.delete_finished(client_id, query)
     }
     pub async fn copy_to_directory(
         &self,
@@ -296,9 +296,9 @@ impl FileTasks {
             .map(|operation| operation.dst)
             .ok_or_else(|| anyhow!("copy task completed without a destination path"))
     }
-    pub async fn list(&self, client_id: String) -> Result<Vec<FileTask>> {
+    pub async fn list(&self, client_id: String, query: String) -> Result<Vec<FileTask>> {
         let service = self.service()?;
-        tokio::task::spawn_blocking(move || service.list(&client_id)).await?
+        tokio::task::spawn_blocking(move || service.list(&client_id, &query)).await?
     }
 }
 async fn preflight_sources(ops: &[FileTaskOp]) -> Result<()> {

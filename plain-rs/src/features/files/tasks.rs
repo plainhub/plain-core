@@ -3,7 +3,7 @@ use plain_libs::anyhow::{Result, anyhow, bail};
 use plain_libs::chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::HashMap,
     future::Future,
     path::Path,
     pin::Pin,
@@ -31,6 +31,39 @@ pub enum FileTaskStatus {
     Running,
     Done,
     Error,
+}
+
+enum TaskFilter {
+    Ids(Vec<String>),
+    Status(FileTaskStatus),
+}
+
+impl TaskFilter {
+    fn parse(query: &str) -> Result<Vec<Self>> {
+        let fields = plain_libs::utils::search_dsl::parse(query);
+        if fields.is_empty() && !query.trim().is_empty() {
+            bail!("invalid file task query");
+        }
+        fields.into_iter().map(|field| match (field.name.as_str(), field.op.as_str()) {
+            ("ids", "=") if field.value.split(',').all(|id| !id.is_empty()) =>
+                Ok(Self::Ids(field.value.split(',').map(str::to_owned).collect())),
+            ("status", "=") => Ok(Self::Status(match field.value.to_ascii_uppercase().as_str() {
+                "QUEUED" => FileTaskStatus::Queued,
+                "RUNNING" => FileTaskStatus::Running,
+                "DONE" => FileTaskStatus::Done,
+                "ERROR" => FileTaskStatus::Error,
+                _ => bail!("invalid file task status"),
+            })),
+            _ => bail!("unsupported file task filter: {}", field.name),
+        }).collect()
+    }
+
+    fn matches(&self, task: &FileTask) -> bool {
+        match self {
+            Self::Ids(ids) => ids.contains(&task.id),
+            Self::Status(status) => task.status == *status,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,33 +248,29 @@ impl Service {
             .get(id)
             .cloned())
     }
-    pub fn delete_finished(&self, client_id: &str, ids: Vec<String>) -> Result<bool> {
+    pub fn delete_finished(&self, client_id: &str, query: &str) -> Result<bool> {
         if client_id.is_empty() {
             bail!(AccessErrorCode::Unauthorized);
+        }
+        let filters = TaskFilter::parse(query)?;
+        if filters.is_empty() {
+            bail!("query is required to delete file tasks");
         }
         let mut tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?;
-        let mut removed = false;
-        for id in ids {
-            if let Entry::Occupied(entry) = tasks.entry(id)
-                && entry.get().client_id == client_id
-                && matches!(entry.get().status, FileTaskStatus::Done | FileTaskStatus::Error)
-            {
-                entry.remove();
-                removed = true;
-            }
-        }
-        Ok(removed)
+        let count = tasks.len();
+        tasks.retain(|_, task| !(task.client_id == client_id
+            && matches!(task.status, FileTaskStatus::Done | FileTaskStatus::Error)
+            && filters.iter().all(|filter| filter.matches(task))));
+        Ok(tasks.len() < count)
     }
-    pub fn list(&self, client_id: &str) -> Result<Vec<FileTask>> {
+    pub fn list(&self, client_id: &str, query: &str) -> Result<Vec<FileTask>> {
         if client_id.is_empty() {
             bail!(AccessErrorCode::Unauthorized);
         }
-        let mut tasks = self
-            .tasks
-            .lock()
-            .map_err(|_| anyhow!("file task state poisoned"))?
+        let filters = TaskFilter::parse(query)?;
+        let mut tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?
             .values()
-            .filter(|task| task.client_id == client_id)
+            .filter(|task| task.client_id == client_id && filters.iter().all(|filter| filter.matches(task)))
             .cloned()
             .collect::<Vec<_>>();
         tasks.sort_by(|a, b| {
