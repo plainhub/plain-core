@@ -39,7 +39,7 @@ pub(super) const SPEC: EventSpec = EventSpec {
 
 #[derive(Clone, Copy, Enum, Eq, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum CmdEventKind {
+pub enum CmdEventType {
     Stdout,
     Stderr,
     Exited,
@@ -51,21 +51,21 @@ pub enum CmdEventKind {
 #[derive(Clone, SimpleObject, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CmdEvent {
-    kind: CmdEventKind,
+    r#type: CmdEventType,
     text: Option<String>,
     exit_code: Option<i32>,
 }
 impl CmdEvent {
     fn checked(self) -> Option<Self> {
-        let valid = match self.kind {
-            CmdEventKind::Stdout | CmdEventKind::Stderr => {
+        let valid = match self.r#type {
+            CmdEventType::Stdout | CmdEventType::Stderr => {
                 self.exit_code.is_none()
                     && self
                         .text
                         .as_ref()
                         .is_some_and(|s| s.len() <= MAX_TEXT_BYTES)
             }
-            CmdEventKind::Exited => self.text.is_none() && self.exit_code.is_some(),
+            CmdEventType::Exited => self.text.is_none() && self.exit_code.is_some(),
             _ => self.text.is_none() && self.exit_code.is_none(),
         };
         valid.then_some(self)
@@ -73,14 +73,14 @@ impl CmdEvent {
 
     fn terminal(&self) -> bool {
         matches!(
-            self.kind,
-            CmdEventKind::Exited | CmdEventKind::Stopped | CmdEventKind::TimedOut
+            self.r#type,
+            CmdEventType::Exited | CmdEventType::Stopped | CmdEventType::TimedOut
         )
     }
 
     fn truncated() -> Self {
         Self {
-            kind: CmdEventKind::OutputTruncated,
+            r#type: CmdEventType::OutputTruncated,
             text: None,
             exit_code: None,
         }

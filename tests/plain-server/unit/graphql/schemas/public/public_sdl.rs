@@ -422,7 +422,7 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
             assert!(pending.iter().all(|line| line.trim().is_empty()));
         } else {
             let group = match name {
-                "CmdEvent" | "CmdEventKind" => "terminal",
+                "CmdEvent" | "CmdEventType" => "terminal",
                 "ChannelChange"
                 | "ChannelInvite"
                 | "ChannelInviteCancellation"

@@ -1,10 +1,10 @@
 type CmdEvent {
-	kind: CmdEventKind!
+	type: CmdEventType!
 	text: String
 	exitCode: Int
 }
 
-enum CmdEventKind {
+enum CmdEventType {
 	STDOUT
 	STDERR
 	EXITED

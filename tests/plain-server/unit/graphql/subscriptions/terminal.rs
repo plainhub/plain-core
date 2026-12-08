@@ -22,9 +22,9 @@ async fn terminal_login_and_api_token_can_stream_their_own_output() {
                 Some("terminalRead") => {
                     reads += 1;
                     match reads {
-                        1 => json!({"kind":"STDOUT","text":"1: lo\n"}),
-                        2 => json!({"kind":"STDERR","text":"42%\r"}),
-                        _ => json!({"kind":"EXITED","exitCode":0}),
+                        1 => json!({"type":"STDOUT","text":"1: lo\n"}),
+                        2 => json!({"type":"STDERR","text":"42%\r"}),
+                        _ => json!({"type":"EXITED","exitCode":0}),
                     }
                 }
                 Some("terminalStop") => json!(true),
@@ -57,7 +57,7 @@ async fn terminal_login_and_api_token_can_stream_their_own_output() {
             .to_owned();
         let document = || {
             Request::new(format!(
-                "subscription {{ cmdEvents(id: \"{id}\") {{ kind text exitCode }} }}"
+                "subscription {{ cmdEvents(id: \"{id}\") {{ type text exitCode }} }}"
             ))
         };
         let other = sessions::create(&state, "Other fixture".into()).unwrap();
@@ -78,9 +78,9 @@ async fn terminal_login_and_api_token_can_stream_their_own_output() {
         assert_eq!(
             data,
             vec![
-                json!({"kind":"STDOUT","text":"1: lo\n","exitCode":null}),
-                json!({"kind":"STDERR","text":"42%\r","exitCode":null}),
-                json!({"kind":"EXITED","text":null,"exitCode":0}),
+                json!({"type":"STDOUT","text":"1: lo\n","exitCode":null}),
+                json!({"type":"STDERR","text":"42%\r","exitCode":null}),
+                json!({"type":"EXITED","text":null,"exitCode":0}),
             ]
         );
     }
@@ -93,26 +93,26 @@ fn terminal_bounded_output_keeps_final_result() {
     let mut output = Output::default();
     for n in 0..OUTPUT_EVENTS + 2 {
         output.push(CmdEvent {
-            kind: CmdEventKind::Stdout,
+            r#type: CmdEventType::Stdout,
             text: Some(n.to_string()),
             exit_code: None,
         });
     }
     output.push(CmdEvent {
-        kind: CmdEventKind::Exited,
+        r#type: CmdEventType::Exited,
         text: None,
         exit_code: Some(0),
     });
     let mut position = 0;
     assert!(matches!(
-        output.read(&mut position).unwrap().unwrap().kind,
-        CmdEventKind::OutputTruncated
+        output.read(&mut position).unwrap().unwrap().r#type,
+        CmdEventType::OutputTruncated
     ));
     assert_eq!(position, 3);
     for _ in 0..OUTPUT_EVENTS - 1 {
         assert!(matches!(
-            output.read(&mut position).unwrap().unwrap().kind,
-            CmdEventKind::Stdout
+            output.read(&mut position).unwrap().unwrap().r#type,
+            CmdEventType::Stdout
         ));
     }
     let final_event = output.read(&mut position).unwrap().unwrap();
