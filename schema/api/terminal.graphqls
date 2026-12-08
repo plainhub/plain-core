@@ -1,3 +1,9 @@
+type CmdEvent {
+	kind: CmdEventKind!
+	text: String
+	exitCode: Int
+}
+
 enum CmdEventKind {
 	STDOUT
 	STDERR
@@ -5,12 +11,6 @@ enum CmdEventKind {
 	STOPPED
 	TIMED_OUT
 	OUTPUT_TRUNCATED
-}
-
-type CmdEvent {
-	kind: CmdEventKind!
-	text: String
-	exitCode: Int
 }
 
 extend type Mutation {

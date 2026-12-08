@@ -71,6 +71,11 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
             $(collect::<$ty>($root, $group, &mut owners, &mut types);)+
         };
     }
+    group!(
+        "Mutation",
+        "terminal",
+        crate::graphql::subscriptions::terminal::CmdMutation
+    );
     group!("Query", "settings", resolvers::settings::query::PrefsQuery);
     group!(
         "Query",
@@ -346,14 +351,22 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
             .unwrap();
         let name = declaration.split_whitespace().nth(1).unwrap_or_default();
         if name == "Subscription" && declaration.starts_with("type ") {
-            let (channel, common): (Vec<_>, Vec<_>) = block
-                .lines()
-                .partition(|line| line.trim_start().starts_with("channelsChanged:"));
-            assert_eq!(channel.len(), 1, "missing channelsChanged subscription");
-            roots
-                .entry(("chat_channel".into(), name.into()))
-                .or_default()
-                .push(("channelsChanged".into(), channel[0].into()));
+            let mut common = Vec::new();
+            for line in block.lines() {
+                let field = line.trim_start().split(['(', ':']).next().unwrap();
+                let group = match field {
+                    "channelsChanged" => "chat_channel",
+                    "cmdEvents" => "terminal",
+                    _ => {
+                        common.push(line);
+                        continue;
+                    }
+                };
+                roots
+                    .entry((group.into(), name.into()))
+                    .or_default()
+                    .push((field.into(), line.into()));
+            }
             files
                 .entry("common".into())
                 .or_default()
@@ -409,6 +422,7 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
             assert!(pending.iter().all(|line| line.trim().is_empty()));
         } else {
             let group = match name {
+                "CmdEvent" | "CmdEventKind" => "terminal",
                 "ChannelChange"
                 | "ChannelInvite"
                 | "ChannelInviteCancellation"
