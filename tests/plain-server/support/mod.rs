@@ -3,6 +3,8 @@ use plain_libs::protocols::http_client;
 mod filesystem;
 pub(crate) use filesystem::public_directory;
 
+pub(crate) const BLANK_QUERY_INPUTS: [&str; 3] = ["", " \t\n", "\u{a0}"];
+
 pub(crate) async fn graphql_http(
     port: u16,
     token: &str,

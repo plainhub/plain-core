@@ -56,16 +56,16 @@ async fn clipboard_page_window_is_clamped_like_the_contract() {
 #[tokio::test]
 async fn delete_clipboard_items_rejects_a_blank_query() {
     let (_dir, schema, _db) = fixture(json!(["CLIPBOARD"]));
-    let response = schema
-        .execute(r#"mutation { deleteClipboardItems(query:"   ") { affectedCount } }"#)
-        .await;
-    assert!(
-        response.errors[0]
-            .message
-            .starts_with("query is required for bulk mutations"),
-        "{:?}",
-        response.errors
-    );
+    for filter in crate::test_support::BLANK_QUERY_INPUTS {
+        let response = schema.execute(format!(
+            "mutation {{ deleteClipboardItems(query:{}) {{ affectedCount }} }}",
+            json!(filter)
+        )).await;
+        assert_eq!(response.errors.len(), 1, "{filter:?}");
+        assert!(response.errors[0].message.starts_with("query is required for bulk mutations"));
+        let count = schema.execute(r#"{ clipboardItemCount(query:"") }"#).await;
+        assert_eq!(count.data.into_json().unwrap()["clipboardItemCount"], 1);
+    }
 
     let response = schema
         .execute(r#"mutation { deleteClipboardItems(query:"all:true") { affectedCount } }"#)

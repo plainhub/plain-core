@@ -541,6 +541,18 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
 
     let tasks = execute(format!("{{fileTasks(query:\"\",offset:0,limit:20){{{selection}}}}}")).await;
     assert!(tasks["fileTasks"].as_array().unwrap().contains(&deleted["deleteFiles"]));
+    assert!(tasks["fileTasks"].as_array().unwrap().len() > 1);
+    let invalid = crate::test_support::BLANK_QUERY_INPUTS.into_iter()
+        .chain(["all:true", "ids:", "status:", "NOT", "status:unknown"])
+        .map(|query| format!("mutation {{ deleteFileTasks(query:{}) }}", json!(query)))
+        .chain([String::from("mutation { deleteFileTasks }"), String::from("mutation { deleteFileTasks(query:null) }")]);
+    for document in invalid {
+        let response = native.execute(plain_graphql::Request::new(&document)).await;
+        assert_eq!(response.errors.len(), 1, "{document}: {:?}", response.errors);
+        let actual = execute(format!("{{fileTasks(query:\"\",offset:0,limit:20){{{selection}}}}}")).await;
+        assert_eq!(actual, tasks, "deleteFileTasks changed records for {document}");
+        assert_eq!(std::fs::read(unpacked.join("source.txt")).unwrap(), b"synthetic");
+    }
     let id = &extracted["extractZip"]["id"];
     let removal = format!("mutation {{deleteFileTasks(query:{})}}", json!(format!("ids:{}", id.as_str().unwrap())));
     assert_eq!(execute(removal.clone()).await["deleteFileTasks"], true);

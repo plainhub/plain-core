@@ -344,19 +344,13 @@ async fn a_blank_media_query_is_refused_before_the_platform() {
         "restoreMediaItems",
         "moveMediaItems",
     ] {
-        let document = if name == "moveMediaItems" {
-            format!(
-                r#"mutation {{ {name}(type:IMAGE, query:"", destDir:"/d") {{ affectedCount }} }}"#
-            )
-        } else {
-            format!(r#"mutation {{ {name}(type:IMAGE, query:"   ") {{ affectedCount }} }}"#)
-        };
-        let response = schema.execute(&document).await;
-        assert_eq!(response.errors.len(), 1, "{name}");
-        assert_eq!(
-            response.errors[0].message, "explicit query required",
-            "{name}"
-        );
+        for filter in crate::test_support::BLANK_QUERY_INPUTS {
+            let extra = if name == "moveMediaItems" { r#", destDir:"/d""# } else { "" };
+            let document = format!("mutation {{ {name}(type:IMAGE,query:{}{extra}) {{ affectedCount }} }}", json!(filter));
+            let response = schema.execute(&document).await;
+            assert_eq!(response.errors.len(), 1, "{document}");
+            assert_eq!(response.errors[0].message, "explicit query required", "{document}");
+        }
     }
 }
 

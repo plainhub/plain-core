@@ -345,13 +345,13 @@ async fn a_blank_query_is_refused_before_the_platform_is_touched() {
         .as_str()
         .unwrap()
         .to_string();
-    for document in [
-        format!(r#"mutation {{ addToTags(type:DOC, tagIds:["{id}"], query:"") }}"#),
-        format!(r#"mutation {{ removeFromTags(type:DOC, tagIds:["{id}"], query:"   ") }}"#),
-    ] {
-        let response = schema.execute(&document).await;
-        assert_eq!(response.errors.len(), 1);
-        assert_eq!(response.errors[0].message, "explicit query required");
+    for name in ["addToTags", "removeFromTags"] {
+        for filter in crate::test_support::BLANK_QUERY_INPUTS {
+            let document = format!("mutation {{ {name}(type:DOC,tagIds:[{id:?}],query:{}) }}", json!(filter));
+            let response = schema.execute(&document).await;
+            assert_eq!(response.errors.len(), 1, "{document}");
+            assert_eq!(response.errors[0].message, "explicit query required");
+        }
     }
 }
 

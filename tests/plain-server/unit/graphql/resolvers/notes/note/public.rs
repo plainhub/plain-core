@@ -210,18 +210,20 @@ async fn a_blank_bulk_query_is_refused_before_the_store_is_touched() {
         r#"mutation { createNote(input: {title: "Keep me", content: ""}) { id } }"#,
     )
     .await;
-    let refused = query(
-        &schema,
-        r#"mutation { deleteNotes(query: "") { affectedCount } }"#,
-    )
-    .await;
-    assert!(
-        !refused["errors"].as_array().is_none_or(Vec::is_empty),
-        "{refused}"
-    );
-
-    let survivors = query(&schema, r#"query { noteCount(query: "") }"#).await;
-    assert_eq!(survivors["data"]["noteCount"], 1);
+    for filter in crate::test_support::BLANK_QUERY_INPUTS {
+        for (mutation, selection) in [
+            ("deleteNotes", "{ affectedCount }"),
+            ("trashNotes", "{ affectedCount }"),
+            ("restoreNotes", "{ affectedCount }"),
+            ("saveFeedEntriesToNotes", ""),
+        ] {
+            let document = format!("mutation {{ {mutation}(query:{}) {selection} }}", json!(filter));
+            let refused = query(&schema, &document).await;
+            assert!(!refused["errors"].as_array().is_none_or(Vec::is_empty), "{document}: {refused}");
+        }
+        let survivors = query(&schema, r#"query { noteCount(query: "") }"#).await;
+        assert_eq!(survivors["data"]["noteCount"], 1);
+    }
 }
 
 #[tokio::test]

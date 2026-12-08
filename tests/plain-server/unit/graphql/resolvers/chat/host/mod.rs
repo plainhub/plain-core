@@ -70,7 +70,7 @@ async fn local_messages_edit_forward_and_clear_through_native_executor() {
         r#"{"type":"MESSAGE","value":{"format":"PLAIN","items":[],"text":"keep"}}"#,
     )
     .unwrap();
-    for query in ["", "  ", "unknown:value", "text:edited"] {
+    for query in crate::test_support::BLANK_QUERY_INPUTS.into_iter().chain(["unknown:value", "text:edited"]) {
         let result = execute(
             &server,
             format!(

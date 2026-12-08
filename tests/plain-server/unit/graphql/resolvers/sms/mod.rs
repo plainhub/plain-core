@@ -132,18 +132,14 @@ async fn bulk_sms_mutations_reject_a_blank_query_before_touching_the_platform() 
         panic!("unexpected host call {method}")
     });
     for mutation in ["trashSms", "restoreSms", "deleteSms"] {
-        let response = schema
-            .execute(&format!(
-                r#"mutation {{ {mutation}(query:"  ") {{ affectedCount }} }}"#
-            ))
-            .await;
-        assert!(
-            response.errors[0]
-                .message
-                .starts_with("query is required for bulk mutations"),
-            "{mutation}: {:?}",
-            response.errors
-        );
+        for filter in crate::test_support::BLANK_QUERY_INPUTS {
+            let response = schema.execute(format!(
+                "mutation {{ {mutation}(query:{}) {{ affectedCount }} }}",
+                json!(filter)
+            )).await;
+            assert_eq!(response.errors.len(), 1, "{mutation}, {filter:?}");
+            assert!(response.errors[0].message.starts_with("query is required for bulk mutations"));
+        }
     }
 }
 

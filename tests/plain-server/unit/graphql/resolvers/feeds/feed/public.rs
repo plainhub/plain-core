@@ -222,18 +222,14 @@ async fn a_blank_bulk_query_is_refused_before_the_store_is_touched() {
     seed_feed(db, "bulk", "Bulk");
     seed_entry(db, "bulk", "keep", "");
 
-    let refused = query(
-        &schema,
-        r#"mutation { deleteFeedEntries(query: "") { affectedCount } }"#,
-    )
-    .await;
-    assert!(
-        !refused["errors"].as_array().is_none_or(Vec::is_empty),
-        "{refused}"
-    );
-
-    let total = query(&schema, r#"query { feedEntryCount(query: "") }"#).await;
-    assert_eq!(total["data"]["feedEntryCount"], 1);
+    for filter in crate::test_support::BLANK_QUERY_INPUTS {
+        let refused = query(&schema, &format!(
+            "mutation {{ deleteFeedEntries(query:{}) {{ affectedCount }} }}", json!(filter)
+        )).await;
+        assert!(!refused["errors"].as_array().is_none_or(Vec::is_empty), "{refused}");
+        let total = query(&schema, r#"query { feedEntryCount(query: "") }"#).await;
+        assert_eq!(total["data"]["feedEntryCount"], 1);
+    }
 }
 
 #[tokio::test]
@@ -244,16 +240,15 @@ async fn marking_read_counts_what_it_actually_flipped() {
     seed_entry(db, "read", "one", "");
     seed_entry(db, "read", "two", "");
 
-    // A blank query is refused here too, so the test targets the feed.
-    let refused = query(
-        &schema,
-        r#"mutation { markFeedEntriesRead(query: "", read: true) { affectedCount } }"#,
-    )
-    .await;
-    assert!(
-        !refused["errors"].as_array().is_none_or(Vec::is_empty),
-        "{refused}"
-    );
+    for filter in crate::test_support::BLANK_QUERY_INPUTS {
+        let document = format!("mutation {{ markFeedEntriesRead(query:{},read:true) {{ affectedCount }} }}", json!(filter));
+        let refused = query(&schema, &document).await;
+        assert!(!refused["errors"].as_array().is_none_or(Vec::is_empty), "{refused}");
+        let entries = query(&schema, r#"{ feedEntries(query:"",offset:0,limit:10) { read } }"#).await;
+        let rows = entries["data"]["feedEntries"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row["read"] == false));
+    }
 
     let marked = query(
         &schema,

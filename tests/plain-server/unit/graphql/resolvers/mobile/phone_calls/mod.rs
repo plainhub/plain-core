@@ -180,16 +180,14 @@ async fn delete_calls_rejects_a_blank_query_before_touching_the_platform() {
     stub(schema_host(&schema), |method, _| {
         panic!("unexpected host call {method}")
     });
-    let response = schema
-        .execute(r#"mutation { deleteCalls(query:" ") { affectedCount } }"#)
-        .await;
-    assert!(
-        response.errors[0]
-            .message
-            .starts_with("query is required for bulk mutations"),
-        "{:?}",
-        response.errors
-    );
+    for filter in crate::test_support::BLANK_QUERY_INPUTS {
+        let response = schema.execute(format!(
+            "mutation {{ deleteCalls(query:{}) {{ affectedCount }} }}",
+            json!(filter)
+        )).await;
+        assert_eq!(response.errors.len(), 1, "{filter:?}");
+        assert!(response.errors[0].message.starts_with("query is required for bulk mutations"));
+    }
 }
 
 /// Call contributes no clause of its own — it has no trash scope and no
