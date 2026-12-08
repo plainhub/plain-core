@@ -5,6 +5,7 @@ pub mod dbtime;
 #[cfg(feature = "time")]
 pub mod epoch_millis;
 pub mod file_identity;
+pub mod file_path;
 pub mod file_uri;
 pub mod hex;
 pub mod hostname;

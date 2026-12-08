@@ -128,11 +128,11 @@ pub fn is_media_excluded_at(
     cache_dir: &Path,
     extra_roots: &[String],
 ) -> bool {
-    let p = path.replace('\\', "/");
+    let p = plain_libs::utils::file_path::index_text(path);
     if is_media_excluded_name_or_root(&p, data_dir, cache_dir, extra_roots) {
         return true;
     }
-    volume_ancestors(Path::new(&p)).any(|dir| {
+    volume_ancestors(Path::new(path)).any(|dir| {
         dir.join(".nomedia").is_file() || hidden_ancestor_excluded(&p, dir, is_native_hidden(dir))
     })
 }
@@ -187,12 +187,12 @@ pub fn is_media_excluded_name_or_root(
         return true;
     }
     for root in extra_roots {
-        if under_root(&p, root.trim_end_matches('/')) {
+        if under_root(&p, plain_libs::utils::file_path::index_text(root).trim_end_matches('/')) {
             return true;
         }
     }
     for dir in [data_dir, cache_dir] {
-        let s = dir.to_string_lossy().replace('\\', "/");
+        let s = plain_libs::utils::file_path::index_text(&dir.to_string_lossy());
         if under_root(&p, s.trim_end_matches('/')) {
             return true;
         }

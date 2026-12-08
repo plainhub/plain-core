@@ -74,6 +74,8 @@ fn windows_mounts_expose_the_index_root_and_round_trip_in_directory_queries() {
     for (native, root) in [
         (r"C:\", "C:/"),
         (r"D:\Mounted Volumes\Data\", "D:/Mounted Volumes/Data/"),
+        (r"\\?\E:\", "E:/"),
+        (r"\\?\UNC\nas\data\", "//nas/data/"),
     ] {
         let disk = plain_libs::system_metrics::Disk {
             mount_point: native.into(),

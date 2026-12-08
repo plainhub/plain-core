@@ -31,10 +31,7 @@ pub fn media_private_directory(path: &str) -> bool {
     APP_DATA
         .get_or_init(|| {
             std::env::var_os("USERPROFILE").map(|home| {
-                Path::new(&home)
-                    .join("AppData")
-                    .to_string_lossy()
-                    .replace('\\', "/")
+                plain_libs::utils::file_path::display(&Path::new(&home).join("AppData"))
             })
         })
         .as_ref()
@@ -50,7 +47,7 @@ fn windows_system_roots() -> Vec<String> {
         "ProgramData",
     ] {
         if let Some(path) = std::env::var_os(key) {
-            roots.push(path.to_string_lossy().replace('\\', "/"));
+            roots.push(plain_libs::utils::file_path::display(Path::new(&path)));
         }
     }
     if let Some(system_root) = std::env::var_os("SystemRoot") {

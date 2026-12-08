@@ -600,9 +600,7 @@ fn file_info_to_model(
     };
     let updated_at: DateTime<Utc> = info.modified()?.into();
     Ok(FileEntry {
-        path: path
-            .to_string_lossy()
-            .replace(std::path::MAIN_SEPARATOR, "/"),
+        path: crate::utils::file_path::display(path),
         is_dir,
         created_at: updated_at,
         updated_at,

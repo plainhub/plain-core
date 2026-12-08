@@ -1,4 +1,5 @@
 use super::sql_error;
+use plain_libs::utils::file_path::index_text;
 use plain_libs::rusqlite::{Connection, Params, Result, params_from_iter};
 use std::collections::HashSet;
 
@@ -66,19 +67,21 @@ fn exact_relative_path<'a>(
 
 pub(crate) fn path_ranges(
     volume: &str,
-    volume_prefix: &str,
     path: &str,
-    prefix: &str,
     column: &str,
 ) -> Vec<(String, Vec<String>)> {
-    if volume.starts_with(prefix) {
+    let volume = index_text(volume);
+    let path = index_text(path);
+    let volume_prefix = volume_prefix(&volume);
+    let prefix = format!("{}/", path.trim_end_matches('/'));
+    if volume.starts_with(&prefix) {
         return vec![(String::new(), Vec::new())];
     }
     let mut ranges = Vec::new();
-    if let Some(relative) = exact_relative_path(volume, volume_prefix, path) {
+    if let Some(relative) = exact_relative_path(&volume, &volume_prefix, &path) {
         ranges.push((format!(" AND {column}=?"), vec![relative.to_owned()]));
     }
-    if let Some(relative) = prefix.strip_prefix(volume_prefix) {
+    if let Some(relative) = prefix.strip_prefix(&volume_prefix) {
         if relative.is_empty() {
             ranges.push((format!(" AND {column}>''"), Vec::new()));
         } else {
@@ -101,10 +104,11 @@ pub(crate) fn catalog_at_paths(
         return Ok(Vec::new());
     }
     let volumes = volume_paths(connection)?;
+    let paths = paths.iter().map(|path| index_text(path)).collect::<Vec<_>>();
     let mut keys = HashSet::new();
     for (id, volume) in &volumes {
         let prefix = volume_prefix(volume);
-        for path in paths {
+        for path in &paths {
             if let Some(relative) = exact_relative_path(volume, &prefix, path) {
                 keys.insert((id.as_str(), relative));
             }
@@ -125,15 +129,12 @@ pub(crate) fn catalog_at_paths(
 pub(crate) fn catalog_under_path(
     connection: &Connection,
     path: &str,
-    prefix: &str,
 ) -> Result<Vec<CatalogPath>> {
     let mut matches = Vec::new();
     for (id, volume) in volume_paths(connection)? {
         for (predicate, args) in path_ranges(
             &volume,
-            &volume_prefix(&volume),
             path,
-            prefix,
             "c.relative_path",
         ) {
             matches.extend(read_paths(

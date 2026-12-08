@@ -100,7 +100,7 @@ fn native_location(canonical: PathBuf) -> Result<Location> {
     #[cfg(target_os = "windows")]
     return Ok(Location {
         volume: windows::containing(&canonical)?,
-        path: PathBuf::from(windows_path(
+        path: PathBuf::from(crate::utils::file_path::normalize_windows(
             canonical.to_str().context("File path is not Unicode")?,
         )),
     });
@@ -130,16 +130,6 @@ fn share_identity(source: &str) -> Result<String> {
         "Invalid SMB share identity"
     );
     Ok(format!("SHARE:{}/{}", server.to_lowercase(), share))
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn windows_path(path: &str) -> String {
-    let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else {
-        path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
-    };
-    path.replace('\\', "/")
 }
 
 #[cfg(test)]

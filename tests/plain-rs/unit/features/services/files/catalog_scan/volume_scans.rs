@@ -180,3 +180,50 @@ fn scan_status_roundtrips_and_rejects_unknown_storage_and_wire_values() {
             .is_err()
     );
 }
+
+#[test]
+fn windows_canonical_paths_complete_the_configured_drive_scan() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available,index_mode)
+         VALUES('drive-c','drive-c','C:/',1,'BLOCKLIST'),('drive-d','drive-d','D:/',1,'BLOCKLIST');",
+    )).unwrap();
+    let volumes = db.volumes().unwrap();
+    let scope = Scope {
+        directories: source_directories(&volumes),
+        exclusions: Vec::new(),
+        defaults: Default::default(),
+        volumes,
+    };
+    let mut scans = VolumeScans::new(Some(&scope), &scope.directories, false);
+    for (id, root, file) in [
+        (
+            "drive-c",
+            Path::new(r"\\?\C:\"),
+            Path::new(r"\\?\C:\Documents\a.txt"),
+        ),
+        (
+            "drive-d",
+            Path::new(r"\\?\D:\"),
+            Path::new(r"\\?\D:\Photos\b.jpg"),
+        ),
+    ] {
+        scans.discovered_file(file).unwrap();
+        scans.processed([file]).unwrap();
+        scans.discovered_root(id, root);
+        scans.completed_root(id, root);
+    }
+    scans.persist(&db, false).unwrap();
+    for volume in db.volumes().unwrap() {
+        assert_eq!(
+            (
+                volume.last_scan_status,
+                volume.last_scan_count,
+                volume.last_scan_total
+            ),
+            (Some(FileIndexScanStatus::Completed), Some(1), Some(1)),
+            "drive {}",
+            volume.path
+        );
+    }
+}

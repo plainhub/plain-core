@@ -367,15 +367,15 @@ pub(crate) fn change_paths(
     if matches!(change, PathChange::Trash) && trash_update::trash_directory(conn, source, destination)? {
         return Ok(());
     }
-    let prefix = format!("{}/", source.trim_end_matches('/'));
-    let mut rows = catalog_under_path(conn, source, &prefix)?;
+    let source_key = plain_libs::utils::file_path::index_text(source);
+    let mut rows = catalog_under_path(conn, &source_key)?;
     rows.sort_unstable_by(|left, right| left.id.cmp(&right.id));
     let now = plain_libs::utils::dbtime::now_iso_millis();
     for row in rows.into_iter().filter(|row| !row.missing) {
         let id = row.id;
         let absolute = row.path;
         let suffix = Path::new(&absolute)
-            .strip_prefix(source)
+            .strip_prefix(&source_key)
             .map_err(sql_error)?;
         let target = if suffix.as_os_str().is_empty() {
             Path::new(destination).to_owned()
@@ -406,7 +406,7 @@ pub(crate) fn change_paths(
             params![match change { PathChange::Move=>"MOVE",PathChange::Trash=>"TRASH",PathChange::Restore=>"RESTORE" },now,volume_id,path,name,identity,id])?;
         conn.execute(
             "UPDATE image_embeddings SET path=?1 WHERE file_id=?2",
-            params![target.to_str(), id],
+            params![path_text(&location.path)?, id],
         )?;
     }
     Ok(())
@@ -449,11 +449,12 @@ impl Db {
                 let mut volume_rows = connection.prepare(&format!("SELECT {fields} FROM files WHERE volume_id=?1"))?;
                 let mut changes = std::collections::BTreeMap::new();
                 for path in paths {
+                    let path = plain_libs::utils::file_path::index_text(path);
                     for (volume_id, volume_path) in &volumes {
                         let root = volume_path.trim_end_matches('/');
                         let prefix = format!("{root}/");
                         let relative = if path == root { Some("") } else { path.strip_prefix(&prefix) };
-                        let rows = if relative == Some("") || root.strip_prefix(path).is_some_and(|suffix| suffix.starts_with('/')) || (path == "/" && root.starts_with('/')) {
+                        let rows = if relative == Some("") || root.strip_prefix(&path).is_some_and(|suffix| suffix.starts_with('/')) || (path == "/" && root.starts_with('/')) {
                             volume_rows.query_map([volume_id], read_row)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?
                         } else if let Some(relative) = relative {
                             subtree.query_map(params![volume_id,relative,format!("{relative}/"),format!("{relative}0")], read_row)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?

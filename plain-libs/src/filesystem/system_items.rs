@@ -65,7 +65,7 @@ pub fn contains(path: &str) -> Result<bool, String> {
             ]
             .into_iter()
             .filter_map(resolve)
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .map(|path| crate::utils::file_path::display(&path))
             .collect()
         });
         Ok(windows(path, directories))
@@ -141,7 +141,7 @@ fn android(path: &str) -> bool {
 
 #[cfg(any(windows, test))]
 fn windows(path: &str, directories: &[String]) -> bool {
-    let path = path.replace('\\', "/");
+    let path = crate::utils::file_path::normalize_windows(path);
     directories
         .iter()
         .any(|item| item.eq_ignore_ascii_case(&path))

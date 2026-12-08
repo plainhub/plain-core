@@ -47,16 +47,13 @@ pub(super) fn trash_directory(conn: &Connection, source: &str, destination: &str
     {
         return Ok(false);
     }
-    let absolute_prefix = format!("{source}/");
     for (other_id, other_root) in volume_paths(conn)? {
         if other_id == id {
             continue;
         }
         for (range, arguments) in path_ranges(
             &other_root,
-            &volume_prefix(&other_root),
             source,
-            &absolute_prefix,
             "path",
         ) {
             let live: bool = conn.query_row(

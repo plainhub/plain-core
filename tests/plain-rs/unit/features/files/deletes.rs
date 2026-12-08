@@ -569,3 +569,35 @@ fn directory_cleanup_does_not_requery_an_empty_file_catalog() {
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM tag_relations", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
     });
 }
+
+#[test]
+fn windows_canonical_scan_root_reconciles_only_readable_entries_on_its_drive() {
+    use std::path::{Path, PathBuf};
+
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES
+            ('scan-c','scan-c','C:/',1), ('scan-d','scan-d','D:/',1);
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,last_seen_scan_id) VALUES
+            ('gone','scan-c','root/gone','gone','FILE','now',NULL),
+            ('found','scan-c','root/found','found','FILE','now','current'),
+            ('gap','scan-c','root/protected/keep','keep','FILE','now',NULL),
+            ('neighbor','scan-c','root-other/keep','keep','FILE','now',NULL),
+            ('other-drive','scan-d','root/gone','gone','FILE','now',NULL);",
+    )).unwrap();
+    let removed = reconcile_scan_batch(
+        &db, "scan-c", Path::new(r"\\?\C:\root"), "current",
+        &[PathBuf::from(r"\\?\C:\root\protected")], 32, "",
+    ).unwrap();
+    assert_eq!(removed.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["gone"]);
+    db.with_conn(|conn| {
+        for spelling in [r"\\?\C:\root\found", "C:/root/found"] {
+            let rows = catalog_at_paths(conn, &[spelling.into()])?;
+            assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["found"]);
+        }
+        Ok::<_, plain_libs::rusqlite::Error>(())
+    }).unwrap();
+    for id in ["found", "gap", "neighbor", "other-drive"] {
+        assert!(db.file(id).unwrap().is_some(), "{id}");
+    }
+}

@@ -23,7 +23,7 @@ pub struct AudioTrack {
 
 impl AudioTrack {
     pub fn from_path_stem(path: &str) -> Self {
-        let path = path.replace('\\', "/");
+        let path = plain_libs::utils::file_path::normalize_windows(path);
         let title = std::path::Path::new(&path)
             .file_stem()
             .and_then(|n| n.to_str())

@@ -1,4 +1,4 @@
-use crate::features::files::index_scope::{Scope, source_directories};
+use crate::features::files::index_scope::{Scope, normalized, source_directories, under};
 use crate::infrastructure::db::{Db, FileIndexScanStatus};
 use std::path::Path;
 
@@ -58,9 +58,10 @@ impl VolumeScans {
     }
 
     fn volume(&mut self, path: &Path) -> Option<&mut VolumeScan> {
+        let path = normalized(path);
         self.0
             .iter_mut()
-            .filter(|volume| path.starts_with(&volume.path))
+            .filter(|volume| under(&path, &volume.path))
             .max_by_key(|volume| volume.path.len())
     }
 
@@ -90,11 +91,12 @@ impl VolumeScans {
     }
 
     pub(super) fn discovered_root(&mut self, id: &str, root: &Path) {
+        let root = normalized(root);
         for volume in self.0.iter_mut().filter(|volume| volume.id == id) {
             for entry in volume
                 .roots
                 .iter_mut()
-                .filter(|entry| Path::new(&entry.path).starts_with(root))
+                .filter(|entry| under(&entry.path, &root))
             {
                 entry.discovered = true;
             }
@@ -102,11 +104,12 @@ impl VolumeScans {
     }
 
     pub(super) fn completed_root(&mut self, id: &str, root: &Path) {
+        let root = normalized(root);
         for volume in self.0.iter_mut().filter(|volume| volume.id == id) {
             for entry in volume
                 .roots
                 .iter_mut()
-                .filter(|entry| Path::new(&entry.path).starts_with(root))
+                .filter(|entry| under(&entry.path, &root))
             {
                 entry.completed = true;
             }

@@ -15,7 +15,7 @@ fn wide(value: &[u16]) -> Result<String> {
     let value = std::ffi::OsString::from_wide(&value[..end])
         .into_string()
         .map_err(|_| crate::anyhow::anyhow!("Volume path is not Unicode"))?;
-    Ok(windows_path(&value))
+    Ok(crate::utils::file_path::normalize_windows(&value))
 }
 
 pub(super) fn containing(path: &Path) -> Result<Volume> {

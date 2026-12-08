@@ -82,12 +82,7 @@ pub fn validate_directories(paths: Vec<String>) -> Result<Vec<String>, String> {
 }
 
 pub fn normalized(path: &Path) -> String {
-    let path = path.to_string_lossy().replace('\\', "/");
-    let path = if let Some(unc) = path.strip_prefix("//?/UNC/") {
-        format!("//{unc}")
-    } else {
-        path.strip_prefix("//?/").unwrap_or(&path).to_owned()
-    };
+    let path = plain_libs::utils::file_path::index_text(&path.to_string_lossy());
     if path == "/" || (path.len() == 3 && path.as_bytes()[1] == b':' && path.ends_with('/')) {
         path
     } else {

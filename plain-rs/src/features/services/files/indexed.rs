@@ -2,7 +2,7 @@ use crate::features::prefs::settings::FileSortBy;
 use crate::features::services::files::provider_query as query;
 use crate::features::services::files::provider_query::Provider;
 use crate::infrastructure::db::Db;
-use crate::infrastructure::db::files::{path_ranges, volume_paths, volume_prefix};
+use crate::infrastructure::db::files::{path_ranges, volume_paths};
 use crate::infrastructure::host::bridge::Host;
 use plain_libs::anyhow::Result;
 use plain_libs::rusqlite::{params_from_iter, types::Value as SqlValue};
@@ -149,11 +149,11 @@ pub fn native(
     }
     db.with_conn(|conn| {
         let mut scopes = String::new();
-        let source = if let Some((root, prefix)) = narrowest_root {
+        let source = if let Some((root, _)) = narrowest_root {
             let mut reads = Vec::new();
             let mut scope_args = Vec::new();
             for (id, volume) in volume_paths(conn)? {
-                for (predicate, values) in path_ranges(&volume, &volume_prefix(&volume), &root, &prefix, "f.path") {
+                for (predicate, values) in path_ranges(&volume, &root, "f.path") {
                     reads.push(format!(
                         "SELECT f.id FROM files AS f INDEXED BY uidx_files_volume_id_path
                          WHERE f.volume_id=? AND f.missing=0{predicate}"

@@ -39,9 +39,7 @@ pub fn list(root: &Path, limit: usize) -> Vec<FileEntry> {
         .map(|(modified, path, size): (SystemTime, _, _)| {
             let updated_at = modified.into();
             FileEntry {
-                path: path
-                    .to_string_lossy()
-                    .replace(std::path::MAIN_SEPARATOR, "/"),
+                path: crate::utils::file_path::display(&path),
                 is_dir: false,
                 created_at: updated_at,
                 updated_at,

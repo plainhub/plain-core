@@ -495,9 +495,8 @@ impl NativeMediaCatalog {
         root: &std::path::Path,
     ) -> Result<Vec<crate::features::services::files::file_task_media::Identity>, String> {
         let root = root.to_str().ok_or("Invalid media path encoding")?;
-        let prefix = format!("{}/", root.trim_end_matches('/'));
         self.state.db.with_conn(|connection| {
-            crate::infrastructure::db::files::catalog_under_path(connection, root, &prefix)
+            crate::infrastructure::db::files::catalog_under_path(connection, root)
                 .map(|rows| rows.into_iter()
                     .filter(|row| row.available && !row.missing && !row.trashed)
                     .map(|row| crate::features::services::files::file_task_media::Identity {
@@ -612,6 +611,7 @@ impl NativeMediaCatalog {
         let worker_cancel = cancel.clone();
         let worker_stop = stop.clone();
         use crate::features::{
+            files::index_scope::{normalized, under},
             media::catalog_paths::requires_foreground_scan,
             services::files::media_scans::CoverageState,
         };
@@ -649,7 +649,7 @@ impl NativeMediaCatalog {
                             .iter()
                             .any(|current| current.is_available && current.path == volume.path)
                 })
-                .map(|volume| std::path::PathBuf::from(&volume.path))
+                .map(|volume| normalized(std::path::Path::new(&volume.path)))
                 .collect::<Vec<_>>();
             let mut total_files = 0usize;
             let mut prepared_roots = Vec::new();
@@ -757,8 +757,11 @@ impl NativeMediaCatalog {
                         continue;
                     }
                 };
+                let root_path = normalized(&canonical_root);
+                let volume_path = normalized(&current_volume.path);
                 if unavailable_volumes.iter().any(|volume| {
-                    canonical_root.starts_with(volume) && current_volume.path != *volume
+                    under(&root_path, volume)
+                        && !(under(volume, &volume_path) && under(&volume_path, volume))
                 }) {
                     let error = format!("File source volume is offline: {reference}");
                     volume_scans.failed(std::path::Path::new(&reference));

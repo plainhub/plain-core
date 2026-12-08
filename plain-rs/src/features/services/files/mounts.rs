@@ -39,7 +39,11 @@ pub fn list() -> Vec<MountFacts> {
 
 fn disk_mount(disk: &plain_libs::system_metrics::Disk, separator: char) -> MountFacts {
     let native_path = disk.mount_point.to_string_lossy();
-    let mount_point = native_path.replace(separator, "/");
+    let mount_point = if separator == '\\' {
+        plain_libs::utils::file_path::normalize_windows(&native_path)
+    } else {
+        native_path.to_string()
+    };
     let total_bytes = disk.total_bytes.min(i64::MAX as u64) as i64;
     let available_bytes = disk.available_bytes.min(i64::MAX as u64) as i64;
     let fs_type = disk.file_system.to_string_lossy().into_owned();

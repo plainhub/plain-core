@@ -64,7 +64,7 @@ fn clean_path(p: &str) -> String {
 }
 fn to_slash(p: &str) -> String {
     if cfg!(windows) {
-        p.replace('\\', "/")
+        plain_libs::utils::file_path::normalize_windows(p)
     } else {
         p.to_string()
     }

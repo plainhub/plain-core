@@ -146,7 +146,7 @@ impl Db {
             .ok_or(plain_libs::rusqlite::Error::InvalidQuery)?;
         self.audio_transaction(|tx, state| {
             let rows = if recursive {
-                super::files::catalog_under_path(tx, path, &format!("{}/", path.trim_end_matches('/')))?
+                super::files::catalog_under_path(tx, path)?
             } else {
                 super::files::catalog_at_paths(tx, &[path.to_owned()])?
             };

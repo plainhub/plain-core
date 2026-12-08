@@ -1,8 +1,9 @@
 use crate::features::enums::DataType;
+use crate::features::files::index_scope::{normalized, under};
 use crate::features::media::audio::queue as audio_queue;
 use crate::infrastructure::db::Db;
 use crate::infrastructure::db::files::{
-    CatalogPath, catalog_at_paths, catalog_under_path, path_ranges, volume_prefix,
+    CatalogPath, catalog_at_paths, catalog_under_path, path_ranges,
 };
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
@@ -26,7 +27,7 @@ pub fn cleanup(db: &Db, items: &[Item], paths: &[String], roots: &[String]) -> D
             .transpose().map_err(|e|DomainError::Other(e.to_string()))?;
         let catalog_paths = catalog_at_paths(tx, paths)?;
         let catalog_roots = roots.iter()
-            .map(|root| catalog_under_path(tx, root, &directory_prefix(root)))
+            .map(|root| catalog_under_path(tx, root))
             .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
         let mut media = items.to_vec();
         media.extend(catalog_paths.iter().chain(catalog_roots.iter().flatten()).map(|row| Item {
@@ -95,20 +96,14 @@ pub(crate) fn reconcile_scan_batch(
     limit: u32,
     after: &str,
 ) -> DomainResult<Vec<Item>> {
-    let root = root
-        .to_str()
-        .ok_or_else(|| DomainError::Other("Invalid scan root encoding".into()))?
-        .replace('\\', "/");
+    let root = root.to_str()
+        .ok_or_else(|| DomainError::Other("Invalid scan root encoding".into()))?;
     let skipped = skipped
         .iter()
         .map(|path| {
             path.to_str()
-                .map(|path| {
-                    let path = path.replace('\\', "/");
-                    let prefix = format!("{}/", path.trim_end_matches('/'));
-                    (path, prefix)
-                })
-                .ok_or_else(|| DomainError::Other("Invalid skipped path encoding".into()))
+                .ok_or_else(|| DomainError::Other("Invalid skipped path encoding".into()))?;
+            Ok(normalized(path))
         })
         .collect::<DomainResult<Vec<_>>>()?;
     db.audio_transaction(|tx, state| {
@@ -117,8 +112,7 @@ pub(crate) fn reconcile_scan_batch(
         ).optional()?;
         let Some(volume) = volume else { return Ok(Vec::new()); };
         if limit == 0 { return Ok(Vec::new()); }
-        let prefix = format!("{}/", root.trim_end_matches('/'));
-        let ranges = path_ranges(&volume.replace('\\', "/"), &volume_prefix(&volume).replace('\\', "/"), &root, &prefix, "f.path");
+        let ranges = path_ranges(&volume, root, "f.path");
         let mut rows = Vec::new();
         for (predicate, args) in ranges {
             let start = rows.len();
@@ -133,8 +127,8 @@ pub(crate) fn reconcile_scan_batch(
                 |row| Ok(Item { media_type: row.get(0)?, id: row.get(1)?, path: row.get(2)? }),
             )? {
                 let row = row?;
-                let path = row.path.replace('\\', "/");
-                if skipped.iter().any(|(skip, prefix)| path == *skip || path.starts_with(prefix)) {
+                let path = normalized(std::path::Path::new(&row.path));
+                if skipped.iter().any(|skip| under(&path, skip)) {
                     continue;
                 }
                 rows.push(row);

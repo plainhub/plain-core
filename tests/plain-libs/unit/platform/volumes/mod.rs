@@ -23,19 +23,6 @@ fn smb_identity_is_share_scoped_and_does_not_store_mount_credentials() {
 }
 
 #[test]
-fn windows_extended_paths_use_the_same_frame_as_volume_roots() {
-    assert_eq!(
-        windows_path(r"\\?\C:\folder\file.txt"),
-        "C:/folder/file.txt"
-    );
-    assert_eq!(
-        windows_path(r"\\?\UNC\server\share\file.txt"),
-        "//server/share/file.txt"
-    );
-    assert_eq!(windows_path(r"C:\folder\file.txt"), "C:/folder/file.txt");
-}
-
-#[test]
 fn a_native_location_has_a_stable_volume_and_normalizes_missing_entry_paths() {
     let directory = crate::temporary::tempdir().unwrap();
     let file = directory.path().join("file.txt");
