@@ -57,7 +57,7 @@ async fn whole_selection_preflight_case(sdk: bool) {
         let missing_destination = directory.path().join("second-result.bin");
         std::fs::write(&source, b"first selected exact bytes").unwrap();
         let client = state.native_client_id().unwrap();
-        let before = state.files.list(client.clone()).await.unwrap();
+        let before = state.files.list(client.clone(), String::new()).await.unwrap();
         let result = state
             .files
             .create(
@@ -90,7 +90,7 @@ async fn whole_selection_preflight_case(sdk: bool) {
             std::io::ErrorKind::NotFound
         );
         assert_eq!(
-            plain_libs::serde_json::to_value(state.files.list(client).await.unwrap()).unwrap(),
+            plain_libs::serde_json::to_value(state.files.list(client, String::new()).await.unwrap()).unwrap(),
             plain_libs::serde_json::to_value(before).unwrap()
         );
         assert_eq!(

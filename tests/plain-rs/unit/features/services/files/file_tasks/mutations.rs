@@ -183,7 +183,7 @@ async fn deletion_cleans_catalog_without_reindexing_missing_files_and_repeat_is_
     assert!(
         state
             .files
-            .list(state.native_client_id().unwrap())
+            .list(state.native_client_id().unwrap(), String::new())
             .await
             .unwrap()
             .is_empty()
@@ -217,7 +217,7 @@ async fn public_rename_rejects_traversal_and_keeps_the_original_file() {
     assert!(
         state
             .files
-            .list("rename-client".into())
+            .list("rename-client".into(), String::new())
             .await
             .unwrap()
             .is_empty()
