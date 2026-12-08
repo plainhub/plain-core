@@ -30,6 +30,8 @@ pub mod jni_byte_array;
 pub mod known_folders;
 #[cfg(windows)]
 pub mod windows;
+#[cfg(target_os = "linux")]
+pub use libc;
 #[cfg(feature = "linux-platform")]
 pub mod linux;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

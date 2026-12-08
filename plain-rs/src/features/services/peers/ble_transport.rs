@@ -1,4 +1,3 @@
-use crate::infrastructure::protocols::ble;
 use crate::runtime::Runtime as CoreRuntime;
 use plain_libs::anyhow::Result;
 use std::time::Duration;
@@ -7,11 +6,9 @@ pub struct Runtime;
 impl Runtime {
     /// Runs one outgoing BLE exchange against a peer.
     ///
-    /// The whole GATT exchange happens inside a single host call: the App opens
-    /// the link, writes the request frames, reads the response, and returns the
-    /// assembled response bytes. There is no same-process websocket hop — the
-    /// per-frame codec runs over the fast JNI FFI inside the App, so the only
-    /// cross-language cost is this one call per *message*, not one per frame.
+    /// The whole L2CAP exchange happens inside a single host call: the App opens
+    /// the channel, writes the request, reads the response, and returns those
+    /// bytes.
     pub async fn exchange(
         &self,
         state: &CoreRuntime,
@@ -66,7 +63,7 @@ impl Runtime {
 }
 
 #[cfg(any(test, feature = "test-seams"))]
-use crate::infrastructure::protocols::ble::HttpRequest;
+use crate::infrastructure::protocols::ble::{self, HttpRequest};
 #[cfg(any(test, feature = "test-seams"))]
 pub fn test_peer_wire(
     runtime: &Runtime,

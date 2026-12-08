@@ -1,30 +1,15 @@
 use super::*;
+
 #[test]
-fn encoder_retains_message_and_roundtrips_native_handle() {
-    let body = (0..8192).map(|v| v as u8).collect::<Vec<_>>();
-    let message = call(0, 0, 0, 0, 0, &body).unwrap().unwrap();
-    let encode = encoder(17, 512, &message).unwrap();
-    let assembly = plain_ble_new();
-    let mut complete = None;
-    while let Some(frame) = call(4, encode, 0, 0, 0, &[]).unwrap() {
-        assert!(frame.len() <= 512);
-        if let Some(data) = call(3, assembly, 0, 0, 0, &frame).unwrap() {
-            complete = Some(data);
-        }
-    }
-    assert_eq!(plain_ble_info(assembly), 17);
-    assert_eq!(
-        call(1, 0, 0, 0, 0, &complete.unwrap()).unwrap().unwrap(),
-        body
-    );
-    plain_ble_free(encode);
-    plain_ble_free(assembly);
-    assert!(call(4, encode, 0, 0, 0, &[]).is_err());
-    assert!(call(3, assembly, 0, 0, 0, &[]).is_err());
+fn nearby_body_roundtrips_through_the_native_codec() {
+    let body = (0..64).map(|value| value as u8).collect::<Vec<_>>();
+    let message = call(0, &body).unwrap().unwrap();
+    assert_eq!(call(1, &message).unwrap().unwrap(), body);
 }
+
 #[test]
 fn c_buffer_reports_error_and_is_released() {
-    let buffer = unsafe { plain_ble_call(99, 0, 0, 0, 0, std::ptr::null(), 0) };
+    let buffer = unsafe { plain_ble_call(99, std::ptr::null(), 0) };
     assert_eq!(buffer.status, -1);
     assert!(buffer.len > 0);
     unsafe {
@@ -33,21 +18,12 @@ fn c_buffer_reports_error_and_is_released() {
 }
 
 #[test]
-fn removed_gateway_and_nearby_actions_cannot_be_called_through_native_codecs() {
-    for action in [5, 6, 7, 8, 10, 11, 12] {
-        for data in [
-            &[][..],
-            br#"{"clientId":"706c6169-89f1-81c6-8bc7-6b67c2ffa178","token":"key","body":"{}"}"#
-                .as_slice(),
-        ] {
-            assert_eq!(
-                call(action, 0, 0, 0, 0, data).unwrap_err(),
-                "Invalid BLE codec action",
-            );
-            let buffer = unsafe { plain_ble_call(action, 0, 0, 0, 0, data.as_ptr(), data.len()) };
-            assert_eq!(buffer.status, -1);
-            unsafe { plain_ble_buffer_free(buffer) };
-        }
+fn removed_actions_cannot_be_called_through_native_codecs() {
+    for action in [2, 3, 4, 5, 6, 7, 8, 11, 12] {
+        assert_eq!(call(action, &[]).unwrap_err(), "Invalid BLE codec action",);
+        let buffer = unsafe { plain_ble_call(action, std::ptr::null(), 0) };
+        assert_eq!(buffer.status, -1);
+        unsafe { plain_ble_buffer_free(buffer) };
     }
 }
 
@@ -56,37 +32,53 @@ fn discovery_codec_filters_service_uuids_without_service_data() {
     let id = "706c6169-2d74-8e53-9a16-f08b62c591d3";
     let input =
         plain_libs::serde_json::to_vec(&vec!["180D".to_string(), id.to_uppercase()]).unwrap();
-    let decoded = call(9, 0, 0, 0, 0, &input).unwrap().unwrap();
+    let decoded = call(9, &input).unwrap().unwrap();
     assert_eq!(
         plain_libs::serde_json::from_slice::<String>(&decoded).unwrap(),
         id
     );
-    assert_eq!(
-        call(9, 0, 0, 0, 0, br#"["180D"]"#).unwrap().unwrap(),
-        b"null"
-    );
-    assert!(call(9, 0, 0, 0, 0, &[0; 1651]).is_err());
-    assert!(call(9, 0, 0, 0, 0, b"invalid").is_err());
+    assert_eq!(call(9, br#"["180D"]"#).unwrap().unwrap(), b"null");
+    assert!(call(9, &[0; 1651]).is_err());
+    assert!(call(9, b"invalid").is_err());
 }
 
 #[test]
-fn native_wire_uses_one_byte_ids_and_changes_sequence_width_in_place() {
-    let message = ble_wire::nearby_message(&[], &vec![0xA5; 2600]).unwrap();
-    assert!(encoder(256, 20, &message).is_err());
-    let handle = encoder(255, 20, &message).unwrap();
-    let assembly = plain_ble_new();
+fn native_stream_returns_both_messages_from_one_read() {
+    let handle = plain_ble_new(true);
+    let input = [vec![1], vec![10; 130]].concat();
+    let first = call(10, &input).unwrap().unwrap();
+    let second = call(10, &[1, 30]).unwrap().unwrap();
+    assert_eq!(&first[..3], &[1, 0x82, 1]);
+    assert_eq!(fragment(5, handle, &first[..2]).unwrap(), None);
+    let tail = [first[2..].to_vec(), second].concat();
+    assert_eq!(fragment(5, handle, &tail).unwrap().unwrap(), input);
+    assert_eq!(fragment(5, handle, &[]).unwrap().unwrap(), [1, 30]);
+    assert_eq!(fragment(5, handle, &[]).unwrap(), None);
+    plain_ble_free(handle);
+    assert!(fragment(5, handle, &tail).is_err());
+}
+
+#[test]
+fn native_gatt_keeps_the_existing_header_and_round_trips_at_mtu_20() {
+    let body: Vec<u8> = (0..8192).map(|byte| byte as u8).collect();
+    let message = call(0, &body).unwrap().unwrap();
+    let out = encoder(255, 20, &message).unwrap();
+    let incoming = plain_ble_new(false);
     let mut complete = None;
     for sequence in 0.. {
-        let Some(frame) = call(4, handle, 0, 0, 0, &[]).unwrap() else {
+        let Some(frame) = fragment(4, out, &[]).unwrap() else {
             break;
         };
+        assert!(frame.len() <= 20);
         if sequence == 128 {
             assert_eq!(&frame[..4], &[0x20, 255, 0x80, 1]);
         }
-        complete = call(3, assembly, 0, 0, 0, &frame).unwrap().or(complete);
+        complete = fragment(3, incoming, &frame).unwrap().or(complete);
     }
-    assert_eq!(complete.unwrap(), message);
-    assert_eq!(plain_ble_info(assembly), 255);
-    plain_ble_free(handle);
-    plain_ble_free(assembly);
+    assert_eq!(plain_ble_info(incoming), 255);
+    assert_eq!(call(1, &complete.unwrap()).unwrap().unwrap(), body);
+    plain_ble_free(out);
+    plain_ble_free(incoming);
+    assert!(fragment(4, out, &[]).is_err());
+    assert!(fragment(3, incoming, &[]).is_err());
 }

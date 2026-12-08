@@ -4,12 +4,13 @@ pub use http::{HttpRequest, HttpResponse};
 use plain_libs::anyhow::{Result, bail, ensure};
 use std::time::{Duration, Instant};
 
-/// Characteristic carrying Nearby discovery/pairing messages.
+/// Readable GATT characteristic whose value is the little-endian L2CAP PSM.
+pub const PSM_CHAR_UUID: &str = "d8d5c4a0-8f0a-4e7d-b9e1-706c70616915";
+/// Characteristic carrying Nearby discovery/pairing messages when L2CAP is unavailable.
 pub const NEARBY_CHAR_UUID: &str = "d8d5c4a0-8f0a-4e7d-b9e1-706c70616911";
-/// Characteristic carrying HTTP request and reply messages.
+/// Characteristic carrying HTTP request and reply messages when L2CAP is unavailable.
 pub const HTTP_CHAR_UUID: &str = "d8d5c4a0-8f0a-4e7d-b9e1-706c70616913";
-/// Bluetooth SIG Client Characteristic Configuration descriptor (standard value,
-/// not Plain-owned; duplicated in the platform layer that writes it).
+/// Bluetooth SIG Client Characteristic Configuration descriptor.
 pub const CCC_DESCRIPTOR_UUID: &str = "00002902-0000-1000-8000-00805f9b34fb";
 
 const VERSION: u8 = 2;
@@ -17,6 +18,7 @@ const START: u8 = 1;
 const END: u8 = 2;
 const MIN_HEADER: usize = 3;
 pub const MIN_FRAME_LIMIT: usize = 8;
+
 pub const MAX_BODY: usize = 4 * 1024 * 1024;
 const MAX_FIELDS: usize = 64 * 1024;
 const MAX_LENGTH_PREFIX: usize = 3 + 4;
@@ -68,15 +70,19 @@ pub fn nearby_body(data: &[u8]) -> Result<&[u8]> {
     ensure!(metadata.is_empty(), "Invalid Nearby metadata");
     Ok(body)
 }
+
+/// One GATT ATT value used when the peer cannot open an L2CAP channel.
 pub fn frame(data: &[u8], id: u32, sequence: u32, limit: usize) -> Result<Option<Vec<u8>>> {
-    ensure!(!data.is_empty() && data.len() <= MAX_MESSAGE, "Invalid BLE message size");
+    ensure!(
+        !data.is_empty() && data.len() <= MAX_MESSAGE,
+        "Invalid BLE message size"
+    );
     let id = u8::try_from(id)?;
     ensure!(
         id != 0 && (MIN_FRAME_LIMIT..=512).contains(&limit),
         "Invalid BLE frame parameters"
     );
     let sequence_number = u64::from(sequence);
-    // Each previous frame beyond a power of 128 spent one more byte on its sequence.
     let overhead: u64 = [7, 14, 21, 28]
         .into_iter()
         .map(|bits| sequence_number.saturating_sub(1 << bits))
@@ -95,27 +101,6 @@ pub fn frame(data: &[u8], id: u32, sequence: u32, limit: usize) -> Result<Option
     Ok(Some(out))
 }
 
-fn write_uleb128(out: &mut Vec<u8>, mut value: u32) {
-    while value >= 128 {
-        out.push((value as u8 & 0x7f) | 0x80);
-        value >>= 7;
-    }
-    out.push(value as u8);
-}
-
-fn read_uleb128(encoded: &[u8]) -> Result<Option<(u32, usize)>> {
-    let mut value = 0;
-    for (index, &byte) in encoded.iter().take(5).enumerate() {
-        ensure!(index != 4 || byte <= 0x0f, "BLE ULEB128 overflow");
-        value |= u32::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            ensure!(index == 0 || byte != 0, "Non-canonical BLE ULEB128");
-            return Ok(Some((value, index + 1)));
-        }
-    }
-    Ok(None)
-}
-
 #[derive(Default)]
 pub struct Assembler {
     id: u8,
@@ -124,10 +109,12 @@ pub struct Assembler {
     last: Option<Instant>,
     first: Option<Instant>,
 }
+
 impl Assembler {
     pub fn info(&self) -> u64 {
         u64::from(self.id)
     }
+
     pub fn push(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>> {
         let result = self.push_inner(frame);
         if result.is_err() {
@@ -138,6 +125,7 @@ impl Assembler {
         }
         result
     }
+
     fn push_inner(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>> {
         ensure!(
             (MIN_HEADER + 1..=512).contains(&frame.len())
@@ -192,6 +180,117 @@ impl Assembler {
         self.next = 0;
         Ok(Some(std::mem::take(&mut self.data)))
     }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Channel {
+    Nearby = 1,
+    Http = 2,
+}
+
+impl Channel {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Nearby => "nearby",
+            Self::Http => "http",
+        }
+    }
+
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "nearby" => Ok(Self::Nearby),
+            "http" => Ok(Self::Http),
+            _ => bail!("Invalid BLE channel"),
+        }
+    }
+}
+
+impl TryFrom<u8> for Channel {
+    type Error = plain_libs::anyhow::Error;
+
+    fn try_from(value: u8) -> Result<Self> {
+        match value {
+            1 => Ok(Self::Nearby),
+            2 => Ok(Self::Http),
+            _ => bail!("Invalid BLE channel"),
+        }
+    }
+}
+
+/// One L2CAP payload: channel byte, ULEB128 length, then the message.
+pub fn encode(channel: Channel, payload: &[u8]) -> Result<Vec<u8>> {
+    ensure!(
+        !payload.is_empty() && payload.len() <= MAX_MESSAGE,
+        "Invalid BLE message size"
+    );
+    let mut out = Vec::with_capacity(6 + payload.len());
+    out.push(channel as u8);
+    write_uleb128(&mut out, payload.len() as u32);
+    out.extend_from_slice(payload);
+    Ok(out)
+}
+
+#[derive(Default)]
+pub struct Decoder {
+    pending: Vec<u8>,
+}
+
+impl Decoder {
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<(Channel, Vec<u8>)>> {
+        let result = self.push_inner(bytes);
+        if result.is_err() {
+            self.pending.clear();
+        }
+        result
+    }
+
+    fn push_inner(&mut self, bytes: &[u8]) -> Result<Vec<(Channel, Vec<u8>)>> {
+        self.pending.extend_from_slice(bytes);
+        let mut messages = Vec::new();
+        loop {
+            if self.pending.is_empty() {
+                break;
+            }
+            let channel = Channel::try_from(self.pending[0])?;
+            let Some((length, width)) = read_uleb128(&self.pending[1..])? else {
+                break;
+            };
+            let length = length as usize;
+            ensure!(
+                (1..=MAX_MESSAGE).contains(&length),
+                "Invalid BLE message size"
+            );
+            let header = 1 + width;
+            let end = header + length;
+            if self.pending.len() < end {
+                break;
+            }
+            messages.push((channel, self.pending[header..end].to_vec()));
+            self.pending.drain(..end);
+        }
+        Ok(messages)
+    }
+}
+
+fn write_uleb128(out: &mut Vec<u8>, mut value: u32) {
+    while value >= 128 {
+        out.push((value as u8 & 0x7f) | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+fn read_uleb128(encoded: &[u8]) -> Result<Option<(u32, usize)>> {
+    let mut value = 0;
+    for (index, &byte) in encoded.iter().take(5).enumerate() {
+        ensure!(index != 4 || byte <= 0x0f, "BLE ULEB128 overflow");
+        value |= u32::from(byte & 0x7f) << (index * 7);
+        if byte & 0x80 == 0 {
+            ensure!(index == 0 || byte != 0, "Non-canonical BLE ULEB128");
+            return Ok(Some((value, index + 1)));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

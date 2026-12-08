@@ -1,36 +1,58 @@
 use crate::infrastructure::protocols::ble as ble_wire;
 use crate::infrastructure::protocols::ble::Assembler;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
         LazyLock, Mutex,
         atomic::{AtomicU64, Ordering},
     },
 };
-static HANDLES: LazyLock<Mutex<HashMap<u64, Assembler>>> =
+
+enum Receiver {
+    Fragments(Assembler),
+    Stream {
+        decoder: ble_wire::Decoder,
+        ready: VecDeque<(ble_wire::Channel, Vec<u8>)>,
+    },
+}
+
+static HANDLES: LazyLock<Mutex<HashMap<u64, Receiver>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
 struct Encoder {
     data: Vec<u8>,
     id: u32,
     sequence: u32,
     limit: usize,
 }
+
 static ENCODERS: LazyLock<Mutex<HashMap<u64, Encoder>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static NEXT: AtomicU64 = AtomicU64::new(1);
+
 #[unsafe(no_mangle)]
-pub extern "C" fn plain_ble_new() -> u64 {
+pub extern "C" fn plain_ble_new(stream: bool) -> u64 {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    HANDLES.lock().unwrap().insert(id, Assembler::default());
+    let receiver = if stream {
+        Receiver::Stream {
+            decoder: ble_wire::Decoder::default(),
+            ready: VecDeque::new(),
+        }
+    } else {
+        Receiver::Fragments(Assembler::default())
+    };
+    HANDLES.lock().unwrap().insert(id, receiver);
     id
 }
+
 #[unsafe(no_mangle)]
 pub extern "C" fn plain_ble_free(id: u64) {
     HANDLES.lock().unwrap().remove(&id);
     ENCODERS.lock().unwrap().remove(&id);
 }
+
 fn encoder(id: u32, limit: u32, data: &[u8]) -> Result<u64, String> {
-    ble_wire::frame(data, id, 0, limit as usize).map_err(|e| e.to_string())?;
+    ble_wire::frame(data, id, 0, limit as usize).map_err(|error| error.to_string())?;
     let mut encoders = ENCODERS.lock().unwrap();
     if encoders.len() >= 32 {
         return Err("BLE encoder capacity exceeded".into());
@@ -47,6 +69,7 @@ fn encoder(id: u32, limit: u32, data: &[u8]) -> Result<u64, String> {
     );
     Ok(handle)
 }
+
 /// # Safety
 /// `data` must reference `len` readable bytes for the duration of this call.
 #[unsafe(no_mangle)]
@@ -59,53 +82,72 @@ pub unsafe extern "C" fn plain_ble_encoder(
     if data.is_null() || len > ble_wire::MAX_MESSAGE {
         return 0;
     }
-    encoder(id, limit, unsafe {
-        std::slice::from_raw_parts(data, len)
-    })
-    .unwrap_or(0)
+    encoder(id, limit, unsafe { std::slice::from_raw_parts(data, len) }).unwrap_or(0)
 }
+
 #[unsafe(no_mangle)]
 pub extern "C" fn plain_ble_info(id: u64) -> u64 {
     HANDLES
         .lock()
         .unwrap()
         .get(&id)
-        .map(Assembler::info)
+        .and_then(|receiver| match receiver {
+            Receiver::Fragments(assembler) => Some(assembler.info()),
+            Receiver::Stream { .. } => None,
+        })
         .unwrap_or(0)
 }
-fn call(
-    action: i32,
-    handle: u64,
-    id: u32,
-    sequence: u32,
-    limit: u32,
-    data: &[u8],
-) -> Result<Option<Vec<u8>>, String> {
-    let result = match action {
-        0 => ble_wire::nearby_message(&[], data).map(Some),
-        1 => ble_wire::nearby_body(data).map(|b| Some(b.to_vec())),
-        2 => ble_wire::frame(data, id, sequence, limit as usize),
+
+fn fragment(action: i32, handle: u64, data: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    match action {
         3 => {
-            return HANDLES
-                .lock()
-                .unwrap()
-                .get_mut(&handle)
-                .ok_or("BLE assembler released".to_string())?
-                .push(data)
-                .map_err(|e| e.to_string());
+            let mut handles = HANDLES.lock().unwrap();
+            let Some(Receiver::Fragments(assembler)) = handles.get_mut(&handle) else {
+                return Err("BLE assembler released".into());
+            };
+            assembler.push(data).map_err(|error| error.to_string())
         }
         4 => {
             let mut encoders = ENCODERS.lock().unwrap();
-            let e = encoders
+            let encoder = encoders
                 .get_mut(&handle)
                 .ok_or("BLE encoder released".to_string())?;
-            let frame =
-                ble_wire::frame(&e.data, e.id, e.sequence, e.limit).map_err(|e| e.to_string())?;
+            let frame = ble_wire::frame(&encoder.data, encoder.id, encoder.sequence, encoder.limit)
+                .map_err(|error| error.to_string())?;
             if frame.is_some() {
-                e.sequence = e.sequence.checked_add(1).ok_or("BLE sequence overflow")?;
+                encoder.sequence = encoder
+                    .sequence
+                    .checked_add(1)
+                    .ok_or("BLE sequence overflow")?;
             }
-            return Ok(frame);
+            Ok(frame)
         }
+        5 => {
+            let mut handles = HANDLES.lock().unwrap();
+            let Some(Receiver::Stream { decoder, ready }) = handles.get_mut(&handle) else {
+                return Err("BLE stream decoder released".into());
+            };
+            if !data.is_empty() {
+                if !ready.is_empty() {
+                    return Err("Drain BLE stream messages before supplying more bytes".into());
+                }
+                ready.extend(decoder.push(data).map_err(|error| error.to_string())?);
+            }
+            Ok(ready.pop_front().map(|(channel, payload)| {
+                let mut value = Vec::with_capacity(1 + payload.len());
+                value.push(channel as u8);
+                value.extend_from_slice(&payload);
+                value
+            }))
+        }
+        _ => Err("Invalid BLE codec action".into()),
+    }
+}
+
+fn call(action: i32, data: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let result = match action {
+        0 => ble_wire::nearby_message(&[], data).map(Some),
+        1 => ble_wire::nearby_body(data).map(|body| Some(body.to_vec())),
         9 => {
             if data.len() > 1650 {
                 return Err("BLE payload exceeds advertising limit".into());
@@ -118,37 +160,33 @@ fn call(
             .map(Some)
             .map_err(Into::into)
         }
+        10 => {
+            let (channel, payload) = data.split_first().ok_or("Missing BLE channel")?;
+            ble_wire::Channel::try_from(*channel)
+                .and_then(|channel| ble_wire::encode(channel, payload))
+                .map(Some)
+        }
         _ => return Err("Invalid BLE codec action".into()),
     };
     result.map_err(|e| e.to_string())
 }
+
 #[repr(C)]
 pub struct Buffer {
     data: *mut u8,
     len: usize,
     status: i32,
 }
+
 /// # Safety
 /// A non-null `data` must reference `len` readable bytes for the duration of this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plain_ble_call(
-    action: i32,
-    handle: u64,
-    id: u32,
-    sequence: u32,
-    limit: u32,
-    data: *const u8,
-    len: usize,
-) -> Buffer {
+pub unsafe extern "C" fn plain_ble_call(action: i32, data: *const u8, len: usize) -> Buffer {
     let result = if len > ble_wire::MAX_MESSAGE + 32 || (data.is_null() && len != 0) {
         Err("Invalid BLE input".into())
     } else {
         call(
             action,
-            handle,
-            id,
-            sequence,
-            limit,
             if len == 0 {
                 &[]
             } else {
@@ -156,8 +194,37 @@ pub unsafe extern "C" fn plain_ble_call(
             },
         )
     };
+    finish(result)
+}
+
+/// # Safety
+/// `buffer` must be an unmodified, unfreed result of `plain_ble_call`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plain_ble_fragment(
+    action: i32,
+    handle: u64,
+    data: *const u8,
+    len: usize,
+) -> Buffer {
+    let result = if len > ble_wire::MAX_MESSAGE + 32 || (data.is_null() && len != 0) {
+        Err("Invalid BLE input".into())
+    } else {
+        fragment(
+            action,
+            handle,
+            if len == 0 {
+                &[]
+            } else {
+                unsafe { std::slice::from_raw_parts(data, len) }
+            },
+        )
+    };
+    finish(result)
+}
+
+fn finish(result: Result<Option<Vec<u8>>, String>) -> Buffer {
     let (value, status) = match result {
-        Ok(Some(v)) => (v, 1),
+        Ok(Some(value)) => (value, 1),
         Ok(None) => {
             return Buffer {
                 data: std::ptr::null_mut(),
@@ -165,7 +232,7 @@ pub unsafe extern "C" fn plain_ble_call(
                 status: 0,
             };
         }
-        Err(e) => (e.into_bytes(), -1),
+        Err(error) => (error.into_bytes(), -1),
     };
     let mut value = value.into_boxed_slice();
     let out = Buffer {
@@ -176,6 +243,7 @@ pub unsafe extern "C" fn plain_ble_call(
     std::mem::forget(value);
     out
 }
+
 /// # Safety
 /// `buffer` must be an unmodified, unfreed result of `plain_ble_call`.
 #[unsafe(no_mangle)]
@@ -184,11 +252,36 @@ pub unsafe extern "C" fn plain_ble_buffer_free(buffer: Buffer) {
         drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(buffer.data, buffer.len)) });
     }
 }
+
 #[cfg(target_os = "android")]
 mod android {
     use super::*;
     use plain_libs::platform::jni_byte_array::{EnvPtr, Object, with_env};
     use std::ptr;
+
+    #[unsafe(no_mangle)]
+    unsafe extern "system" fn Java_com_ismartcoding_plain_rust_bridge_RustBleBridge_callNative(
+        env: EnvPtr,
+        _: Object,
+        action: i32,
+        data: Object,
+    ) -> Object {
+        unsafe {
+            with_env(env, |env| {
+                let Some(data) = env.read(data) else {
+                    return ptr::null_mut();
+                };
+                match call(action, &data) {
+                    Ok(Some(bytes)) => env.write(&bytes),
+                    Ok(None) => ptr::null_mut(),
+                    Err(error) => {
+                        env.illegal_state(&error);
+                        ptr::null_mut()
+                    }
+                }
+            })
+        }
+    }
 
     #[unsafe(no_mangle)]
     unsafe extern "system" fn Java_com_ismartcoding_plain_rust_bridge_RustBleBridge_encoderNative(
@@ -218,8 +311,9 @@ mod android {
     extern "system" fn Java_com_ismartcoding_plain_rust_bridge_RustBleBridge_newNative(
         _: EnvPtr,
         _: Object,
+        stream: u8,
     ) -> i64 {
-        plain_ble_new() as i64
+        plain_ble_new(stream != 0) as i64
     }
 
     #[unsafe(no_mangle)]
@@ -241,30 +335,20 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    unsafe extern "system" fn Java_com_ismartcoding_plain_rust_bridge_RustBleBridge_callNative(
+    unsafe extern "system" fn Java_com_ismartcoding_plain_rust_bridge_RustBleBridge_fragmentNative(
         env: EnvPtr,
         _: Object,
         action: i32,
         handle: i64,
-        id: i32,
-        sequence: i32,
-        limit: i32,
         data: Object,
     ) -> Object {
         unsafe {
             with_env(env, |env| {
-                let Some(data) = env.read(data) else {
+                let Some(bytes) = env.read(data) else {
                     return ptr::null_mut();
                 };
-                match call(
-                    action,
-                    handle as u64,
-                    id as u32,
-                    sequence as u32,
-                    limit as u32,
-                    &data,
-                ) {
-                    Ok(Some(bytes)) => env.write(&bytes),
+                match fragment(action, handle as u64, &bytes) {
+                    Ok(Some(value)) => env.write(&value),
                     Ok(None) => ptr::null_mut(),
                     Err(error) => {
                         env.illegal_state(&error);

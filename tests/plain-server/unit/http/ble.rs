@@ -118,26 +118,17 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
     peers::save(&state.db, &[peer], SaveMode::Insert).unwrap();
     assert!(dispatch(state.clone(), &request).await.is_err());
     let wire = HttpRequest::decode(&request).unwrap().header("c-id", "reader").encode().unwrap();
-    for limit in [20, 128, 512] {
-        assert_eq!(reassemble_file_frames(&wire, limit), wire);
-        let ciphertext = incoming_exchange(
-            &server,
-            ble::HTTP_CHAR_UUID,
-            "fixture",
-            reassemble_file_frames(&wire, limit),
-        )
+    let ciphertext = incoming_exchange(&server, ble::Channel::Http.name(), "fixture", wire.clone())
         .await
         .unwrap();
-        assert!(ciphertext.len() > limit, "the reply must span multiple frames");
-        let bytes = Context::new(&wire).decrypt_with_aad(&token, &reassemble_file_frames(&ciphertext, limit)).unwrap();
-        assert_eq!(ciphertext.len(), bytes.len() + 40);
-        let reply = HttpResponse::decode(&bytes).unwrap();
-        assert_eq!(reply.status, 206);
-        assert_eq!(reply.body, payload);
-        assert!(reply.headers.iter().any(|(name, value)| {
-            name == "content-range" && value == b"bytes 0-8191/8192"
-        }));
-    }
+    let bytes = Context::new(&wire).decrypt_with_aad(&token, &ciphertext).unwrap();
+    assert_eq!(ciphertext.len(), bytes.len() + 40);
+    let reply = HttpResponse::decode(&bytes).unwrap();
+    assert_eq!(reply.status, 206);
+    assert_eq!(reply.body, payload);
+    assert!(reply.headers.iter().any(|(name, value)| {
+        name == "content-range" && value == b"bytes 0-8191/8192"
+    }));
     for (query, status) in [
         ("action=PREVIEW&size=SM&v=123", 403),
         ("action=PREVIEW&size=SM&v=123&unexpected=1", 400),
@@ -150,19 +141,6 @@ async fn incoming_preserves_file_bytes_without_host_bridge() {
     assert!(!state.host.connected());
     server.shutdown().await;
 }
-fn reassemble_file_frames(message: &[u8], limit: usize) -> Vec<u8> {
-    let mut receiver = ble::Assembler::default();
-    let mut complete = None;
-    let mut sequence = 0;
-    while let Some(frame) = ble::frame(message, 42, sequence, limit).unwrap() {
-        assert!(complete.is_none(), "completed before the last frame");
-        complete = receiver.push(&frame).unwrap();
-        sequence += 1;
-    }
-    assert_eq!(receiver.info(), 42);
-    complete.expect("the last frame completes the file message")
-}
-
 async fn incoming_exchange(
     server: &crate::server::ContentServer,
     characteristic: &str,
@@ -182,7 +160,7 @@ async fn nearby_discovery_uses_the_existing_raw_channel_and_shared_identity() {
     state.prefs.set("device_name", "BLE fixture").unwrap();
     let bytes = incoming_exchange(
         &server,
-        ble::NEARBY_CHAR_UUID,
+        ble::Channel::Nearby.name(),
         "radio-source",
         ble::nearby_message(&[], b"DISCOVER:").unwrap(),
     )
@@ -218,7 +196,7 @@ async fn incoming_characteristics_are_allowlisted_and_cannot_cross_protocols() {
         .is_none()
     );
     assert!(
-        incoming_exchange(&server, ble::HTTP_CHAR_UUID, "radio-source", discover)
+        incoming_exchange(&server, ble::Channel::Http.name(), "radio-source", discover)
             .await
             .is_none()
     );
@@ -226,14 +204,14 @@ async fn incoming_characteristics_are_allowlisted_and_cannot_cross_protocols() {
     .encode()
     .unwrap();
     assert!(
-        incoming_exchange(&server, ble::NEARBY_CHAR_UUID, "radio-source", request)
+        incoming_exchange(&server, ble::Channel::Nearby.name(), "radio-source", request)
             .await
             .is_none()
     );
     for body in ["UNKNOWN:{}", "PAIR_REQUEST:{}", "DISCOVER_REPLY:{}"] {
         let bytes = incoming_exchange(
             &server,
-            ble::NEARBY_CHAR_UUID,
+            ble::Channel::Nearby.name(),
             "radio-source",
             ble::nearby_message(&[], body.as_bytes()).unwrap(),
         )
@@ -316,7 +294,7 @@ async fn nearby_pairing_preserves_signatures_and_the_actual_radio_return_address
     let body = Message::PairRequest(invalid.payload).wire().unwrap();
     let ack = incoming_exchange(
         &server,
-        ble::NEARBY_CHAR_UUID,
+        ble::Channel::Nearby.name(),
         "untrusted-route",
         ble::nearby_message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
     )
@@ -335,7 +313,7 @@ async fn nearby_pairing_preserves_signatures_and_the_actual_radio_return_address
         .unwrap();
     let ack = incoming_exchange(
         &server,
-        ble::NEARBY_CHAR_UUID,
+        ble::Channel::Nearby.name(),
         "actual-radio-source",
         ble::nearby_message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
     )
@@ -421,7 +399,7 @@ async fn denying_an_expired_pairing_request_is_acknowledged() {
     let body = Message::PairRequest(request.payload.clone()).wire().unwrap();
     incoming_exchange(
         &server,
-        ble::NEARBY_CHAR_UUID,
+        ble::Channel::Nearby.name(),
         "radio-source",
         ble::nearby_message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
     )
@@ -482,7 +460,7 @@ async fn nearby_cancel_requires_the_matching_signed_request() {
         .unwrap();
     let ack = incoming_exchange(
         &server,
-        ble::NEARBY_CHAR_UUID,
+        ble::Channel::Nearby.name(),
         "radio-source",
         ble::nearby_message(request.from_id.as_bytes(), body.as_bytes()).unwrap(),
     )
@@ -506,7 +484,7 @@ async fn nearby_cancel_requires_the_matching_signed_request() {
         let body = Message::PairCancel(cancel.clone()).wire().unwrap();
         let ack = incoming_exchange(
             &server,
-            ble::NEARBY_CHAR_UUID,
+            ble::Channel::Nearby.name(),
             "radio-source",
             ble::nearby_message(&[], body.as_bytes()).unwrap(),
         )

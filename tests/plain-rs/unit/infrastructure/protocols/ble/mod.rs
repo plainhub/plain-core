@@ -257,3 +257,31 @@ fn http_head_and_body_use_the_same_wire_encoding_for_reads() {
         assert_eq!(HttpRequest::decode(&wire).unwrap(), request);
     }
 }
+
+#[test]
+fn stream_rejoins_split_messages_and_rejects_a_bad_channel() {
+    let nearby = nearby_message(&[], b"DISCOVER:").unwrap();
+    let http = HttpRequest::new("POST", "/init", vec![]).encode().unwrap();
+    let nearby_frame = encode(Channel::Nearby, &nearby).unwrap();
+    assert_eq!(nearby_frame[1], nearby.len() as u8);
+    let mut bytes = nearby_frame;
+    bytes.extend(encode(Channel::Http, &http).unwrap());
+    let mut decoder = Decoder::default();
+    assert!(decoder.push(&bytes[..4]).unwrap().is_empty());
+    assert_eq!(
+        decoder.push(&bytes[4..]).unwrap(),
+        vec![(Channel::Nearby, nearby), (Channel::Http, http)]
+    );
+    let wide = vec![0xab; 200];
+    let frame = encode(Channel::Http, &wide).unwrap();
+    assert_eq!(&frame[..3], &[Channel::Http as u8, 0xc8, 0x01]);
+    let mut decoder = Decoder::default();
+    assert!(decoder.push(&frame[..2]).unwrap().is_empty());
+    assert_eq!(decoder.push(&frame[2..]).unwrap(), vec![(Channel::Http, wide)]);
+    assert!(decoder.push(&[0, 0, 0, 0, 1, 1]).is_err());
+    assert!(decoder.push(&[Channel::Http as u8, 0]).is_err());
+    assert!(encode(Channel::Nearby, &[]).is_err());
+    assert!(encode(Channel::Http, &vec![0; MAX_MESSAGE + 1]).is_err());
+    assert!(Channel::parse("nearby").is_ok());
+    assert!(Channel::parse("gatt").is_err());
+}

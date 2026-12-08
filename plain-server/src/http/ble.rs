@@ -11,21 +11,16 @@ mod nearby;
 pub(crate) async fn dispatch_incoming(
     state: ServerState,
     remote_host: String,
-    characteristic_uuid: String,
+    channel: String,
     bytes: &[u8],
 ) -> Result<Vec<u8>> {
     ensure!(
-        !remote_host.is_empty() && remote_host.len() + characteristic_uuid.len() <= 4096,
+        !remote_host.is_empty() && remote_host.len() + channel.len() <= 4096,
         "Invalid BLE connection facts"
     );
-    if characteristic_uuid.eq_ignore_ascii_case(ble::NEARBY_CHAR_UUID) {
-        nearby::dispatch(&state, remote_host, bytes).await
-    } else {
-        ensure!(
-            characteristic_uuid.eq_ignore_ascii_case(ble::HTTP_CHAR_UUID),
-            "Invalid BLE characteristic"
-        );
-        dispatch(state, bytes).await
+    match ble::Channel::parse(&channel)? {
+        ble::Channel::Nearby => nearby::dispatch(&state, remote_host, bytes).await,
+        ble::Channel::Http => dispatch(state, bytes).await,
     }
 }
 

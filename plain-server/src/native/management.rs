@@ -100,7 +100,7 @@ impl NativeManagement {
     pub async fn ble_incoming(
         &self,
         remote_host: String,
-        characteristic_uuid: String,
+        channel: String,
         bytes: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
         self.state.native_client_id()?;
@@ -113,7 +113,7 @@ impl NativeManagement {
                 crate::http::ble::dispatch_incoming(
                     self.state.clone(),
                     remote_host,
-                    characteristic_uuid,
+                    channel,
                     &bytes,
                 ),
             ) => result
