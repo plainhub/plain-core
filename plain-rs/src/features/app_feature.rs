@@ -20,6 +20,7 @@ pub enum AppFeatureType {
     Contacts,
     ScreenMirror,
     CallPhone,
+    Cmd,
 }
 
 #[cfg(test)]

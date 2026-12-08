@@ -110,6 +110,7 @@ async fn establish(
         RequestContext::authenticated_local(state.clone(), client.clone())
     } else {
         RequestContext::authenticated_remote(state.clone(), client.clone())
+            .with_verified_session(key.clone())
     };
     let session = state.subscription_sessions.open(
         state.clone(),

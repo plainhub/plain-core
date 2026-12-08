@@ -48,8 +48,14 @@ pub(crate) fn resource_credentials(
     }
 }
 
+#[cfg(feature = "core")]
+#[derive(Clone)]
+pub(crate) struct VerifiedRemoteSession(pub(crate) std::sync::Arc<[u8]>);
+
 #[derive(Clone)]
 pub struct RequestContext {
+    #[cfg(feature = "core")]
+    verified_session: Option<VerifiedRemoteSession>,
     #[cfg(feature = "core")]
     state: Option<ServerState>,
     remote_client_id: Option<String>,
@@ -61,6 +67,7 @@ impl RequestContext {
     pub(crate) fn local(state: ServerState) -> Self {
         Self {
             state: Some(state),
+            verified_session: None,
             remote_client_id: None,
             notify_changes: true,
             origin: RequestOrigin::Local,
@@ -70,6 +77,7 @@ impl RequestContext {
     pub(crate) fn remote(state: Option<ServerState>) -> Self {
         Self {
             state,
+            verified_session: None,
             remote_client_id: None,
             notify_changes: false,
             origin: RequestOrigin::Remote,
@@ -89,6 +97,11 @@ impl RequestContext {
         let mut context = Self::remote(Some(state));
         context.remote_client_id = Some(client_id);
         context
+    }
+    #[cfg(feature = "core")]
+    pub(crate) fn with_verified_session(mut self, key: Vec<u8>) -> Self {
+        self.verified_session = Some(VerifiedRemoteSession(key.into()));
+        self
     }
     pub(crate) fn origin(&self) -> RequestOrigin {
         self.origin
@@ -124,6 +137,12 @@ impl RequestContext {
                 }
             }
             None => request,
+        };
+        #[cfg(feature = "core")]
+        let request = if let Some(session) = &self.verified_session {
+            request.data(session.clone())
+        } else {
+            request
         };
         Ok(request)
     }

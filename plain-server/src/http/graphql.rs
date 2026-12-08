@@ -145,15 +145,15 @@ async fn execute(
 
     plain_rs::features::services::sessions::touch(state, client_id)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let result = run_with_context(
-        &state.public,
-        &request,
-        crate::graphql::executor::RequestContext::authenticated_remote(
-            state.clone(),
-            client_id.to_owned(),
-        ),
-    )
-    .await?;
+    let context = crate::graphql::executor::RequestContext::authenticated_remote(
+        state.clone(),
+        client_id.to_owned(),
+    );
+    let context = match plain_rs::features::sessions::token_key(&session.token) {
+        Ok(key) => context.with_verified_session(key.to_vec()),
+        Err(_) => context,
+    };
+    let result = run_with_context(&state.public, &request, context).await?;
     let mut response = if token_mode {
         let encrypted = plain_rs::infrastructure::transport::http_response::Context::new(&body)
             .encrypt(&key, &result)

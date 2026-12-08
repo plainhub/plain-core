@@ -12,6 +12,7 @@ pub(crate) mod operation;
 
 pub mod session;
 pub(crate) mod sms;
+pub(crate) mod terminal;
 
 #[derive(plain_graphql::MergedSubscription, Default)]
 pub struct Subscription(
@@ -24,4 +25,5 @@ pub struct Subscription(
     library::LibrarySubscriptions,
     files::FileSubscriptions,
     sms::SmsSubscriptions,
+    terminal::CmdSubscriptions,
 );

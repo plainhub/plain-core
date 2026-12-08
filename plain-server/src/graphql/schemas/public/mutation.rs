@@ -39,4 +39,5 @@ pub struct Mutation(
     resolvers::files::operations::mutation::MediaItemsMutation,
     resolvers::device::mutation::DeviceMutation,
     resolvers::downloads::mutation::DownloadMutation,
+    crate::graphql::subscriptions::terminal::CmdMutation,
 );

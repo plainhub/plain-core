@@ -1,0 +1,23 @@
+enum CmdEventKind {
+	STDOUT
+	STDERR
+	EXITED
+	STOPPED
+	TIMED_OUT
+	OUTPUT_TRUNCATED
+}
+
+type CmdEvent {
+	kind: CmdEventKind!
+	text: String
+	exitCode: Int
+}
+
+extend type Mutation {
+	runCmd(command: String!): ID!
+	stopCmd(id: ID!): Boolean!
+}
+
+extend type Subscription {
+	cmdEvents(id: ID!): CmdEvent!
+}

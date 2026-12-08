@@ -10,6 +10,7 @@ fn feature_names_match_preference_values() {
         (Chat, "CHAT"),
         (ScreenMirror, "SCREEN_MIRROR"),
         (CallPhone, "CALL_PHONE"),
+        (Cmd, "CMD"),
     ] {
         let json = plain_libs::serde_json::to_value(feature).unwrap();
         assert_eq!(json, name);
