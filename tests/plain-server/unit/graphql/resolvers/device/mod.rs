@@ -553,12 +553,11 @@ async fn access_request_uses_feature_and_preserves_host_acceptance() {
 }
 
 #[tokio::test]
-async fn remote_logs_require_developer_mode_and_native_diagnostics_remain_available() {
+async fn remote_log_management_requires_developer_mode_and_native_diagnostics_remain_available() {
     let (_directory, schema) = fixture(|method, _| panic!("Unexpected host call: {method}"));
     let prefs = schema.data::<Arc<Prefs>>().unwrap();
     prefs.set("developer_mode", false).unwrap();
     for document in [
-        r#"{appLogs(query:"",offset:0,limit:1)}"#,
         "{appLogPath}",
         "{appLogFilesSize}",
         "mutation {clearAppLogs}",

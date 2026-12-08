@@ -237,6 +237,29 @@ async fn remote_settings_authentication_device_isolation_and_disable_reply() {
 }
 
 #[tokio::test]
+async fn authenticated_log_view_does_not_require_developer_mode() {
+    let (_directory, server, headers) = device(false);
+    let state = server.runtime_state();
+    state.prefs.set("developer_mode", false).unwrap();
+    let line = "INFO application log fixture";
+    let path = server.log_file().unwrap();
+    std::fs::write(&path, format!("{line}\n")).unwrap();
+    let query = r#"{appLogs(query:"",offset:0,limit:10)}"#;
+    assert_eq!(
+        call(state.clone(), &HeaderMap::new(), query).await.0,
+        StatusCode::UNAUTHORIZED,
+    );
+    let (status, response) = call(state.clone(), &headers, query).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(response.get("errors").is_none(), "{response}");
+    assert_eq!(response["data"]["appLogs"], json!([line]));
+    let (_, response) = call(state, &headers, "mutation {clearAppLogs}").await;
+    assert_eq!(response["errors"][0]["message"], "No permission: developer mode is disabled");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), format!("{line}\n"));
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn authenticated_developer_apis_follow_mode_changes_without_relogin() {
     let (_directory, server, headers) = device(false);
     let state = server.runtime_state();

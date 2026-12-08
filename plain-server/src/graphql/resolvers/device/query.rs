@@ -1,4 +1,5 @@
 use super::App;
+use crate::graphql::executor::{RequestClient, RequestOrigin};
 use plain_graphql::{Context, ID, Object};
 use plain_rs::features::services::device::types::*;
 use plain_rs::infrastructure::host::bridge::Host;
@@ -107,7 +108,11 @@ impl DeviceQuery {
         offset: i32,
         limit: i32,
     ) -> plain_graphql::Result<Vec<String>> {
-        super::super::common::require_remote_developer_mode(ctx)?;
+        if ctx.data_opt::<RequestOrigin>() == Some(&RequestOrigin::Remote)
+            && ctx.data_opt::<RequestClient>().is_none()
+        {
+            return Err(plain_rs::features::access_error::AccessErrorCode::NoPermission.into());
+        }
         ctx.data::<plain_rs::runtime::Runtime>()?
             .logs
             .read(text_of(&query), offset, limit)
