@@ -363,7 +363,7 @@ fn upload_fixture() -> (
         "systemAccessFacts" => json!({"granted":{"FILES":true}}),
         other => panic!("Unexpected platform primitive: {other}"),
     });
-    let base = dir.path().join("uploads");
+    let base = dir.path().join("cache").join("uploads");
     (dir, schema, base)
 }
 async fn merge_status(schema: &PublicSchema, id: &str) -> Value {

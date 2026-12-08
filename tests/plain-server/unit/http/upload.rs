@@ -246,6 +246,8 @@ async fn native_upload_chunks_use_the_main_identity_key_and_the_owned_chunk_dire
     )
     .unwrap();
     assert_eq!(std::fs::read(path).unwrap(), data);
+    assert_eq!(state.upload_chunks.directory(), state.cache.root().join("uploads"));
+    assert!(!directory.path().join("uploads").exists());
     let info = plain_libs::serde_json::json!({"fileId":"fixture","index":0,"size":20});
     let response = multipart_upload(
         &core,
@@ -284,5 +286,15 @@ async fn native_upload_chunks_use_the_main_identity_key_and_the_owned_chunk_dire
         state.upload_chunks.list("fixture").await.unwrap(),
         vec![plain_rs::features::files::uploads::UploadedChunk { index: 0, size_bytes: data.len() as u64 }]
     );
+    let completed_file = directory.path().join("completed.bin");
+    std::fs::write(&completed_file, b"keep").unwrap();
+    let legacy = directory.path().join("uploads/legacy/chunk_0");
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(&legacy, b"legacy").unwrap();
+    assert!(plain_rs::infrastructure::cache::size(&state.cache).unwrap() >= data.len() as u64);
+    plain_rs::infrastructure::cache::clear_application(&state).await.unwrap();
+    assert!(state.upload_chunks.list("fixture").await.unwrap().is_empty());
+    assert_eq!(std::fs::read(completed_file).unwrap(), b"keep");
+    assert_eq!(std::fs::read(legacy).unwrap(), b"legacy");
     core.shutdown().await;
 }

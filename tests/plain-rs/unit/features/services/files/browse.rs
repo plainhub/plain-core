@@ -88,9 +88,9 @@ async fn app_data_listing_filters_current_private_files_before_paging_and_search
     let upload = directory.join("uploads/abandoned");
     std::fs::write(&legacy, b"legacy fixture").unwrap();
     for (id, bytes) in [("abandoned", b"abandoned".as_slice()), ("resumable", b"keep".as_slice())] {
-        let mut chunk = state.upload_chunks.open_chunk(id, 0, bytes.len() as u64, state.stop.clone()).await.unwrap();
-        chunk.write(bytes).await.unwrap();
-        chunk.finish().await.unwrap();
+        let old_upload = directory.join("uploads").join(id);
+        std::fs::create_dir_all(&old_upload).unwrap();
+        std::fs::write(old_upload.join("chunk_0"), bytes).unwrap();
     }
     let nested_prefs = directory.join("uploads/prefs.json");
     std::fs::write(&nested_prefs, b"user file").unwrap();
@@ -131,8 +131,8 @@ async fn app_data_listing_filters_current_private_files_before_paging_and_search
     assert_eq!(page.count, 1);
     assert_eq!(page.items[0].path, nested_prefs.to_str().unwrap());
     assert!(state.files.delete(upload.to_string_lossy().into_owned()).await.unwrap().removed);
-    assert!(state.upload_chunks.list("abandoned").await.unwrap().is_empty());
-    assert_eq!(state.upload_chunks.list("resumable").await.unwrap()[0].size_bytes, 4);
+    assert!(!upload.exists());
+    assert_eq!(std::fs::read(directory.join("uploads/resumable/chunk_0")).unwrap(), b"keep");
     assert_eq!(std::fs::read(legacy).unwrap(), b"legacy fixture");
     core.stop_core().await;
 }

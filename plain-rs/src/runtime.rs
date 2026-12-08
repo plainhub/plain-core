@@ -435,7 +435,7 @@ impl Runtime {
             )),
             upload_chunks: Arc::new(
                 crate::features::services::files::upload_chunks::UploadChunks::new(
-                    directory.join("uploads"),
+                    cache.root().join("uploads"),
                 ),
             ),
             files: files,
