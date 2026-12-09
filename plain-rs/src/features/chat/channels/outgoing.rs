@@ -1,6 +1,7 @@
 use super::incoming_store as store;
 use super::messages::{ChannelMember, MemberSnapshot, State};
 use crate::features::chat::enums::DeviceType;
+use crate::features::peers::pairing::peer_store;
 use crate::infrastructure::db::{DChannel, Db};
 use crate::infrastructure::transport::contract::peer_request;
 use plain_libs::anyhow::{Result, bail};
@@ -127,7 +128,7 @@ pub fn snapshot(
                     .ok_or_else(|| plain_libs::anyhow::anyhow!("Channel member identity unavailable"))?;
                 let key = peer.encryption_public_key
                     .ok_or_else(|| plain_libs::anyhow::anyhow!("Channel member encryption key unavailable"))?;
-                store::public_key(&peer.public_key)?;
+                peer_store::signature_key(&peer.public_key)?;
                 Ok(MemberSnapshot {
                     peer_id: member.peer_id,
                     status: member.status,

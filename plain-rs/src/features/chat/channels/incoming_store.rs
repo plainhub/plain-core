@@ -1,11 +1,11 @@
 use crate::features::chat::channels::messages::ChannelMember;
 use crate::features::chat::channels::messages::MemberSnapshot;
 use crate::features::chat::enums::PeerStatus;
+use crate::features::peers::pairing::peer_store;
 use crate::infrastructure::db::CHANNEL_COLS;
 use crate::infrastructure::db::DChannel;
 use crate::infrastructure::db::DPeer;
 use crate::infrastructure::db::PEER_COLS;
-use crate::infrastructure::db::key_blob;
 use crate::infrastructure::db::now_iso;
 use crate::infrastructure::db::row_to_channel;
 use crate::infrastructure::db::row_to_peer;
@@ -31,18 +31,15 @@ pub(crate) fn peer(c: &Connection, id: &str) -> Result<Option<DPeer>> {
 pub(crate) fn members(raw: &str) -> Result<Vec<ChannelMember>> {
     Ok(plain_libs::serde_json::from_str(raw)?)
 }
-pub(crate) fn public_key(key: &str) -> Result<[u8; 32]> {
-    Ok(key_blob::encode(key)?)
-}
 pub(crate) fn ensure_peers(c: &Connection, items: &[MemberSnapshot], actor: &str) -> Result<()> {
     for item in items {
-        let signature = public_key(&item.signature_public_key)?;
-        let encryption = crate::features::peers::pairing::peer_store::encryption_key(&item.encryption_public_key)?;
+        let signature = peer_store::signature_key(&item.signature_public_key)?;
+        let encryption = peer_store::encryption_key(&item.encryption_public_key)?;
         if item.peer_id == actor {
             continue;
         }
         if let Some(existing) = peer(c, &item.peer_id)? {
-            crate::features::peers::pairing::peer_store::verify_identity(&existing, &signature, &encryption)
+            peer_store::verify_identity(&existing, &signature, &encryption)
                 .map_err(|_| plain_libs::anyhow::anyhow!("Channel member identity changed"))?;
             c.execute(
                 "UPDATE peers SET signature_public_key=?2,encryption_public_key=?3 WHERE id=?1 AND (signature_public_key IS NULL OR encryption_public_key IS NULL)",

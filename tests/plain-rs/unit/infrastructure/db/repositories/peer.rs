@@ -157,10 +157,12 @@ fn login_credentials_are_raw_blobs_and_logout_clears_the_token() {
     let db = Db::open(std::path::Path::new(":memory:")).unwrap();
     let encode = plain_libs::utils::base64::base64_encode;
     use crate::features::peers::pairing::peer_store::{self, Facts};
+    let signing_keypair = plain_libs::crypto::ed25519_keypair_from_seed(&[0xa4; 32]);
+    let signing_public_key = &signing_keypair[32..];
     peer_store::save_confirmed(&db, Facts {
         id: "test-peer".into(), name: "Test peer".into(), ip: String::new(),
         port: 8080, device_type: DeviceType::Phone, key: encode(&[0x80; 32]),
-        public_key: encode(&[0xa4; 32]), encryption_public_key: encode(&[0xb5; 32]),
+        public_key: encode(signing_public_key), encryption_public_key: encode(&[0xb5; 32]),
     }, None, Some(&encode(&[0xef; 32]))).unwrap();
 
     db.with_conn(|conn| -> plain_libs::rusqlite::Result<()> {
@@ -187,11 +189,11 @@ fn login_credentials_are_raw_blobs_and_logout_clears_the_token() {
             |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Option<Vec<u8>>>(2)?)),
         )).unwrap()
     };
-    assert_eq!(credentials(), (vec![0x80; 32], vec![0xa4; 32], Some(vec![0xef; 32])));
+    assert_eq!(credentials(), (vec![0x80; 32], signing_public_key.to_vec(), Some(vec![0xef; 32])));
     assert_eq!(db.get_login_peers()[0].token, encode(&[0xef; 32]));
     assert!(db.with_conn(|c| c.execute("UPDATE peers SET manage_token='not a blob' WHERE id='test-peer'", [])).is_err());
 
     db.logout_peer("test-peer").unwrap();
-    assert_eq!(credentials(), (vec![0x80; 32], vec![0xa4; 32], None));
+    assert_eq!(credentials(), (vec![0x80; 32], signing_public_key.to_vec(), None));
     assert!(db.get_login_peers().is_empty());
 }

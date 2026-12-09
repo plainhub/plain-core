@@ -25,7 +25,7 @@ fn signing_public_key(peer_id: &str) -> String {
     if peer_id == "owner" {
         base64_encode(&signing_key()[32..])
     } else {
-        base64_encode(&[8; 32])
+        base64_encode(&plain_libs::crypto::ed25519_keypair_from_seed(&[8; 32])[32..])
     }
 }
 
@@ -308,4 +308,22 @@ fn a_late_unavailable_reply_preserves_the_newer_channel() {
     }).unwrap();
     assert!(!result.changed);
     assert_eq!(stored(&db).unwrap(), current);
+}
+
+#[test]
+fn roster_rejects_weak_signing_key_without_saving_member_or_channel() {
+    let db = db();
+    let mut snapshot = state(1);
+    let mut weak = member("weak-identity", MemberStatus::Pending);
+    weak.signature_public_key = base64_encode(&[0; 32]);
+    snapshot.members.push(weak);
+    sign(&mut snapshot);
+
+    let result = receive(&db, "guest", "owner", "channel", Notification::Invite(snapshot));
+    assert_eq!(
+        result.err().map(|error| error.to_string()).as_deref(),
+        Some("Invalid peer signing key")
+    );
+    assert!(stored(&db).is_none());
+    assert!(peers::get(&db, "weak-identity").unwrap().is_none());
 }

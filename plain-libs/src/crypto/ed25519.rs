@@ -1,4 +1,4 @@
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 use crate::utils::base64::base64_decode;
 use crate::utils::base64::base64_encode;
@@ -47,6 +47,10 @@ pub fn ed25519_sign(keypair_bytes: &[u8], message: &[u8]) -> String {
     base64_encode(sig.to_bytes().as_ref())
 }
 
+pub fn ed25519_valid_public_key(public_key: &[u8; 32]) -> bool {
+    VerifyingKey::from_bytes(public_key).is_ok_and(|key| !key.is_weak())
+}
+
 /// Verify `signature_b64` against `message` using the raw 32-byte `public_key_b64`.
 pub fn ed25519_verify(public_key_b64: &str, message: &[u8], signature_b64: &str) -> bool {
     let pk_bytes = base64_decode(public_key_b64);
@@ -63,5 +67,5 @@ pub fn ed25519_verify(public_key_b64: &str, message: &[u8], signature_b64: &str)
         Err(_) => return false,
     };
     let sig = Signature::from_bytes(&sig_arr);
-    vk.verify(message, &sig).is_ok()
+    vk.verify_strict(message, &sig).is_ok()
 }

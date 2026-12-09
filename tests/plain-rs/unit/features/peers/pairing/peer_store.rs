@@ -1,4 +1,10 @@
 use super::*;
+
+fn signing_public_key(seed: u8) -> String {
+    let keypair = plain_libs::crypto::ed25519_keypair_from_seed(&[seed; 32]);
+    plain_libs::utils::base64::base64_encode(&keypair[32..])
+}
+
 fn facts() -> Facts {
     Facts {
         id: "peer".into(),
@@ -7,7 +13,7 @@ fn facts() -> Facts {
         port: 2443,
         device_type: DeviceType::Phone,
         key: plain_libs::utils::base64::base64_encode(&[1; 32]),
-        public_key: plain_libs::utils::base64::base64_encode(&[2; 32]),
+        public_key: signing_public_key(2),
         encryption_public_key: plain_libs::utils::base64::base64_encode(&[41; 32]),
     }
 }
@@ -45,7 +51,7 @@ fn a_known_signing_identity_cannot_be_replaced_by_repairing() {
     let db = Db::open(std::path::Path::new(":memory:")).unwrap();
     let previous = save(&db, facts()).unwrap();
     let mut replacement = facts();
-    replacement.public_key = plain_libs::utils::base64::base64_encode(&[9; 32]);
+    replacement.public_key = signing_public_key(9);
     replacement.key = plain_libs::utils::base64::base64_encode(&[8; 32]);
     assert!(save(&db, replacement).is_err());
     let current = db.get_peer_by_id("peer").unwrap();
@@ -71,7 +77,7 @@ fn confirmed_signing_identity_updates_both_keys_and_the_management_grant() {
     let previous = save(&db, facts()).unwrap();
     let encode = plain_libs::utils::base64::base64_encode;
     let mut replacement = facts();
-    replacement.public_key = encode(&[9; 32]);
+    replacement.public_key = signing_public_key(9);
     replacement.encryption_public_key = encode(&[10; 32]);
     let token = encode(&[11; 32]);
     let updated = save_confirmed(
@@ -134,4 +140,24 @@ fn pairing_rejects_unusable_encryption_key_before_creating_peer() {
     peer.encryption_public_key = plain_libs::utils::base64::base64_encode(&[0; 32]);
     assert!(save(&db, peer).is_err());
     assert!(crate::infrastructure::db::chat_store::peers::get(&db, "peer").unwrap().is_none());
+}
+
+#[test]
+fn pairing_rejects_weak_signing_key_without_creating_or_replacing_peer() {
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    let mut weak = facts();
+    weak.public_key = plain_libs::utils::base64::base64_encode(&[0; 32]);
+    assert_eq!(
+        save(&db, weak.clone()).err().map(|error| error.to_string()).as_deref(),
+        Some("Invalid peer signing key")
+    );
+    assert!(crate::infrastructure::db::chat_store::peers::get(&db, "peer").unwrap().is_none());
+
+    let original = save(&db, facts()).unwrap();
+    assert_eq!(
+        save_confirmed(&db, weak, Some(&original.public_key), None)
+            .err().map(|error| error.to_string()).as_deref(),
+        Some("Invalid peer signing key")
+    );
+    assert_eq!(db.get_peer_by_id("peer").unwrap().public_key, original.public_key);
 }

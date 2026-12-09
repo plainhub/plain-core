@@ -9,6 +9,11 @@ use plain_rs::infrastructure::db::chat_store::channels;
 use plain_rs::infrastructure::db::chat_store::peers;
 use std::sync::Arc;
 
+fn fixture_signing_public_key() -> String {
+    let keypair = plain_libs::crypto::ed25519_keypair_from_seed(&[64; 32]);
+    plain_libs::utils::base64::base64_encode(&keypair[32..])
+}
+
 #[tokio::test]
 async fn native_main_record_queries_preserve_addresses_keys_members_and_checked_file_urls() {
     let directory = plain_libs::temporary::tempdir().unwrap();
@@ -100,7 +105,7 @@ async fn main_login_and_logout_preserve_pairing_and_live_proxy_addresses() {
         plain_rs::features::peers::pairing::peer_store::Facts {
             id: "peer-a".into(), name: "Peer A".into(), ip: "127.0.0.1".into(),
             port: 9443, device_type: DeviceType::Computer,
-            key: plain_libs::utils::base64::base64_encode(&[65; 32]), public_key: plain_libs::utils::base64::base64_encode(&[64; 32]),
+            key: plain_libs::utils::base64::base64_encode(&[65; 32]), public_key: fixture_signing_public_key(),
             encryption_public_key: plain_libs::utils::base64::base64_encode(&[32; 32]),
         },
         None,
@@ -164,7 +169,7 @@ async fn remote_requests_cannot_access_or_change_local_login_sessions() {
         plain_rs::features::peers::pairing::peer_store::Facts {
             id: "706c6169-1dfd-8b72-82bb-3ad00a9928ca".into(), name: "Fixture".into(), ip: "127.0.0.1".into(),
             port: 9443, device_type: DeviceType::Computer,
-            key: plain_libs::utils::base64::base64_encode(&[67; 32]), public_key: plain_libs::utils::base64::base64_encode(&[64; 32]),
+            key: plain_libs::utils::base64::base64_encode(&[67; 32]), public_key: fixture_signing_public_key(),
             encryption_public_key: plain_libs::utils::base64::base64_encode(&[32; 32]),
         },
         None,

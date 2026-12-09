@@ -14,7 +14,9 @@ fn channel_snapshots_include_each_member_once_and_sign_typed_variables() {
         Some(1234),
         DeviceType::Unknown,
     );
-    peer.public_key = base64_encode(&[8; 32]);
+    let peer_keypair = plain_libs::crypto::ed25519_keypair_from_seed(&[8; 32]);
+    let peer_public_key = base64_encode(&peer_keypair[32..]);
+    peer.public_key = peer_public_key.clone();
     peer.encryption_public_key = Some([40; 32]);
     peers::save(&db, &[peer], SaveMode::Insert).unwrap();
     let channel = DChannel::new("Group", "owner");
@@ -52,7 +54,7 @@ fn channel_snapshots_include_each_member_once_and_sign_typed_variables() {
             "channelId":channel.id,
             "input":{"name":"Group","version":channel.version,"signature":state.signature,"members":[
                 {"peerId":"owner","status":"JOINED","name":"Owner","deviceType":"COMPUTER","signaturePublicKey":base64_encode(&public),"encryptionPublicKey":base64_encode(&[41;32])},
-                {"peerId":"paired","status":"PENDING","name":"Paired member","deviceType":"OTHER","ip":"","signaturePublicKey":base64_encode(&[8;32]),"encryptionPublicKey":base64_encode(&[40;32]),"port":1234}
+                {"peerId":"paired","status":"PENDING","name":"Paired member","deviceType":"OTHER","ip":"","signaturePublicKey":peer_public_key,"encryptionPublicKey":base64_encode(&[40;32]),"port":1234}
             ]}
         })
     );

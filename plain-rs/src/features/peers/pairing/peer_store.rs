@@ -19,6 +19,12 @@ pub struct Facts {
     pub public_key: String,
     pub encryption_public_key: String,
 }
+pub(crate) fn signature_key(encoded: &str) -> Result<[u8; 32]> {
+    let key = key_blob::encode(encoded)?;
+    plain_libs::anyhow::ensure!(plain_libs::crypto::ed25519_valid_public_key(&key), "Invalid peer signing key");
+    Ok(key)
+}
+
 pub fn encryption_key(encoded: &str) -> Result<[u8; 32]> {
     let key = key_blob::encode(encoded)?;
     plain_libs::anyhow::ensure!(plain_libs::crypto::hpke::valid_public_key(&key), "Invalid peer encryption key");
@@ -72,7 +78,7 @@ fn store(
         bail!("Invalid paired peer credentials");
     }
     let chat_token = key_blob::encode(&facts.key)?;
-    let signature_public_key = key_blob::encode(&facts.public_key)?;
+    let signature_public_key = signature_key(&facts.public_key)?;
     let encryption_public_key = encryption_key(&facts.encryption_public_key)?;
     db.with_conn(|c| -> Result<DPeer> {
         let tx = c.unchecked_transaction()?;

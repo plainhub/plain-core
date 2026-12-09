@@ -43,3 +43,18 @@ fn chacha20_nonce_is_fresh_per_call() {
     let c2 = chacha20_encrypt(&key, b"hello").unwrap();
     assert_ne!(&c1[..12], &c2[..12]);
 }
+
+#[test]
+fn ed25519_rejects_tampered_messages_and_signatures() {
+    let keypair = ed25519_keypair_from_seed(&[7; 32]);
+    let public_key = base64_encode(&keypair[32..]);
+    let message = b"plainapp signature regression";
+    let signature = ed25519_sign(&keypair, message);
+
+    assert!(ed25519_verify(&public_key, message, &signature));
+    assert!(!ed25519_verify(&public_key, b"different message", &signature));
+    let mut changed = crate::utils::base64::base64_decode(&signature);
+    changed[0] ^= 1;
+    assert!(!ed25519_verify(&public_key, message, &base64_encode(&changed)));
+    assert!(!ed25519_verify(&public_key, message, &base64_encode(&changed[..63])));
+}
