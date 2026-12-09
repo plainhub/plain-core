@@ -1,1 +1,0 @@
-import{S as e,_ as t}from"./chunk-gql-client-D4exd6l9.js";import{a as n}from"./chunk-client-id-Ds18YQeg.js";import{lt as r,u as i}from"./chunk-http-CQ0NUPIp.js";function a(a,o,s=r()){return s?t(e(i()),o,``,{mode:`c`,id:n()}):t(a,o)}export{a as t};
