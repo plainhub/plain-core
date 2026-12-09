@@ -1,4 +1,5 @@
 use super::*;
+use plain_libs::crypto::ed25519_sign;
 use plain_libs::utils::base64::base64_decode;
 use plain_libs::serde_json::{Value, from_slice, from_value, json};
 

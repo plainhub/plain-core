@@ -41,17 +41,32 @@ pub async fn post_url(
     timeout: Duration,
     client_id: Option<&str>,
 ) -> Result<bool> {
-    let mut request = client()?
-        .post(url)
-        .header(http_client::header::CONTENT_TYPE, "application/json")
-        .timeout(timeout)
-        .body(body);
-    if let Some(client_id) = client_id {
-        request = request.header("c-id", client_id);
-    }
+    let request = request(url, body, timeout, client_id)?;
     let result = request.send().await;
     Ok(result.is_ok_and(|response| response.status().is_success()))
 }
+
+fn request(url: &str, body: String, timeout: Duration, client_id: Option<&str>) -> Result<http_client::RequestBuilder> {
+    let mut request = client()?.post(url)
+        .header(http_client::header::CONTENT_TYPE, "application/json")
+        .timeout(timeout).body(body);
+    if let Some(client_id) = client_id {
+        request = request.header("c-id", client_id);
+    }
+    Ok(request)
+}
+
+pub async fn exchange(ip: &str, port: u16, message: &Message, client_id: &str, timeout: Duration) -> Result<Message> {
+    let mut response = request(&url(ip, port)?, message.wire()?, timeout, Some(client_id))?
+        .send().await?.error_for_status()?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        plain_libs::anyhow::ensure!(body.len() + chunk.len() <= 8192, "Pairing response exceeds limit");
+        body.extend_from_slice(&chunk);
+    }
+    Message::parse(std::str::from_utf8(&body)?)
+}
+
 pub async fn send(ip: &str, port: u16, message: &Message, client_id: Option<&str>) -> Result<bool> {
     post_url(
         &url(ip, port)?,

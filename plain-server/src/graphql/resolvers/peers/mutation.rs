@@ -85,6 +85,7 @@ impl PeersMutation {
             state,
             peer_id.as_str(),
             accepted,
+            crate::http::auth::public_gate::is_local(ctx),
         )
         .await?;
         Ok(true)

@@ -1,113 +1,53 @@
-use super::nearby_devices::{Device, DiscoveryMethod};
-use crate::features::peers::pairing::{
-    protocol::{PairingRequest, PairingRequestPayload},
-    now_ms, timestamp_ok,
-};
 use plain_libs::anyhow::{Result, ensure};
-use plain_libs::utils::query::{percent_decode, url_encode};
+use plain_libs::utils::{base64::{base64_decode_checked, base64_encode}, query::{percent_decode, url_encode}};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 const PREFIX: &str = "plainapp://pair?request=";
-// Version 40, error correction L, byte mode.
-const MAX_QR_LEN: usize = 2953;
+const MAX_QR_LEN: usize = 2048;
 
-#[derive(Debug)]
-pub struct Expired;
-
-impl std::fmt::Display for Expired {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Pairing QR expired")
-    }
-}
-
-impl std::error::Error for Expired {}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Payload {
-    pub from_id: String,
-    #[serde(flatten)]
-    pub request: PairingRequestPayload,
+    pub device_id: String,
+    pub ips: Vec<String>,
+    pub port: u16,
+    pub signature_public_key_fingerprint: String,
 }
 
-impl Payload {
-    pub fn into_request(self) -> PairingRequest {
-        PairingRequest {
-            from_id: self.from_id,
-            from_ip: String::new(),
-            to_id: String::new(),
-            target_public_key: String::new(),
-            payload: self.request,
-        }
-    }
+pub fn fingerprint(public_key: &[u8; 32]) -> String {
+    base64_encode(&Sha256::digest(public_key))
 }
 
-pub fn format(request: &PairingRequest) -> Result<String> {
-    let payload = Payload {
-        from_id: request.from_id.clone(),
-        request: request.payload.clone(),
-    };
-    let code = format!("{PREFIX}{}", url_encode(&plain_libs::serde_json::to_string(&payload)?));
+pub fn format(payload: &Payload) -> Result<String> {
+    validate(payload)?;
+    let code = format!("{PREFIX}{}", url_encode(&plain_libs::serde_json::to_string(payload)?));
     ensure!(code.len() <= MAX_QR_LEN, "Pairing QR exceeds limit");
     Ok(code)
 }
 
 pub fn parse(code: &str) -> Result<Payload> {
     ensure!(code.len() <= MAX_QR_LEN, "Pairing QR exceeds limit");
-    let encoded = code
-        .strip_prefix(PREFIX)
+    let encoded = code.strip_prefix(PREFIX)
         .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid pairing QR"))?;
-    let payload: Payload = plain_libs::serde_json::from_str(&percent_decode(encoded))?;
-    let request = payload.into_request();
-    let body = &request.payload;
-    ensure!(
-        !request.from_id.is_empty()
-            && request.from_id.len() <= 256
-            && !body.from_name.trim().is_empty()
-            && body.port != 0
-            && !body.ips.is_empty()
-            && body.ips.len() <= 64
-            && body
-                .ips
-                .iter()
-                .all(|ip| ip.parse::<std::net::IpAddr>().is_ok())
-            && body.has_kem_public_key()
-            && plain_libs::utils::base64::base64_decode(&body.encryption_public_key).len() == 32
-            && plain_libs::crypto::ed25519_verify(
-                &body.signature_public_key,
-                request.signature_data().as_bytes(),
-                &body.signature
-            ),
-        "Invalid pairing QR"
-    );
-    if !timestamp_ok(body.timestamp) {
-        if body.timestamp < now_ms() {
-            return Err(Expired.into());
-        }
-        plain_libs::anyhow::bail!("Invalid pairing QR timestamp");
-    }
-    Ok(Payload {
-        from_id: request.from_id,
-        request: request.payload,
-    })
+    let payload = plain_libs::serde_json::from_str(&percent_decode(encoded))?;
+    validate(&payload)?;
+    Ok(payload)
 }
 
-impl Payload {
-    pub fn into_device(self) -> Device {
-        Device {
-            id: self.from_id,
-            name: self.request.from_name,
-            ips: self.request.ips,
-            port: self.request.port,
-            device_type: self.request.device_type,
-            version: String::new(),
-            platform: String::new(),
-            last_seen_at: crate::infrastructure::db::now_iso(),
-            remote_access: self.request.remote_access,
-            signature_public_key: self.request.signature_public_key,
-            discovery_methods: vec![DiscoveryMethod::Lan, DiscoveryMethod::Qr],
-        }
-    }
+fn validate(payload: &Payload) -> Result<()> {
+    ensure!(
+        !payload.device_id.is_empty()
+            && payload.device_id.len() <= 256
+            && payload.port != 0
+            && !payload.ips.is_empty()
+            && payload.ips.len() <= 64
+            && payload.ips.iter().all(|ip| ip.parse::<std::net::IpAddr>().is_ok())
+            && base64_decode_checked(&payload.signature_public_key_fingerprint)
+                .is_ok_and(|bytes| bytes.len() == 32 && base64_encode(&bytes) == payload.signature_public_key_fingerprint),
+        "Invalid pairing QR"
+    );
+    Ok(())
 }
 
 #[cfg(test)]

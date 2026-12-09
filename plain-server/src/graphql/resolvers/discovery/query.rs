@@ -1,9 +1,6 @@
 use super::types::NearbyDevice;
 use crate::server::ServerState;
 use plain_graphql::{Context, Object, Result};
-use plain_rs::features::{
-    discovery::pairing_code::Expired, services::discovery::pairing_error::PairingErrorCode,
-};
 use plain_rs::infrastructure::transport::lan;
 use std::collections::HashSet;
 
@@ -14,13 +11,10 @@ pub struct DiscoveryHostQuery;
 impl DiscoveryHostQuery {
     fn parse_pairing_qr_code(&self, ctx: &Context<'_>, code: String) -> Result<Option<NearbyDevice>> {
         let state = ctx.data::<ServerState>()?;
-        match state.pairing_runtime.qr.remember(&code) {
+        match state.pairing_runtime.qr.remember(state, &code) {
             Ok(device) => {
                 let best_ip = lan::best(&device.ips, &lan::local_interfaces());
                 Ok(Some(NearbyDevice::from_snapshot_device(device, best_ip)))
-            }
-            Err(error) if error.downcast_ref::<Expired>().is_some() => {
-                Err(PairingErrorCode::Timeout.into())
             }
             Err(_) => Ok(None),
         }

@@ -597,7 +597,9 @@ pub async fn execute(state: &CoreRuntime, request: Request) -> plain_libs::anyho
                 .pairing_runtime
                 .confirmations
                 .respond(state, &request, accepted, device)?;
-            send_incoming(state, &request, &target, Message::from(response.clone())).await?;
+            if let Some(target) = target {
+                send_incoming(state, &request, &target, Message::from(response.clone())).await?;
+            }
             json!({"response":response})
         }
     })
@@ -608,7 +610,7 @@ pub async fn handle_nearby_post(
     body: &str,
     remote_ip: IpAddr,
     client_id: Option<&str>,
-) -> plain_libs::anyhow::Result<bool> {
+) -> plain_libs::anyhow::Result<Option<String>> {
     use crate::features::discovery::nearby_wire::Message;
     let kind = body
         .split_once(':')
@@ -618,14 +620,27 @@ pub async fn handle_nearby_post(
         kind,
         "PAIR_REQUEST" | "PAIRING_ACCEPT" | "PAIRING_REJECT" | "PAIR_CANCEL"
     ) {
-        return Ok(false);
+        return Ok(None);
     }
     match Message::parse(body)? {
         Message::PairRequest(payload) => {
+            let local_key = crate::features::prefs::security::signing_keypair(&state.prefs)?;
+            let fingerprint = crate::features::discovery::pairing_code::fingerprint(local_key[32..].try_into().unwrap());
+            let candidate = PairingRequest {
+                to_id: state.native_client_id().map_err(plain_libs::anyhow::Error::msg)?,
+                target_public_key: fingerprint,
+                from_id: client_id.unwrap_or_default().to_owned(),
+                from_ip: remote_ip.to_string(),
+                payload,
+            };
+            if crate::features::peers::pairing::security::verify_request(&candidate) {
+                let reply = super::pairing_qr::receive(state, candidate).await?;
+                return Ok(Some(reply.wire()?));
+            }
             execute(
                 state,
                 Request::ReceiveRequest {
-                    payload,
+                    payload: candidate.payload,
                     client_id: client_id.unwrap_or_default().to_owned(),
                     address: remote_ip.to_string(),
                     ble: false,
@@ -634,7 +649,7 @@ pub async fn handle_nearby_post(
             .await?;
         }
         Message::PairingAccept(response) if response.signature_public_key.is_some() => {
-            super::pairing_qr::complete(state, response, remote_ip, client_id.unwrap_or_default())?;
+            plain_libs::anyhow::bail!("QR pairing replies are returned in the request");
         }
         Message::PairingAccept(response) => {
             execute(
@@ -660,7 +675,7 @@ pub async fn handle_nearby_post(
             execute(state, Request::ReceiveCancel { cancel }).await?;
         }
     }
-    Ok(true)
+    Ok(Some("1".into()))
 }
 
 pub async fn accept_report(

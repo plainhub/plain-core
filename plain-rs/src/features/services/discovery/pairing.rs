@@ -24,7 +24,7 @@ fn actor(prefs: &Prefs) -> Result<String> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| plain_libs::anyhow::anyhow!("Missing pairing identity"))
 }
-fn request(
+pub(super) fn request(
     prefs: &Prefs,
     device: Device,
     target: &Target,
@@ -65,14 +65,39 @@ pub(super) fn response(
     accepted: bool,
     device: Device,
 ) -> Result<Option<(PairingReply, Option<SharedSecret>)>> {
+    response_for(prefs, request, accepted, device, false)
+}
+
+pub(super) fn response_for_qr(
+    prefs: &Prefs,
+    request: PairingRequest,
+    accepted: bool,
+    device: Device,
+) -> Result<Option<(PairingReply, Option<SharedSecret>)>> {
+    response_for(prefs, request, accepted, device, true)
+}
+
+fn response_for(
+    prefs: &Prefs,
+    request: PairingRequest,
+    accepted: bool,
+    device: Device,
+    qr: bool,
+) -> Result<Option<(PairingReply, Option<SharedSecret>)>> {
     if !security::verify_request(&request) {
         return Ok(None);
     }
     let kp = signing_keypair(prefs)?;
-    let local_key = plain_libs::utils::base64::base64_encode(&kp[32..]);
+    let public: &[u8; 32] = kp[32..].try_into().unwrap();
+    let local_key = plain_libs::utils::base64::base64_encode(public);
+    let target_key = if qr {
+        crate::features::discovery::pairing_code::fingerprint(public)
+    } else {
+        local_key.clone()
+    };
     plain_libs::anyhow::ensure!(
         request.to_id == actor(prefs)?
-            && same_public_key(&request.target_public_key, &local_key),
+            && same_public_key(&request.target_public_key, &target_key),
         "Pairing target identity mismatch"
     );
     if !accepted {
@@ -83,11 +108,11 @@ pub(super) fn response(
     let (kem_ciphertext, shared) = ml_kem::encapsulate(&request.payload.kem_public_key)?;
     let mut response = PairingAccept {
         request_id: request.payload.request_id(),
-        signature_public_key: None,
+        signature_public_key: qr.then_some(local_key),
         encryption_public_key: plain_libs::utils::base64::base64_encode(
             &crate::features::prefs::security::encryption_public_key(prefs)?,
         ),
-        from_name: None,
+        from_name: qr.then_some(device.name),
         port: device.port,
         device_type: device.device_type,
         kem_ciphertext,
@@ -95,8 +120,12 @@ pub(super) fn response(
         signature: String::new(),
         aware_supported: device.aware_supported,
     };
-    response.signature =
-        plain_libs::crypto::ed25519_sign(&kp, response.signature_data().as_bytes());
+    let signed = if qr {
+        super::pairing_qr::response_input(&request, &response, &request.to_id)
+    } else {
+        response.signature_data().into_bytes()
+    };
+    response.signature = plain_libs::crypto::ed25519_sign(&kp, &signed);
     Ok(Some((PairingReply::Accept(response), Some(shared))))
 }
 use crate::features::peers::pairing::protocol::PairingCancel;

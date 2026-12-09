@@ -29,155 +29,102 @@ fn device() -> pairing::Device {
     }
 }
 #[tokio::test]
-async fn scanner_sends_only_the_response_and_both_tls_peers_save_the_same_key() {
+async fn scanned_qr_uses_one_tls_request_and_waits_for_local_approval() {
+    use plain_libs::serde_json::json;
     use plain_rs::features::services::discovery::{pairing_attempts, pairing_qr};
-    let (_local_dir, local_server) = fixture("706c6169-f9bd-8908-9bd5-f02ea4f40dea");
-    let (_remote_dir, remote_server) = fixture("706c6169-a13e-8ac0-9d42-e0221c9fec7e");
+    let a = "706c6169-f9bd-8908-9bd5-f02ea4f40dea";
+    let b = "706c6169-a13e-8ac0-9d42-e0221c9fec7e";
+    let (_a_dir, a_server) = fixture(a);
+    let (_b_dir, b_server) = fixture(b);
     let mut ports = Vec::new();
-    for server in [&local_server, &remote_server] {
-        let (cert_pem, cert_key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
-        let (_, port) = server.start_public(0, 0, cert_pem, cert_key).await.unwrap();
+    for server in [&a_server, &b_server] {
+        let (cert, key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
+        let (_, port) = server.start_public(0, 0, cert, key).await.unwrap();
         ports.push(port);
     }
-    let local = local_server.runtime_state().core;
-    let remote = remote_server.runtime_state().core;
-    assert!(
-        pairing_attempts::start(&remote, "706c6169-f9bd-8908-9bd5-f02ea4f40dea".into(), Mode::Chat, None, None)
-        .await
-        .is_err()
-    );
+    let local = a_server.runtime_state().core;
+    let remote = b_server.runtime_state().core;
+    assert!(pairing_attempts::start(&remote, a.into(), Mode::Chat, None, None).await.is_err());
     let mut advertised = device();
     advertised.port = ports[0];
     advertised.ips.push("127.0.0.1".into());
-    let qr = pairing_qr::create_display(&local, "706c6169-f9bd-8908-9bd5-f02ea4f40dea".into(), advertised).unwrap();
-    let mut incoming = local.events.subscribe();
-    let read_peer = |state: &plain_rs::runtime::Runtime, id| {
-        plain_rs::infrastructure::db::chat_store::peers::get(&state.db, id)
-            .unwrap()
-            .unwrap()
-    };
-    let signing =
-        plain_rs::features::prefs::security::signing_keypair(&remote.prefs).unwrap();
-    let mut forged = plain_rs::features::peers::pairing::protocol::PairingAccept {
-        encryption_public_key: plain_libs::utils::base64::base64_encode(&[41; 32]),
-        request_id: qr.request_id.clone(),
-        signature_public_key: Some(base64_encode(&signing[32..])),
-        from_name: Some("Unverified scanner".into()),
-        port: ports[1],
-        device_type: device().device_type,
-        kem_ciphertext: base64_encode(&[9; 1088]),
-        ips: vec![],
-        signature: String::new(),
-        aware_supported: false,
-    };
-    forged.signature =
-        plain_libs::crypto::ed25519_sign(&signing, forged.signature_data().as_bytes());
-    let message = plain_rs::features::discovery::nearby_wire::Message::PairingAccept(forged);
-    assert!(
-        !plain_rs::features::discovery::nearby_http::send(
-            "127.0.0.1",
-            ports[0],
-            &message,
-            Some("706c6169-a13e-8ac0-9d42-e0221c9fec7e"),
-        )
-        .await
-        .unwrap()
-    );
-    assert!(
-        plain_rs::infrastructure::db::chat_store::peers::get(&local.db, "706c6169-a13e-8ac0-9d42-e0221c9fec7e")
-            .unwrap()
-            .is_none()
-    );
-
-    let native = remote_server.native_graphql().unwrap();
-    let parsed = native.execute(plain_graphql::Request::new("query($code:String!){parsePairingQrCode(code:$code){id}}")
-        .variables(plain_graphql::Variables::from_json(plain_libs::serde_json::json!({"code":qr.payload})))).await;
+    let qr = pairing_qr::create_display(&local, a.into(), advertised).unwrap();
+    let a_api = a_server.native_graphql().unwrap();
+    let b_api = b_server.native_graphql().unwrap();
+    let parsed = b_api.execute(plain_graphql::Request::new("query($code:String!){parsePairingQrCode(code:$code){id}}")
+        .variables(plain_graphql::Variables::from_json(json!({"code":qr.payload})))).await;
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-    assert_eq!(parsed.data.into_json().unwrap()["parsePairingQrCode"]["id"], "706c6169-f9bd-8908-9bd5-f02ea4f40dea");
-    for _ in 0..2 {
-        let mut notices = remote.events.subscribe();
-        let response = native.execute(plain_graphql::Request::new(r#"mutation{pairPeer(peerId:"706c6169-f9bd-8908-9bd5-f02ea4f40dea",input:{ mode:CHAT})}"#)).await;
-        assert!(response.errors.is_empty(), "{:?}", response.errors);
-        assert_eq!(response.data.into_json().unwrap()["pairPeer"], true);
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while let Ok(event) = notices.recv().await {
-                assert_ne!(event.event_type, "PAIRING_FAILED", "{}", event.payload);
-                if event.event_type == "PAIRING_COMPLETED" { return; }
+    assert_eq!(parsed.data.into_json().unwrap()["parsePairingQrCode"]["id"], a);
+
+    let peer = |state: &plain_rs::runtime::Runtime, id| {
+        plain_rs::infrastructure::db::chat_store::peers::get(&state.db, id).unwrap()
+    };
+    for accepted in [false, true] {
+        let mut requests = local.events.subscribe();
+        let mut progress = remote.events.subscribe();
+        let started = b_api.execute(plain_graphql::Request::new(format!(
+            "mutation{{pairPeer(peerId:\"{a}\",input:{{mode:CHAT}})}}"
+        ))).await;
+        assert!(started.errors.is_empty(), "{:?}", started.errors);
+        let notice = tokio::time::timeout(std::time::Duration::from_secs(7), async {
+            loop {
+                let event = requests.recv().await.unwrap();
+                if event.event_type == "PAIRING_REQUESTED" {
+                    break plain_libs::serde_json::from_str::<plain_libs::serde_json::Value>(&event.payload).unwrap();
+                }
             }
-            panic!("pairing notification closed");
         }).await.unwrap();
-        assert_eq!(qr.verification_code.len(), 8);
-        assert!(
-            qr.verification_code
-                .bytes()
-                .all(|byte| byte.is_ascii_digit())
-        );
-        assert_eq!(
-            read_peer(&local, "706c6169-a13e-8ac0-9d42-e0221c9fec7e").key,
-            read_peer(&remote, "706c6169-f9bd-8908-9bd5-f02ea4f40dea").key
-        );
-    }
-    let mut completed = 0;
-    while let Ok(event) = incoming.try_recv() {
-        assert_ne!(event.event_type, "PAIRING_REQUESTED");
-        if event.event_type == "PAIRING_COMPLETED" {
+        assert_eq!(notice["fromId"], b);
+        assert_eq!(notice["fromIp"], "127.0.0.1");
+        assert!(peer(&local, b).is_none() && peer(&remote, a).is_none());
+
+        let code = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = progress.recv().await.unwrap();
+                assert_ne!(event.event_type, "PAIRING_FAILED", "{}", event.payload);
+                if event.event_type == "PAIRING_STARTED" {
+                    let payload: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(&event.payload).unwrap();
+                    break payload["verificationCode"].clone();
+                }
+            }
+        }).await.unwrap();
+        assert_eq!(notice["verificationCode"], code);
+        assert_eq!(code.as_str().unwrap().len(), 8);
+        let choice = format!("mutation{{respondToPairing(peerId:\"{b}\",accepted:{accepted})}}");
+        let remote_choice = crate::graphql::executor::execute_graphql(
+            &a_server.runtime_state().public, plain_graphql::Request::new(choice.clone()),
+            crate::graphql::executor::RequestContext::remote(Some(a_server.runtime_state().clone())),
+        ).await;
+        assert!(!remote_choice.errors.is_empty());
+        assert!(peer(&local, b).is_none() && peer(&remote, a).is_none());
+
+        let result = a_api.execute(plain_graphql::Request::new(choice)).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(7), async {
+            loop {
+                let event = progress.recv().await.unwrap();
+                if matches!(event.event_type, "PAIRING_FAILED" | "PAIRING_COMPLETED") {
+                    break event;
+                }
+            }
+        }).await.unwrap();
+        if accepted {
+            assert_eq!(outcome.event_type, "PAIRING_COMPLETED", "{}", outcome.payload);
+            let local_peer = peer(&local, b).unwrap();
+            let remote_peer = peer(&remote, a).unwrap();
+            assert_eq!(local_peer.key, remote_peer.key);
+            assert_eq!(local_peer.port, Some(ports[1]));
+            assert_eq!(remote_peer.port, Some(ports[0]));
+            let event = requests.try_recv().unwrap();
+            assert_eq!(event.event_type, "PAIRING_COMPLETED");
             let payload: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(&event.payload).unwrap();
             assert_eq!(payload["requestId"], qr.request_id);
-            assert_eq!(payload["ip"], "127.0.0.1");
-            assert_eq!(payload["port"], ports[1]);
-            completed += 1;
+        } else {
+            assert_eq!(outcome.event_type, "PAIRING_FAILED");
+            assert!(outcome.payload.contains("REJECTED"));
+            assert!(peer(&local, b).is_none() && peer(&remote, a).is_none());
         }
     }
-    assert_eq!(completed, 1);
-    local_server.shutdown().await;
-    remote_server.shutdown().await;
-}
-
-#[tokio::test]
-async fn scanner_reports_expired_pairing_code_but_ignores_an_ordinary_qr() {
-    use plain_rs::features::{
-        discovery::pairing_code,
-        peers::pairing::now_ms,
-        prefs::security::signing_keypair,
-        services::discovery::pairing_qr,
-    };
-
-    let id = "706c6169-f9bd-8908-9bd5-f02ea4f40dea";
-    let (_directory, server) = fixture(id);
-    let state = server.runtime_state().core;
-    let mut advertised = device();
-    advertised.ips.push("192.0.2.10".into());
-    let fresh = pairing_qr::create_display(&state, id.into(), advertised).unwrap();
-    let mut yesterday = pairing_code::parse(&fresh.payload).unwrap().into_request();
-    yesterday.payload.timestamp = now_ms() - 24 * 60 * 60 * 1000;
-    let key = signing_keypair(&state.prefs).unwrap();
-    yesterday.payload.signature =
-        plain_libs::crypto::ed25519_sign(&key, yesterday.signature_data().as_bytes());
-    let old_code = pairing_code::format(&yesterday).unwrap();
-    let native = server.native_graphql().unwrap();
-    let scan = |code: &str| {
-        plain_graphql::Request::new("query($code: String!) { parsePairingQrCode(code: $code) { id } }")
-            .variables(plain_graphql::Variables::from_json(plain_libs::serde_json::json!({"code": code})))
-    };
-
-    let old = native.execute(scan(&old_code)).await;
-    assert_eq!(old.errors.len(), 1, "An expired pairing QR cannot be treated as ordinary text");
-    assert_eq!(
-        old.errors[0].extensions.as_ref().and_then(|extensions| extensions.get("code")),
-        Some(&plain_graphql::Value::from("TIMEOUT"))
-    );
-    assert!(state.pairing_runtime.qr.pending(id).unwrap().is_none());
-
-    yesterday.payload.signature.clear();
-    let invalid = pairing_code::format(&yesterday).unwrap();
-    for value in ["https://example.test", invalid.as_str()] {
-        let ordinary = native.execute(scan(value)).await;
-        assert!(ordinary.errors.is_empty());
-        assert!(ordinary.data.into_json().unwrap()["parsePairingQrCode"].is_null());
-    }
-
-    let fresh = native.execute(scan(&fresh.payload)).await;
-    assert!(fresh.errors.is_empty());
-    assert_eq!(fresh.data.into_json().unwrap()["parsePairingQrCode"]["id"], id);
-    server.shutdown().await;
+    a_server.shutdown().await;
+    b_server.shutdown().await;
 }

@@ -25,8 +25,8 @@ pub(crate) async fn call(
     )
     .await
     {
-        Ok(true) => (StatusCode::OK, "1").into_response(),
-        Ok(false) => (StatusCode::BAD_REQUEST, "unknown message type").into_response(),
+        Ok(Some(body)) => (StatusCode::OK, body).into_response(),
+        Ok(None) => (StatusCode::BAD_REQUEST, "unknown message type").into_response(),
         Err(error) => {
             log::debug!("nearby request rejected: {error}");
             (StatusCode::BAD_REQUEST, "invalid nearby message").into_response()

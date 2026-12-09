@@ -12,6 +12,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use plain_libs::anyhow::{Result, ensure};
 use plain_libs::utils::base64::base64_encode;
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 use std::{
     collections::HashMap,
     sync::Mutex,
@@ -34,8 +35,14 @@ enum Phase {
     },
     Server {
         response: Option<PairingReply>,
+        qr: Option<QrReply>,
     },
 }
+struct QrReply {
+    display_id: String,
+    sender: watch::Sender<Option<PairingReply>>,
+}
+
 fn derive(input: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
     let mut extract = Hmac::<sha2_mac::Sha256>::new_from_slice(salt).unwrap();
     extract.update(input);
@@ -146,12 +153,51 @@ impl Confirmations {
                     started: Instant::now(),
                     request: request.clone(),
                     previous_identity,
-                    phase: Phase::Server { response: None },
+                    phase: Phase::Server { response: None, qr: None },
                 },
             );
             Ok(true)
         })
     }
+    pub(super) fn register_qr(
+        &self,
+        state: &CoreRuntime,
+        request: &PairingRequest,
+        display_id: &str,
+    ) -> Result<(watch::Receiver<Option<PairingReply>>, bool)> {
+        let previous_identity =
+            crate::infrastructure::db::chat_store::peers::get(&state.db, &request.from_id)?
+                .map(|peer| peer.public_key);
+        self.with(|entries| {
+            let id = request.payload.request_id();
+            if let Some(entry) = entries.get(&id) {
+                ensure!(entry.request.signature_data() == request.signature_data(), "Pairing request changed");
+                if let Phase::Server { qr: Some(qr), .. } = &entry.phase
+                    && qr.display_id == display_id
+                {
+                    ensure!(
+                        qr.sender.borrow().is_some() || qr.sender.receiver_count() == 0,
+                        "Pairing request already waiting"
+                    );
+                    return Ok((qr.sender.subscribe(), false));
+                }
+                plain_libs::anyhow::bail!("Pairing request already used");
+            }
+            ensure!(entries.len() < 128, "Pairing capacity exceeded");
+            let (sender, receiver) = watch::channel(None);
+            entries.insert(id, Entry {
+                started: Instant::now(),
+                request: request.clone(),
+                previous_identity,
+                phase: Phase::Server {
+                    response: None,
+                    qr: Some(QrReply { display_id: display_id.to_owned(), sender }),
+                },
+            });
+            Ok((receiver, true))
+        })
+    }
+
     pub fn awaiting_response(&self, state: &CoreRuntime, ticket: &Ticket) -> bool {
         if state
             .pairing
@@ -183,7 +229,7 @@ impl Confirmations {
                 .get(&request.payload.request_id())
                 .filter(|e| e.request.signature_data() == request.signature_data())
                 .and_then(|e| match &e.phase {
-                    Phase::Server { response, .. } => response.clone(),
+                    Phase::Server { response, qr: None } => response.clone(),
                     _ => None,
                 }))
         })
@@ -194,7 +240,7 @@ impl Confirmations {
         request: &PairingRequest,
         accepted: bool,
         device: pairing::Device,
-    ) -> Result<(PairingReply, Target)> {
+    ) -> Result<(PairingReply, Option<Target>)> {
         let _commit = state.pairing_runtime.commit.lock().unwrap();
         self.with(|entries| {
             let e = entries
@@ -205,11 +251,11 @@ impl Confirmations {
                 e.request.signature_data() == request.signature_data(),
                 "Pairing request changed"
             );
-            let Phase::Server { response } = &mut e.phase else {
+            let Phase::Server { response, qr } = &mut e.phase else {
                 plain_libs::anyhow::bail!("Unexpected pairing role")
             };
             if let Some(reply) = response {
-                return Ok((reply.clone(), Target::from(&e.request)));
+                return Ok((reply.clone(), qr.is_none().then(|| Target::from(&e.request))));
             }
             let target = state
                 .pairing
@@ -217,9 +263,16 @@ impl Confirmations {
                 .ok_or_else(|| {
                     plain_libs::anyhow::anyhow!("Pairing request expired or no longer available")
                 })?;
-            let (reply, shared) =
+            let (reply, shared) = if let Some(qr) = qr.as_ref() {
+                ensure!(
+                    state.pairing_runtime.qr.active().is_some_and(|(id, _)| id == qr.display_id)
+                        && qr.sender.receiver_count() > 0,
+                    "Pairing QR expired"
+                );
+                pairing::response_for_qr(&state.prefs, e.request.clone(), accepted, device)?
+            } else {
                 pairing::response(&state.prefs, e.request.clone(), accepted, device)?
-                    .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid pairing request"))?;
+            }.ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid pairing request"))?;
             if let (PairingReply::Accept(accepted), Some(shared)) = (&reply, shared) {
                 save_peer(
                     state,
@@ -235,14 +288,19 @@ impl Confirmations {
                     },
                     e.previous_identity.as_deref(),
                     &target.device_ip,
-                    None,
+                    qr.as_ref().map(|qr| qr.display_id.as_str()),
                 )?;
             }
             *response = Some(reply.clone());
             state
                 .pairing
                 .take_incoming(&request.from_id, &request.payload.signature);
-            Ok((reply, target))
+            if let Some(qr) = qr {
+                qr.sender.send_replace(Some(reply.clone()));
+                Ok((reply, None))
+            } else {
+                Ok((reply, Some(target)))
+            }
         })
     }
 
@@ -378,7 +436,7 @@ impl Confirmations {
     }
 }
 
-pub async fn respond(state: &CoreRuntime, peer_id: &str, accepted: bool) -> Result<()> {
+pub async fn respond(state: &CoreRuntime, peer_id: &str, accepted: bool, local: bool) -> Result<()> {
     if state
         .pairing_runtime
         .attempts
@@ -401,7 +459,14 @@ pub async fn respond(state: &CoreRuntime, peer_id: &str, accepted: bool) -> Resu
                         .incoming_target(peer_id, &e.request.payload.signature)
                         .is_some()
             })
-            .map(|e| e.request.clone()))
+            .map(|entry| {
+                ensure!(
+                    local || !matches!(entry.phase, Phase::Server { qr: Some(_), .. }),
+                    "QR pairing requires local confirmation"
+                );
+                Ok(entry.request.clone())
+            })
+            .transpose()?)
     })?;
     match request {
         Some(request) => pairing_runtime::respond_device(state, request, accepted).await.map(|_| ()),
