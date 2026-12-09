@@ -32,7 +32,7 @@ pub async fn query(
                 .iter()
                 .all(|error| error["extensions"]["code"] == AccessErrorCode::NoPermission.as_str())
         {
-            return Err(AccessErrorCode::RemoteAccessDisabled.into());
+            return Err(AccessErrorCode::NoPermission.into());
         }
     }
     ensure!(
@@ -59,7 +59,17 @@ pub async fn exchange(
         .await?;
     match response.status().as_u16() {
         401 => return Err(AccessErrorCode::Unauthorized.into()),
-        403 => return Err(AccessErrorCode::RemoteAccessDisabled.into()),
+        403 | 404 => {
+            let status = response.status().as_u16();
+            let bytes = crate::features::services::peers::peer_lan::limited(response, 4096).await?;
+            let code = plain_libs::serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|body| body["code"].as_str()?.parse::<AccessErrorCode>().ok());
+            if status == 403 || code == Some(AccessErrorCode::RemoteAccessDisabled) {
+                return Err(code.unwrap_or(AccessErrorCode::Forbidden).into());
+            }
+            return Err(PeerConnectionErrorCode::InvalidSession.into());
+        }
         _ => {}
     }
     ensure!(response.status().is_success(), PeerConnectionErrorCode::InvalidSession);

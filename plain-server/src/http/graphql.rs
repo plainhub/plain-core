@@ -84,7 +84,10 @@ async fn execute(
         return run_local(state, body).await;
     }
     if !state.prefs.get_or("remote_access", true) {
-        return Err(StatusCode::NOT_FOUND);
+        return Ok(super::access_failure(
+            StatusCode::NOT_FOUND,
+            plain_rs::features::access_error::AccessErrorCode::RemoteAccessDisabled,
+        ));
     }
     // The server development bearer. It stands in for a session so the server
     // can be driven before setup, and it answers in plaintext for the same

@@ -1,5 +1,6 @@
 use plain_libs::protocols::http_client;
-use crate::server::ServerState;
+use crate::{http::{ConnectionScheme, access_failure}, server::ServerState};
+use plain_rs::features::access_error::AccessErrorCode;
 use plain_libs::axum::{
     extract::{Request, State},
     http::{Method, StatusCode, header},
@@ -27,6 +28,50 @@ fn is_potentially_trustworthy(scheme: &str, host: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+fn request_authority(request: &Request) -> Option<&str> {
+    request
+        .uri()
+        .authority()
+        .map(|authority| authority.as_str())
+        .or_else(|| request.headers().get(header::HOST).and_then(|host| host.to_str().ok()))
+}
+
+fn same_origin(request: &Request, scheme: &str) -> bool {
+    request.headers().get(header::ORIGIN).is_none_or(|origin| {
+        let origin = origin.to_str().ok().and_then(|value| http_client::Url::parse(value).ok());
+        let expected = request_authority(request)
+            .and_then(|host| http_client::Url::parse(&format!("{scheme}://{host}")).ok());
+        origin.zip(expected).is_some_and(|(origin, expected)| {
+            origin.scheme() == expected.scheme() && origin.origin() == expected.origin()
+        })
+    })
+}
+
+pub(crate) fn native_loopback(state: &ServerState, request: &Request) -> bool {
+    use plain_libs::axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|peer| peer.0.ip().is_loopback())
+        && request
+            .extensions()
+            .get::<ConnectionScheme>()
+            .is_some_and(|scheme| scheme.0 == "http")
+        && request_authority(request)
+            .and_then(|host| host.parse::<plain_libs::axum::http::uri::Authority>().ok())
+            .is_some_and(|authority| {
+                matches!(authority.host(), "localhost" | "127.0.0.1" | "[::1]")
+            })
+        && request.headers().get(header::ORIGIN).is_none_or(|origin| {
+            matches!(
+                origin.as_bytes(),
+                b"tauri://localhost" | b"http://tauri.localhost" | b"https://tauri.localhost"
+            ) || (state.build_debug.load(std::sync::atomic::Ordering::Relaxed)
+                && origin.as_bytes() == b"http://localhost:4000")
+        })
+}
+
 pub(crate) async fn apply(
     State(state): State<ServerState>,
     request: Request,
@@ -34,41 +79,19 @@ pub(crate) async fn apply(
 ) -> Response {
     let scheme = request
         .extensions()
-        .get::<crate::http::ConnectionScheme>()
+        .get::<ConnectionScheme>()
         .map_or("http", |scheme| scheme.0);
-    let host = request
-        .uri()
-        .authority()
-        .map(|authority| authority.as_str())
-        .or_else(|| {
-            request
-                .headers()
-                .get(header::HOST)
-                .and_then(|value| value.to_str().ok())
-        })
-        .unwrap_or_default();
-    let trustworthy = is_potentially_trustworthy(scheme, host);
+    let trustworthy = is_potentially_trustworthy(scheme, request_authority(&request).unwrap_or_default());
     let origin = request.headers().get(header::ORIGIN).cloned();
     let native_proxy = (request.uri().path() == "/fs" || request.uri().path().starts_with("/proxy/"))
-        && crate::http::managed_proxy::native_loopback(&state, &request);
+        && native_loopback(&state, &request);
     let mut allow_headers = None;
-    if let Some(origin) = &origin {
-        let same_origin = origin
-            .to_str()
-            .ok()
-            .and_then(|origin| http_client::Url::parse(origin).ok())
-            .zip(http_client::Url::parse(&format!("{scheme}://{host}")).ok())
-            .is_some_and(|(origin, authority)| {
-                origin.scheme() == authority.scheme()
-                    && origin.host_str() == authority.host_str()
-                    && origin.port_or_known_default() == authority.port_or_known_default()
-            });
-        if !same_origin
+    if origin.is_some() {
+        if !same_origin(&request, scheme)
             && !native_proxy
             && !state.prefs.get_or("allow_any_host", false)
-            && !state.build_debug.load(std::sync::atomic::Ordering::Relaxed)
         {
-            return StatusCode::FORBIDDEN.into_response();
+            return access_failure(StatusCode::FORBIDDEN, AccessErrorCode::OriginMismatch);
         }
         allow_headers = request
             .headers()

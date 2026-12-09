@@ -173,7 +173,9 @@ async fn managed_proxy_keeps_the_browser_session_and_streams_a_peer_range() {
         let other_scheme = if browser_origin == &origin { "http" } else { "https" };
         let host = browser_origin.split_once("://").unwrap().1;
         for foreign_origin in [format!("{other_scheme}://{host}"), "http://other.example.test".into()] {
-            assert_eq!(request(&foreign_origin).send().await.unwrap().status(), StatusCode::FORBIDDEN);
+            let response = request(&foreign_origin).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(response.text().await.unwrap(), r#"{"code":"ORIGIN_MISMATCH"}"#);
         }
         let response = request(browser_origin).send().await.unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{browser_origin}");
@@ -184,6 +186,32 @@ async fn managed_proxy_keeps_the_browser_session_and_streams_a_peer_range() {
                 ["app"]["clientId"],
             b_id
         );
+    }
+    // The single origin policy must apply to a real authenticated forwarding request.
+    let foreign = "http://other.example.test";
+    for allowed in [false, true, false] {
+        a_state.prefs.set("allow_any_host", allowed).unwrap();
+        let body = http_request::encrypt(
+            &key,
+            "/graphql",
+            r#"{"query":"{ app { clientId } }"}"#,
+        ).unwrap();
+        let response = http.post(format!("{proxy}/graphql"))
+            .header("c-id", &browser.client_id)
+            .header(header::ORIGIN, foreign)
+            .body(body.clone())
+            .send().await.unwrap();
+        if allowed {
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], foreign);
+            let reply = http_request::decrypt_response(&key, &body, &response.bytes().await.unwrap()).unwrap();
+            assert_eq!(plain_libs::serde_json::from_slice::<plain_libs::serde_json::Value>(&reply).unwrap()
+                ["data"]["app"]["clientId"], b_id);
+        } else {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert!(!response.headers().contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+            assert_eq!(response.text().await.unwrap(), r#"{"code":"ORIGIN_MISMATCH"}"#);
+        }
     }
     let first = a_state
         .managed_resources
@@ -239,6 +267,28 @@ async fn managed_proxy_keeps_the_browser_session_and_streams_a_peer_range() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.text().await.unwrap(), r#"{"code":"NO_PERMISSION"}"#);
+
+    let probe = || {
+        http.post(format!("{proxy}/graphql"))
+            .header("c-id", &browser.client_id)
+            .body(http_request::encrypt(&key, "/graphql", r#"{"query":"{ app { clientId } }"}"#).unwrap())
+    };
+    b_state.prefs.set("remote_access", false).unwrap();
+    let response = probe().send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.text().await.unwrap(), r#"{"code":"REMOTE_ACCESS_DISABLED"}"#);
+    b_state.prefs.set("remote_access", true).unwrap();
+
+    a_state.prefs.set("remote_access", false).unwrap();
+    let response = probe().send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.text().await.unwrap(), r#"{"code":"ORIGIN_REMOTE_ACCESS_DISABLED"}"#);
+    a_state.prefs.set("remote_access", true).unwrap();
+
+    let response = http.post(format!("{proxy}/graphql")).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.text().await.unwrap(), r#"{"code":"UNAUTHORIZED"}"#);
 
     let file = dir.path().join("range.bin");
     std::fs::write(&file, b"0123456789").unwrap();

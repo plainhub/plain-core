@@ -392,7 +392,7 @@ async fn encrypted_snapshots_keep_socket_delivery_live_and_discard_revoked_crede
     .unwrap_err();
     assert!(matches!(
         error.downcast_ref::<AccessErrorCode>(),
-        Some(AccessErrorCode::RemoteAccessDisabled)
+        Some(AccessErrorCode::NoPermission)
     ));
     let denied = event(&mut callbacks);
     assert!(denied["group"]["items"].as_array().unwrap().is_empty());

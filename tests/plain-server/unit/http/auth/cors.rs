@@ -70,13 +70,14 @@ async fn cors_uses_actual_scheme_authority_and_safe_preflight_headers() {
 }
 
 #[tokio::test]
-async fn cross_origin_access_follows_current_shared_preferences_or_debug_configuration() {
+async fn cross_origin_access_requires_allow_any_host_even_in_debug() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let core = crate::server::ContentServer::open(directory.path()).unwrap();
     for (any_host, debug, allowed) in [
         (false, false, false),
         (true, false, true),
-        (false, true, true),
+        (false, true, false),
+        (true, true, true),
         (false, false, false),
     ] {
         core.preferences()

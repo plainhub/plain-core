@@ -51,3 +51,12 @@ pub(crate) struct ConnectionScheme(pub(crate) &'static str);
 
 #[cfg(feature = "core")]
 pub(crate) mod client_connections;
+
+#[cfg(feature = "core")]
+fn access_failure(
+    status: plain_libs::axum::http::StatusCode,
+    code: plain_rs::features::access_error::AccessErrorCode,
+) -> plain_libs::axum::response::Response {
+    use plain_libs::axum::response::IntoResponse;
+    (status, plain_libs::axum::Json(plain_libs::serde_json::json!({ "code": code }))).into_response()
+}

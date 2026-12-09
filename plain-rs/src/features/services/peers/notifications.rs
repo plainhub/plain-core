@@ -282,7 +282,7 @@ impl Store {
             Err(error)
                 if matches!(
                     error.downcast_ref::<AccessErrorCode>(),
-                    Some(AccessErrorCode::RemoteAccessDisabled)
+                    Some(AccessErrorCode::RemoteAccessDisabled | AccessErrorCode::NoPermission)
                 ) =>
             {
                 peer.group.items.clear();

@@ -1,5 +1,8 @@
 use plain_rs::features::access_error::AccessErrorCode;
-use crate::{http::ConnectionScheme, server::ServerState};
+use crate::{
+    http::{ConnectionScheme, access_failure, auth::cors::native_loopback},
+    server::ServerState,
+};
 use plain_libs::anyhow::{Result, anyhow, ensure};
 use plain_libs::axum::{
     body::{Body, to_bytes},
@@ -41,7 +44,7 @@ pub(crate) async fn call(
 ) -> Response {
     if native_loopback(&state, &request) {
         if path == "graphql" {
-            return StatusCode::FORBIDDEN.into_response();
+            return access_failure(StatusCode::FORBIDDEN, AccessErrorCode::Forbidden);
         }
         if target.starts_with("c.") {
             return raw::native(state, &target, request).await;
@@ -53,8 +56,8 @@ pub(crate) async fn call(
     if request.method() == Method::GET && path == "fs" {
         return resource(state, &target, &path, request).await;
     }
-    if !same_origin(&request) || !remote_access(&state) {
-        return StatusCode::FORBIDDEN.into_response();
+    if !remote_access(&state) {
+        return access_failure(StatusCode::FORBIDDEN, AccessErrorCode::OriginRemoteAccessDisabled);
     }
     if path == "auth" && request.method() == Method::GET {
         return raw::auth(state, target, request).await;
@@ -81,70 +84,6 @@ pub(crate) async fn call(
         (Method::GET, "zip/dir" | "zip/files") => resource(state, &target, &path, request).await,
         _ => StatusCode::NOT_FOUND.into_response(),
     }
-}
-
-pub(super) fn native_loopback(state: &ServerState, request: &Request) -> bool {
-    use plain_libs::axum::extract::ConnectInfo;
-    use std::net::SocketAddr;
-    let host = request
-        .uri()
-        .authority()
-        .map(|host| host.as_str())
-        .or_else(|| {
-            request
-                .headers()
-                .get(header::HOST)
-                .and_then(|host| host.to_str().ok())
-        });
-    request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .is_some_and(|peer| peer.0.ip().is_loopback())
-        && request
-            .extensions()
-            .get::<ConnectionScheme>()
-            .is_some_and(|scheme| scheme.0 == "http")
-        && host
-            .and_then(|host| host.parse::<plain_libs::axum::http::uri::Authority>().ok())
-            .is_some_and(|authority| {
-                matches!(authority.host(), "localhost" | "127.0.0.1" | "[::1]")
-            })
-        && request.headers().get(header::ORIGIN).is_none_or(|origin| {
-            matches!(
-                origin.as_bytes(),
-                b"tauri://localhost" | b"http://tauri.localhost" | b"https://tauri.localhost"
-            ) || (state.build_debug.load(std::sync::atomic::Ordering::Relaxed)
-                && origin.as_bytes() == b"http://localhost:4000")
-        })
-}
-
-fn same_origin(request: &Request) -> bool {
-    let Some(ConnectionScheme(scheme @ ("http" | "https"))) =
-        request.extensions().get::<ConnectionScheme>()
-    else {
-        return false;
-    };
-    let Some(origin) = request.headers().get(header::ORIGIN) else {
-        return true;
-    };
-    let origin = origin
-        .to_str()
-        .ok()
-        .and_then(|value| http_client::Url::parse(value).ok());
-    let host = request
-        .uri()
-        .authority()
-        .map(|authority| authority.as_str())
-        .or_else(|| {
-            request
-                .headers()
-                .get(header::HOST)
-                .and_then(|value| value.to_str().ok())
-        });
-    let expected = host.and_then(|host| http_client::Url::parse(&format!("{scheme}://{host}")).ok());
-    origin
-        .zip(expected)
-        .is_some_and(|(actual, expected)| actual.origin() == expected.origin())
 }
 
 fn remote_access(state: &ServerState) -> bool {
@@ -229,10 +168,10 @@ pub(super) fn mark_forwarded(mut response: Response, managed: bool) -> Response 
 
 async fn graphql(state: ServerState, target: &str, request: Request) -> Response {
     let Ok(session) = caller(&state, caller_id(request.headers())) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return access_failure(StatusCode::UNAUTHORIZED, AccessErrorCode::Unauthorized);
     };
     let Ok(key) = decode_key(&session.token) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return access_failure(StatusCode::UNAUTHORIZED, AccessErrorCode::Unauthorized);
     };
     let Ok(body) = to_bytes(request.into_body(), GRAPHQL_LIMIT).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
@@ -240,7 +179,7 @@ async fn graphql(state: ServerState, target: &str, request: Request) -> Response
     let Some(plain) = plain_rs::infrastructure::transport::http_request::decrypt_raw(
         &key, "POST", "/graphql", &body,
     ) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return access_failure(StatusCode::UNAUTHORIZED, AccessErrorCode::Unauthorized);
     };
     let Ok(text) = std::str::from_utf8(&plain) else {
         return StatusCode::BAD_REQUEST.into_response();
@@ -251,8 +190,11 @@ async fn graphql(state: ServerState, target: &str, request: Request) -> Response
     let Ok(query) = plain_libs::serde_json::from_str::<plain_graphql::Request>(text) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    if authorize_graphql(&query, false).is_err() {
-        return StatusCode::FORBIDDEN.into_response();
+    if let Err(error) = authorize_graphql(&query, false) {
+        return match AccessErrorCode::from_error(&error) {
+            Some(code) => access_failure(StatusCode::FORBIDDEN, code),
+            None => StatusCode::BAD_REQUEST.into_response(),
+        };
     }
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let response = tokio::time::timeout_at(
@@ -268,20 +210,21 @@ async fn graphql(state: ServerState, target: &str, request: Request) -> Response
     )
     .await
     .unwrap_or_else(|error| Err(error.into()));
+    if !remote_access(&state) {
+        return access_failure(StatusCode::FORBIDDEN, AccessErrorCode::OriginRemoteAccessDisabled);
+    }
     if current(&state, &session).is_err() {
-        return StatusCode::FORBIDDEN.into_response();
+        return access_failure(StatusCode::UNAUTHORIZED, AccessErrorCode::Unauthorized);
     }
     let response = match response {
         Ok(response) => response,
-        Err(error)
-            if matches!(
-                error.downcast_ref::<AccessErrorCode>(),
-                Some(AccessErrorCode::RemoteAccessDisabled)
-            ) =>
-        {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+        Err(error) => match AccessErrorCode::from_error(&error) {
+            Some(AccessErrorCode::Unauthorized) => {
+                return access_failure(StatusCode::BAD_GATEWAY, AccessErrorCode::Unauthorized);
+            }
+            Some(code) => return access_failure(StatusCode::FORBIDDEN, code),
+            None => return StatusCode::BAD_GATEWAY.into_response(),
+        },
     };
     let Some(encrypted) = http_response::Context::new(&body).encrypt(&key, &response) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -327,7 +270,7 @@ fn authorize_graphql(request: &plain_graphql::Request, subscription: bool) -> Re
             Selection::Field(field) => {
                 ensure!(
                     !matches!(field.node.name.node.as_str(), "urlToken" | "token"),
-                    "Managed credential field denied"
+                    AccessErrorCode::NoPermission
                 );
                 pending.extend(&field.node.selection_set.node.items);
             }
@@ -370,9 +313,6 @@ async fn resource(state: ServerState, target: &str, path: &str, request: Request
     let browser_session = if native {
         None
     } else {
-        if !same_origin(&request) {
-            return StatusCode::FORBIDDEN.into_response();
-        }
         let Ok(session) = caller(&state, &id) else {
             return StatusCode::UNAUTHORIZED.into_response();
         };
