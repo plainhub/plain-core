@@ -24,7 +24,7 @@ jobs:
   test:
     name: Build and test Rust workspace
     if: ${{ !inputs.release_smoke }}
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
     env:
       CC: gcc-14
       CXX: g++-14
