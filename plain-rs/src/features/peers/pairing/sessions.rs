@@ -1,4 +1,4 @@
-use plain_libs::crypto::EcdhSession;
+use plain_libs::crypto::ml_kem::{PairingKey, SharedSecret};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -38,7 +38,7 @@ pub struct Ticket {
 }
 pub struct Pending {
     pub ticket: Ticket,
-    pub ecdh: Option<EcdhSession>,
+    pub kem_key: Option<PairingKey>,
     started: Instant,
     sent: bool,
 }
@@ -140,13 +140,13 @@ impl Sessions {
         current.ticket.request_signature = signature.into();
         Some(current.ticket.clone())
     }
-    pub fn shared_key(&self, id: &str, signature: &str, public_key: &[u8]) -> Option<[u8; 32]> {
+    pub fn shared_key(&self, id: &str, signature: &str, ciphertext: &str) -> Option<SharedSecret> {
         let mut pending = self.0.lock().unwrap();
         let current = pending.get_mut(id)?;
         if current.expired() || current.ticket.request_signature != signature {
             return None;
         }
-        current.ecdh.take()?.compute_shared_key(public_key)
+        current.kem_key.take()?.decapsulate(ciphertext).ok()
     }
     pub fn take_response(
         &self,
@@ -164,17 +164,17 @@ impl Sessions {
         }
         pending.remove(id)
     }
-    pub fn start(&self, target: Target, ecdh: EcdhSession) -> Ticket {
+    pub fn start(&self, target: Target, kem_key: PairingKey) -> Ticket {
         self.start_generation(
             target,
-            ecdh,
+            kem_key,
             plain_libs::utils::uuid::Uuid::new_v4().into_string(),
         )
     }
     pub fn start_generation(
         &self,
         target: Target,
-        ecdh: EcdhSession,
+        kem_key: PairingKey,
         generation: String,
     ) -> Ticket {
         let ticket = Ticket {
@@ -187,7 +187,7 @@ impl Sessions {
             ticket.target.device_id.clone(),
             Pending {
                 ticket: ticket.clone(),
-                ecdh: Some(ecdh),
+                kem_key: Some(kem_key),
                 started: Instant::now(),
                 sent: false,
             },

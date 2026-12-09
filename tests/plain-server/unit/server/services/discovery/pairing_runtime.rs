@@ -102,7 +102,7 @@ async fn public_nearby_endpoint_runs_pairing_parser_in_rust() {
             from_name: "Fixture".into(),
             port: 2443,
             device_type: plain_rs::features::chat::enums::DeviceType::Phone,
-            ecdh_public_key: encode(&plain_libs::crypto::EcdhSession::generate().public_key_bytes),
+            kem_public_key: plain_libs::crypto::ml_kem::PairingKey::generate().unwrap().public_key().unwrap(),
             signature_public_key: encode(&sender_public_key),
             timestamp: plain_rs::features::peers::pairing::now_ms() - 300_001,
             ips: vec![],

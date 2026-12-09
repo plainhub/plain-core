@@ -1,6 +1,7 @@
 pub mod peer_store;
 pub mod protocol;
 pub mod security;
+#[cfg(feature = "runtime")]
 pub mod sessions;
 mod utils;
 

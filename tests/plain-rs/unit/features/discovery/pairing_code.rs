@@ -1,6 +1,6 @@
 use super::*;
 use plain_libs::{
-    crypto::{EcdhSession, ed25519_generate, ed25519_sign},
+    crypto::{ed25519_generate, ed25519_sign},
     utils::base64::base64_encode,
 };
 
@@ -19,7 +19,7 @@ fn qr_carries_a_signed_request_and_rejects_legacy_or_modified_codes() {
             ips: vec!["192.0.2.4".into(), "2001:db8::1".into()],
             port: 8443,
             signature_public_key: base64_encode(&public),
-            ecdh_public_key: base64_encode(&EcdhSession::generate().public_key_bytes),
+            kem_public_key: base64_encode(&[0x19; 1184]),
             timestamp: crate::features::peers::pairing::now_ms(),
             signature: String::new(),
             aware_supported: false,
@@ -30,6 +30,7 @@ fn qr_carries_a_signed_request_and_rejects_legacy_or_modified_codes() {
         request.payload.remote_access = enabled;
         request.payload.signature = ed25519_sign(&key, request.signature_data().as_bytes());
         let code = format(&request).unwrap();
+        assert!(code.len() > 2048 && code.len() <= MAX_QR_LEN);
         assert_eq!(parse(&code).unwrap().into_device().remote_access, enabled);
         let mut wire: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(&percent_decode(code.strip_prefix(PREFIX).unwrap())).unwrap();
         wire["remoteAccess"] = (!enabled).into();

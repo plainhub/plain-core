@@ -48,7 +48,7 @@ fn target(prefs: &Prefs, id: &str) -> Target {
     }
 }
 #[test]
-fn signed_request_response_bind_recipient_identity_and_ecdh() {
+fn signed_request_response_bind_recipient_identity_and_ml_kem() {
     let dir = plain_libs::temporary::tempdir().unwrap();
     let a = prefs(dir.path(), "706c6169-fdbb-865c-ab5a-2260e9b9f142");
     let b = prefs(dir.path(), "706c6169-e28a-8959-996d-cc20540e4c47");
@@ -66,20 +66,23 @@ fn signed_request_response_bind_recipient_identity_and_ecdh() {
         &target(&c, "706c6169-b201-8698-bbcd-44140e826ea8").device_public_key
     ));
     assert!(response(&c, req.clone(), true, device()).is_err());
-    assert_eq!(
-        ak.compute_shared_key(&plain_libs::utils::base64::base64_decode(
-            &reply.ecdh_public_key
-        )),
-        bk.unwrap()
-            .compute_shared_key(&plain_libs::utils::base64::base64_decode(
-                &req.payload.ecdh_public_key
-            ))
-    );
+    let decode = plain_libs::utils::base64::base64_decode;
+    assert_eq!(decode(&req.payload.kem_public_key).len(), 1184);
+    assert_eq!(decode(&reply.kem_ciphertext).len(), 1088);
+    assert_eq!(ak.decapsulate(&reply.kem_ciphertext).unwrap().as_ref(), bk.unwrap().as_ref());
+    assert!(ak.decapsulate(&reply.kem_ciphertext[..44]).is_err());
+
+    let mut legacy = plain_libs::serde_json::to_value(&req.payload).unwrap();
+    legacy.as_object_mut().unwrap().remove("kemPublicKey");
+    legacy["ecdhPublicKey"] = json!("legacy key");
+    assert!(plain_libs::serde_json::from_value::<PairingRequestPayload>(legacy).is_err());
     let mut forged = req.clone();
     forged.target_public_key = target(&c, "706c6169-b201-8698-bbcd-44140e826ea8").device_public_key;
     assert!(!security::verify_request(&forged));
     let mut forged = reply;
-    forged.ecdh_public_key.clear();
+    let mut changed = decode(&forged.kem_ciphertext);
+    changed[0] ^= 1;
+    forged.kem_ciphertext = plain_libs::utils::base64::base64_encode(&changed);
     assert!(!security::verify_accept(
         &forged,
         &target(&b, "706c6169-e28a-8959-996d-cc20540e4c47").device_public_key
@@ -139,5 +142,4 @@ fn cancellation_is_bound_to_generation_and_private_key_never_serialized() {
         cancel(&a, &sessions, "706c6169-e28a-8959-996d-cc20540e4c47", value["ticket"]["generation"].as_str()).unwrap()["cancel"]["toId"],
         "706c6169-e28a-8959-996d-cc20540e4c47"
     );
-    assert!(EcdhSession::from_private_key(&[0; 32]).is_none());
 }

@@ -11,7 +11,7 @@ fn sample_request() -> PairingRequest {
             from_name: "Mac".to_string(),
             port: 8443,
             device_type: crate::features::chat::enums::DeviceType::Computer,
-            ecdh_public_key: "ECDH".to_string(),
+            kem_public_key: "KEM-PUBLIC-KEY".to_string(),
             signature_public_key: "SIGPK".to_string(),
             timestamp: 1_700_000_000_000,
             ips: vec!["203.0.113.10".to_string(), "203.0.113.11".to_string()],
@@ -27,7 +27,7 @@ fn request_signature_data_format_is_locked() {
     let req = sample_request();
     assert_eq!(
         req.signature_data(),
-        r#"["PAIR_REQUEST","client-a","SIGPK","KSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSk=","receiver","AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","Mac",8443,"COMPUTER","ECDH",1700000000000,["203.0.113.10","203.0.113.11"],false,false]"#
+        r#"["PAIR_REQUEST","client-a","SIGPK","KSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSk=","receiver","AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","Mac",8443,"COMPUTER","KEM-PUBLIC-KEY",1700000000000,["203.0.113.10","203.0.113.11"],false,false]"#
     );
     // `from_ip` is stamped by the receiver and must not affect the signature.
     let mut stamped = req.clone();
@@ -48,14 +48,14 @@ fn accept_signature_data_format_is_locked() {
         from_name: None,
         port: 2443,
         device_type: crate::features::chat::enums::DeviceType::Phone,
-        ecdh_public_key: "ECDH2".to_string(),
+        kem_ciphertext: "KEM-CIPHERTEXT".to_string(),
         ips: vec![],
         signature: String::new(),
         aware_supported: false,
     };
     assert_eq!(
         resp.signature_data(),
-        r#"["PAIRING_ACCEPT","REQUEST_ID",null,"KSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSk=",null,2443,"PHONE","ECDH2",[],false]"#
+        r#"["PAIRING_ACCEPT","REQUEST_ID",null,"KSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSk=",null,2443,"PHONE","KEM-CIPHERTEXT",[],false]"#
     );
 }
 
@@ -66,7 +66,7 @@ fn wire_json_is_camelcase() {
     assert_eq!(json["fromId"], "client-a");
     assert_eq!(json["fromName"], "Mac");
     assert_eq!(json["deviceType"], "COMPUTER");
-    assert_eq!(json["ecdhPublicKey"], "ECDH");
+    assert_eq!(json["kemPublicKey"], "KEM-PUBLIC-KEY");
     assert_eq!(json["signaturePublicKey"], "SIGPK");
     assert_eq!(json["awareSupported"], false);
     assert_eq!(json["remoteAccess"], false);
@@ -131,6 +131,6 @@ fn reject_has_only_bound_request_and_signature() {
     let wire = plain_libs::serde_json::to_value(&value).unwrap();
     assert_eq!(wire.as_object().unwrap().len(), 2);
     let mut extra = wire;
-    extra["ecdhPublicKey"] = plain_libs::serde_json::json!("unexpected");
+    extra["kemCiphertext"] = plain_libs::serde_json::json!("unexpected");
     assert!(plain_libs::serde_json::from_value::<PairingReject>(extra).is_err());
 }

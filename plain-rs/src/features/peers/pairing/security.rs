@@ -18,6 +18,7 @@ pub fn verify_request(request: &PairingRequest) -> bool {
         && request.to_id != request.from_id
         && plain_libs::utils::base64::base64_decode(&request.target_public_key).len() == 32
         && super::peer_store::encryption_key(&request.payload.encryption_public_key).is_ok()
+        && request.payload.has_kem_public_key()
         && timestamp_ok(request.payload.timestamp)
         && plain_libs::crypto::ed25519_verify(
             &request.payload.signature_public_key,
@@ -26,7 +27,8 @@ pub fn verify_request(request: &PairingRequest) -> bool {
         )
 }
 pub fn verify_accept(response: &PairingAccept, public_key: &str) -> bool {
-    super::peer_store::encryption_key(&response.encryption_public_key).is_ok()
+    response.has_kem_ciphertext()
+        && super::peer_store::encryption_key(&response.encryption_public_key).is_ok()
         && plain_libs::crypto::ed25519_verify(
         public_key,
         response.signature_data().as_bytes(),

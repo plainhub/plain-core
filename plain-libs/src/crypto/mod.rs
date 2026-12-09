@@ -4,6 +4,8 @@ mod ed25519;
 pub mod hash;
 #[cfg(feature = "auth")]
 pub mod hpke;
+#[cfg(feature = "tls")]
+pub mod ml_kem;
 pub mod password;
 pub mod release;
 mod symmetric;

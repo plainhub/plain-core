@@ -65,9 +65,7 @@ async fn scanner_sends_only_the_response_and_both_tls_peers_save_the_same_key() 
         from_name: Some("Unverified scanner".into()),
         port: ports[1],
         device_type: device().device_type,
-        ecdh_public_key: base64_encode(
-            &plain_libs::crypto::EcdhSession::generate().public_key_bytes,
-        ),
+        kem_ciphertext: base64_encode(&[9; 1088]),
         ips: vec![],
         signature: String::new(),
         aware_supported: false,

@@ -10,7 +10,7 @@ use crate::features::services::discovery::{pairing, pairing_runtime};
 use crate::runtime::Runtime as CoreRuntime;
 use hmac::{Hmac, KeyInit, Mac};
 use plain_libs::anyhow::{Result, ensure};
-use plain_libs::utils::base64::{base64_decode, base64_encode};
+use plain_libs::utils::base64::base64_encode;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -46,7 +46,7 @@ fn derive(input: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
     expand.finalize().into_bytes().into()
 }
 pub(super) fn chat_key(
-    shared: &[u8; 32],
+    shared: &[u8],
     request: &PairingRequest,
     response: &PairingAccept,
 ) -> [u8; 32] {
@@ -217,13 +217,10 @@ impl Confirmations {
                 .ok_or_else(|| {
                     plain_libs::anyhow::anyhow!("Pairing request expired or no longer available")
                 })?;
-            let (reply, ecdh) =
+            let (reply, shared) =
                 pairing::response(&state.prefs, e.request.clone(), accepted, device)?
                     .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid pairing request"))?;
-            if let (PairingReply::Accept(accepted), Some(ecdh)) = (&reply, ecdh) {
-                let shared = ecdh
-                    .compute_shared_key(&base64_decode(&request.payload.ecdh_public_key))
-                    .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid pairing key"))?;
+            if let (PairingReply::Accept(accepted), Some(shared)) = (&reply, shared) {
                 save_peer(
                     state,
                     Facts {
@@ -232,7 +229,7 @@ impl Confirmations {
                         ip: prefer_sender_ip(&request.payload.ips, &target.device_ip),
                         port: request.payload.port,
                         device_type: request.payload.device_type,
-                        key: base64_encode(&chat_key(&shared, &e.request, accepted)),
+                        key: base64_encode(&chat_key(shared.as_ref(), &e.request, accepted)),
                         public_key: request.payload.signature_public_key.clone(),
                         encryption_public_key: request.payload.encryption_public_key.clone(),
                     },
@@ -318,7 +315,7 @@ impl Confirmations {
                     .shared_key(
                         &ticket.target.device_id,
                         &ticket.request_signature,
-                        &base64_decode(&response.ecdh_public_key),
+                        &response.kem_ciphertext,
                     )
                     .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid pairing key"))?;
                 *pending = Some((
@@ -329,7 +326,7 @@ impl Confirmations {
                         ip: prefer_sender_ip(&response.ips, sender_ip),
                         port: response.port,
                         device_type: response.device_type,
-                        key: base64_encode(&chat_key(&shared, &e.request, response)),
+                        key: base64_encode(&chat_key(shared.as_ref(), &e.request, response)),
                         public_key: public_key.to_owned(),
                         encryption_public_key: response.encryption_public_key.clone(),
                     },

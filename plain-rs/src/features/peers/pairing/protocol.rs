@@ -21,7 +21,7 @@ pub struct PairingRequestPayload {
     pub from_name: String,
     pub port: u16,
     pub device_type: DeviceType,
-    pub ecdh_public_key: String,
+    pub kem_public_key: String,
     pub signature_public_key: String,
     pub encryption_public_key: String,
     pub timestamp: i64,
@@ -35,6 +35,10 @@ pub struct PairingRequestPayload {
 }
 
 impl PairingRequestPayload {
+    pub(crate) fn has_kem_public_key(&self) -> bool {
+        plain_libs::utils::base64::base64_decode(&self.kem_public_key).len() == 1184
+    }
+
     pub fn request_id(&self) -> String {
         request_id(&self.signature)
     }
@@ -57,7 +61,7 @@ impl PairingRequest {
             self.payload.from_name,
             self.payload.port,
             self.payload.device_type.as_str(),
-            self.payload.ecdh_public_key,
+            self.payload.kem_public_key,
             self.payload.timestamp,
             self.payload.ips,
             self.payload.aware_supported,
@@ -78,7 +82,7 @@ pub struct PairingAccept {
     pub from_name: Option<String>,
     pub port: u16,
     pub device_type: DeviceType,
-    pub ecdh_public_key: String,
+    pub kem_ciphertext: String,
     #[serde(default)]
     pub ips: Vec<String>,
     #[serde(default)]
@@ -88,6 +92,10 @@ pub struct PairingAccept {
 }
 
 impl PairingAccept {
+    pub(crate) fn has_kem_ciphertext(&self) -> bool {
+        plain_libs::utils::base64::base64_decode(&self.kem_ciphertext).len() == 1088
+    }
+
     pub fn signature_data(&self) -> String {
         plain_libs::serde_json::json!([
             SignaturePurpose::PairingAccept,
@@ -97,7 +105,7 @@ impl PairingAccept {
             self.from_name,
             self.port,
             self.device_type.as_str(),
-            self.ecdh_public_key,
+            self.kem_ciphertext,
             self.ips,
             self.aware_supported,
         ])

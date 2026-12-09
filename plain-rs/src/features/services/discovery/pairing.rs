@@ -6,7 +6,7 @@ use crate::features::peers::pairing::security;
 use crate::features::prefs::Prefs;
 use crate::features::prefs::security::signing_keypair;
 use plain_libs::anyhow::{Result, bail};
-use plain_libs::crypto::EcdhSession;
+use plain_libs::crypto::ml_kem::{self, PairingKey, SharedSecret};
 use serde::Deserialize;
 use plain_libs::serde_json::{Value, json};
 #[derive(Deserialize)]
@@ -28,9 +28,9 @@ fn request(
     prefs: &Prefs,
     device: Device,
     target: &Target,
- ) -> Result<(PairingRequest, EcdhSession)> {
+ ) -> Result<(PairingRequest, PairingKey)> {
     let kp = signing_keypair(prefs)?;
-    let ecdh = EcdhSession::generate();
+    let kem_key = PairingKey::generate()?;
     let mut request = PairingRequest {
         to_id: target.device_id.clone(),
         target_public_key: target.device_public_key.clone(),
@@ -40,7 +40,7 @@ fn request(
             from_name: device.name,
             port: device.port,
             device_type: device.device_type,
-            ecdh_public_key: plain_libs::utils::base64::base64_encode(&ecdh.public_key_bytes),
+            kem_public_key: kem_key.public_key()?,
             signature_public_key: plain_libs::utils::base64::base64_encode(&kp[32..]),
             encryption_public_key: plain_libs::utils::base64::base64_encode(
                 &crate::features::prefs::security::encryption_public_key(prefs)?,
@@ -57,14 +57,14 @@ fn request(
     if !security::verify_request(&request) {
         bail!("Invalid pairing signing identity");
     }
-    Ok((request, ecdh))
+    Ok((request, kem_key))
 }
 pub(super) fn response(
     prefs: &Prefs,
     request: PairingRequest,
     accepted: bool,
     device: Device,
-) -> Result<Option<(PairingReply, Option<EcdhSession>)>> {
+) -> Result<Option<(PairingReply, Option<SharedSecret>)>> {
     if !security::verify_request(&request) {
         return Ok(None);
     }
@@ -80,7 +80,7 @@ pub(super) fn response(
         reply.signature = plain_libs::crypto::ed25519_sign(&kp, reply.signature_data().as_bytes());
         return Ok(Some((PairingReply::Reject(reply), None)));
     }
-    let ecdh = EcdhSession::generate();
+    let (kem_ciphertext, shared) = ml_kem::encapsulate(&request.payload.kem_public_key)?;
     let mut response = PairingAccept {
         request_id: request.payload.request_id(),
         signature_public_key: None,
@@ -90,14 +90,14 @@ pub(super) fn response(
         from_name: None,
         port: device.port,
         device_type: device.device_type,
-        ecdh_public_key: plain_libs::utils::base64::base64_encode(&ecdh.public_key_bytes),
+        kem_ciphertext,
         ips: device.ips,
         signature: String::new(),
         aware_supported: device.aware_supported,
     };
     response.signature =
         plain_libs::crypto::ed25519_sign(&kp, response.signature_data().as_bytes());
-    Ok(Some((PairingReply::Accept(response), Some(ecdh))))
+    Ok(Some((PairingReply::Accept(response), Some(shared))))
 }
 use crate::features::peers::pairing::protocol::PairingCancel;
 use crate::features::peers::pairing::sessions::Sessions;
@@ -116,10 +116,10 @@ pub fn start_generation(
     if target.device_id.is_empty() {
         bail!("Missing pairing target");
     }
-    let (request, ecdh) = request(prefs, device, &target)?;
+    let (request, kem_key) = request(prefs, device, &target)?;
     let ticket = match generation {
-        Some(generation) => sessions.start_generation(target, ecdh, generation),
-        None => sessions.start(target, ecdh),
+        Some(generation) => sessions.start_generation(target, kem_key, generation),
+        None => sessions.start(target, kem_key),
     };
     let ticket = sessions
         .bind_request(

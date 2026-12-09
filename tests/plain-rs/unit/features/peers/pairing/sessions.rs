@@ -11,8 +11,8 @@ fn target() -> Target {
 #[test]
 fn old_timer_and_failure_cleanup_cannot_remove_replacement_session() {
     let sessions = Sessions::default();
-    let old = sessions.start(target(), EcdhSession::generate());
-    let next = sessions.start(target(), EcdhSession::generate());
+    let old = sessions.start(target(), PairingKey::generate().unwrap());
+    let next = sessions.start(target(), PairingKey::generate().unwrap());
     assert!(sessions.cancel("peer", Some(&old.generation)).is_none());
     assert!(sessions.expire("peer", &old.generation).is_none());
     assert!(sessions.expire("peer", &next.generation).is_none());
@@ -29,7 +29,7 @@ fn old_timer_and_failure_cleanup_cannot_remove_replacement_session() {
 #[test]
 fn concurrent_responses_consume_ephemeral_key_once() {
     let sessions = std::sync::Arc::new(Sessions::default());
-    sessions.start(target(), EcdhSession::generate());
+    sessions.start(target(), PairingKey::generate().unwrap());
     let handles: Vec<_> = (0..8)
         .map(|_| {
             let sessions = sessions.clone();
@@ -49,9 +49,9 @@ fn concurrent_responses_consume_ephemeral_key_once() {
 #[test]
 fn batch_expiry_keeps_fresh_replacements_and_returns_each_expired_ticket_once() {
     let sessions = Sessions::default();
-    let old = sessions.start(target(), EcdhSession::generate());
+    let old = sessions.start(target(), PairingKey::generate().unwrap());
     sessions.0.lock().unwrap().get_mut("peer").unwrap().started = Instant::now() - RESPONSE_TIMEOUT;
-    let fresh = sessions.start(target(), EcdhSession::generate());
+    let fresh = sessions.start(target(), PairingKey::generate().unwrap());
     assert!(sessions.expire_all().is_empty());
     assert_eq!(sessions.tickets()[0].generation, fresh.generation);
     assert_ne!(old.generation, fresh.generation);
@@ -64,13 +64,13 @@ fn batch_expiry_keeps_fresh_replacements_and_returns_each_expired_ticket_once() 
 #[test]
 fn remaining_deadline_and_checked_take_follow_current_generation() {
     let sessions = Sessions::default();
-    let old = sessions.start(target(), EcdhSession::generate());
+    let old = sessions.start(target(), PairingKey::generate().unwrap());
     assert_eq!(sessions.states()[0].1, "STARTING");
     assert!(sessions.mark_sent("peer", &old.generation));
     assert_eq!(sessions.states()[0].1, "PAIRING");
     let remaining = sessions.remaining_ms("peer", &old.generation).unwrap();
     assert!(remaining > 89000 && remaining <= 90000);
-    let next = sessions.start(target(), EcdhSession::generate());
+    let next = sessions.start(target(), PairingKey::generate().unwrap());
     assert!(sessions.remaining_ms("peer", &old.generation).is_none());
     assert!(
         sessions
@@ -105,7 +105,7 @@ fn incoming_request() -> crate::features::peers::pairing::protocol::PairingReque
             from_name: "Fixture".into(),
             port: 2443,
             device_type: crate::features::chat::enums::DeviceType::Phone,
-            ecdh_public_key: String::new(),
+            kem_public_key: String::new(),
             signature_public_key: "identity".into(),
             timestamp: crate::features::peers::pairing::now_ms(),
             ips: vec![],

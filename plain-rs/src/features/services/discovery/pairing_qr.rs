@@ -18,8 +18,8 @@ use crate::runtime::Runtime;
 use hmac::{Hmac, KeyInit, Mac};
 use plain_libs::anyhow::{Result, ensure};
 use plain_libs::{
-    crypto::{EcdhSession, ed25519_sign, ed25519_verify},
-    utils::base64::{base64_decode, base64_encode},
+    crypto::{ed25519_sign, ed25519_verify, ml_kem::{self, PairingKey}},
+    utils::base64::base64_encode,
 };
 use serde::Serialize;
 use std::{collections::HashMap, net::IpAddr, sync::Mutex, time::Instant};
@@ -67,7 +67,7 @@ impl Pairings {
 struct Displayed {
     started: Instant,
     request: PairingRequest,
-    ecdh: EcdhSession,
+    kem_key: Option<PairingKey>,
     completed: Option<String>,
 }
 
@@ -115,7 +115,7 @@ pub fn create_display(
     id: String,
     device: super::pairing::Device,
 ) -> Result<Display> {
-    let ecdh = EcdhSession::generate();
+    let kem_key = PairingKey::generate()?;
     let key = signing_keypair(&state.prefs)?;
     let mut request = PairingRequest {
         from_id: id,
@@ -131,7 +131,7 @@ pub fn create_display(
             encryption_public_key: base64_encode(
                 &crate::features::prefs::security::encryption_public_key(&state.prefs)?,
             ),
-            ecdh_public_key: base64_encode(&ecdh.public_key_bytes),
+            kem_public_key: kem_key.public_key()?,
             timestamp: now_ms(),
             signature: String::new(),
             aware_supported: device.aware_supported,
@@ -147,7 +147,7 @@ pub fn create_display(
     *state.pairing_runtime.qr.displayed.lock().unwrap() = Some(Displayed {
         started: Instant::now(),
         request,
-        ecdh,
+        kem_key: Some(kem_key),
         completed: None,
     });
     Ok(display)
@@ -195,10 +195,7 @@ fn prepare_response(
     }
     ensure!(scanned.len() < 128, "Pairing capacity exceeded");
     let key = signing_keypair(&state.prefs)?;
-    let ecdh = EcdhSession::generate();
-    let shared = ecdh
-        .compute_shared_key(&base64_decode(&request.payload.ecdh_public_key))
-        .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid pairing key"))?;
+    let (kem_ciphertext, shared) = ml_kem::encapsulate(&request.payload.kem_public_key)?;
     let mut response = PairingAccept {
         request_id: id.clone(),
         signature_public_key: Some(base64_encode(&key[32..])),
@@ -209,7 +206,7 @@ fn prepare_response(
         port: device.port,
         device_type: device.device_type,
         ips: device.ips,
-        ecdh_public_key: base64_encode(&ecdh.public_key_bytes),
+        kem_ciphertext,
         signature: String::new(),
         aware_supported: device.aware_supported,
     };
@@ -221,7 +218,7 @@ fn prepare_response(
         ip: prefer_sender_ip(&request.payload.ips, address),
         port: request.payload.port,
         device_type: request.payload.device_type,
-        key: base64_encode(&chat_key(&shared, request, &response)),
+        key: base64_encode(&chat_key(shared.as_ref(), request, &response)),
         public_key: request.payload.signature_public_key.clone(),
         encryption_public_key: request.payload.encryption_public_key.clone(),
     };
@@ -289,6 +286,7 @@ pub(super) fn complete(
             && request.from_id != sender
             && !name.trim().is_empty()
             && response.port != 0
+            && response.has_kem_ciphertext()
             && crate::features::peers::pairing::peer_store::encryption_key(&response.encryption_public_key).is_ok()
             && ed25519_verify(
                 key,
@@ -302,9 +300,10 @@ pub(super) fn complete(
         return Ok(());
     }
     let shared = entry
-        .ecdh
-        .compute_shared_key(&base64_decode(&response.ecdh_public_key))
-        .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid pairing key"))?;
+        .kem_key
+        .as_ref()
+        .ok_or_else(|| plain_libs::anyhow::anyhow!("Missing pairing key"))?
+        .decapsulate(&response.kem_ciphertext)?;
     let previous = crate::infrastructure::db::chat_store::peers::get(&state.db, sender)?;
     let address = address.to_string();
     save_peer(
@@ -315,7 +314,7 @@ pub(super) fn complete(
             ip: prefer_sender_ip(&response.ips, &address),
             port: response.port,
             device_type: response.device_type,
-            key: base64_encode(&chat_key(&shared, request, &response)),
+            key: base64_encode(&chat_key(shared.as_ref(), request, &response)),
             public_key: key.to_owned(),
             encryption_public_key: response.encryption_public_key.clone(),
         },
@@ -323,6 +322,7 @@ pub(super) fn complete(
         &address,
         Some(&response.request_id),
     )?;
+    entry.kem_key = None;
     entry.completed = Some(response.signature);
     Ok(())
 }

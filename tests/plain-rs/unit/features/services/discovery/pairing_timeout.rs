@@ -1,6 +1,6 @@
 use super::*;
 use crate::features::peers::pairing::sessions::{RESPONSE_TIMEOUT, Sessions, Target};
-use plain_libs::crypto::EcdhSession;
+use plain_libs::crypto::ml_kem::PairingKey;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ fn target() -> Target {
 #[tokio::test]
 async fn timeout_worker_emits_committed_expiry_and_stops_with_server() {
     let sessions = Arc::new(Sessions::default());
-    let ticket = sessions.start(target(), EcdhSession::generate());
+    let ticket = sessions.start(target(), PairingKey::generate().unwrap());
     sessions.age_for_test("peer", RESPONSE_TIMEOUT + Duration::from_secs(1));
     let (events, mut receiver) = tokio::sync::broadcast::channel(8);
     let (stop, stopping) = tokio::sync::watch::channel(false);
@@ -47,7 +47,7 @@ async fn timeout_worker_emits_committed_expiry_and_stops_with_server() {
 #[tokio::test]
 async fn timeout_worker_leaves_a_live_ticket_untouched() {
     let sessions = Arc::new(Sessions::default());
-    sessions.start(target(), EcdhSession::generate());
+    sessions.start(target(), PairingKey::generate().unwrap());
     let (events, mut receiver) = tokio::sync::broadcast::channel(8);
     let (stop, stopping) = tokio::sync::watch::channel(false);
     let worker = start(sessions.clone(), events, stopping);

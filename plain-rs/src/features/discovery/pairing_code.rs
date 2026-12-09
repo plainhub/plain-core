@@ -8,7 +8,8 @@ use plain_libs::utils::query::{percent_decode, url_encode};
 use serde::{Deserialize, Serialize};
 
 const PREFIX: &str = "plainapp://pair?request=";
-const MAX_QR_LEN: usize = 2048;
+// Version 40, error correction L, byte mode.
+const MAX_QR_LEN: usize = 2953;
 
 #[derive(Debug)]
 pub struct Expired;
@@ -70,7 +71,7 @@ pub fn parse(code: &str) -> Result<Payload> {
                 .ips
                 .iter()
                 .all(|ip| ip.parse::<std::net::IpAddr>().is_ok())
-            && plain_libs::utils::base64::base64_decode(&body.ecdh_public_key).len() == 65
+            && body.has_kem_public_key()
             && plain_libs::utils::base64::base64_decode(&body.encryption_public_key).len() == 32
             && plain_libs::crypto::ed25519_verify(
                 &body.signature_public_key,

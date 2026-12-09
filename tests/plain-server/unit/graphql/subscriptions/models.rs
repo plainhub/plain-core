@@ -25,7 +25,7 @@ fn image_update_events_preserve_all_statuses_and_reject_unknown_statuses() {
 #[test]
 fn pairing_notices_preserve_device_enums_and_reject_unknown_values() {
     use plain_rs::features::services::device::types::DeviceType;
-    let source = |kind| json!({"toId":"local","targetPublicKey":"local-signing","fromId":"peer","fromName":"Fixture","port":8443,"deviceType":kind,"ecdhPublicKey":"ecdh","signaturePublicKey":"signing","timestamp":5000000000_i64,"ips":["127.0.0.1"],"signature":"signature","fromIp":"127.0.0.1","awareSupported":false,"verificationCode":"123456789","identityChanged":false});
+    let source = |kind| json!({"toId":"local","targetPublicKey":"local-signing","fromId":"peer","fromName":"Fixture","port":8443,"deviceType":kind,"kemPublicKey":"ecdh","signaturePublicKey":"signing","timestamp":5000000000_i64,"ips":["127.0.0.1"],"signature":"signature","fromIp":"127.0.0.1","awareSupported":false,"verificationCode":"123456789","identityChanged":false});
     for expected in [
         DeviceType::Computer,
         DeviceType::Phone,
