@@ -243,7 +243,7 @@ async fn sending_persists_and_emits_without_native_business_callbacks() {
     let (_dir, server) = chat_fixture();
     let state = server.runtime_state();
     let mut events = state.events.subscribe();
-    let sent = channel_query(&state, r#"mutation { sendChatItems(targets:["peer:local"], content:{message:{text:"hello"}}) { id fromId toId channelId status } }"#).await;
+    let sent = channel_query(&state, r#"mutation { sendChatItems(id:"01933aa4-5400-7a00-8000-000000000015",targets:["peer:local"], content:{message:{text:"hello"}}) { id fromId toId channelId status } }"#).await;
     let rows = sent["data"]["sendChatItems"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "{sent}");
     assert!(rows[0]["channelId"].is_null(), "{sent}");
@@ -779,14 +779,14 @@ async fn channel_attachment_links_keep_the_bytes_of_each_actual_send() {
         if text == "entry" {
             let duplicate = json!({"type":"MESSAGE","value":{"format":"PLAIN",
                 "items":[attachment.clone(), attachment.clone()]}}).to_string();
-            let err = chat_actions::send_many(&sender_state, vec![format!("channel:{}", channel.id)], duplicate)
+            let err = chat_actions::send_with_id(&sender_state, &plain_rs::features::record_id::generate(), (String::new(), channel.id.clone()), &duplicate)
                 .await.unwrap_err();
             assert_eq!(err.to_string(), "Chat attachment IDs must be unique");
         }
         let content = json!({"type":"MESSAGE","value":{"format":"PLAIN","text":text,"items":[attachment]}}).to_string();
-        let sent = chat_actions::send_many(&sender_state, vec![format!("channel:{}", channel.id)], content)
+        let sent = chat_actions::send_with_id(&sender_state, &plain_rs::features::record_id::generate(), (String::new(), channel.id.clone()), &content)
             .await.unwrap();
-        assert_eq!(sent[0].status, ChatStatus::Sent, "{:?}", sent[0].status_data);
+        assert_eq!(sent.status, ChatStatus::Sent, "{:?}", sent.status_data);
         tokio::time::timeout(std::time::Duration::from_secs(8), async {
             loop {
                 let event = receiver_events.recv().await.unwrap();
@@ -810,7 +810,7 @@ async fn channel_attachment_links_keep_the_bytes_of_each_actual_send() {
         if text == "first" {
             std::fs::remove_file(&path).unwrap();
             let retry = plain_rs::features::services::chat::chat_delivery::deliver_observed(
-                &sender_state, &sent[0].id, Some(vec![receiver_id.clone()]),
+                &sender_state, &sent.id, Some(vec![receiver_id.clone()]),
                 plain_rs::infrastructure::transport::router::Attempt::Retry, |_| {},
             ).await.unwrap();
             assert_eq!(retry.chat.unwrap().status, ChatStatus::Sent);
@@ -835,7 +835,7 @@ async fn remote_channel_attachment_import_requires_storage_before_creating_a_mes
     let state = server.runtime_state();
     state.prefs.set("api_permissions", Vec::<String>::new()).unwrap();
     let result = channel_query(&state, r#"mutation {
-        sendChatItems(targets:["channel:fixture"],content:{message:{format:PLAIN,items:[
+        sendChatItems(id:"01933aa4-5400-7a00-8000-000000000016",targets:["channel:fixture"],content:{message:{format:PLAIN,items:[
             {type:FILE,attachment:{id:"file",uri:"/fixture.txt",size:1}}
         ]}}){id}
     }"#).await;
@@ -849,7 +849,7 @@ async fn remote_channel_attachment_import_requires_storage_before_creating_a_mes
     ).unwrap().remove(0);
     for operation in [
         format!(r#"retryChatItem(id:"{}"){{id}}"#, row.id),
-        format!(r#"forwardChatItems(id:"{}",targets:["channel:fixture"]){{id}}"#, row.id),
+        format!(r#"forwardChatItem(id:"{}",targets:["channel:fixture"]){{id}}"#, row.id),
     ] {
         let result = channel_query(&state, &format!("mutation {{ {operation} }}")).await;
         assert_eq!(result["errors"][0]["message"], "NO_PERMISSION", "{result}");

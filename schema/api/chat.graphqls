@@ -114,21 +114,9 @@ type ChatShareContent {
 
 input ChatShareInput {
 	shareId: ID!
-	urlToken: String!
-	peerInfo: ChatSharePeerInput!
-	name: String!
-	itemCount: Long! = 0
-	totalSize: Long! = 0
-	expiresAt: Instant
 }
 
 type ChatSharePeer {
-	id: ID!
-	ip: String!
-	port: Int!
-}
-
-input ChatSharePeerInput {
 	id: ID!
 	ip: String!
 	port: Int!
@@ -158,11 +146,9 @@ extend type Mutation {
 	"""
 	deleteChatItem(id: ID!): Boolean!
 	deleteChatItems(query: String!): ActionResult!
-	forwardChatItems(id: ID!, targets: [String!]!, note: String): [ChatItem!]!
+	forwardChatItem(id: ID!, targets: [String!]!, note: String): [ChatItem!]!
 	retryChatItem(id: ID!, recipientIds: [ID!]): ChatItem!
-	sendChatItems(targets: [String!]!, content: ChatContentInput!): [ChatItem!]!
-	sendFolderShare(targets: [String!]!, path: String!, name: String!, expiresAt: Instant): [ChatItem!]!
-	sendShare(targets: [String!]!, shareId: ID!): [ChatItem!]!
+	sendChatItems(id: ID!, targets: [String!]!, content: ChatContentInput!): [ChatItem!]!
 	updateChatItem(id: ID!, content: ChatContentInput!): ChatItem!
 }
 

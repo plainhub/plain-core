@@ -79,7 +79,7 @@ async fn host_transport_preserves_signed_wire_and_requires_an_actual_receipt() {
                 );
                 let envelope: SignedEnvelope = plain_libs::serde_json::from_str(&wire).unwrap();
                 assert_eq!(envelope.query, CREATE_CHAT_ITEM);
-                assert_eq!(envelope.variables["content"], CONTENT);
+                assert_eq!(envelope.variables["content"], json!({"message": plain_libs::serde_json::from_str::<plain_libs::serde_json::Value>(CONTENT).unwrap()["value"]}));
                 let reply = crate::features::services::peers::ble_transport::test_reply(
                     &ble,
                     &request["params"],

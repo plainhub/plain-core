@@ -185,7 +185,7 @@ pub fn message_response(value: &plain_libs::serde_json::Value) -> Result<(), Str
     Ok(())
 }
 
-pub const CREATE_CHAT_ITEM: &str = "mutation CreateChatItem($content: String!) { createChatItem(content: $content) { id fromId toId createdAt } }";
+pub const CREATE_CHAT_ITEM: &str = "mutation CreateChatItem($content: ChatContentInput!) { createChatItem(content: $content) { id fromId toId createdAt } }";
 
 fn request(query: &str, variables: Value) -> Result<SignedEnvelope, String> {
     let Value::Object(variables) = variables else {
@@ -217,5 +217,17 @@ pub fn signed_request(
 }
 
 pub fn chat_item_request(content: &str) -> Result<String, String> {
-    peer_request(CREATE_CHAT_ITEM, json!({"content":content}))
+    let mut envelope: Value = serde_json::from_str(content).map_err(|error| error.to_string())?;
+    let content = match envelope["type"].as_str() {
+        Some("MESSAGE") => {
+            let mut message = envelope["value"].take();
+            if let Some(fields) = message.as_object_mut() {
+                fields.remove("linkPreviews");
+            }
+            json!({"message": message})
+        },
+        Some("SHARE") => json!({"share": envelope["value"].take()}),
+        _ => return Err("Invalid chat content".into()),
+    };
+    peer_request(CREATE_CHAT_ITEM, json!({"content": content}))
 }

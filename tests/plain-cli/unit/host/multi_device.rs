@@ -284,7 +284,7 @@ async fn native_password_and_approval_pairing_enables_actual_chat_and_preserves_
         }}));
     }
     let content = json!({"message":{"text":"**Mixed message**","format":"MARKDOWN","items":items}});
-    let sent = query(&first.native, "mutation($targets:[String!]!,$content:ChatContentInput!){sendChatItems(targets:$targets,content:$content){id status}}",
+    let sent = query(&first.native, "mutation($targets:[String!]!,$content:ChatContentInput!){sendChatItems(id:\"01933aa4-5400-7a00-8000-000000000001\",targets:$targets,content:$content){id status}}",
         json!({"targets":[format!("peer:{second_id}")],"content":content})).await;
     assert_eq!(sent["sendChatItems"][0]["status"], "SENT");
     let received = query(&second.native, "query($query:String!){chatItems(query:$query,offset:0,limit:10,sortBy:NEWEST_FIRST){id fromId toId content{... on ChatMessageContent{__typename text format items{type attachment{id uri}}}}}}",

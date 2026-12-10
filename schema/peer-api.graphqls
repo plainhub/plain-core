@@ -50,12 +50,28 @@ type ChatAttachment {
 	fileName: String!
 }
 
+input ChatAttachmentInput {
+	id: ID!
+	uri: String!
+	size: Long!
+	durationMs: Long! = 0
+	width: Int! = 0
+	height: Int! = 0
+	summary: String! = ""
+	fileName: String! = ""
+}
+
 enum ChatAttachmentType {
 	IMAGE
 	FILE
 }
 
 union ChatContent = ChatMessageContent | ChatShareContent
+
+input ChatContentInput @oneOf {
+	message: ChatMessageInput
+	share: ChatShareInput
+}
 
 type ChatDeliveryResult {
 	peerId: ID!
@@ -104,11 +120,22 @@ type ChatMessageAttachment {
 	attachment: ChatAttachment!
 }
 
+input ChatMessageAttachmentInput {
+	type: ChatAttachmentType!
+	attachment: ChatAttachmentInput!
+}
+
 type ChatMessageContent {
 	text: String
 	format: ChatTextFormat!
 	items: [ChatMessageAttachment!]!
 	linkPreviews: [ChatLinkPreview!]!
+}
+
+input ChatMessageInput {
+	text: String
+	format: ChatTextFormat
+	items: [ChatMessageAttachmentInput!]! = []
 }
 
 type ChatShareContent {
@@ -121,7 +148,23 @@ type ChatShareContent {
 	expiresAt: Instant
 }
 
+input ChatShareInput {
+	shareId: ID!
+	urlToken: String!
+	peerInfo: ChatSharePeerInput!
+	name: String!
+	itemCount: Long! = 0
+	totalSize: Long! = 0
+	expiresAt: Instant
+}
+
 type ChatSharePeer {
+	id: ID!
+	ip: String!
+	port: Int!
+}
+
+input ChatSharePeerInput {
 	id: ID!
 	ip: String!
 	port: Int!
@@ -153,7 +196,8 @@ scalar Instant
 scalar Long
 
 type Mutation {
-	createChatItem(content: String!): [ChatItem!]!
+	createChatItem(content: ChatContentInput!): [ChatItem!]!
+	updateChatItem(id: ID!, content: ChatContentInput!): ChatItem!
 	notifyChannelInvite(channelId: ID!, input: ChannelStateInput!): Boolean!
 	notifyChannelStateChanged(channelId: ID!, input: ChannelStateInput!): Boolean!
 	notifyChannelMemberRemoved(channelId: ID!, removedPeerId: ID!, version: Long!): Boolean!
@@ -176,6 +220,10 @@ type Query {
 Directs the executor to include this field or fragment only when the `if` argument is true.
 """
 directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+"""
+Indicates that an Input Object is a OneOf Input Object (and thus requires exactly one of its field be provided)
+"""
+directive @oneOf on INPUT_OBJECT
 """
 Directs the executor to skip this field or fragment when the `if` argument is true.
 """

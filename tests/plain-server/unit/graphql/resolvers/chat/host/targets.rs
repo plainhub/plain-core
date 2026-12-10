@@ -7,17 +7,15 @@ async fn peer_targets_require_prefix_before_effects() {
     let state = server.runtime_state();
     let content = json!({"type":"MESSAGE","value":{"format":"PLAIN","items":[],"text":"fixture"}}).to_string();
     let source = execute(&server, format!(
-        "mutation {{ sendChatItems(targets:[\"peer:local\"],content:{}) {{id}} }}", content_input(&content)
+        "mutation {{ sendChatItems(id:\"01933aa4-5400-7a00-8000-000000000011\",targets:[\"peer:local\"],content:{}) {{id}} }}", content_input(&content)
     )).await;
     let id = json!(source["sendChatItems"][0]["id"].as_str().unwrap());
-    let folder = json!(dir.path().to_string_lossy());
     for raw in ["local", "fixture-peer", "unknown:id", "", "peer:", "channel:"] {
         let targets = json!(["peer:local", raw]);
         let documents = [
-            format!("mutation {{ sendChatItems(targets:{targets},content:{}) {{id}} }}", content_input(&content)),
-            format!("mutation {{ forwardChatItems(id:{id},targets:{targets}) {{id}} }}"),
-            format!("mutation {{ sendShare(shareId:\"missing\",targets:{targets}) {{id}} }}"),
-            format!("mutation {{ sendFolderShare(path:{folder},name:\"fixture\",targets:{targets}) {{id}} }}"),
+            format!("mutation {{ sendChatItems(id:\"01933aa4-5400-7a00-8000-000000000012\",targets:{targets},content:{}) {{id}} }}", content_input(&content)),
+            format!("mutation {{ forwardChatItem(id:{id},targets:{targets}) {{id}} }}"),
+            format!("mutation {{ sendChatItems(id:\"01933aa4-5400-7a00-8000-000000000013\",targets:{targets},content:{{share:{{shareId:\"missing\"}}}}) {{id}} }}"),
         ];
         for document in documents {
             let response = server.graphql_executor().execute(Request::new(&document)).await;
@@ -50,12 +48,12 @@ async fn forwarding_a_note_preserves_the_source_and_returns_real_rows_per_target
         .unwrap();
     let result = execute(
         &server,
-        r#"mutation { sendChatItems(targets:["peer:local"], content:{message:{text:"**unchanged**",format:MARKDOWN}}) {id} }"#.into(),
+        r#"mutation { sendChatItems(id:"01933aa4-5400-7a00-8000-000000000014",targets:["peer:local"], content:{message:{text:"**unchanged**",format:MARKDOWN}}) {id} }"#.into(),
     ).await;
     let source = &result["sendChatItems"][0]["id"];
     let operation = |note: &str| {
         format!(
-            r#"mutation {{ forwardChatItems(id:{source},targets:["peer:local","peer:unavailable"],note:{}) {{
+            r#"mutation {{ forwardChatItem(id:{source},targets:["peer:local","peer:unavailable"],note:{}) {{
             id toId status deliveryResults {{peerId error}} content {{... on ChatMessageContent {{text format items {{type}}}}}}
         }} }}"#,
             json!(note)
@@ -83,7 +81,7 @@ async fn forwarding_a_note_preserves_the_source_and_returns_real_rows_per_target
         .unwrap();
 
     let result = execute(&server, operation("  separate note  ")).await;
-    let rows = result["forwardChatItems"].as_array().unwrap();
+    let rows = result["forwardChatItem"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
     for (offset, target, status) in [(0, "local", "SENT"), (2, "unavailable", "FAILED")] {
         assert_eq!(rows[offset]["content"]["text"], "**unchanged**");
@@ -120,7 +118,7 @@ async fn forwarding_a_note_preserves_the_source_and_returns_real_rows_per_target
     );
 
     let blank = execute(&server, operation("   ")).await;
-    assert_eq!(blank["forwardChatItems"].as_array().unwrap().len(), 2);
+    assert_eq!(blank["forwardChatItem"].as_array().unwrap().len(), 2);
 
     state
         .db
@@ -133,7 +131,7 @@ async fn forwarding_a_note_preserves_the_source_and_returns_real_rows_per_target
         })
         .unwrap();
     let committed = execute(&server, operation("outbox note")).await;
-    let rows = committed["forwardChatItems"].as_array().unwrap();
+    let rows = committed["forwardChatItem"].as_array().unwrap();
     assert_eq!(
         rows.len(),
         4,
@@ -196,11 +194,7 @@ async fn forwarding_delivers_the_original_then_the_note_in_two_peer_messages() {
                         message["query"],
                         plain_rs::infrastructure::transport::contract::CREATE_CHAT_ITEM
                     );
-                    let content: Value = plain_libs::serde_json::from_str(
-                        message["variables"]["content"].as_str().unwrap(),
-                    )
-                    .unwrap();
-                    sent.send(content).unwrap();
+                    sent.send(message["variables"]["content"].clone()).unwrap();
                     ble_transport::test_reply(
                         &ble,
                         &request["params"],
@@ -215,20 +209,20 @@ async fn forwarding_delivers_the_original_then_the_note_in_two_peer_messages() {
         }
     });
     let result = execute(&server, format!(
-        r#"mutation {{ forwardChatItems(id:{},targets:["peer:peer"],note:"attached note") {{ id status }} }}"#,
+        r#"mutation {{ forwardChatItem(id:{},targets:["peer:peer"],note:"attached note") {{ id status }} }}"#,
         json!(original.id),
     )).await;
-    let rows = result["forwardChatItems"].as_array().unwrap();
+    let rows = result["forwardChatItem"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row["status"] == "SENT"));
     assert_eq!(
-        received.try_recv().unwrap()["value"]["text"],
+        received.try_recv().unwrap()["message"]["text"],
         "**original**"
     );
     let note = received.try_recv().unwrap();
     assert_eq!(
         note,
-        json!({"type":"MESSAGE","value":{"text":"attached note","format":"PLAIN","items":[]}})
+        json!({"message":{"text":"attached note","format":"PLAIN","items":[]}})
     );
     assert!(received.try_recv().is_err());
     server.shutdown().await;

@@ -1,11 +1,45 @@
 use super::PeerContext;
 use crate::graphql::enums::DeviceType;
 use crate::graphql::resolvers::chat::{ChannelMemberStatus, ChatItem, item};
+use crate::graphql::resolvers::chat::content::{ChatContent, ChatMessageContent, ChatTextFormat};
+use crate::graphql::resolvers::chat::inputs::{ChatMessageAttachmentInput, PeerChatShareInput};
 use plain_graphql::{Context, ID, InputObject, Object};
+use plain_rs::features::chat::messages::message_lifecycle;
 use plain_libs::serde_json::json;
 use plain_rs::features::chat::channels::messages::{MemberSnapshot, Notification, State};
 use plain_rs::features::chat::enums::MemberStatus;
 use plain_rs::infrastructure::types::Long;
+
+#[derive(InputObject)]
+#[graphql(name = "ChatContentInput", oneof)]
+struct PeerContentInput {
+    message: Option<PeerMessageInput>,
+    share: Option<PeerChatShareInput>,
+}
+
+#[derive(InputObject)]
+#[graphql(name = "ChatMessageInput")]
+struct PeerMessageInput {
+    text: Option<String>,
+    format: Option<ChatTextFormat>,
+    #[graphql(default)]
+    items: Vec<ChatMessageAttachmentInput>,
+}
+
+impl PeerContentInput {
+    fn into_content(self) -> plain_graphql::Result<ChatContent> {
+        match (self.message, self.share) {
+            (Some(message), None) => Ok(ChatContent::Message(ChatMessageContent {
+                text: message.text,
+                format: message.format.unwrap_or_default(),
+                items: message.items.into_iter().map(Into::into).collect(),
+                link_previews: Vec::new(),
+            })),
+            (None, Some(share)) => Ok(ChatContent::Share(share.into())),
+            _ => Err("Exactly one chat content field required".into()),
+        }
+    }
+}
 
 pub(crate) struct Mutation;
 
@@ -14,18 +48,18 @@ impl Mutation {
     async fn create_chat_item(
         &self,
         ctx: &Context<'_>,
-        content: String,
+        content: PeerContentInput,
     ) -> plain_graphql::Result<Vec<ChatItem>> {
         let c = ctx.data_unchecked::<PeerContext>();
-        plain_libs::serde_json::from_str::<crate::graphql::resolvers::chat::content::ChatContent>(
-            &content,
-        )?;
-        use plain_rs::features::chat::messages::message_lifecycle;
+        let content = plain_libs::serde_json::to_string(&content.into_content()?)?;
         let message_id = c.authenticated.message_id.as_deref()
             .ok_or_else(|| plain_graphql::Error::new("Missing signed message ID"))?;
+        let id = plain_rs::features::record_id::parse(message_id)
+            .ok_or_else(|| plain_graphql::Error::new("Expected a UUIDv7 message ID"))?;
+        let message_id = id.into_string();
         let actor = c.state.native_client_id().map_err(plain_graphql::Error::new)?;
         let received = message_lifecycle::receive(
-            &c.state.db, &actor, &c.authenticated.peer.id, &c.channel_id, message_id, &content,
+            &c.state.db, &actor, &c.authenticated.peer.id, &c.channel_id, &message_id, &content,
         )?;
         let Some(received) = received else {
             return Ok(vec![]);
@@ -53,6 +87,35 @@ impl Mutation {
         c.state.previews.request(&received.chat.id);
         Ok(vec![item])
     }
+    async fn update_chat_item(
+        &self,
+        ctx: &Context<'_>,
+        id: ID,
+        content: PeerContentInput,
+    ) -> plain_graphql::Result<ChatItem> {
+        let c = ctx.data_unchecked::<PeerContext>();
+        if !c.channel_id.is_empty() {
+            return Err("Only private messages can be edited".into());
+        }
+        let Some(message) = content.message else {
+            return Err("Only chat messages can be updated".into());
+        };
+        let (chat, changed) = message_lifecycle::update_received(
+            &c.state.db, c.authenticated.peer.id.as_str(), id.as_str(),
+            message.text.as_deref(),
+            message.format.map(|format| match format {
+                ChatTextFormat::Plain => "PLAIN",
+                ChatTextFormat::Markdown => "MARKDOWN",
+            }),
+        )?;
+        if changed {
+            plain_rs::features::services::chat::chat_actions::committed(
+                &c.state, &chat, plain_rs::features::chat::events::WS_MESSAGE_UPDATED,
+            );
+        }
+        item(&chat)
+    }
+
     async fn notify_channel_invite(
         &self,
         ctx: &Context<'_>,

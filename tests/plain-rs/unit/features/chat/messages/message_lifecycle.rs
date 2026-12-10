@@ -234,7 +234,7 @@ fn channel_reception_requires_current_joined_membership_before_consuming_receipt
 }
 
 #[test]
-fn receipts_are_scoped_by_sender_and_conversation() {
+fn the_same_message_id_cannot_overwrite_another_sender_or_conversation() {
     use crate::features::chat::channels::messages::ChannelMember;
     use crate::infrastructure::db::chat_store::{SaveMode, channels};
     use crate::features::chat::enums::DeviceType;
@@ -248,13 +248,14 @@ fn receipts_are_scoped_by_sender_and_conversation() {
         ]).unwrap();
     }
     channels::save(&db, &groups, SaveMode::Insert).unwrap();
-    for sender in ["peer", "other"] {
-        for scope in ["", groups[0].id.as_str(), groups[1].id.as_str()] {
-            assert!(receive(&db, "me", sender, scope, "same-id", TEXT).unwrap().is_some());
-            assert!(receive(&db, "me", sender, scope, "same-id", TEXT).unwrap().is_none());
-        }
-    }
-    assert_eq!(db.get_all_chats().len(), 6);
+    let first = receive(&db, "me", "peer", "", "same-id", TEXT).unwrap().unwrap();
+    assert_eq!(first.chat.id, "same-id");
+    assert!(receive(&db, "me", "peer", "", "same-id", TEXT).unwrap().is_none());
+    assert!(receive(&db, "me", "other", "", "same-id", TEXT).is_err());
+    assert!(receive(&db, "me", "peer", &groups[0].id, "same-id", TEXT).is_err());
+    assert!(update_received(&db, "other", "same-id", Some("wrong author"), None).is_err());
+    assert_eq!(db.get_all_chats().len(), 1);
+    assert_eq!(db.get_all_chats()[0].content, TEXT);
 }
 
 fn attachment_fixture() -> (plain_libs::temporary::TempDir, Db, app_file_store::ImportResult) {
@@ -465,4 +466,29 @@ fn received_message_previews_are_created_by_local_core() {
     assert!(receive(&db, "me", "peer", "", "message", &supplied.to_string()).is_err());
     assert!(db.get_all_chats().is_empty());
     assert!(receive(&db, "me", "peer", "", "message", TEXT).unwrap().is_some());
+}
+
+#[test]
+fn received_text_edits_keep_format_attachments_and_message_id() {
+    let db = db();
+    let original = json!({"type":"MESSAGE","value":{"text":"**before**","format":"MARKDOWN","items":[
+        {"type":"FILE","attachment":{"id":"attachment","uri":"fsid:fixture","size":12}}
+    ]}});
+    let id = crate::features::record_id::generate();
+    let received = receive(&db, "me", "peer", "", &id, &original.to_string()).unwrap().unwrap();
+    assert_eq!(received.chat.id, id);
+    assert!(update_received(&db, "other", &id, Some("wrong sender"), None).is_err());
+    let (row, changed) = update_received(&db, "peer", &id, Some("**after**"), None).unwrap();
+    assert!(changed);
+    assert_eq!(row.id, id);
+    let edited: Value = plain_libs::serde_json::from_str(&row.content).unwrap();
+    assert_eq!(edited["value"]["items"], original["value"]["items"]);
+    assert_eq!(edited["value"]["format"], "MARKDOWN");
+    assert_eq!(edited["value"]["text"], "**after**");
+    assert!(!update_received(&db, "peer", &id, Some("**after**"), None).unwrap().1);
+    let (row, changed) = update_received(&db, "peer", &id, None, Some("PLAIN")).unwrap();
+    assert!(changed);
+    let edited: Value = plain_libs::serde_json::from_str(&row.content).unwrap();
+    assert_eq!(edited["value"]["text"], "**after**");
+    assert_eq!(edited["value"]["format"], "PLAIN");
 }

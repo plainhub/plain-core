@@ -34,9 +34,34 @@ pub fn create_many(db: &Db, targets: &[(String, String)], content: &str) -> Resu
     let _files = db.app_files_lock()?;
     db.with_conn(|connection| {
         let tx = connection.unchecked_transaction()?;
-        let rows = create_in_transaction(&tx, targets, content)?;
+        let rows = create_in_transaction(&tx, targets, content, None)?;
         tx.commit()?;
         Ok(rows)
+    })
+}
+pub fn create_with_id(db: &Db, id: &str, target: (String, String), content: &str) -> Result<(DChat, bool)> {
+    let _files = db.app_files_lock()?;
+    db.with_conn(|connection| {
+        let tx = connection.unchecked_transaction()?;
+        let existing = tx.query_row(
+            &format!("SELECT {CHAT_COLS} FROM chats WHERE id=?1"), [id], row_to_chat,
+        ).optional()?;
+        if let Some(chat) = existing {
+            let mut previous: Value = plain_libs::serde_json::from_str(&chat.content)?;
+            let next: Value = plain_libs::serde_json::from_str(content)?;
+            if let Some(value) = previous["value"].as_object_mut() {
+                value.remove("linkPreviews");
+            }
+            if chat.from_id != "me" || chat.to_id != target.0
+                || chat.channel_id.as_deref().unwrap_or_default() != target.1 || previous != next
+            {
+                bail!("Chat message ID is already in use");
+            }
+            return Ok((chat, false));
+        }
+        let row = create_in_transaction(&tx, &[target], content, Some(id))?.remove(0);
+        tx.commit()?;
+        Ok((row, true))
     })
 }
 pub fn forward_many(
@@ -57,14 +82,14 @@ pub fn forward_many(
             })
             .optional()?
             .ok_or_else(|| plain_libs::anyhow::anyhow!("Message unavailable"))?;
-        let originals = create_in_transaction(&tx, targets, &content)?;
+        let originals = create_in_transaction(&tx, targets, &content, None)?;
         let mut notes = match note.map(str::trim).filter(|note| !note.is_empty()) {
             Some(text) => {
                 let note = plain_libs::serde_json::json!({
                     "type": "MESSAGE",
                     "value": {"text": text, "format": "PLAIN", "items": []}
                 });
-                create_in_transaction(&tx, targets, &note.to_string())?
+                create_in_transaction(&tx, targets, &note.to_string(), None)?
             }
             None => vec![],
         }
@@ -77,6 +102,7 @@ fn create_in_transaction(
     tx: &plain_libs::rusqlite::Transaction<'_>,
     targets: &[(String, String)],
     content: &str,
+    id: Option<&str>,
 ) -> Result<Vec<DChat>> {
     messages::validate_content(content)?;
     let mut chats = Vec::with_capacity(targets.len());
@@ -84,7 +110,8 @@ fn create_in_transaction(
         if !to.is_empty() && !channel.is_empty() {
             bail!("Ambiguous chat target");
         }
-        let mut chat = DChat::new("me", to, channel, content);
+        let id = id.map_or_else(crate::features::record_id::generate, str::to_owned);
+        let mut chat = DChat::with_id(id, "me", to, channel, content);
         if !channel.is_empty() || (!to.is_empty() && to != "local") {
             chat.status = ChatStatus::Pending;
         }
@@ -143,16 +170,7 @@ pub fn update(
         }
 
         let mut next = content["value"].clone();
-        let urls = if next["format"] == "PLAIN" {
-            crate::features::chat::link_preview::extract_urls(next["text"].as_str().unwrap_or_default())
-        } else {
-            Vec::new()
-        };
-        if let Some(previews) = previous["linkPreviews"].as_array() {
-            next["linkPreviews"] = Value::Array(previews.iter().filter(|preview| {
-                preview["url"].as_str().is_some_and(|url| urls.iter().any(|candidate| candidate == url))
-            }).cloned().collect());
-        }
+        retain_matching_previews(&mut next, previous);
         let mut content = old.clone();
         content["value"] = next;
         if content == old {
@@ -182,6 +200,57 @@ pub fn update(
     });
     content_refs::finish(result, staged)
 }
+fn retain_matching_previews(next: &mut Value, previous: &Value) {
+    let urls = if next["format"] == "PLAIN" {
+        crate::features::chat::link_preview::extract_urls(next["text"].as_str().unwrap_or_default())
+    } else {
+        Vec::new()
+    };
+    if let Some(previews) = previous["linkPreviews"].as_array() {
+        next["linkPreviews"] = Value::Array(previews.iter().filter(|preview| {
+            preview["url"].as_str().is_some_and(|url| urls.iter().any(|candidate| candidate == url))
+        }).cloned().collect());
+    }
+}
+
+pub fn update_received(
+    db: &Db,
+    from_id: &str,
+    id: &str,
+    text: Option<&str>,
+    format: Option<&str>,
+) -> Result<(DChat, bool)> {
+    db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let mut row = tx.query_row(
+            &format!("SELECT {CHAT_COLS} FROM chats WHERE id=?1 AND from_id=?2 AND to_id='me' AND channel_id IS NULL"),
+            params![id, from_id], row_to_chat,
+        ).optional()?.ok_or_else(|| plain_libs::anyhow::anyhow!("Message unavailable"))?;
+        let previous: Value = plain_libs::serde_json::from_str(&row.content)?;
+        if previous["type"] != "MESSAGE" {
+            bail!("Only chat messages can be updated");
+        }
+        let mut content = previous.clone();
+        if let Some(text) = text {
+            content["value"]["text"] = text.into();
+        }
+        if let Some(format) = format {
+            content["value"]["format"] = format.into();
+        }
+        retain_matching_previews(&mut content["value"], &previous["value"]);
+        if content == previous {
+            return Ok((row, false));
+        }
+        row.content = content.to_string();
+        messages::validate_content(&row.content)?;
+        row.updated_at = now_iso();
+        tx.execute("UPDATE chats SET content=?2,updated_at=?3 WHERE id=?1",
+            params![id, row.content, row.updated_at])?;
+        tx.commit()?;
+        Ok((row, true))
+    })
+}
+
 pub fn receive(
     db: &Db,
     actor: &str,
@@ -229,8 +298,8 @@ pub fn receive(
             tx.commit()?;
             return Ok(None);
         }
-        let chat = DChat::new(
-            from_id, if channel.is_some() { "" } else { "me" },
+        let chat = DChat::with_id(
+            message_id.to_owned(), from_id, if channel.is_some() { "" } else { "me" },
             channel.as_ref().map_or("", |channel| channel.id.as_str()), content,
         );
         tx.execute("INSERT INTO chats(id,from_id,to_id,channel_id,content,status,status_data,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",

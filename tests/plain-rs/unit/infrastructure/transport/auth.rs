@@ -185,7 +185,7 @@ fn authenticate_channel_decrypts_the_binary_body_and_checks_the_inner_signature(
     security::bootstrap(&prefs).unwrap();
     let recipient = security::encryption_public_key(&prefs).unwrap();
     let receive = |body: &[u8]| super::authenticate(&db, &prefs, "peer-a", "channel", body);
-    let wire = crate::infrastructure::transport::contract::chat_item_request("{}").unwrap();
+    let wire = crate::infrastructure::transport::contract::chat_item_request(r#"{"type":"MESSAGE","value":{"text":"fixture","format":"PLAIN","items":[]}}"#).unwrap();
     let seal = |key: &[u8; 32], intended: &str| {
         let mut request: SignedEnvelope = plain_libs::serde_json::from_str(&wire).unwrap();
         request.message_id = Some("message-id".into());

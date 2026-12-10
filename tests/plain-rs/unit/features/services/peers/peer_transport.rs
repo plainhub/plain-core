@@ -278,10 +278,10 @@ async fn queued_ble_chat_does_not_sign_or_send_until_its_slot_opens() {
     let dispatch = |peer| PeerDispatch { peer, client_id: &actor, channel_id: "", key: &[7; 32], signing_key: &signing_key, message_id: None };
     let first_dispatch = dispatch(&first);
     let second_dispatch = dispatch(&second);
-    let mut a = std::pin::pin!(send_chat(&state, &first_dispatch, || crate::infrastructure::transport::contract::chat_item_request("first"), Attempt::Automatic));
+    let mut a = std::pin::pin!(send_chat(&state, &first_dispatch, || crate::infrastructure::transport::contract::chat_item_request(r#"{"type":"MESSAGE","value":{"text":"first","format":"PLAIN","items":[]}}"#), Attempt::Automatic));
     let mut b = std::pin::pin!(send_chat(&state, &second_dispatch, || {
         signed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        crate::infrastructure::transport::contract::chat_item_request("second")
+        crate::infrastructure::transport::contract::chat_item_request(r#"{"type":"MESSAGE","value":{"text":"second","format":"PLAIN","items":[]}}"#)
     }, Attempt::Automatic));
     macro_rules! pending {
         ($send:ident) => {

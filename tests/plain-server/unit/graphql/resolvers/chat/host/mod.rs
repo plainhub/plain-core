@@ -28,7 +28,7 @@ async fn local_messages_edit_forward_and_clear_through_native_executor() {
     let mut events = state.events.subscribe();
     let result = execute(
         &server,
-        r#"mutation { sendChatItems(targets:["peer:local"], content:{message:{text:"original"}}) {id status content { ... on ChatMessageContent { __typename text format items { type attachment { id uri fileName size width height durationMs summary } } } ... on ChatShareContent { __typename shareId urlToken peerInfo { id ip port } name itemCount totalSize expiresAt } }} }"#
+        r#"mutation { sendChatItems(id:"01933aa4-5400-7a00-8000-000000000005",targets:["peer:local"], content:{message:{text:"original"}}) {id status content { ... on ChatMessageContent { __typename text format items { type attachment { id uri fileName size width height durationMs summary } } } ... on ChatShareContent { __typename shareId urlToken peerInfo { id ip port } name itemCount totalSize expiresAt } }} }"#
             .into(),
     )
     .await;
@@ -54,7 +54,7 @@ async fn local_messages_edit_forward_and_clear_through_native_executor() {
     execute(
         &server,
         format!(
-            r#"mutation {{ forwardChatItems(id:{}, targets:["peer:local"]) {{id status}} }}"#,
+            r#"mutation {{ forwardChatItem(id:{}, targets:["peer:local"]) {{id status}} }}"#,
             json!(id)
         ),
     )
@@ -112,7 +112,7 @@ async fn update_chat_item_replaces_attachments_and_rejects_invalid_changes() {
     let store = plain_rs::features::files::app_files::FileStore::new(state.db.clone(), dir.path().into());
     let file = store.import(source, "update.txt".into(), "text/plain".into(), false).await.unwrap();
     let fid = format!("fid:{}", file.real_path.rsplit('/').next().unwrap());
-    let seed = execute(&server, r#"mutation { sendChatItems(targets:["peer:local"], content:{message:{text:"before"}}) {id} }"#.into()).await;
+    let seed = execute(&server, r#"mutation { sendChatItems(id:"01933aa4-5400-7a00-8000-000000000006",targets:["peer:local"], content:{message:{text:"before"}}) {id} }"#.into()).await;
     let id = seed["sendChatItems"][0]["id"].as_str().unwrap();
 
     let document = "mutation($id: ID!, $content: ChatContentInput!) { updateChatItem(id:$id,content:$content) { id content { ... on ChatMessageContent { text items { type attachment { uri } } } } } }";
@@ -131,7 +131,7 @@ async fn update_chat_item_replaces_attachments_and_rejects_invalid_changes() {
     let mut events = state.events.subscribe();
     for (id, content, error) in [
         (id, json!({"message":{"text":" "}}), "Chat message requires text or an attachment"),
-        (id, json!({"share":{"shareId":"share","urlToken":"token","name":"fixture","peerInfo":{"id":"peer","ip":"192.0.2.1","port":8443}}}), "Only chat messages can be updated"),
+        (id, json!({"share":{"shareId":"share"}}), "Only chat messages can be updated"),
         (id, json!({"message":{"text":"after","items":[{"type":"FILE","attachment":{"id":"fixture","uri":"fid:missing","size":7}}]}}), "Unknown app file reference"),
         (received.id.as_str(), json!({"message":{"text":"not permitted"}}), "Only messages sent by this device can be updated"),
     ] {
@@ -166,7 +166,7 @@ async fn prepared_files_retain_metadata_and_message_owners_after_import_cleanup(
     let first = execute(
         &server,
         format!(
-            r#"mutation {{ sendChatItems(targets:["peer:local"], content:{}) {{id content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }} status}} }}"#,
+            r#"mutation {{ sendChatItems(id:"01933aa4-5400-7a00-8000-000000000007",targets:["peer:local"], content:{}) {{id content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }} status}} }}"#,
             content_input(&content)
         ),
     )
@@ -175,16 +175,16 @@ async fn prepared_files_retain_metadata_and_message_owners_after_import_cleanup(
     execute(
         &server,
         format!(
-            r#"mutation {{ forwardChatItems(id:{}, targets:["peer:local"]) {{id}} }}"#,
+            r#"mutation {{ forwardChatItem(id:{}, targets:["peer:local"]) {{id}} }}"#,
             json!(id)
         ),
     )
     .await;
     let forwarded = execute(
         &server,
-        format!(r#"mutation {{ forwardChatItems(id:{}, targets:["peer:local","peer:local"]) {{id content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }}}} }}"#, json!(id)),
+        format!(r#"mutation {{ forwardChatItem(id:{}, targets:["peer:local","peer:local"]) {{id content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }}}} }}"#, json!(id)),
     ).await;
-    for row in forwarded["forwardChatItems"].as_array().unwrap() {
+    for row in forwarded["forwardChatItem"].as_array().unwrap() {
         assert_eq!(row["content"], first["sendChatItems"][0]["content"]);
     }
     store.release(file.id.clone()).await.unwrap();
@@ -212,7 +212,7 @@ async fn long_text_remains_text_and_invalid_targets_are_rejected() {
     let result = execute(
         &server,
         format!(
-            r#"mutation {{sendChatItems(targets:["peer:local"], content:{}) {{content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }}}}}}"#,
+            r#"mutation {{sendChatItems(id:"01933aa4-5400-7a00-8000-000000000008",targets:["peer:local"], content:{}) {{content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }}}}}}"#,
             content_input(&json!({"type":"MESSAGE","value":{"format":"PLAIN","items":[],"text":text}}).to_string())
         ),
     )
@@ -225,7 +225,7 @@ async fn long_text_remains_text_and_invalid_targets_are_rejected() {
     let rejected = server
         .graphql_executor()
         .execute(Request::new(
-            r#"mutation { sendChatItems(targets:["channel:"], content:{message:{text:"bad"}}) {id} }"#,
+            r#"mutation { sendChatItems(id:"01933aa4-5400-7a00-8000-000000000009",targets:["channel:"], content:{message:{text:"bad"}}) {id} }"#,
         ))
         .await;
     assert!(!rejected.errors.is_empty());
@@ -321,7 +321,7 @@ async fn batch_forward_uses_current_content_and_owns_each_creation_event() {
     let state = server.runtime_state();
     let source = execute(
         &server,
-        r#"mutation { sendChatItems(targets:["peer:local"], content:{message:{text:"old"}}) {id} }"#.into(),
+        r#"mutation { sendChatItems(id:"01933aa4-5400-7a00-8000-000000000010",targets:["peer:local"], content:{message:{text:"old"}}) {id} }"#.into(),
     )
     .await;
     let id = source["sendChatItems"][0]["id"].as_str().unwrap();
@@ -335,8 +335,8 @@ async fn batch_forward_uses_current_content_and_owns_each_creation_event() {
     .await;
     let mut events = state.events.subscribe();
     let (_generation, mut host_requests) = crate::test_support::HostRequests::connect(&state.host);
-    let result = execute(&server, format!(r#"mutation {{ forwardChatItems(id:{}, targets:["peer:local","peer:local"]) {{id content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }} status}} }}"#, json!(id))).await;
-    let rows = result["forwardChatItems"].as_array().unwrap();
+    let result = execute(&server, format!(r#"mutation {{ forwardChatItem(id:{}, targets:["peer:local","peer:local"]) {{id content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }} status}} }}"#, json!(id))).await;
+    let rows = result["forwardChatItem"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert_ne!(rows[0]["id"], rows[1]["id"]);
     for row in rows {
@@ -362,7 +362,7 @@ async fn batch_forward_uses_current_content_and_owns_each_creation_event() {
         let result = server
             .graphql_executor()
             .execute(Request::new(format!(
-                "mutation {{ forwardChatItems(id:{}, targets:{}) {{id}} }}",
+                "mutation {{ forwardChatItem(id:{}, targets:{}) {{id}} }}",
                 json!(source),
                 json!(targets)
             )))
@@ -371,10 +371,10 @@ async fn batch_forward_uses_current_content_and_owns_each_creation_event() {
     }
     let empty = execute(
         &server,
-        r#"mutation { forwardChatItems(id:"missing", targets:[]) {id} }"#.into(),
+        r#"mutation { forwardChatItem(id:"missing", targets:[]) {id} }"#.into(),
     )
     .await;
-    assert_eq!(empty["forwardChatItems"], json!([]));
+    assert_eq!(empty["forwardChatItem"], json!([]));
     assert_eq!(state.db.get_all_chats().len(), 3);
     assert!(events.try_recv().is_err());
     server.shutdown().await;

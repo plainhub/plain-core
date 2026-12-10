@@ -9,6 +9,15 @@ pub fn generate() -> String {
     from_unix_millis(millis).to_string()
 }
 
+pub fn parse(value: &str) -> Option<Uuid> {
+    if value.len() != 36 {
+        return None;
+    }
+    let id = Uuid::parse_str(value).ok()?;
+    let bytes = id.as_bytes();
+    (bytes[6] >> 4 == 7 && bytes[8] & 0xc0 == 0x80).then_some(id)
+}
+
 fn from_unix_millis(millis: u64) -> Uuid {
     let mut bytes = *Uuid::new_v4().as_bytes();
     bytes[..6].copy_from_slice(&millis.to_be_bytes()[2..]);

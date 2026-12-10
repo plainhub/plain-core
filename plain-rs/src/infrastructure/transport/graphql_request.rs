@@ -85,12 +85,7 @@ impl SignedEnvelope {
 pub struct RequestId(Uuid);
 impl RequestId {
     pub fn parse(value: &str) -> Option<Self> {
-        if value.len() != 36 {
-            return None;
-        }
-        let id = Uuid::parse_str(value).ok()?;
-        let bytes = id.as_bytes();
-        (bytes[6] >> 4 == 7 && bytes[8] & 0xc0 == 0x80).then_some(Self(id))
+        crate::features::record_id::parse(value).map(Self)
     }
     pub fn timestamp(self) -> i64 {
         let mut bytes = [0; 8];

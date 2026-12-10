@@ -56,6 +56,12 @@ pub struct ChatMessageAttachmentInput {
     pub attachment: ChatAttachmentInput,
 }
 
+impl From<ChatMessageAttachmentInput> for ChatMessageAttachment {
+    fn from(item: ChatMessageAttachmentInput) -> Self {
+        Self { kind: item.kind, attachment: item.attachment.into() }
+    }
+}
+
 #[derive(InputObject)]
 pub struct ChatMessageInput {
     pub text: Option<String>,
@@ -73,10 +79,7 @@ impl From<ChatMessageInput> for ChatMessageContent {
             items: value
                 .items
                 .into_iter()
-                .map(|item| ChatMessageAttachment {
-                    kind: item.kind,
-                    attachment: item.attachment.into(),
-                })
+                .map(Into::into)
                 .collect(),
             link_previews: Vec::new(),
         }
@@ -84,7 +87,8 @@ impl From<ChatMessageInput> for ChatMessageContent {
 }
 
 #[derive(InputObject)]
-pub struct ChatShareInput {
+#[graphql(name = "ChatShareInput")]
+pub struct PeerChatShareInput {
     pub share_id: ID,
     pub url_token: String,
     pub peer_info: ChatSharePeerInput,
@@ -95,8 +99,8 @@ pub struct ChatShareInput {
     pub total_size: Long,
     pub expires_at: Option<Instant>,
 }
-impl From<ChatShareInput> for ChatShareContent {
-    fn from(value: ChatShareInput) -> Self {
+impl From<PeerChatShareInput> for ChatShareContent {
+    fn from(value: PeerChatShareInput) -> Self {
         Self {
             share_id: value.share_id,
             url_token: value.url_token,
@@ -110,18 +114,13 @@ impl From<ChatShareInput> for ChatShareContent {
 }
 
 #[derive(InputObject)]
+pub struct ChatShareInput {
+    pub share_id: ID,
+}
+
+#[derive(InputObject)]
 #[graphql(oneof)]
 pub struct ChatContentInput {
     pub message: Option<ChatMessageInput>,
     pub share: Option<ChatShareInput>,
-}
-
-impl ChatContentInput {
-    pub fn content(self) -> plain_graphql::Result<ChatContent> {
-        match (self.message, self.share) {
-            (Some(value), None) => Ok(ChatContent::Message(value.into())),
-            (None, Some(value)) => Ok(ChatContent::Share(value.into())),
-            _ => Err("Exactly one chat content field required".into()),
-        }
-    }
 }

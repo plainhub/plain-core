@@ -26,9 +26,13 @@ pub struct DChat {
 
 impl DChat {
     pub fn new(from_id: &str, to_id: &str, channel_id: &str, content: &str) -> Self {
+        Self::with_id(crate::features::record_id::generate(), from_id, to_id, channel_id, content)
+    }
+
+    pub(crate) fn with_id(id: String, from_id: &str, to_id: &str, channel_id: &str, content: &str) -> Self {
         let now = now_iso();
         Self {
-            id: crate::features::record_id::generate(),
+            id,
             from_id: from_id.to_string(),
             to_id: to_id.to_string(),
             channel_id: (!channel_id.is_empty()).then(|| channel_id.to_owned()),

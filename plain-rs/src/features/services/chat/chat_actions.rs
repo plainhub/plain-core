@@ -21,25 +21,33 @@ pub async fn deliver(state: &CoreRuntime, row: DChat) -> Result<DChat> {
         .chat
         .ok_or_else(|| plain_libs::anyhow::anyhow!("Message removed"))
 }
-pub async fn send_many(
-    state: &CoreRuntime,
-    targets: Vec<String>,
-    content: String,
-) -> Result<Vec<DChat>> {
-    let rows = prepare_send_many(state, &targets, &content)?;
-    deliver_many(state, rows).await
+pub async fn sync_private_edit(state: &CoreRuntime, chat: &DChat) -> Result<()> {
+    use crate::infrastructure::db::chat_store::peers;
+    use crate::infrastructure::transport::contract::peer_request;
+    let peer = peers::get(&state.db, &chat.to_id)?
+        .ok_or_else(|| plain_libs::anyhow::anyhow!("Peer unavailable"))?;
+    let key = peer.outgoing_key("").map_err(plain_libs::anyhow::Error::msg)?;
+    let content: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(&chat.content)?;
+    let request = peer_request(
+        "mutation UpdateChatItem($id: ID!, $content: ChatContentInput!) { updateChatItem(id: $id, content: $content) { id } }",
+        json!({"id":chat.id, "content":{"message":{"text":content["value"]["text"].as_str().unwrap_or(""), "format":content["value"]["format"]}}}),
+    ).map_err(plain_libs::anyhow::Error::msg)?;
+    let reply = crate::features::services::peers::peer_transport::send(state, &peer, "", &key, &request)
+        .await.map_err(plain_libs::anyhow::Error::msg)?;
+    if let Some(error) = reply["errors"][0]["message"].as_str() {
+        plain_libs::anyhow::bail!("Peer edit not confirmed: {error}");
+    }
+    ensure!(reply["data"]["updateChatItem"]["id"].as_str() == Some(chat.id.as_str()), "Peer edit not confirmed");
+    Ok(())
 }
 
-pub(super) fn prepare_send_many(
-    state: &CoreRuntime,
-    targets: &[String],
-    content: &str,
-) -> Result<Vec<DChat>> {
-    let targets = validate_targets(targets)?;
-    if targets.is_empty() {
-        return Ok(vec![]);
+pub async fn send_with_id(state: &CoreRuntime, id: &str, target: (String, String), content: &str) -> Result<DChat> {
+    let (row, created) = crate::features::chat::messages::message_lifecycle::create_with_id(&state.db, id, target, content)?;
+    if !created {
+        return Ok(row);
     }
-    crate::features::chat::messages::message_lifecycle::create_many(&state.db, &targets, content)
+    committed(state, &row, events::WS_MESSAGE_CREATED);
+    deliver(state, row).await
 }
 
 pub async fn forward_many(
@@ -89,16 +97,6 @@ async fn deliver_committed_forward(state: &CoreRuntime, row: DChat) -> DChat {
                 .unwrap_or(row)
         }
     }
-}
-
-pub(super) async fn deliver_many(state: &CoreRuntime, rows: Vec<DChat>) -> Result<Vec<DChat>> {
-    for row in &rows {
-        committed(state, row, events::WS_MESSAGE_CREATED);
-    }
-    futures_util::future::join_all(rows.into_iter().map(|row| deliver(state, row)))
-        .await
-        .into_iter()
-        .collect()
 }
 
 pub fn validate_targets(targets: &[String]) -> Result<Vec<(String, String)>> {

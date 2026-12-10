@@ -9,5 +9,3 @@ pub mod chat_delivery;
 pub mod prewarm;
 
 pub mod share_card;
-
-pub mod share_send;

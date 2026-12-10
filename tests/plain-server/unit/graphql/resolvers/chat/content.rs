@@ -12,14 +12,14 @@ fn server(path: &std::path::Path) -> ContentServer {
     )
     .unwrap()
 }
-const SEND: &str = "mutation($content:ChatContentInput!){sendChatItems(targets:[\"peer:local\"],content:$content){id status content{... on ChatMessageContent{__typename text format items{type attachment{id size durationMs}}} ... on ChatShareContent{__typename shareId}} deliveryResults{peerId peerName error}}}";
+const SEND: &str = "mutation($id:ID!,$content:ChatContentInput!){sendChatItems(id:$id,targets:[\"peer:local\"],content:$content){id status content{... on ChatMessageContent{__typename text format items{type attachment{id size durationMs}}} ... on ChatShareContent{__typename shareId}} deliveryResults{peerId peerName error}}}";
 
 #[tokio::test]
 async fn mixed_message_accepts_markdown_and_preserves_attachment_order() {
     let dir = plain_libs::temporary::tempdir().unwrap();
     let server = server(dir.path());
     let response = server.graphql_executor().execute(Request::new(
-        r#"mutation { sendChatItems(targets:["peer:local"], content:{message:{
+        r#"mutation { sendChatItems(id:"01933aa4-5400-7a00-8000-000000000004",targets:["peer:local"], content:{message:{
             text:"**caption**", format:MARKDOWN, items:[
                 {type:IMAGE, attachment:{id:"image",uri:"image.png",size:2}},
                 {type:FILE, attachment:{id:"file",uri:"file.txt",size:3}}
@@ -56,18 +56,27 @@ async fn typed_content_roundtrips_all_kinds_without_changing_stored_envelopes() 
     assert!(item.contains("content: ChatContent!"));
     assert!(item.contains("deliveryResults: [ChatDeliveryResult!]!"));
     assert!(!item.contains("statusData"));
+    let path = dir.path().join("fixture.txt");
+    std::fs::write(&path, b"fixture").unwrap();
+    let response = server.graphql_executor().execute(
+        Request::new("mutation($input:ShareInput!){createShare(input:$input){id}}")
+            .variables(Variables::from_json(json!({"input":{"name":"Share","password":"","readOnly":true,
+                "data":[{"virtualPath":"/fixture.txt","realPath":path,"isDir":false}]}}))),
+    ).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let share_id = response.data.into_json().unwrap()["createShare"]["id"].clone();
     for (input, kind, typename) in [
         (json!({"message":{"text":"Hello"}}), "MESSAGE", "ChatMessageContent"),
         (json!({"message":{"items":[{"type":"FILE","attachment":{"id":"doc","uri":"doc.txt","size":3}}]}}), "MESSAGE", "ChatMessageContent"),
         (
-            json!({"share":{"shareId":"share","urlToken":"token","peerInfo":{"id":"peer","ip":"example.org","port":443},"name":"Share","itemCount":0,"totalSize":0}}),
+            json!({"share":{"shareId":share_id}}),
             "SHARE",
             "ChatShareContent",
         ),
     ] {
         let response = server
             .graphql_executor()
-            .execute(Request::new(SEND).variables(Variables::from_json(json!({"content":input.clone()}))))
+            .execute(Request::new(SEND).variables(Variables::from_json(json!({"id":plain_rs::features::record_id::generate(),"content":input.clone()}))))
             .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         let data = response.data.into_json().unwrap();
@@ -107,7 +116,7 @@ async fn invalid_oneof_and_legacy_string_inputs_are_rejected_before_effects() {
     ] {
         let response = server
             .graphql_executor()
-            .execute(Request::new(SEND).variables(Variables::from_json(json!({"content":input.clone()}))))
+            .execute(Request::new(SEND).variables(Variables::from_json(json!({"id":plain_rs::features::record_id::generate(),"content":input.clone()}))))
             .await;
         assert!(!response.errors.is_empty(), "accepted invalid input: {input}");
         assert!(server.runtime_state().db.get_all_chats().is_empty());
@@ -178,5 +187,31 @@ async fn delivery_results_preserve_success_failure_and_empty_information() {
     let data = response.data.into_json().unwrap();
     assert_eq!(data["chatItem"]["status"], "FAILED");
     assert_eq!(data["chatItem"]["deliveryResults"], json!([]));
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn caller_id_is_the_stored_id_and_cannot_create_a_second_message() {
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let server = server(dir.path());
+    let executor = server.graphql_executor();
+    let id = "01933aa4-5400-7a00-8000-000000000101";
+    let send = |id: &str, targets: &[&str], text: &str| Request::new(
+        "mutation($id:ID!,$targets:[String!]!,$content:ChatContentInput!){sendChatItems(id:$id,targets:$targets,content:$content){id}}"
+    ).variables(Variables::from_json(json!({"id":id,"targets":targets,"content":{"message":{"text":text}}})));
+    let first = executor.execute(send(id, &["peer:local"], "标题")).await;
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let expected = json!({"sendChatItems":[{"id":id}]});
+    assert_eq!(first.data.into_json().unwrap(), expected);
+    let retry = executor.execute(send(id, &["peer:local"], "标题")).await;
+    assert!(retry.errors.is_empty(), "{:?}", retry.errors);
+    assert_eq!(retry.data.into_json().unwrap(), expected);
+    assert!(!executor.execute(send(id, &["peer:local"], "different")).await.errors.is_empty());
+    assert!(!executor.execute(send(id, &["peer:local", "peer:other"], "标题")).await.errors.is_empty());
+    let rows = server.runtime_state().db.get_all_chats();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id);
+    assert_eq!(plain_libs::serde_json::from_str::<Value>(&rows[0].content).unwrap(),
+        json!({"type":"MESSAGE","value":{"text":"标题","format":"PLAIN","items":[]}}));
     server.shutdown().await;
 }
