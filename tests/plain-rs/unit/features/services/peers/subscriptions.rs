@@ -162,7 +162,7 @@ async fn request_limit_fills_exactly_one_mib_encrypted_frame() {
 
 #[test]
 fn terminal_is_not_replayed_even_when_selected_through_alias_and_fragment() {
-    let query = "subscription Media { contentChanged } subscription Shell { ...Fields } fragment Fields on PublicSubscription { shell: terminal(cols: 80, rows: 24) { type } }";
+    let query = "subscription Media { peersChanged } subscription Shell { ...Fields } fragment Fields on PublicSubscription { shell: terminal(cols: 80, rows: 24) { type } }";
     let selected = |name| ClientMessage::Subscribe {
         id: "fixture".into(),
         payload: plain_graphql::Request::new(query).operation_name(name),

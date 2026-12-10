@@ -233,8 +233,6 @@ impl MediaActions {
                 .await?;
             if let Some(paths) = &mut done {
                 paths.extend(result.completed_paths);
-            } else if result.affected_count > 0 {
-                self.notify_content_changed();
             }
             affected = affected.checked_add(result.affected_count)
                 .ok_or_else(|| plain_libs::anyhow::Error::msg("Media action count overflow"))?;
@@ -262,10 +260,6 @@ impl MediaActions {
             plain_libs::anyhow::bail!("Media provider did not complete the selected file operation");
         }
         Ok(())
-    }
-
-    fn notify_content_changed(&self) {
-        let _ = self.events.send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
     }
 
     async fn apply(

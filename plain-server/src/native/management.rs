@@ -162,17 +162,13 @@ impl NativeManagement {
 
     async fn certificate(&self, command: plain_libs::serde_json::Value) -> Result<Vec<u8>, String> {
         self.state.native_client_id()?;
-        let signature =
-            plain_rs::infrastructure::tls_identity::server_action(&self.state, command).await?;
-        self.content_changed();
-        Ok(signature)
+        plain_rs::infrastructure::tls_identity::server_action(&self.state, command).await
     }
 
     pub fn create_session(&self, name: String) -> Result<NativeSession, String> {
         self.state.native_client_id()?;
         let session = plain_rs::features::services::sessions::create(&self.state, name)
             .map_err(|error| error.to_string())?;
-        self.content_changed();
         Ok(NativeSession {
             client_id: session.client_id,
             token: session.token,
@@ -247,26 +243,22 @@ impl NativeManagement {
 
     pub async fn start_app_update_download(&self) -> Result<AppUpdateDownload, String> {
         self.state.native_client_id()?;
-        let result = plain_rs::features::services::settings::update_download::execute(
+        plain_rs::features::services::settings::update_download::execute(
             &self.state,
             plain_rs::features::services::settings::update_download::Command::Start,
         )
         .await
-        .map_err(|error| error.to_string())?;
-        self.content_changed();
-        Ok(result)
+        .map_err(|error| error.to_string())
     }
 
     pub async fn cancel_app_update_download(&self) -> Result<AppUpdateDownload, String> {
         self.state.native_client_id()?;
-        let result = plain_rs::features::services::settings::update_download::execute(
+        plain_rs::features::services::settings::update_download::execute(
             &self.state,
             plain_rs::features::services::settings::update_download::Command::Cancel,
         )
         .await
-        .map_err(|error| error.to_string())?;
-        self.content_changed();
-        Ok(result)
+        .map_err(|error| error.to_string())
     }
 
     pub async fn check_app_update(&self, automatic: bool) -> Result<AppUpdateStatus, String> {
@@ -274,13 +266,6 @@ impl NativeManagement {
         plain_rs::features::services::settings::updates::check(&self.state, automatic)
             .await
             .map_err(|error| error.to_string())
-    }
-
-    fn content_changed(&self) {
-        let _ = self
-            .state
-            .events
-            .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
     }
 }
 

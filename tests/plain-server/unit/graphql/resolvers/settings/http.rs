@@ -141,10 +141,15 @@ async fn wifi_aware_preference_is_writable_over_authenticated_remote_access() {
 async fn remote_settings_authentication_device_isolation_and_disable_reply() {
     let (_a, first, headers) = device(false);
     let (_b, second, other) = device(false);
+    let mut events = first.runtime_state().events.subscribe();
     let (status, result) = call(first.runtime_state(), &headers, r#"mutation{font:setPref(key:"editor_font_size",value:20) interval:setPref(key:"feed_auto_refresh_interval",value:3600)}"#).await;
     assert_eq!(status, StatusCode::OK);
     assert!(result.get("errors").is_none(), "{result}");
     assert_eq!(result["data"]["font"], true);
+    let schedule_updates = std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| event.event_type == "FEED_SCHEDULE_CHANGED")
+        .count();
+    assert_eq!(schedule_updates, 1);
     let (_, result) = call(
         first.runtime_state(),
         &headers,

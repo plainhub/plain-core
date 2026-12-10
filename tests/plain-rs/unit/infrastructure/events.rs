@@ -54,7 +54,7 @@ fn public_pairing_success_drops_malformed_and_binary_payloads() {
 fn public_projection_keeps_regular_text_and_binary_buffers_and_excludes_internal_events() {
     let payload = "not necessarily json".to_string();
     let pointer = payload.as_ptr();
-    let event = WsEvent::targeted("CONTENT_CHANGED", payload, "client")
+    let event = WsEvent::targeted("PEER_UPDATED", payload, "client")
         .into_public()
         .unwrap();
     assert_eq!(event.payload, "not necessarily json");

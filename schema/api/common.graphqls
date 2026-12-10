@@ -230,7 +230,6 @@ type Subscription {
 	dlnaSenderChanged: DlnaSenderState!
 	deviceNameUpdated: String!
 	accessUpdated: Boolean!
-	contentChanged: Boolean!
 	clipboardHistoryChanged: Boolean!
 	clipboardChanged: ClipboardChange!
 	screenMirrorState: MirrorState!
@@ -244,6 +243,7 @@ type Subscription {
 	messagesUpdated: [ChatItem!]!
 	messagesDeleted: String!
 	actionFinished: ActionCompletion!
+	audioQueueChanged: Boolean!
 	mediaUpdated: MediaChange!
 	fileIndexScanProgressUpdated: FileIndexScanProgress!
 	bookmarksUpdated: [Bookmark!]!

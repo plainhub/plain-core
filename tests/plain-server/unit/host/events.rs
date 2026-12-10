@@ -25,7 +25,7 @@ async fn native_events_enforce_direction_and_reconcile_lag() {
         "MESSAGE_CREATED",
         "SMS_SEND_RESULT",
         "PAIRING_COMPLETED",
-        "CONTENT_CHANGED",
+        "PEER_UPDATED",
         "CLIPBOARD_CHANGED",
         "UNKNOWN_EVENT",
         "IMAGE_INDEX_ERROR_REPORTED",
@@ -199,7 +199,7 @@ async fn replaced_hosts_discard_requests_and_events_already_in_the_queue() {
     server
         .runtime_state()
         .events
-        .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()))
+        .send(WsEvent::broadcast("PEER_UPDATED", "{}".into()))
         .unwrap();
     let replacement = server.host_events().unwrap();
     assert!(original.next_request().await.is_none());

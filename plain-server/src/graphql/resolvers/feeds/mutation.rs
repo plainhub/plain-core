@@ -65,6 +65,7 @@ impl FeedMutation {
 
     fn import_feeds(&self, ctx: &Context<'_>, content: String) -> GqlResult<bool> {
         plain_rs::features::feeds::import_opml(ctx.data::<Arc<Db>>()?, &content)?;
+        sync_service(ctx)?.schedule_changed();
         Ok(true)
     }
 

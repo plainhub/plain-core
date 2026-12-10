@@ -142,7 +142,7 @@ async fn closing_a_session_releases_a_blocked_event_producer() {
     };
     let spec = plain_rs::infrastructure::protocols::graphql::events::EVENTS
         .iter()
-        .find(|spec| spec.field == "contentChanged")
+        .find(|spec| spec.field == "peersChanged")
         .unwrap();
     let scope = NativeRequestScope::default();
     for _ in 0..64 {

@@ -39,9 +39,9 @@ async fn completion_fact_dispatches_once_and_never_rebroadcasts_the_platform_eve
             .await
             .unwrap()
     );
-    assert_eq!(events.try_recv().unwrap().event_type, "CONTENT_CHANGED");
     assert!(events.try_recv().is_err());
     let mut requests = responder.await.unwrap();
+    assert_eq!(requests.try_recv().unwrap()["method"], "audioLibraryRefresh");
     assert!(
         accept(&state, generation, "AUDIO_COMPLETED_REPORTED", &payload)
             .await

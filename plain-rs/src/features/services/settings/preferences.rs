@@ -148,6 +148,14 @@ impl<'a> Preferences<'a> {
         if changed {
             if let Some(events) = self.events {
                 let _ = events.send(WsEvent::broadcast("PREFS_UPDATED", "{}".into()));
+                if before.feed_auto_refresh != after.feed_auto_refresh
+                    || before.feed_auto_refresh_interval != after.feed_auto_refresh_interval
+                    || before.feed_auto_refresh_only_wifi != after.feed_auto_refresh_only_wifi
+                {
+                    if let Some(state) = self.server {
+                        state.feeds.schedule_changed();
+                    }
+                }
                 if before_media_dirs
                     != self
                         .prefs

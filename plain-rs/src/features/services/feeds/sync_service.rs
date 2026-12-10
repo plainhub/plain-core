@@ -109,6 +109,9 @@ impl SyncService {
             .chain(state.batch.iter().map(|batch| batch.borrow().clone()))
             .collect()
     }
+    pub fn schedule_changed(&self) {
+        let _ = self.events.send(WsEvent::broadcast("FEED_SCHEDULE_CHANGED", String::new()));
+    }
     pub fn notify_snapshot(&self) -> Result<(), String> {
         let _delivery = self.notifications.lock().unwrap();
         self.host.notify(
@@ -325,7 +328,6 @@ impl SyncService {
             fetch_with_retry(|| async {
                 crate::features::services::feeds::sync_feed(
                     &self.db,
-                    &self.events,
                     &feed,
                     assets.as_ref(),
                 )
@@ -347,10 +349,6 @@ impl SyncService {
             None => {
                 state.status = FeedWorkerStatus::Canceled;
                 state.error.clear();
-                let _ = self.events.send(WsEvent::broadcast(
-                    "FEEDS_FETCHED",
-                    plain_libs::serde_json::json!({"feedId":feed.id,"canceled":true}).to_string(),
-                ));
             }
             Some(Ok(())) => {
                 state.status = FeedWorkerStatus::Completed;
@@ -362,7 +360,13 @@ impl SyncService {
             }
         }
         state.revision = self.next_revision();
+        let payload = if state.status == FeedWorkerStatus::Canceled {
+            plain_libs::serde_json::json!({"feedId":feed.id,"canceled":true})
+        } else {
+            plain_libs::serde_json::json!({"feedId":feed.id,"error":state.error})
+        };
         task.state.send_replace(state);
+        let _ = self.events.send(WsEvent::broadcast("FEEDS_FETCHED", payload.to_string()));
         self.notify(&[feed.id.clone()], &[]);
     }
     pub async fn delete(self: &Arc<Self>, id: &str) -> plain_libs::anyhow::Result<bool> {
@@ -382,6 +386,7 @@ impl SyncService {
         let deleted = crate::features::feeds::delete(&self.db, id)?;
         if deleted {
             self.forget(id);
+            self.schedule_changed();
             if let Some(assets) = &self.assets {
                 if let Some(feed) = feed {
                     assets.release(&feed.logo);

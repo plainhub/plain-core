@@ -84,6 +84,7 @@ impl WsEvent {
                 | "PEER_CONNECTIONS_UPDATED"
                 | "IMAGE_INDEX_UPDATED"
                 | "IMAGE_MODELS_UPDATED"
+                | "FEED_SCHEDULE_CHANGED"
                 | "PREFS_UPDATED"
         )
     }

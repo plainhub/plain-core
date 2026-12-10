@@ -80,7 +80,7 @@ async fn scanning_with_300_http_requests_and_page_changes_preserves_the_encrypte
         scan.finish(Ok(())).unwrap();
         for index in 0..300 {
             let id = format!("page-{index}");
-            for message in [json!({"type":"subscribe","id":id,"payload":{"query":"subscription { contentChanged }"}}), json!({"type":"complete","id":id})] {
+            for message in [json!({"type":"subscribe","id":id,"payload":{"query":"subscription { peersChanged }"}}), json!({"type":"complete","id":id})] {
                 let frame = cipher.encode(message.to_string().as_bytes(), &key).unwrap();
                 socket.send(ClientMessage::Binary(frame.into())).await.unwrap();
             }

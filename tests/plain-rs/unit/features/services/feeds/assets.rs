@@ -205,9 +205,8 @@ async fn feed_sync_persists_fid_images_and_logos_without_importing_them_again() 
             &super::super::now(),
         )
         .unwrap();
-        let (events, _) = tokio::sync::broadcast::channel(16);
         let feed = db.feed_get("feed").unwrap().unwrap();
-        super::super::sync_feed(&db, &events, &feed, Some(&assets))
+        super::super::sync_feed(&db, &feed, Some(&assets))
             .await
             .unwrap();
         let stored_feed = db.feed_get("feed").unwrap().unwrap();
@@ -230,7 +229,7 @@ async fn feed_sync_persists_fid_images_and_logos_without_importing_them_again() 
             .unwrap();
         assert_eq!(refreshed.image, entry.image);
         assert!(refreshed.content.contains("Generated complete article"));
-        super::super::sync_feed(&db, &events, &stored_feed, Some(&assets))
+        super::super::sync_feed(&db, &stored_feed, Some(&assets))
             .await
             .unwrap();
         assert_eq!(image_reads.load(Ordering::SeqCst), 1);

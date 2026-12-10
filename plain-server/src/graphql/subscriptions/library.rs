@@ -15,6 +15,9 @@ impl LibrarySubscriptions {
     ) -> Result<BoxStream<'static, Result<ActionCompletion>>> {
         events::stream(ctx, plain_rs::infrastructure::events::ACTION_FINISHED).await
     }
+    async fn audio_queue_changed(&self, ctx: &Context<'_>) -> Result<BoxStream<'static, Result<bool>>> {
+        events::stream(ctx, "AUDIO_QUEUE_CHANGED").await
+    }
     async fn media_updated(
         &self,
         ctx: &Context<'_>,

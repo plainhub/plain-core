@@ -9,7 +9,6 @@ use crate::infrastructure::db::notes_feeds::FeedEntryRow;
 use crate::infrastructure::db::notes_feeds::FeedRow;
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
-use crate::infrastructure::events::WsEvent;
 use plain_libs::chrono::Utc;
 use futures_util::StreamExt;
 use futures_util::stream;
@@ -20,7 +19,6 @@ use plain_libs::utils::xml;
 use plain_libs::utils::xml::Event;
 use plain_libs::utils::xml::StartTag;
 use sha2::{Digest, Sha256};
-use tokio::sync::broadcast;
 
 #[derive(Default)]
 struct ParsedFeed {
@@ -377,7 +375,6 @@ async fn sync_one(db: &Db, feed: &FeedRow, assets: Option<&FeedAssets>) -> Domai
 
 pub(super) async fn sync_feed(
     db: &Db,
-    events: &broadcast::Sender<WsEvent>,
     feed: &FeedRow,
     assets: Option<&FeedAssets>,
 ) -> DomainResult<()> {
@@ -406,10 +403,6 @@ pub(super) async fn sync_feed(
     let stored = FeedError { code, detail };
     let persist = db.feed_set_sync_status(&feed.id, &now(), &stored);
     let detail = persist.err().map(|e| e.to_string()).unwrap_or(stored.detail);
-    let _ = events.send(WsEvent::broadcast(
-        "FEEDS_FETCHED",
-        plain_libs::serde_json::json!({"feedId":feed.id,"error":detail}).to_string(),
-    ));
     if detail.is_empty() {
         Ok(())
     } else {

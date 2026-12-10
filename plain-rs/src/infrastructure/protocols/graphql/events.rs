@@ -74,15 +74,6 @@ pub const EVENTS: &[EventSpec] = &[
         capability: None,
     },
     EventSpec {
-        field: "contentChanged",
-        event: "CONTENT_CHANGED",
-        aliases: &[],
-        invalidation: true,
-        selection: "",
-        access: &[],
-        capability: None,
-    },
-    EventSpec {
         field: "screenMirrorState",
         event: "SCREEN_MIRRORING",
         aliases: &[],
@@ -179,6 +170,15 @@ pub const EVENTS: &[EventSpec] = &[
         invalidation: false,
         selection: "{ confirmationId success }",
         access: &[],
+        capability: None,
+    },
+    EventSpec {
+        field: "audioQueueChanged",
+        event: "AUDIO_QUEUE_CHANGED",
+        aliases: &[],
+        invalidation: true,
+        selection: "",
+        access: &[AccessFeature::Audio],
         capability: None,
     },
     EventSpec {

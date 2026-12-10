@@ -589,7 +589,7 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
 }
 
 #[tokio::test]
-async fn android_provider_restore_notifies_content_once() {
+async fn android_provider_restore_notifies_video_once() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let trashed = root.join(".trash-storage/.trashed-1799253307-clip.mp4");
@@ -671,14 +671,14 @@ async fn android_provider_restore_notifies_content_once() {
         }
     }
     assert_eq!(videos, 1, "the video library still needs its own update");
-    assert_eq!(content, 1, "a restore task must refresh general content only once");
+    assert_eq!(content, 0);
     worker.abort();
     let _ = worker.await;
     server.shutdown().await;
 }
 
 #[tokio::test]
-async fn trash_and_delete_batches_notify_only_on_completion() {
+async fn trash_and_delete_batches_update_volumes_on_completion() {
     let temp = plain_libs::temporary::tempdir().unwrap();
     let server = ContentServer::open(&temp.path().join("core")).unwrap();
     let native = server.native_graphql().unwrap();
@@ -708,7 +708,7 @@ async fn trash_and_delete_batches_notify_only_on_completion() {
     assert_eq!(trash["trashFiles"]["status"], "DONE", "{trash}");
     let mut trash_updates = 0;
     while let Ok(event) = events.try_recv() {
-        trash_updates += usize::from(event.event_type == "CONTENT_CHANGED");
+        trash_updates += usize::from(event.event_type == plain_rs::infrastructure::events::VOLUME_CHANGED);
     }
     let rows = execute("{trashedFiles(query:\"\",offset:0,limit:10){path}}".to_owned()).await;
     let paths = rows["trashedFiles"].as_array().unwrap().iter()
@@ -719,7 +719,7 @@ async fn trash_and_delete_batches_notify_only_on_completion() {
     assert_eq!(removed["deleteFiles"]["completedPaths"], json!(paths));
     let mut delete_updates = 0;
     while let Ok(event) = events.try_recv() {
-        delete_updates += usize::from(event.event_type == "CONTENT_CHANGED");
+        delete_updates += usize::from(event.event_type == plain_rs::infrastructure::events::VOLUME_CHANGED);
     }
     assert_eq!((trash_updates, delete_updates), (1, 1));
     server.shutdown().await;

@@ -89,7 +89,7 @@ async fn native_subscription_delivers_without_an_http_listener() {
     let scope = NativeRequestScope::default();
     let id = executor.open_subscriptions(scope.clone()).unwrap();
     let session = executor.subscription_session(id).unwrap();
-    session.send(r#"{"type":"subscribe","id":"content","payload":{"query":"subscription { contentChanged }"}}"#).unwrap();
+    session.send(r#"{"type":"subscribe","id":"content","payload":{"query":"subscription { peersChanged }"}}"#).unwrap();
     let ready: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(
         &tokio::time::timeout(std::time::Duration::from_secs(5), session.read())
             .await
@@ -102,7 +102,7 @@ async fn native_subscription_delivers_without_an_http_listener() {
         .runtime_state()
         .events
         .send(plain_rs::infrastructure::events::WsEvent::broadcast(
-            "CONTENT_CHANGED",
+            "PEER_UPDATED",
             "{}".into(),
         ))
         .unwrap();
@@ -114,7 +114,7 @@ async fn native_subscription_delivers_without_an_http_listener() {
     )
     .unwrap();
     assert_eq!(next["id"], "content");
-    assert_eq!(next["payload"]["data"]["contentChanged"], true);
+    assert_eq!(next["payload"]["data"]["peersChanged"], true);
     scope.close();
     assert!(
         tokio::time::timeout(std::time::Duration::from_secs(5), session.read())
@@ -355,7 +355,7 @@ async fn exports_are_queries_and_do_not_notify_content_changes() {
         .execute(Request::new(r#"mutation { createNote(input: { title: "Export fixture", content: "Unchanged" }) { id } }"#))
         .await;
     assert!(created.errors.is_empty(), "{:?}", created.errors);
-    assert_eq!(events.try_recv().unwrap().event_type, "CONTENT_CHANGED");
+    assert!(matches!(events.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
     let exported = executor
         .execute(Request::new(r#"query { exportFeeds exportNotes(query: "") noteCount(query: "") }"#))
         .await;

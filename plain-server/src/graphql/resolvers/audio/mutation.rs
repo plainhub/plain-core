@@ -94,7 +94,7 @@ impl AudioMutation {
                 Ok(start)
             })
             .await?;
-        notify_playback(ctx)?;
+        notify_queue(ctx)?;
         Ok(start.map(item))
     }
 
@@ -110,7 +110,7 @@ impl AudioMutation {
                 Ok(())
             })
             .await?;
-        notify_playback(ctx)?;
+        notify_queue(ctx)?;
         Ok(true)
     }
 
@@ -121,17 +121,19 @@ impl AudioMutation {
     ) -> plain_graphql::Result<bool> {
         let prefs = prefs(ctx).clone();
         let local = is_local(ctx);
-        audio(ctx)?
+        let removed = audio(ctx)?
             .run(move |db, engine| {
                 let current = db.audio_current_file_id().as_deref() == Some(file_id.as_str());
-                domain::remove_queued(db, file_id.as_str())?;
+                let removed = domain::remove_queued(db, file_id.as_str())?;
                 if local && current && domain::get_audio_current(db)?.is_empty() {
                     plain_rs::features::media::audio::commands::clear_engine(db, &prefs, engine)?;
                 }
-                Ok(())
+                Ok(removed)
             })
             .await?;
-        notify_playback(ctx)?;
+        if removed {
+            notify_queue(ctx)?;
+        }
         Ok(true)
     }
 
@@ -147,7 +149,7 @@ impl AudioMutation {
                     domain::enqueue_selecting_if_idle(db, &tracks)
                 })
                 .await?;
-            notify_playback(ctx)?;
+            notify_queue(ctx)?;
             return Ok(true);
         }
         let tracks = search_tracks(ctx, &query, library_sort(ctx)?).await?;
@@ -162,7 +164,7 @@ impl AudioMutation {
                 domain::enqueue_selecting_if_idle(db, &tracks)
             })
             .await?;
-        notify_playback(ctx)?;
+        notify_queue(ctx)?;
         Ok(true)
     }
 
@@ -182,6 +184,7 @@ impl AudioMutation {
                 )
             })
             .await?;
+        notify_queue(ctx)?;
         Ok(true)
     }
 
@@ -270,13 +273,10 @@ impl AudioMutation {
     }
 }
 
-fn notify_playback(ctx: &Context<'_>) -> plain_graphql::Result<()> {
-    let _ = ctx
-        .data::<tokio::sync::broadcast::Sender<plain_rs::infrastructure::events::WsEvent>>()?
-        .send(plain_rs::infrastructure::events::WsEvent::broadcast(
-            "CONTENT_CHANGED",
-            "{}".into(),
-        ));
+fn notify_queue(ctx: &Context<'_>) -> plain_graphql::Result<()> {
+    use plain_rs::infrastructure::events::WsEvent;
+    let events = ctx.data::<tokio::sync::broadcast::Sender<WsEvent>>()?;
+    let _ = events.send(WsEvent::broadcast("AUDIO_QUEUE_CHANGED", String::new()));
     Ok(())
 }
 

@@ -1,8 +1,6 @@
 #[cfg(feature = "core")]
 use crate::server::ServerState;
 use plain_graphql::{ObjectType, Request, Response, Schema, SubscriptionType};
-#[cfg(feature = "core")]
-use plain_rs::infrastructure::events::WsEvent;
 
 /// Where a GraphQL request came from, injected by the adapter that received
 /// it — never by the document or its variables.
@@ -59,7 +57,6 @@ pub struct RequestContext {
     #[cfg(feature = "core")]
     state: Option<ServerState>,
     remote_client_id: Option<String>,
-    notify_changes: bool,
     origin: RequestOrigin,
 }
 impl RequestContext {
@@ -69,7 +66,6 @@ impl RequestContext {
             state: Some(state),
             verified_session: None,
             remote_client_id: None,
-            notify_changes: true,
             origin: RequestOrigin::Local,
         }
     }
@@ -79,7 +75,6 @@ impl RequestContext {
             state,
             verified_session: None,
             remote_client_id: None,
-            notify_changes: false,
             origin: RequestOrigin::Remote,
         }
     }
@@ -198,84 +193,11 @@ pub async fn execute_graphql<
     request: Request,
     context: RequestContext,
 ) -> Response {
-    let changed = context.notify_changes && content_changes(&request);
     let request = match context.prepare(request) {
         Ok(request) => request,
         Err(response) => return error_codes(response),
     };
-    let response = error_codes(schema.execute(request).await);
-    if changed && response.errors.is_empty() {
-        #[cfg(feature = "core")]
-        if let Some(state) = context.state {
-            let _ = state
-                .events
-                .send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
-        }
-    }
-    response
-}
-
-pub(crate) fn content_changes(request: &Request) -> bool {
-    use plain_rs::infrastructure::protocols::graphql::messages::root_fields;
-    use plain_graphql::parser::{
-        parse_query,
-        types::OperationType,
-    };
-    let Ok(document) = parse_query(&request.query) else {
-        return false;
-    };
-    document
-        .operations
-        .iter()
-        .filter(|(name, _)| {
-            request
-                .operation_name
-                .as_deref()
-                .is_none_or(|selected| name.is_some_and(|n| n.as_str() == selected))
-        })
-        .any(|(_, operation)| {
-            if operation.node.ty != OperationType::Mutation {
-                return false;
-            }
-            root_fields(&document, &operation.node).into_iter().any(|(_, field)| {
-                !matches!(field, "setClipboard"
-                    | "deleteClipboardItems"
-                    | "saveMediaPlayProgress"
-                    | "sendChatItems"
-                    | "updateChatItem"
-                    | "forwardChatItem"
-                    | "renameFile"
-                    | "copyFile"
-                    | "moveFile"
-                    | "copyFiles"
-                    | "moveFiles"
-                    | "trashFiles"
-                    | "deleteFiles"
-                    | "restoreFiles"
-                    | "createZip"
-                    | "extractZip"
-                    | "deleteFileTasks"
-                    | "copyFileToDirectory"
-                    | "cacheZipEntry"
-                    | "exportAppLogs"
-                    | "clearAppCache"
-                    | "syncFeeds"
-                    | "startDiscovery"
-                    | "stopDiscovery"
-                    | "deleteMediaItems"
-                    | "trashMediaItems"
-                    | "restoreMediaItems"
-                    | "moveMediaItems"
-                    | "broadcastImageEditorUpdate"
-                    | "setPomodoroRemainingTime"
-                    | "startPomodoro"
-                    | "pausePomodoro"
-                    | "stopPomodoro"
-                    | "terminalInput"
-                    | "terminalResize"
-                )
-            })
-        })
+    error_codes(schema.execute(request).await)
 }
 
 #[cfg(feature = "core")]

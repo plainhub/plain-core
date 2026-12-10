@@ -472,7 +472,8 @@ async fn clearing_empties_the_queue_and_tells_the_player() {
 
     let count = query(&schema, r#"query { audioQueueItemCount(query: "") }"#).await;
     assert_eq!(count["data"]["audioQueueItemCount"], 0, "{count}");
-    assert_eq!(events.try_recv().unwrap().event_type, "CONTENT_CHANGED");
+    assert_eq!(events.try_recv().unwrap().event_type, "AUDIO_QUEUE_CHANGED");
+    assert!(events.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -486,12 +487,21 @@ async fn reordering_writes_the_order_the_client_sent() {
             ("/music/c.mp3", "Gamma", "Three"),
         ],
     );
+    let mut events = schema
+        .data::<tokio::sync::broadcast::Sender<plain_rs::infrastructure::events::WsEvent>>()
+        .unwrap()
+        .subscribe();
+    let invalid = query(&schema, r#"mutation { reorderAudioQueue(mediaIds: ["missing"]) }"#).await;
+    assert!(invalid["errors"].is_array());
+    assert!(events.try_recv().is_err());
     let ok = query(
         &schema,
         r#"mutation { reorderAudioQueue(mediaIds: ["test:/music/c.mp3", "test:/music/a.mp3", "test:/music/b.mp3"]) }"#,
     )
     .await;
     assert_eq!(ok["data"]["reorderAudioQueue"], true);
+    assert_eq!(events.try_recv().unwrap().event_type, "AUDIO_QUEUE_CHANGED");
+    assert!(events.try_recv().is_err());
 
     let items = query(
         &schema,

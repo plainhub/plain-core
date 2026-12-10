@@ -299,10 +299,10 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
     assert_eq!(std::fs::read(&destination).unwrap(), b"replacement");
     assert!(!target.join("saved (1).txt").exists());
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let mut content_changes = 0;
-        while content_changes < 2 {
-            if events.recv().await.unwrap().event_type == "CONTENT_CHANGED" {
-                content_changes += 1;
+        let mut volume_changes = 0;
+        while volume_changes < 2 {
+            if events.recv().await.unwrap().event_type == plain_rs::infrastructure::events::VOLUME_CHANGED {
+                volume_changes += 1;
             }
         }
     })

@@ -1,0 +1,1 @@
+import{s as e}from"./chunk-strutil-BrQ3o-kl.js";import{t}from"./chunk-router-CcRRB8j8.js";import{t as n}from"./chunk-search-BlHx6CpU.js";var r=r=>({viewAll:()=>{t(r,`/feeds`)},viewFeed:i=>{t(r,`/feeds?q=${e(n([{name:`feed_id`,op:``,value:i.id}]))}`)},viewToday:()=>{t(r,`/feeds?q=${e(n([{name:`today`,op:``,value:`true`}]))}`)}});export{r as t};

@@ -16,9 +16,6 @@ impl DeviceSubscriptions {
     async fn access_updated(&self, ctx: &Context<'_>) -> Result<BoxStream<'static, Result<bool>>> {
         events::stream(ctx, "ACCESS_UPDATED").await
     }
-    async fn content_changed(&self, ctx: &Context<'_>) -> Result<BoxStream<'static, Result<bool>>> {
-        events::stream(ctx, "CONTENT_CHANGED").await
-    }
     async fn clipboard_history_changed(
         &self,
         ctx: &Context<'_>,

@@ -241,7 +241,7 @@ async fn native_queries_and_subscriptions_share_a_pinned_route_without_a_local_l
         .unwrap();
     let subscription = executor.subscription_session(handle).unwrap();
     assert_eq!(subscription.scope_id(), scope.id());
-    subscription.send(r#"{"type":"subscribe","id":"content","payload":{"query":"subscription { contentChanged }"}}"#).unwrap();
+    subscription.send(r#"{"type":"subscribe","id":"content","payload":{"query":"subscription { peersChanged }"}}"#).unwrap();
     let ready = tokio::time::timeout(Duration::from_secs(5), subscription.read())
         .await
         .unwrap()
@@ -334,7 +334,7 @@ async fn native_queries_and_subscriptions_share_a_pinned_route_without_a_local_l
         .await
         .unwrap();
     let rejected = executor.subscription_session(rejected_handle).unwrap();
-    rejected.send(r#"{"type":"subscribe","id":"content","payload":{"query":"subscription { contentChanged }"}}"#).unwrap();
+    rejected.send(r#"{"type":"subscribe","id":"content","payload":{"query":"subscription { peersChanged }"}}"#).unwrap();
     assert!(
         tokio::time::timeout(Duration::from_secs(5), rejected.read())
             .await
@@ -365,7 +365,7 @@ async fn native_queries_and_subscriptions_share_a_pinned_route_without_a_local_l
     remote_state
         .events
         .send(plain_rs::infrastructure::events::WsEvent::broadcast(
-            "CONTENT_CHANGED",
+            "PEER_UPDATED",
             "{}".into(),
         ))
         .unwrap();
@@ -375,7 +375,7 @@ async fn native_queries_and_subscriptions_share_a_pinned_route_without_a_local_l
         .unwrap();
     let event: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(&event).unwrap();
     assert_eq!(event["id"], "content");
-    assert_eq!(event["payload"]["data"]["contentChanged"], true);
+    assert_eq!(event["payload"]["data"]["peersChanged"], true);
 
     let moved = start(&dir.path().join("moved"), REMOTE_ID);
     moved.runtime_state().db.session_save(&session).unwrap();

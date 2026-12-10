@@ -99,7 +99,7 @@ pub fn start(state: CoreRuntime) {
                 _ = async {
                     loop {
                         match events.recv().await {
-                            Ok(event) if matches!(event.event_type, "PREFS_UPDATED" | "FEEDS_FETCHED" | "CONTENT_CHANGED") => break,
+                            Ok(event) if matches!(event.event_type, "FEEDS_FETCHED" | "FEED_SCHEDULE_CHANGED") => break,
                             Err(_) => break,
                             _ => {},
                         }

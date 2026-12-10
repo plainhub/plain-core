@@ -91,8 +91,7 @@ async fn all_and_single_requests_share_the_same_in_flight_feed_and_only_emit_fee
         types.push(event.event_type);
     }
     assert!(!types.contains(&"FEED_SYNC_UPDATED"));
-    assert!(types.contains(&"FEEDS_FETCHED"));
-    assert!(!types.contains(&"CONTENT_CHANGED"));
+    assert_eq!(types, ["FEEDS_FETCHED"]);
     service.shutdown().await;
     server.abort();
 }
@@ -249,7 +248,7 @@ async fn permanent_fetch_failures_are_not_retried() {
 
 #[tokio::test]
 async fn deleting_a_feed_cancels_its_fetch_and_stale_schedule_rows_cannot_restart_it() {
-    let (_dir, service, calls, started, release, server, _events) = fixture().await;
+    let (_dir, service, calls, started, release, server, mut events) = fixture().await;
     let stale = service.db.feed_get("feed").unwrap().unwrap();
     service.queue(Some("feed".into())).unwrap();
     started.acquire().await.unwrap().forget();
@@ -263,6 +262,9 @@ async fn deleting_a_feed_cancels_its_fetch_and_stale_schedule_rows_cannot_restar
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(service.db.feed_entry_count("all:true").unwrap(), 0);
     assert!(!service.delete("feed").await.unwrap());
+    let events = std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>();
+    assert_eq!(events.iter().filter(|e| e.event_type == "FEED_SCHEDULE_CHANGED").count(), 1);
+    assert!(events.iter().filter(|e| e.event_type == "FEED_SCHEDULE_CHANGED").all(WsEvent::is_internal));
     service.shutdown().await;
     server.abort();
 }

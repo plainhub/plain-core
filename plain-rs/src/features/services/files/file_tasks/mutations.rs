@@ -64,19 +64,10 @@ impl FileTasks {
         plain_libs::filesystem::deletion::validate(std::path::Path::new(&path))?;
         self.hooks.platform.protect_tree(&path, true).await?;
         self.hooks.platform.authorize(&path, true).await?;
-        let outcome = self.delete_prepared(path).await?;
-        if !outcome.paths.is_empty() {
-            self.notify_content_changed();
-        }
-        Ok(outcome)
+        self.delete_prepared(path).await
     }
     pub async fn delete_many(&self, paths: Vec<String>) -> Result<i32> {
-        let mut done = Vec::new();
-        let result = self.delete_selected(paths, &mut done).await;
-        if !done.is_empty() {
-            self.notify_content_changed();
-        }
-        Ok(result?.try_into()?)
+        Ok(self.delete_selected(paths, &mut Vec::new()).await?.try_into()?)
     }
 
     pub async fn delete_selected(

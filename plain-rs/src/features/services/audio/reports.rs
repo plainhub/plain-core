@@ -79,12 +79,7 @@ pub async fn accept(
                 .await
                 .map_err(|error| error.to_string())?;
             if accepted {
-                let _ = state
-                    .events
-                    .send(crate::infrastructure::events::WsEvent::broadcast(
-                        "CONTENT_CHANGED",
-                        "{}".into(),
-                    ));
+                publish_library_updated(&state.host);
             }
         }
     }

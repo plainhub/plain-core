@@ -625,12 +625,16 @@ async fn media_batches_commit_successes_and_notify_only_confirmed_ids() {
     );
     let mut refreshes = 0;
     while let Ok(event) = events.try_recv() {
-        if event.event_type == "CONTENT_CHANGED" {
-            assert!(!event.is_internal());
+        assert_ne!(event.event_type, "CONTENT_CHANGED");
+        if event.event_type == plain_rs::infrastructure::events::MEDIA_UPDATED {
+            assert!(plain_rs::features::services::files::catalog_events::includes(
+                &event.payload,
+                plain_rs::features::enums::DataType::Video,
+            ));
             refreshes += 1;
         }
     }
-    assert_eq!(refreshes, 1);
+    assert_eq!(refreshes, 2, "both batches contain successful video deletions");
     let remaining = db
         .with_conn(|connection| {
             connection

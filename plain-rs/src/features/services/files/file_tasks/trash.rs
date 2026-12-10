@@ -93,12 +93,7 @@ impl FileTasks {
     }
 
     pub async fn trash_paths(&self, paths: Vec<String>) -> Result<usize> {
-        let mut done = Vec::new();
-        let result = self.trash_paths_with_media_type(paths, None, &mut done).await;
-        if !done.is_empty() {
-            self.notify_content_changed();
-        }
-        result
+        self.trash_paths_with_media_type(paths, None, &mut Vec::new()).await
     }
 
     pub async fn trash_selection(

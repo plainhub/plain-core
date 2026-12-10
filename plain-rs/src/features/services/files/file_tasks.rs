@@ -196,12 +196,7 @@ impl FileTasks {
                 .flatten()
                 .filter_map(|item| item["mediaType"].as_i64().map(|kind| kind as i32)),
         );
-        self.notify_content_changed();
         Ok(())
-    }
-
-    fn notify_content_changed(&self) {
-        let _ = self.events.send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
     }
 
     fn service(&self) -> Result<Arc<Service>> {
@@ -336,11 +331,10 @@ fn file_tasks_changed(events: &broadcast::Sender<WsEvent>) {
 impl Events for Changes {
     fn changed(&self, task: &FileTask) {
         file_tasks_changed(&self.events);
-        if matches!(task.status, FileTaskStatus::Done | FileTaskStatus::Error) {
-            let _ = self.events.send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
-            if !task.completed_ops.is_empty() {
-                let _ = self.events.send(WsEvent::volume_changed());
-            }
+        if matches!(task.status, FileTaskStatus::Done | FileTaskStatus::Error)
+            && !task.completed_ops.is_empty()
+        {
+            let _ = self.events.send(WsEvent::volume_changed());
         }
     }
 }

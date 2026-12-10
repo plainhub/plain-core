@@ -456,14 +456,14 @@ async fn native_main_delete_has_no_host_exchange_and_publishes_each_event_once()
     let response = core.native_graphql().unwrap().execute(plain_graphql::Request::new("mutation Delete($query: String!) { deleteMediaItems(type: DOC, query: $query) { affectedCount } }").variables(plain_graphql::Variables::from_json(plain_libs::serde_json::json!({"query":format!("ids:{id}")})))).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert!(requests.try_recv().is_err());
-    let mut content = 0;
+    let mut updates = 0;
     while let Ok(event) = events.try_recv() {
-        match event.event_type {
-            "CONTENT_CHANGED" => content += 1,
-            _ => {}
+        assert_ne!(event.event_type, "CONTENT_CHANGED");
+        if event.event_type == plain_rs::infrastructure::events::MEDIA_UPDATED {
+            updates += 1;
         }
     }
-    assert_eq!(content, 1);
+    assert_eq!(updates, 1);
     assert!(!Path::new(&stored[0]).exists());
     core.stop_core().await;
 }
