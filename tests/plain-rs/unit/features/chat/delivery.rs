@@ -38,9 +38,9 @@ impl PeerTransport for Transport {
             dispatch.message_id.expect("every delivery uses the saved message ID").into(),
             graphql["requestId"].as_str().unwrap().into(),
         ));
-        let content: Value =
-            plain_libs::serde_json::from_str(graphql["variables"]["content"].as_str().unwrap()).unwrap();
-        assert_eq!(content["type"], "MESSAGE");
+        let message = &graphql["variables"]["content"]["message"];
+        assert_eq!(message["format"], "PLAIN");
+        assert_eq!(message["items"], json!([]));
         if self.change_content {
             self.db
                 .with_conn(|c| {
@@ -90,8 +90,8 @@ async fn attachment_delivery_uses_runtime_credentials_without_a_session_row() {
         async fn message(&self, _: &PeerDispatch<'_>, body: &str) -> std::result::Result<(), String> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let wire: Value = plain_libs::serde_json::from_str(body).unwrap();
-            let content: Value = plain_libs::serde_json::from_str(wire["variables"]["content"].as_str().unwrap()).unwrap();
-            let id = content["value"]["items"][0]["attachment"]["uri"].as_str().unwrap().strip_prefix("fsid:").unwrap();
+            let id = wire["variables"]["content"]["message"]["items"][0]["attachment"]["uri"]
+                .as_str().unwrap().strip_prefix("fsid:").unwrap();
             let (scope, payload) = crate::features::files::resource_link::parse(id).unwrap();
             assert_eq!(scope, crate::features::files::resource_link::Scope::Session("706c6169-1ac2-825a-8c79-0951ec181d4a".into()));
             assert_eq!(crate::features::files::resource_link::open(&scope, &self.key, payload).unwrap(), crate::features::files::resource_link::Resource::reference(&self.reference));
@@ -438,8 +438,7 @@ async fn different_messages_to_the_same_device_keep_their_order() {
         }
         async fn message(&self, _: &PeerDispatch<'_>, body: &str) -> std::result::Result<(), String> {
             let wire: Value = plain_libs::serde_json::from_str(body).unwrap();
-            let msg: Value = plain_libs::serde_json::from_str(wire["variables"]["content"].as_str().unwrap()).unwrap();
-            let text = msg["value"]["text"].as_str().unwrap();
+            let text = wire["variables"]["content"]["message"]["text"].as_str().unwrap();
             self.calls.lock().unwrap().push(text.into());
             if text == "first" { self.release.notified().await; }
             Ok(())

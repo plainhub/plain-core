@@ -66,7 +66,8 @@ async fn explicit_message_retry_root_probes_open_transport_and_sends_original_ro
     let ble = state.ble_transport.clone();
     let exchanges = Arc::new(AtomicUsize::new(0));
     let count = exchanges.clone();
-    let expected = content.clone();
+    let expected = json!({"message":{"format":"PLAIN","items":[],"text":"explicit retry fixture"}});
+    let expected_id = original.id.clone();
     let responder = tokio::spawn(async move {
         while let Some(request) = requests.recv().await {
             let result = match request["method"].as_str().unwrap() {
@@ -83,6 +84,7 @@ async fn explicit_message_retry_root_probes_open_transport_and_sends_original_ro
                         plain_rs::infrastructure::transport::contract::CREATE_CHAT_ITEM
                     );
                     assert_eq!(document["variables"]["content"], expected);
+                    assert_eq!(document["messageId"], expected_id);
                     count.fetch_add(1, Ordering::SeqCst);
                     plain_rs::features::services::peers::ble_transport::test_reply(
                         &ble,
