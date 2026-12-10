@@ -7,7 +7,7 @@ use plain_rs::features::files::tasks::{FileTask, FileTaskStatus, FileTaskType};
 
 #[derive(SimpleObject)]
 #[graphql(name = "FileTask")]
-struct FileTaskResult {
+pub(crate) struct FileTaskResult {
     id: ID,
     r#type: FileTaskType,
     status: FileTaskStatus,

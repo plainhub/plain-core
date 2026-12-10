@@ -53,7 +53,7 @@ async fn owned_services_execute_multi_op_copy_and_directory_move_with_exact_cumu
             ],
         )
         .unwrap();
-    let done = terminal(&service, "owner", &copy.id).await;
+    let done = terminal(&service, "owner", &copy.task.id).await;
     assert_eq!(done.status, FileTaskStatus::Done);
     assert_eq!(
         (
@@ -79,7 +79,7 @@ async fn owned_services_execute_multi_op_copy_and_directory_move_with_exact_cumu
             vec![op(&directory, &temp.path().join("moved"))],
         )
         .unwrap();
-    let done = terminal(&service, "owner", &moved.id).await;
+    let done = terminal(&service, "owner", &moved.task.id).await;
     assert_eq!(done.status, FileTaskStatus::Done);
     assert_eq!((done.done_bytes, done.done_items), (9, 1));
     assert!(!directory.exists());
@@ -88,11 +88,11 @@ async fn owned_services_execute_multi_op_copy_and_directory_move_with_exact_cumu
         b"directory"
     );
     assert!(temp.path().join("moved/empty").is_dir());
-    assert!(service.list("other", "").unwrap().is_empty());
+    assert_eq!(service.list("other", "").unwrap().len(), 2);
     let snapshots = events.events.lock().unwrap();
     let events = snapshots
         .iter()
-        .filter(|t| t.id == copy.id)
+        .filter(|t| t.id == copy.task.id)
         .collect::<Vec<_>>();
     assert_eq!(events.first().unwrap().status, FileTaskStatus::Queued);
     assert_eq!(events.last().unwrap().status, FileTaskStatus::Done);
@@ -173,7 +173,7 @@ async fn completed_operations_keep_resolved_collision_paths_when_native_scan_fai
             vec![op(&source, &target)],
         )
         .unwrap();
-    let task = terminal(&service, "owner", &task.id).await;
+    let task = terminal(&service, "owner", &task.task.id).await;
     assert_eq!(task.status, FileTaskStatus::Error);
     assert!(task.error.contains("scan failure"));
     assert_eq!(task.completed_ops.len(), 1);
@@ -186,7 +186,7 @@ async fn completed_operations_keep_resolved_collision_paths_when_native_scan_fai
         std::fs::read(&task.completed_ops[0].dst).unwrap(),
         b"synthetic"
     );
-    assert!(service.list("foreign", "").unwrap().is_empty());
+    assert_eq!(service.list("foreign", "").unwrap()[0].id, task.id);
     let retained = service.list("owner", "").unwrap();
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0].id, task.id);
@@ -226,7 +226,7 @@ async fn permission_revoked_after_measurement_prevents_physical_execution() {
             vec![op(&source, &target)],
         )
         .unwrap();
-    let failed = terminal(&service, "owner", &task.id).await;
+    let failed = terminal(&service, "owner", &task.task.id).await;
     assert_eq!(failed.status, FileTaskStatus::Error);
     assert!(failed.error.contains("permission revoked"));
     assert!(failed.completed_ops.is_empty());
@@ -248,7 +248,7 @@ async fn special_files_fail_without_blocking_the_worker() {
             vec![op(&source, &target)],
         )
         .unwrap();
-    let failed = terminal(&service, "owner", &task.id).await;
+    let failed = terminal(&service, "owner", &task.task.id).await;
     assert_eq!(failed.status, FileTaskStatus::Error);
     assert!(failed.error.contains("unsupported file type"));
     assert!(!target.exists());
@@ -269,7 +269,7 @@ async fn tasks_are_lost_when_the_service_is_recreated_and_failures_are_not_retri
             vec![op(&source, &target)],
         )
         .unwrap();
-    let failed = terminal(&service, "owner", &queued.id).await;
+    let failed = terminal(&service, "owner", &queued.task.id).await;
     assert_eq!(failed.status, FileTaskStatus::Error);
     assert_eq!(failed.completed_ops.len(), 1);
     assert!(!source.exists());
@@ -285,14 +285,14 @@ async fn tasks_are_lost_when_the_service_is_recreated_and_failures_are_not_retri
         1
     );
     assert_eq!(
-        service.get(&queued.id).unwrap().unwrap().error,
+        service.get(&queued.task.id).unwrap().unwrap().error,
         failed.error
     );
-    assert!(service.list("foreign", "").unwrap().is_empty());
+    assert_eq!(service.list("foreign", "").unwrap()[0].id, failed.id);
     drop(service);
     let restarted = Service::new(Arc::new(Recorder::default()));
     assert!(restarted.list("owner", "").unwrap().is_empty());
-    assert!(restarted.get(&queued.id).unwrap().is_none());
+    assert!(restarted.get(&queued.task.id).unwrap().is_none());
 }
 #[tokio::test]
 async fn invalid_sources_fail_and_later_tasks_still_run() {
@@ -308,13 +308,13 @@ async fn invalid_sources_fail_and_later_tasks_still_run() {
         )
         .unwrap();
     assert_eq!(
-        terminal(&service, "owner", &task.id).await.status,
+        terminal(&service, "owner", &task.task.id).await.status,
         FileTaskStatus::Error
     );
     assert!(!target.exists());
     std::fs::write(&absent, b"now exists").unwrap();
     assert_eq!(
-        service.get(&task.id).unwrap().unwrap().status,
+        service.get(&task.task.id).unwrap().unwrap().status,
         FileTaskStatus::Error
     );
     let next = service
@@ -325,7 +325,7 @@ async fn invalid_sources_fail_and_later_tasks_still_run() {
         )
         .unwrap();
     assert_eq!(
-        terminal(&service, "owner", &next.id).await.status,
+        terminal(&service, "owner", &next.task.id).await.status,
         FileTaskStatus::Done
     );
 }
@@ -345,7 +345,7 @@ async fn rename_uses_the_exact_target_and_does_not_choose_a_collision_name() {
         )
         .unwrap();
     assert_eq!(
-        terminal(&service, "owner", &failed.id).await.status,
+        terminal(&service, "owner", &failed.task.id).await.status,
         FileTaskStatus::Error
     );
     assert_eq!(std::fs::read(&source).unwrap(), b"source");
@@ -358,7 +358,7 @@ async fn rename_uses_the_exact_target_and_does_not_choose_a_collision_name() {
             new.to_str().unwrap().into(),
         )
         .unwrap();
-    let done = terminal(&service, "owner", &renamed.id).await;
+    let done = terminal(&service, "owner", &renamed.task.id).await;
     assert_eq!(done.status, FileTaskStatus::Done);
     assert_eq!((done.done_bytes, done.done_items), (6, 1));
     assert_eq!(done.completed_ops[0].dst, new.to_str().unwrap());
@@ -392,7 +392,7 @@ async fn failed_postprocessing_preserves_partial_results_and_stops_remaining_ope
     let task = service
         .create("owner", FileTaskType::Move, operations)
         .unwrap();
-    let failed = terminal(&service, "owner", &task.id).await;
+    let failed = terminal(&service, "owner", &task.task.id).await;
     assert_eq!(failed.status, FileTaskStatus::Error);
     assert!(failed.error.contains("second completion failure"));
     assert_eq!(failed.completed_ops.len(), 2);
@@ -455,13 +455,16 @@ async fn deleting_finished_rows_preserves_other_tasks_and_the_completion_receipt
     assert!(service.delete_finished("owner", "").is_err());
     assert!(service.delete_finished("owner", "all:true").is_err());
     assert!(service.delete_finished("owner", "status:unknown").is_err());
-    assert_eq!(service.list("owner", "status:DONE").unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>(), vec![done.id.clone()]);
+    let finished = service.list("owner", "status:DONE").unwrap();
+    assert_eq!(finished.len(), 2);
+    assert!(finished.iter().any(|row| row.id == done.task.id));
+    assert!(finished.iter().any(|row| row.id == foreign.id));
     assert!(service.delete_finished("owner", "status:DONE").unwrap());
     assert!(!service.delete_finished("owner", "status:DONE").unwrap());
-    assert!(service.get(&failed.id).unwrap().is_some());
-    assert!(service.delete_finished("owner", &format!("ids:{}", failed.id)).unwrap());
-    assert!(service.get(&done.id).unwrap().is_none());
-    assert!(service.get(&failed.id).unwrap().is_none());
+    assert!(service.get(&failed.task.id).unwrap().is_some());
+    assert!(service.delete_finished("owner", &format!("ids:{}", failed.task.id)).unwrap());
+    assert!(service.get(&done.task.id).unwrap().is_none());
+    assert!(service.get(&failed.task.id).unwrap().is_none());
     assert!(service.get(&foreign.id).unwrap().is_some());
     assert_eq!(done.wait().await.unwrap().status, FileTaskStatus::Done);
     assert_eq!(failed.wait().await.unwrap().status, FileTaskStatus::Error);

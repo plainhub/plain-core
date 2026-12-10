@@ -377,6 +377,7 @@ async fn media_action(
     };
     ctx.data::<Arc<plain_rs::features::services::files::file_tasks::FileTasks>>()?
         .run_media_query(
+            ctx.data::<String>()?,
             data_type,
             action,
             query,

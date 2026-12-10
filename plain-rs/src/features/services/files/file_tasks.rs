@@ -250,16 +250,20 @@ impl FileTasks {
     ) -> Result<FileTask> {
         self.create(client_id, kind, ops).await?.wait().await
     }
-    pub async fn run(
+    pub fn enqueue(
         &self,
         client_id: &str,
         kind: FileTaskType,
         job: impl std::future::Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
     ) -> Result<FileTask> {
-        self.service()?.enqueue(client_id, kind, job)?.wait().await
+        Ok(self.service()?.enqueue(client_id, kind, job)?.task)
     }
     pub fn delete_finished(&self, client_id: &str, query: &str) -> Result<bool> {
-        self.service()?.delete_finished(client_id, query)
+        let deleted = self.service()?.delete_finished(client_id, query)?;
+        if deleted {
+            file_tasks_changed(&self.events);
+        }
+        Ok(deleted)
     }
     pub async fn copy_to_directory(
         &self,
@@ -326,8 +330,12 @@ pub fn named_directory(directory: &str, name: &str) -> Result<PathBuf> {
 struct Changes {
     events: broadcast::Sender<WsEvent>,
 }
+fn file_tasks_changed(events: &broadcast::Sender<WsEvent>) {
+    let _ = events.send(WsEvent::broadcast("FILE_TASKS_CHANGED", "{}".into()));
+}
 impl Events for Changes {
     fn changed(&self, task: &FileTask) {
+        file_tasks_changed(&self.events);
         if matches!(task.status, FileTaskStatus::Done | FileTaskStatus::Error) {
             let _ = self.events.send(WsEvent::broadcast("CONTENT_CHANGED", "{}".into()));
             if !task.completed_ops.is_empty() {

@@ -2,6 +2,93 @@ use crate::server::ContentServer;
 use plain_libs::serde_json::{Value, json};
 
 #[tokio::test]
+async fn file_task_returns_at_admission_and_subscription_restores_its_state() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let server = ContentServer::open(&directory.path().join("core")).unwrap();
+    let state = server.runtime_state();
+    let host = state.host.clone();
+    let (generation, mut incoming) = host.connect();
+    let provider = tokio::spawn(async move {
+        while let Some(request) = incoming.recv().await {
+            assert_eq!(request["method"], "systemAccessFacts");
+            host.reply(generation, json!({"id":request["id"],"result":{"granted":{"FILES":true}}})).unwrap();
+        }
+    });
+    let executor = server.native_graphql().unwrap();
+    let source = directory.path().join("source.txt");
+    let destination = directory.path().join("destination");
+    std::fs::write(&source, b"fixture").unwrap();
+    std::fs::create_dir(&destination).unwrap();
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let foreign = state.files.enqueue("another-client", plain_rs::features::files::tasks::FileTaskType::CreateZip, async { (vec![], Ok(())) }).unwrap();
+    state.files.enqueue(executor.client_id(), plain_rs::features::files::tasks::FileTaskType::CreateZip, async {
+        gate.await.unwrap();
+        (vec![], Ok(()))
+    }).unwrap();
+    let response = tokio::time::timeout(std::time::Duration::from_secs(2), executor.execute(
+        plain_graphql::Request::new("mutation($source:[String!]!,$destination:String!){copyFiles(src:$source,dst:$destination){id status completedPaths}}")
+            .variables(plain_graphql::Variables::from_json(json!({"source":[source], "destination":destination}))),
+    )).await.expect("copy must return while the worker is busy");
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    let task = &data["copyFiles"];
+    assert_eq!(task["status"], "QUEUED");
+    assert_eq!(task["completedPaths"], json!([]));
+    assert!(!destination.join("source.txt").exists());
+
+    let handle = executor.open_subscriptions(Default::default()).unwrap();
+    let session = executor.subscription_session(handle).unwrap();
+    let subscribe = |id: &str| session.send(&json!({"type":"subscribe","id":id,"payload":{
+        "query":"subscription { fileTasksChanged { id status completedPaths } }"
+    }}).to_string()).unwrap();
+    let foreign_id = foreign.id.as_str();
+    let next = |id: &'static str, status: &'static str| {
+        let session = &session;
+        async move {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let message: Value = plain_libs::serde_json::from_str(&session.read().await.unwrap()).unwrap();
+                assert_ne!(message["type"], "error", "{message}");
+                if message["id"] == id
+                    && let Some(tasks) = message["payload"]["data"]["fileTasksChanged"].as_array()
+                {
+                    assert!(tasks.iter().any(|row| row["id"] == foreign_id));
+                    if let Some(row) = tasks.iter().find(|row| row["id"] == task["id"] && row["status"] == status) {
+                        break row.clone();
+                    }
+                }
+            }
+            }).await.unwrap()
+        }
+    };
+    subscribe("in-progress");
+    assert_eq!(next("in-progress", "QUEUED").await["id"], task["id"]);
+    release.send(()).unwrap();
+    assert_eq!(next("in-progress", "DONE").await["completedPaths"], json!([source]));
+    assert_eq!(std::fs::read(destination.join("source.txt")).unwrap(), b"fixture");
+    session.send(r#"{"type":"complete","id":"in-progress"}"#).unwrap();
+    subscribe("reattached");
+    assert_eq!(next("reattached", "DONE").await["id"], task["id"]);
+    let other = state.files.enqueue("another-client", plain_rs::features::files::tasks::FileTaskType::Trash, async { (vec![], Ok(())) }).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let message: Value = plain_libs::serde_json::from_str(&session.read().await.unwrap()).unwrap();
+            if message["payload"]["data"]["fileTasksChanged"].as_array().is_some_and(|rows|
+                rows.iter().any(|row| row["id"] == other.id && row["status"] == "DONE")) {
+                break;
+            }
+        }
+    }).await.expect("another client's completed task must be pushed");
+    let response = executor.execute("query { fileTasks(query: \"\", offset: 0, limit: 20) { id } }".into()).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert!(response.data.into_json().unwrap()["fileTasks"].as_array().unwrap().iter().any(|row| row["id"] == other.id));
+    assert!(!state.files.delete_finished(executor.client_id(), &format!("ids:{}", other.id)).unwrap());
+    executor.close_subscriptions(handle);
+    server.shutdown().await;
+    provider.abort();
+}
+
+#[tokio::test]
 async fn volume_snapshot_starts_current_and_tracks_committed_changes() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let source = directory.path().join("source");

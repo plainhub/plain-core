@@ -1,3 +1,4 @@
+use crate::test_support::schema::completed_file_task;
 use crate::server::ContentServer;
 use plain_graphql::Request;
 use plain_libs::serde_json::json;
@@ -87,7 +88,7 @@ async fn strict_native_rename_and_delete_rebind_and_clean_generic_file_reference
         .unwrap()
         .execute(
             Request::new(
-                "mutation($paths:[String!]!){deleteFiles(paths:$paths){status completedPaths}}",
+                "mutation($paths:[String!]!){deleteFiles(paths:$paths){id status completedPaths}}",
             )
             .variables(plain_graphql::Variables::from_json(
                 json!({"paths":[destination]}),
@@ -96,7 +97,7 @@ async fn strict_native_rename_and_delete_rebind_and_clean_generic_file_reference
         .await;
     assert!(deleted.errors.is_empty(), "{:?}", deleted.errors);
     assert_eq!(
-        deleted.data.into_json().unwrap()["deleteFiles"]["completedPaths"]
+        completed_file_task(&state.files, &state.events, &state.native_client_id().unwrap(), &deleted.data.into_json().unwrap()["deleteFiles"]).await["completedPaths"]
             .as_array()
             .unwrap()
             .len(),
@@ -283,7 +284,7 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
     let response = native
         .execute(
             Request::new(
-                "mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst,overwrite:true){status error completedPaths}}",
+                "mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst,overwrite:true){id status error completedPaths}}",
             )
             .variables(plain_graphql::Variables::from_json(
                 json!({"src":[replacement],"dst":target}),
@@ -292,7 +293,7 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["copyFiles"]["status"],
+        completed_file_task(&state.files, &state.events, native.client_id(), &response.data.into_json().unwrap()["copyFiles"]).await["status"],
         "DONE"
     );
     assert_eq!(std::fs::read(&destination).unwrap(), b"replacement");
@@ -333,7 +334,7 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         .public
         .execute(
             Request::new(
-                "mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst,overwrite:true){status error completedPaths}}",
+                "mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst,overwrite:true){id status error completedPaths}}",
             )
             .data("copy-request-owner".to_owned())
             .variables(plain_graphql::Variables::from_json(
@@ -343,7 +344,7 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["copyFiles"]["status"],
+        completed_file_task(&state.files, &state.events, "copy-request-owner", &response.data.into_json().unwrap()["copyFiles"]).await["status"],
         "DONE"
     );
     let foreign = state
@@ -351,9 +352,9 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         .list("copy-request-owner".to_owned(), String::new())
         .await
         .unwrap();
-    assert_eq!(foreign.len(), 1);
-    assert_eq!(foreign[0].client_id, "copy-request-owner");
-    assert_eq!(state.files.list(owner, String::new()).await.unwrap().len(), 2);
+    assert_eq!(foreign.len(), 3);
+    assert_eq!(foreign.iter().filter(|row| row.client_id == "copy-request-owner").count(), 1);
+    assert_eq!(state.files.list(owner, String::new()).await.unwrap().len(), 3);
     assert_eq!(std::fs::read(foreign_destination).unwrap(), b"copied bytes");
     for name in ["", "..", "../outside", "a/b", "a\\b"] {
         let response = native.execute(Request::new("mutation($src:String!,$directory:String!,$name:String!){copyFileToDirectory(src:$src,directory:$directory,name:$name)}")
@@ -377,7 +378,7 @@ async fn main_batch_delete_validates_all_paths_before_effects_and_counts_actual_
     std::fs::write(&first, b"first").unwrap();
     std::fs::write(&second, b"second").unwrap();
     let native = core.native_graphql().unwrap();
-    let document = "mutation($paths:[String!]!){deleteFiles(paths:$paths){status completedPaths}}";
+    let document = "mutation($paths:[String!]!){deleteFiles(paths:$paths){id status completedPaths}}";
     for invalid in ["relative", "/"] {
         let response = native
             .execute(
@@ -388,7 +389,7 @@ async fn main_batch_delete_validates_all_paths_before_effects_and_counts_actual_
             .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         assert_eq!(
-            response.data.into_json().unwrap()["deleteFiles"]["status"],
+            completed_file_task(&state.files, &state.events, native.client_id(), &response.data.into_json().unwrap()["deleteFiles"]).await["status"],
             "ERROR"
         );
         assert_eq!(std::fs::read(&first).unwrap(), b"first");
@@ -403,7 +404,7 @@ async fn main_batch_delete_validates_all_paths_before_effects_and_counts_actual_
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["deleteFiles"]["completedPaths"]
+        completed_file_task(&state.files, &state.events, native.client_id(), &response.data.into_json().unwrap()["deleteFiles"]).await["completedPaths"]
             .as_array()
             .unwrap()
             .len(),

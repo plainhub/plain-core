@@ -65,6 +65,15 @@ pub const EVENTS: &[EventSpec] = &[
         capability: None,
     },
     EventSpec {
+        field: "fileTasksChanged",
+        event: "FILE_TASKS_CHANGED",
+        aliases: &[],
+        invalidation: true,
+        selection: "{ id type status error completedPaths }",
+        access: &[AccessFeature::Files],
+        capability: None,
+    },
+    EventSpec {
         field: "contentChanged",
         event: "CONTENT_CHANGED",
         aliases: &[],

@@ -152,11 +152,12 @@ async fn trash_count_matches_filtered_list_before_pagination() {
     let paths = [root.join("alpha.txt"), root.join("beta.png")];
     let response = schema
         .execute(plain_graphql::Request::new(format!(
-            "mutation {{ trashFiles(paths: {}) {{ completedPaths }} }}",
+            "mutation {{ trashFiles(paths: {}) {{ id status }} }}",
             plain_libs::serde_json::to_string(&paths).unwrap()
         )).data("fixture".to_owned()))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(schema.complete_file_task("fixture", response, "trashFiles").await["status"], "DONE");
     for (query, expected) in [(" ALPHA.TXT ", 1_i32), ("missing-name", 0), ("", 2)] {
         let response = schema
             .execute(&format!(
@@ -1175,11 +1176,12 @@ async fn trash_file_rows_match_directory_rows_before_the_move() {
     ];
     let response = schema
         .execute(plain_graphql::Request::new(format!(
-            "mutation {{trashFiles(paths:{}){{completedPaths}}}}",
+            "mutation {{trashFiles(paths:{}){{id status}}}}",
             plain_libs::serde_json::to_string(&paths).unwrap()
         )).data("fixture".to_owned()))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(schema.complete_file_task("fixture", response, "trashFiles").await["status"], "DONE");
     let q = format!(
         "{{trashedFiles(query:\"\",offset:0,limit:20){{{fields}}}}}"
     );
@@ -1205,10 +1207,11 @@ async fn trash_pages_include_hidden_names_and_order_duplicates_by_path() {
         fs::write(path, b"fixture").unwrap();
     }
     let response = schema.execute(plain_graphql::Request::new(format!(
-        "mutation {{trashFiles(paths:{}){{completedPaths}}}}",
+        "mutation {{trashFiles(paths:{}){{id status}}}}",
         plain_libs::serde_json::to_string(&paths).unwrap()
     )).data("fixture".to_owned())).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(schema.complete_file_task("fixture", response, "trashFiles").await["status"], "DONE");
     let mut paths = Vec::new();
     for (offset, name) in [".hidden", "twin", "twin"].into_iter().enumerate() {
         let response = schema.execute(&format!(
@@ -1237,12 +1240,12 @@ async fn trash_queries_do_not_scan_active_catalog_entries() {
         .unwrap();
     let response = schema
         .execute(plain_graphql::Request::new(format!(
-            "mutation {{trashFiles(paths:[{folder:?}]){{completedPaths}}}}"
+            "mutation {{trashFiles(paths:[{folder:?}]){{id status completedPaths}}}}"
         )).data("fixture".to_owned()))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["trashFiles"]["completedPaths"].as_array().unwrap().len(),
+        schema.complete_file_task("fixture", response, "trashFiles").await["completedPaths"].as_array().unwrap().len(),
         1
     );
 

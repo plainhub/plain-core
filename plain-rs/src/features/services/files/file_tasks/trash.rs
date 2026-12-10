@@ -7,7 +7,8 @@ use plain_libs::rusqlite::OptionalExtension;
 
 impl FileTasks {
     pub async fn run_media_query(
-        &self,
+        self: &Arc<Self>,
+        client: &str,
         kind: DataType,
         action: Action,
         query: &str,
@@ -15,19 +16,45 @@ impl FileTasks {
         local: bool,
         browser: Option<String>,
     ) -> Result<MediaActionReceipt> {
+        let (ids, from_trash) = self.media_actions.select_query(kind, action, query).await?;
+        if action == Action::Move || ids.iter().any(|id| super::super::photo_catalog::system_id(id).is_some()) {
+            return self.media_actions.run_selected(kind, action, ids, destination, local, browser).await;
+        }
+        if ids.is_empty() {
+            return Ok(MediaActionReceipt::completed(0));
+        }
+        let task_type = match action {
+            Action::Trash => FileTaskType::Trash,
+            Action::Restore => FileTaskType::Restore,
+            Action::Delete => FileTaskType::Delete,
+            Action::Move => unreachable!(),
+        };
+        let files = self.clone();
+        let task = self.service()?.run_media(client, task_type, async move {
+            let mut done = Vec::new();
+            let host = &files.hooks.platform.host;
+            let result = if host.uses_system_media_catalog() && !host.startup().system_media_trash {
+                files.run_filesystem_media(kind, action, ids, &mut done).await
+            } else {
+                files.media_actions.run_batches(kind, action, ids, from_trash, String::new(), Some(&mut done)).await.map(|_| ())
+            };
+            (done, result)
+        }).await?;
+        if task.status == FileTaskStatus::Error {
+            bail!("{}", task.error);
+        }
+        Ok(MediaActionReceipt::completed(task.completed_paths.len().try_into()?))
+    }
+
+    async fn run_filesystem_media(
+        &self,
+        kind: DataType,
+        action: Action,
+        ids: Vec<String>,
+        done: &mut Vec<String>,
+    ) -> Result<()> {
         let platform = &self.hooks.platform;
         let host = &platform.host;
-        if !host.uses_system_media_catalog()
-            || host.startup().system_media_trash
-            || action == Action::Move
-        {
-            return self
-                .media_actions
-                .run_query(kind, action, query, destination, local, browser)
-                .await;
-        }
-
-        let (ids, _) = self.media_actions.select_query(kind, action, query).await?;
         let count = if action == Action::Trash {
             let paths = crate::features::services::files::media_provider::trash_source_paths(
                 host, kind, &ids,
@@ -35,7 +62,7 @@ impl FileTasks {
             .await
             .map_err(plain_libs::anyhow::Error::msg)?;
             let count = self
-                .trash_paths_with_media_type(paths.clone(), Some(kind), &mut Vec::new())
+                .trash_paths_with_media_type(paths.clone(), Some(kind), done)
                 .await?;
             platform.scan(&paths).await?;
             count
@@ -54,16 +81,15 @@ impl FileTasks {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if action == Action::Restore {
-                self.restore_paths(paths, &mut Vec::new()).await?
+                self.restore_paths(paths, done).await?
             } else {
-                self.purge_media_paths(paths).await?
+                self.purge_media_paths(paths, done).await?
             }
         };
         if count != 0 {
-            self.notify_content_changed();
             crate::features::services::files::catalog_events::publish(&self.events, [kind.kind()]);
         }
-        Ok(MediaActionReceipt::completed(count.try_into()?))
+        Ok(())
     }
 
     pub async fn trash_paths(&self, paths: Vec<String>) -> Result<usize> {
@@ -229,13 +255,16 @@ impl FileTasks {
         }
         Ok(count)
     }
-    async fn purge_media_paths(&self, paths: Vec<String>) -> Result<usize> {
+    async fn purge_media_paths(&self, paths: Vec<String>, done: &mut Vec<String>) -> Result<usize> {
         let _guard = self.deletion_lock.lock().await;
         let mut provider = self.selected_provider_trash(&paths).await?;
         let trash = Trash::new(self.hooks.platform.db.clone());
         let mut count = 0;
         for path in paths {
-            count += usize::from(self.purge_entry(&path, &mut provider, &trash).await?);
+            if self.purge_entry(&path, &mut provider, &trash).await? {
+                done.push(path);
+                count += 1;
+            }
         }
         if count > 0 {
             let _ = self.events.send(WsEvent::volume_changed());

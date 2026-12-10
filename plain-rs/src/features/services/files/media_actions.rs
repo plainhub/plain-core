@@ -48,6 +48,7 @@ impl MediaActionReceipt {
 pub struct Completed {
     pub affected_count: i32,
     pub failed_ids: Vec<String>,
+    pub completed_paths: Vec<String>,
 }
 impl MediaActions {
     pub fn new(
@@ -134,16 +135,16 @@ impl MediaActions {
         Ok((ids, from_trash))
     }
 
-    pub(super) async fn run_query(
+    pub(super) async fn run_selected(
         self: &Arc<Self>,
         kind: DataType,
         action: Action,
-        query: &str,
+        ids: Vec<String>,
         dest_dir: &str,
         local: bool,
         browser: Option<String>,
     ) -> Result<MediaActionReceipt> {
-        let (ids, from_trash) = self.select_query(kind, action, query).await?;
+        let from_trash = matches!(action, Action::Restore | Action::Delete);
         if action == Action::Delete && ids.iter().any(|id| super::photo_catalog::system_id(id).is_some()) {
             let permit = self.photo_delete.clone().try_lock_owned()
                 .map_err(|_| plain_libs::anyhow::anyhow!("A system photo deletion is already waiting for confirmation"))?;
@@ -199,27 +200,17 @@ impl MediaActions {
             .map_err(plain_libs::anyhow::Error::msg)? {
             return Ok(0);
         }
-        let result = self
-            .run_batches(kind, action, ids, from_trash, dest_dir.to_owned())
-            .await?;
-        let affected = result.affected_count;
-        let failed = result.failed_ids.len();
-        if failed != 0 {
-            return Err(plain_libs::anyhow::anyhow!(
-                "{}: {failed} media actions failed ({affected} completed)",
-                format!("{action:?}").to_uppercase()
-            ));
-        }
-        Ok(affected)
+        self.run_batches(kind, action, ids, from_trash, dest_dir.to_owned(), None).await
     }
-    async fn run_batches(
+    pub(super) async fn run_batches(
         &self,
         kind: DataType,
         action: Action,
         requested: Vec<String>,
         from_trash: bool,
         dest_dir: String,
-    ) -> Result<Completed> {
+        mut done: Option<&mut Vec<String>>,
+    ) -> Result<i32> {
         if !matches!(
             kind,
             DataType::Audio | DataType::Video | DataType::Image | DataType::Doc
@@ -234,24 +225,28 @@ impl MediaActions {
             .into_iter()
             .filter(|id| seen.insert(id.clone()))
             .collect::<Vec<_>>();
-        let mut completed = Completed {
-            affected_count: 0,
-            failed_ids: vec![],
-        };
+        let mut affected = 0_i32;
+        let mut failed = 0;
         for batch in ids.chunks(500) {
             let result = self
                 .apply(kind, action, batch.to_vec(), from_trash, dest_dir.clone(), None)
                 .await?;
-            if result.affected_count > 0 {
+            if let Some(paths) = &mut done {
+                paths.extend(result.completed_paths);
+            } else if result.affected_count > 0 {
                 self.notify_content_changed();
             }
-            completed.affected_count = completed
-                .affected_count
-                .checked_add(result.affected_count)
+            affected = affected.checked_add(result.affected_count)
                 .ok_or_else(|| plain_libs::anyhow::Error::msg("Media action count overflow"))?;
-            completed.failed_ids.extend(result.failed_ids);
+            failed += result.failed_ids.len();
         }
-        Ok(completed)
+        if failed != 0 {
+            return Err(plain_libs::anyhow::anyhow!(
+                "{}: {failed} media actions failed ({affected} completed)",
+                format!("{action:?}").to_uppercase()
+            ));
+        }
+        Ok(affected)
     }
 
     pub(super) async fn apply_file(
@@ -291,6 +286,7 @@ impl MediaActions {
             return Ok(Completed {
                 affected_count: 0,
                 failed_ids: Vec::new(),
+                completed_paths: Vec::new(),
             });
         }
         if action == Action::Move && dest_dir.is_empty() {
@@ -381,6 +377,7 @@ impl MediaActions {
         Ok(Completed {
             affected_count: affected.try_into()?,
             failed_ids: outcome.failed_ids,
+            completed_paths: outcome.successful.into_iter().map(|item| item.path).collect(),
         })
     }
 }

@@ -150,7 +150,7 @@ async fn delete_files_reports_what_was_actually_removed() {
     let response = schema
         .execute(
             plain_graphql::Request::new(
-                "mutation($paths:[String!]!) {deleteFiles(paths:$paths){completedPaths}}",
+                "mutation($paths:[String!]!) {deleteFiles(paths:$paths){id status completedPaths}}",
             )
             .variables(plain_graphql::Variables::from_json(json!({"paths":paths})))
             .data("fixture".to_owned()),
@@ -158,7 +158,7 @@ async fn delete_files_reports_what_was_actually_removed() {
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["deleteFiles"]["completedPaths"]
+        schema.complete_file_task("fixture", response, "deleteFiles").await["completedPaths"]
             .as_array()
             .unwrap()
             .len(),
@@ -175,13 +175,13 @@ async fn deleting_no_paths_is_a_no_op() {
     });
     let response = schema
         .execute(
-            plain_graphql::Request::new(r#"mutation { deleteFiles(paths:[]) { completedPaths } }"#)
+            plain_graphql::Request::new(r#"mutation { deleteFiles(paths:[]) { id status completedPaths } }"#)
                 .data("fixture".to_owned()),
         )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
-        response.data.into_json().unwrap()["deleteFiles"]["completedPaths"]
+        schema.complete_file_task("fixture", response, "deleteFiles").await["completedPaths"]
             .as_array()
             .unwrap()
             .len(),
@@ -239,7 +239,7 @@ async fn copy_and_move_use_the_shared_file_tasks() {
         let response = schema.execute(plain_graphql::Request::new(format!("mutation($src:[String!]!,$dst:String!){{{action}(src:$src,dst:$dst,overwrite:true){{id status error completedPaths}}}}"))
             .variables(plain_graphql::Variables::from_json(json!({"src":[source],"dst":target}))).data("706c6169-3c49-873c-ad12-6bcff602a9bd".to_owned())).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
-        let task = response.data.into_json().unwrap()[action].clone();
+        let task = schema.complete_file_task("706c6169-3c49-873c-ad12-6bcff602a9bd", response, action).await;
         assert_eq!(task["status"], "DONE");
         assert_eq!(task["error"], "");
         assert_eq!(task["completedPaths"][0], source.to_string_lossy().as_ref());
@@ -261,9 +261,9 @@ async fn trash_actions_work_without_a_separate_remote_storage_grant() {
     let (_dir, schema) = fixture(r#"["IMAGES"]"#);
     for action in ["trashMediaItems", "restoreMediaItems"] {
         let response = schema
-            .execute(format!(
+            .execute(plain_graphql::Request::new(format!(
                 r#"mutation {{ {action}(type:IMAGE, query:"all:true") {{ affectedCount }} }}"#
-            ))
+            )).data("fixture".to_owned()))
             .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         assert_eq!(
@@ -302,10 +302,10 @@ async fn moving_media_uses_the_shared_native_commit_and_preserves_destination_co
     std::fs::create_dir(&destination).unwrap();
     std::fs::write(destination.join("x1.pdf"), b"existing").unwrap();
     let response = schema
-        .execute(format!(
+        .execute(plain_graphql::Request::new(format!(
             r#"mutation {{moveMediaItems(type:DOC,query:"all:true",destDir:{}){{affectedCount}}}}"#,
             json!(destination)
-        ))
+        )).data("fixture".to_owned()))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
@@ -562,7 +562,7 @@ async fn a_media_action_refuses_a_query_that_selects_nothing_and_all_true_still_
     // leave no way to target everything on purpose.
     let response = schema
         .execute(
-            r#"mutation { deleteMediaItems(type: AUDIO, query: "all:true") { affectedCount } }"#,
+            plain_graphql::Request::new(r#"mutation { deleteMediaItems(type: AUDIO, query: "all:true") { affectedCount } }"#).data("fixture".to_owned()),
         )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -610,7 +610,7 @@ async fn media_batches_commit_successes_and_notify_only_confirmed_ids() {
         .unwrap()
         .subscribe();
     let response = schema
-        .execute(r#"mutation {deleteMediaItems(type:VIDEO,query:"all:true"){affectedCount}}"#)
+        .execute(plain_graphql::Request::new(r#"mutation {deleteMediaItems(type:VIDEO,query:"all:true"){affectedCount}}"#).data("fixture".to_owned()))
         .await;
     assert_eq!(response.errors.len(), 1);
     assert!(
@@ -630,7 +630,7 @@ async fn media_batches_commit_successes_and_notify_only_confirmed_ids() {
             refreshes += 1;
         }
     }
-    assert_eq!(refreshes, 2);
+    assert_eq!(refreshes, 1);
     let remaining = db
         .with_conn(|connection| {
             connection
@@ -738,7 +738,7 @@ async fn existing_media_delete_uses_shared_batches_and_refuses_blank_queries_bef
     let mut requested = ids.clone();
     requested.push(ids[0].clone());
     let response = schema
-        .execute(plain_graphql::Request::new(document).variables(
+        .execute(plain_graphql::Request::new(document).data("fixture".to_owned()).variables(
             plain_graphql::Variables::from_json(
                 json!({"query":format!("ids:{}",requested.join(","))}),
             ),
@@ -867,11 +867,11 @@ async fn moving_audio_between_volumes_preserves_bytes_collisions_and_catalog_ide
     let source_volume = volume_id();
     std::fs::write(destination.join("x1.wav"), b"existing").unwrap();
     let response = schema
-        .execute(format!(
+        .execute(plain_graphql::Request::new(format!(
             r#"mutation {{moveMediaItems(type:AUDIO,query:{},destDir:{}){{affectedCount}}}}"#,
             json!(format!("ids:{}", row.id)),
             json!(destination),
-        ))
+        )).data("fixture".to_owned()))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(

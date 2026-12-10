@@ -62,3 +62,40 @@ impl std::ops::Deref for SchemaFixture {
         &self.schema
     }
 }
+
+pub(crate) async fn completed_file_task(
+    files: &plain_rs::features::services::files::file_tasks::FileTasks,
+    events: &tokio::sync::broadcast::Sender<plain_rs::infrastructure::events::WsEvent>,
+    client: &str,
+    receipt: &plain_libs::serde_json::Value,
+) -> plain_libs::serde_json::Value {
+    use plain_rs::features::files::tasks::FileTaskStatus;
+    assert_eq!(receipt["status"], "QUEUED", "{receipt}");
+    let id = receipt["id"].as_str().unwrap();
+    let mut updates = events.subscribe();
+    let task = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let task = files.list(client.into(), format!("ids:{id}")).await.unwrap().remove(0);
+            if matches!(task.status, FileTaskStatus::Done | FileTaskStatus::Error) {
+                break task;
+            }
+            let _ = updates.recv().await.unwrap();
+        }
+    }).await.unwrap();
+    plain_libs::serde_json::json!({
+        "id": task.id, "type": task.kind, "status": task.status, "error": task.error,
+        "completedPaths": task.completed_paths.into_iter().chain(task.completed_ops.into_iter().map(|op| op.src)).collect::<Vec<_>>(),
+    })
+}
+
+impl SchemaFixture {
+    pub(crate) async fn complete_file_task(
+        &self,
+        client: &str,
+        response: plain_graphql::Response,
+        field: &str,
+    ) -> plain_libs::serde_json::Value {
+        let data = response.data.into_json().unwrap();
+        completed_file_task(self.data::<Arc<plain_rs::features::services::files::file_tasks::FileTasks>>().unwrap(), self.data().unwrap(), client, &data[field]).await
+    }
+}

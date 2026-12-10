@@ -95,6 +95,29 @@ pub struct FileTask {
     pub completed_ops: Vec<CompletedOp>,
     pub completed_paths: Vec<String>,
 }
+impl FileTask {
+    fn new(client_id: &str, kind: FileTaskType) -> Result<Self> {
+        if client_id.is_empty() {
+            bail!(AccessErrorCode::Unauthorized);
+        }
+        let now = Utc::now();
+        Ok(Self {
+            id: plain_libs::utils::uuid::Uuid::new_v4().into_string(),
+            client_id: client_id.into(),
+            kind,
+            status: FileTaskStatus::Queued,
+            error: String::new(),
+            total_bytes: 0,
+            done_bytes: 0,
+            total_items: 0,
+            done_items: 0,
+            created_at: now,
+            updated_at: now,
+            completed_ops: Vec::new(),
+            completed_paths: Vec::new(),
+        })
+    }
+}
 pub trait Events: Send + Sync + 'static {
     fn changed(&self, task: &FileTask);
 }
@@ -138,7 +161,7 @@ struct Request {
 
 #[derive(Debug)]
 pub struct TaskRun {
-    pub id: String,
+    pub task: FileTask,
     completion: oneshot::Receiver<Result<FileTask>>,
 }
 
@@ -209,35 +232,29 @@ impl Service {
         self.admit(client_id, kind, Work::Job(Box::pin(job)))
     }
 
+    pub(crate) async fn run_media(
+        self: &Arc<Self>,
+        client_id: &str,
+        kind: FileTaskType,
+        job: impl Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
+    ) -> Result<FileTask> {
+        let task = FileTask::new(client_id, kind)?;
+        let service = self.clone();
+        tokio::spawn(async move {
+            run_job(task, job, &service.tasks, &service.events).await
+        }).await?
+    }
+
     fn admit(&self, client_id: &str, kind: FileTaskType, work: Work) -> Result<TaskRun> {
-        if client_id.is_empty() {
-            bail!(AccessErrorCode::Unauthorized);
-        }
+        let task = FileTask::new(client_id, kind)?;
         let permit = self
             .queue
             .try_reserve()
             .map_err(|e| anyhow!("file task queue: {e}"))?;
-        let now = Utc::now();
-        let task = FileTask {
-            id: plain_libs::utils::uuid::Uuid::new_v4().into_string(),
-            client_id: client_id.into(),
-            kind,
-            status: FileTaskStatus::Queued,
-            error: String::new(),
-            total_bytes: 0,
-            done_bytes: 0,
-            total_items: 0,
-            done_items: 0,
-            created_at: now,
-            updated_at: now,
-            completed_ops: Vec::new(),
-            completed_paths: Vec::new(),
-        };
         save(&task, &self.tasks, &self.events)?;
         let (completion, receipt) = oneshot::channel();
-        let id = task.id.clone();
-        permit.send(Request { task, work, completion });
-        Ok(TaskRun { id, completion: receipt })
+        permit.send(Request { task: task.clone(), work, completion });
+        Ok(TaskRun { task, completion: receipt })
     }
     #[cfg(test)]
     fn get(&self, id: &str) -> Result<Option<FileTask>> {
@@ -270,7 +287,7 @@ impl Service {
         let filters = TaskFilter::parse(query)?;
         let mut tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?
             .values()
-            .filter(|task| task.client_id == client_id && filters.iter().all(|filter| filter.matches(task)))
+            .filter(|task| filters.iter().all(|filter| filter.matches(task)))
             .cloned()
             .collect::<Vec<_>>();
         tasks.sort_by(|a, b| {
@@ -289,6 +306,20 @@ fn save(task: &FileTask, tasks: &Tasks, events: &Arc<dyn Events>) -> Result<()> 
     events.changed(task);
     Ok(())
 }
+async fn run_job(
+    mut task: FileTask,
+    job: impl Future<Output = (Vec<String>, Result<()>)>,
+    tasks: &Tasks,
+    events: &Arc<dyn Events>,
+) -> Result<FileTask> {
+    task.status = FileTaskStatus::Running;
+    task.updated_at = Utc::now();
+    save(&task, tasks, events)?;
+    let (paths, result) = job.await;
+    task.completed_paths = paths;
+    finish(task, result, tasks, events)
+}
+
 async fn execute(
     mut task: FileTask,
     work: Work,
@@ -297,14 +328,7 @@ async fn execute(
     hooks: &Arc<dyn Hooks>,
 ) -> Result<FileTask> {
     let (ops, rename) = match work {
-        Work::Job(job) => {
-            task.status = FileTaskStatus::Running;
-            task.updated_at = Utc::now();
-            save(&task, tasks, events)?;
-            let (paths, result) = job.await;
-            task.completed_paths = paths;
-            return finish(task, result, tasks, events);
-        }
+        Work::Job(job) => return run_job(task, job, tasks, events).await,
         Work::Transfer { ops, rename } => (ops, rename),
     };
     let result = async {

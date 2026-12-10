@@ -56,7 +56,7 @@ impl FileTaskMutation {
         let (client, tasks) = context(ctx)?;
         let state = ctx.data::<plain_rs::runtime::Runtime>()?.clone();
         Ok(tasks
-            .run(&client, FileTaskType::CreateZip, async move {
+            .enqueue(&client, FileTaskType::CreateZip, async move {
                 let result = archive_operations::pack(
                     &state.file_platform,
                     paths.clone(),
@@ -67,8 +67,7 @@ impl FileTaskMutation {
                 .map(|_| ())
                 .map_err(plain_libs::anyhow::Error::msg);
                 (if result.is_ok() { paths } else { Vec::new() }, result)
-            })
-            .await?
+            })?
             .into())
     }
 
@@ -81,7 +80,7 @@ impl FileTaskMutation {
         let (client, tasks) = context(ctx)?;
         let state = ctx.data::<plain_rs::runtime::Runtime>()?.clone();
         Ok(tasks
-            .run(&client, FileTaskType::ExtractZip, async move {
+            .enqueue(&client, FileTaskType::ExtractZip, async move {
                 let result = archive_operations::unpack(
                     &state.file_platform,
                     path.clone(),
@@ -99,8 +98,7 @@ impl FileTaskMutation {
                     },
                     result,
                 )
-            })
-            .await?
+            })?
             .into())
     }
 }
@@ -139,7 +137,7 @@ async fn transfer(
             overwrite,
         })
         .collect();
-    Ok(tasks.execute(&client, kind, ops).await?.into())
+    Ok(tasks.create(&client, kind, ops).await?.task.into())
 }
 
 async fn selection(
@@ -149,7 +147,7 @@ async fn selection(
 ) -> Result<FileTaskResult> {
     let (client, tasks) = context(ctx)?;
     Ok(tasks
-        .run(&client, kind, {
+        .enqueue(&client, kind, {
             let tasks = tasks.clone();
             async move {
                 let mut done = Vec::new();
@@ -161,7 +159,6 @@ async fn selection(
                 };
                 (done, result.map(|_| ()))
             }
-        })
-        .await?
+        })?
         .into())
 }

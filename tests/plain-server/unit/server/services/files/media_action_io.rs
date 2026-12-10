@@ -675,7 +675,14 @@ async fn desktop_image_trash_preserves_name_collisions_and_partial_batch_success
         "mutation($query:String!) {{ {name}(type:IMAGE,query:$query) {{ affectedCount }} }}"
     )).variables(Variables::from_json(json!({"query":selection})));
     let native = core.native_graphql().unwrap();
-    let trashed = native.execute(mutate("trashMediaItems")).await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    state.files.enqueue("busy", plain_rs::features::files::tasks::FileTaskType::CreateZip, async {
+        let _ = gate.await;
+        (vec![], Ok(()))
+    }).unwrap();
+    let trashed = tokio::time::timeout(std::time::Duration::from_secs(5), native.execute(mutate("trashMediaItems")))
+        .await.expect("media receipts must not wait behind unrelated file jobs");
+    release.send(()).unwrap();
     assert!(trashed.errors.is_empty(), "{:?}", trashed.errors);
     assert_eq!(trashed.data.into_json().unwrap()["trashMediaItems"]["affectedCount"], 1);
     assert!(!photo.exists());
@@ -720,7 +727,7 @@ async fn desktop_image_trash_preserves_name_collisions_and_partial_batch_success
     assert_eq!(delete_active.data.into_json().unwrap()["deleteMediaItems"]["affectedCount"], 0);
     assert!(restored.is_file(), "no fallback to deleting a live image");
 
-    let second = directory.path().join("second.jpg");
+    let second = directory.path().canonicalize().unwrap().join("second.jpg");
     std::fs::write(&second, b"second image").unwrap();
     let second_id = seed_kind(&state.db, &second, DataType::Image);
     let missing = directory.path().join("unavailable.jpg");
@@ -729,6 +736,10 @@ async fn desktop_image_trash_preserves_name_collisions_and_partial_batch_success
         "mutation($query:String!) { trashMediaItems(type:IMAGE,query:$query) { affectedCount } }"
     ).variables(Variables::from_json(json!({"query":format!("ids:{second_id},{missing_id}")})))).await;
     assert!(changed.errors[0].message.contains("1 media actions failed (1 completed)"));
+    let rows = state.files.list("observer".into(), String::new()).await.unwrap();
+    assert!(rows.iter().any(|task| task.kind == plain_rs::features::files::tasks::FileTaskType::Trash
+        && task.status == plain_rs::features::files::tasks::FileTaskStatus::Error
+        && task.completed_paths == [second.to_string_lossy().as_ref()]), "{rows:?}");
     assert!(!second.exists());
     assert!(!missing.exists(), "failed selection must not create a file or trash entry");
     let restore_second = native.execute(Request::new(

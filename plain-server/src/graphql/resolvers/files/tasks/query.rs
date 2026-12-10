@@ -17,6 +17,9 @@ impl FileTaskQuery {
     ) -> Result<Vec<FileTaskResult>> {
         let client_id = caller(ctx)?;
         crate::graphql::resolvers::common::validate_pagination(offset, limit)?;
+        if !crate::http::auth::public_gate::require_granted(ctx, &[plain_rs::features::access::AccessFeature::Files]).await? {
+            return Err(plain_rs::features::access_error::AccessErrorCode::NoPermission.into());
+        }
         Ok(ctx
             .data::<Arc<FileTasks>>()?
             .list(client_id, query)

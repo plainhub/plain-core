@@ -1,4 +1,5 @@
 use crate::server::ContentServer;
+use crate::test_support::schema::completed_file_task;
 use plain_libs::protocols::http_client;
 use plain_libs::serde_json::{Value, json};
 use plain_libs::tokio_tungstenite::tungstenite::Message;
@@ -128,6 +129,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
     );
     assert_eq!(std::fs::read(&resolved).unwrap(), b"synthetic");
     assert_eq!(std::fs::read(&dst).unwrap(), b"existing");
+    server.runtime_state().core.prefs.set("api_permissions", json!(["FILES"])).unwrap();
     let foreign = server
         .runtime_state()
         .public
@@ -137,7 +139,13 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
         )
         .await;
     assert!(foreign.errors.is_empty(), "{:?}", foreign.errors);
-    assert_eq!(foreign.data.into_json().unwrap()["fileTasks"], json!([]));
+    assert_eq!(foreign.data.into_json().unwrap()["fileTasks"], json!([{"id":id}]));
+    server.runtime_state().core.prefs.set("api_permissions", json!([])).unwrap();
+    let denied_list = server.runtime_state().public.execute(
+        plain_graphql::Request::new(r#"{fileTasks(query:"",offset:0,limit:10){id}}"#).data("foreign".to_owned())
+    ).await;
+    assert_eq!(denied_list.errors.len(), 1);
+    assert!(denied_list.data.into_json().unwrap()["fileTasks"].is_null());
     revoked.store(true, std::sync::atomic::Ordering::SeqCst);
     let denied = call(server.port, &token, document).await;
     assert!(denied.get("errors").is_some());
@@ -443,7 +451,7 @@ async fn missing_native_destination_keeps_metadata_and_reports_actual_completed_
 }
 
 #[tokio::test]
-async fn main_create_task_can_wait_for_completion_and_returns_partial_failure_receipts() {
+async fn enqueued_copy_results_preserve_partial_failure_receipts() {
     let temp = plain_libs::temporary::tempdir().unwrap();
     let server = ContentServer::open(&temp.path().join("core")).unwrap();
     let state = server.runtime_state().core;
@@ -462,7 +470,7 @@ async fn main_create_task_can_wait_for_completion_and_returns_partial_failure_re
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let result = response.data.into_json().unwrap();
-    let task = &result["copyFiles"];
+    let task = completed_file_task(&state.files, &state.events, native.client_id(), &result["copyFiles"]).await;
     assert_eq!(task["status"], "DONE");
     assert_eq!(task["completedPaths"], json!([source]));
     assert_eq!(std::fs::read(&copied).unwrap(), b"source");
@@ -479,7 +487,7 @@ async fn main_create_task_can_wait_for_completion_and_returns_partial_failure_re
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let result = response.data.into_json().unwrap();
-    let task = &result["copyFiles"];
+    let task = completed_file_task(&state.files, &state.events, native.client_id(), &result["copyFiles"]).await;
     assert_eq!(task["status"], "ERROR");
     assert!(!task["error"].as_str().unwrap().is_empty());
     assert_eq!(task["completedPaths"], json!([source]));
@@ -494,12 +502,20 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
     let temp = plain_libs::temporary::tempdir().unwrap();
     let server = ContentServer::open(&temp.path().join("core")).unwrap();
     let native = server.native_graphql().unwrap();
+    let state = server.runtime_state().core;
     let execute = |document: String| {
         let native = &native;
+        let state = &state;
         async move {
             let response = native.execute(plain_graphql::Request::new(document)).await;
             assert!(response.errors.is_empty(), "{:?}", response.errors);
-            response.data.into_json().unwrap()
+            let mut data = response.data.into_json().unwrap();
+            if let Some(fields) = data.as_object_mut() {
+                for receipt in fields.values_mut().filter(|value| value["status"] == "QUEUED") {
+                    *receipt = completed_file_task(&state.files, &state.events, native.client_id(), receipt).await;
+                }
+            }
+            data
         }
     };
     let source = temp.path().join("source.txt");
@@ -529,7 +545,7 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
     assert_eq!(stale["deleteFiles"]["completedPaths"], json!([]));
     assert!(source.exists());
 
-    execute(format!("mutation {{trashFiles(paths:[{source:?}]){{status}}}}")).await;
+    execute(format!("mutation {{trashFiles(paths:[{source:?}]){{id status}}}}")).await;
     let rows = execute(list).await;
     let trash = rows["trashedFiles"][0]["path"].as_str().unwrap();
     let deleted = execute(format!("mutation {{deleteFiles(paths:[{zip:?},{trash:?}]){{{selection}}}}}")).await;
@@ -539,6 +555,14 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
     assert!(!std::path::Path::new(trash).exists());
     assert_eq!(std::fs::read(unpacked.join("source.txt")).unwrap(), b"synthetic");
 
+    let host = state.host.clone();
+    let (generation, mut requests) = host.connect();
+    let provider = tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            assert_eq!(request["method"], "systemAccessFacts");
+            host.reply(generation, json!({"id":request["id"],"result":{"granted":{"FILES":true}}})).unwrap();
+        }
+    });
     let tasks = execute(format!("{{fileTasks(query:\"\",offset:0,limit:20){{{selection}}}}}")).await;
     assert!(tasks["fileTasks"].as_array().unwrap().contains(&deleted["deleteFiles"]));
     assert!(tasks["fileTasks"].as_array().unwrap().len() > 1);
@@ -560,6 +584,7 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
     let remaining = execute("{fileTasks(query:\"\",offset:0,limit:20){id}}".to_owned()).await;
     assert!(!remaining["fileTasks"].as_array().unwrap().iter().any(|task| task["id"] == *id));
     assert_eq!(std::fs::read(unpacked.join("source.txt")).unwrap(), b"synthetic");
+    provider.abort();
     server.shutdown().await;
 }
 
@@ -621,11 +646,13 @@ async fn android_provider_restore_notifies_content_once() {
     let response = call(
         server.port,
         &token,
-        format!("mutation {{restoreFiles(paths:[{}]){{status error completedPaths}}}}", json!(trashed)),
+        format!("mutation {{restoreFiles(paths:[{}]){{id status error completedPaths}}}}", json!(trashed)),
     )
     .await;
-    assert_eq!(response["data"]["restoreFiles"]["status"], "DONE", "{response}");
-    assert_eq!(response["data"]["restoreFiles"]["completedPaths"], json!([trashed]));
+    let state = server.runtime_state().core;
+    let task = completed_file_task(&state.files, &state.events, &state.native_client_id().unwrap(), &response["data"]["restoreFiles"]).await;
+    assert_eq!(task["status"], "DONE", "{task}");
+    assert_eq!(task["completedPaths"], json!([trashed]));
     assert!(!trashed.exists());
     assert!(restored.is_file());
     let mut content = 0;
@@ -655,12 +682,20 @@ async fn trash_and_delete_batches_notify_only_on_completion() {
     let temp = plain_libs::temporary::tempdir().unwrap();
     let server = ContentServer::open(&temp.path().join("core")).unwrap();
     let native = server.native_graphql().unwrap();
+    let state = server.runtime_state().core;
     let execute = |document: String| {
         let native = &native;
+        let state = &state;
         async move {
             let response = native.execute(plain_graphql::Request::new(document)).await;
             assert!(response.errors.is_empty(), "{:?}", response.errors);
-            response.data.into_json().unwrap()
+            let mut data = response.data.into_json().unwrap();
+            if let Some(fields) = data.as_object_mut() {
+                for receipt in fields.values_mut().filter(|value| value["status"] == "QUEUED") {
+                    *receipt = completed_file_task(&state.files, &state.events, native.client_id(), receipt).await;
+                }
+            }
+            data
         }
     };
     let paths = ["first.txt", "second.txt"].map(|name| {
@@ -669,7 +704,7 @@ async fn trash_and_delete_batches_notify_only_on_completion() {
         path
     });
     let mut events = server.runtime_state().events.subscribe();
-    let trash = execute(format!("mutation {{trashFiles(paths:{}){{status}}}}", json!(paths))).await;
+    let trash = execute(format!("mutation {{trashFiles(paths:{}){{id status}}}}", json!(paths))).await;
     assert_eq!(trash["trashFiles"]["status"], "DONE", "{trash}");
     let mut trash_updates = 0;
     while let Ok(event) = events.try_recv() {
@@ -679,7 +714,7 @@ async fn trash_and_delete_batches_notify_only_on_completion() {
     let paths = rows["trashedFiles"].as_array().unwrap().iter()
         .map(|row| row["path"].as_str().unwrap()).collect::<Vec<_>>();
     assert_eq!(paths.len(), 2);
-    let removed = execute(format!("mutation {{deleteFiles(paths:{}){{status completedPaths}}}}", json!(paths))).await;
+    let removed = execute(format!("mutation {{deleteFiles(paths:{}){{id status completedPaths}}}}", json!(paths))).await;
     assert_eq!(removed["deleteFiles"]["status"], "DONE", "{removed}");
     assert_eq!(removed["deleteFiles"]["completedPaths"], json!(paths));
     let mut delete_updates = 0;
@@ -695,12 +730,20 @@ async fn trashed_files_skips_missing_paths_before_pagination() {
     let temp = plain_libs::temporary::tempdir().unwrap();
     let server = ContentServer::open(&temp.path().join("core")).unwrap();
     let native = server.native_graphql().unwrap();
+    let state = server.runtime_state().core;
     let execute = |document: String| {
         let native = &native;
+        let state = &state;
         async move {
             let response = native.execute(plain_graphql::Request::new(document)).await;
             assert!(response.errors.is_empty(), "{:?}", response.errors);
-            response.data.into_json().unwrap()
+            let mut data = response.data.into_json().unwrap();
+            if let Some(fields) = data.as_object_mut() {
+                for receipt in fields.values_mut().filter(|value| value["status"] == "QUEUED") {
+                    *receipt = completed_file_task(&state.files, &state.events, native.client_id(), receipt).await;
+                }
+            }
+            data
         }
     };
     let paths = ["a-gone.txt", "b-present.txt", "c-present.txt"].map(|name| {
@@ -708,7 +751,7 @@ async fn trashed_files_skips_missing_paths_before_pagination() {
         std::fs::write(&path, b"fixture").unwrap();
         path
     });
-    let trash = execute(format!("mutation {{trashFiles(paths:{}){{status}}}}", json!(paths))).await;
+    let trash = execute(format!("mutation {{trashFiles(paths:{}){{id status}}}}", json!(paths))).await;
     assert_eq!(trash["trashFiles"]["status"], "DONE", "{trash}");
     let rows = execute("{trashedFiles(query:\"\",offset:0,limit:10){path}}".to_owned()).await;
     std::fs::remove_file(rows["trashedFiles"][0]["path"].as_str().unwrap()).unwrap();
