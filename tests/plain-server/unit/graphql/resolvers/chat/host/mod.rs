@@ -38,19 +38,19 @@ async fn local_messages_edit_forward_and_clear_through_native_executor() {
         events.recv().await.unwrap().event_type,
         plain_rs::features::chat::events::WS_MESSAGE_CREATED
     );
-    let edited = execute(
-        &server,
-        format!(
-            r#"mutation {{ editChatText(id:{}, text:"edited") {{changed chat {{content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }}}}}} }}"#,
-            json!(id)
-        ),
-    )
-    .await;
-    assert_eq!(edited["editChatText"]["changed"], true);
-    assert_eq!(
-        edited["editChatText"]["chat"]["content"]["text"],
-        "edited"
+    let update = format!(
+        r#"mutation {{ updateChatItem(id:{}, content:{{message:{{text:"edited",format:MARKDOWN,items:[]}}}}) {{id createdAt updatedAt content {{ ... on ChatMessageContent {{ text format }} }} }} }}"#,
+        json!(id),
     );
+    let edited = execute(&server, update.clone()).await;
+    assert_eq!(edited["updateChatItem"]["id"], id);
+    assert_eq!(edited["updateChatItem"]["content"], json!({"text":"edited", "format":"MARKDOWN"}));
+    assert_eq!(
+        events.try_recv().unwrap().event_type,
+        plain_rs::features::chat::events::WS_MESSAGE_UPDATED,
+    );
+    assert_eq!(execute(&server, update).await, edited);
+    assert!(events.try_recv().is_err());
     execute(
         &server,
         format!(
@@ -101,6 +101,53 @@ async fn local_messages_edit_forward_and_clear_through_native_executor() {
     assert_eq!(remaining[0].id, unrelated.id);
     server.shutdown().await;
 }
+#[tokio::test]
+async fn update_chat_item_replaces_attachments_and_rejects_invalid_changes() {
+    use plain_rs::infrastructure::db::DChat;
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let server = server(dir.path());
+    let state = server.runtime_state();
+    let source = dir.path().join("update.txt");
+    std::fs::write(&source, b"fixture").unwrap();
+    let store = plain_rs::features::files::app_files::FileStore::new(state.db.clone(), dir.path().into());
+    let file = store.import(source, "update.txt".into(), "text/plain".into(), false).await.unwrap();
+    let fid = format!("fid:{}", file.real_path.rsplit('/').next().unwrap());
+    let seed = execute(&server, r#"mutation { sendChatItems(targets:["peer:local"], content:{message:{text:"before"}}) {id} }"#.into()).await;
+    let id = seed["sendChatItems"][0]["id"].as_str().unwrap();
+
+    let document = "mutation($id: ID!, $content: ChatContentInput!) { updateChatItem(id:$id,content:$content) { id content { ... on ChatMessageContent { text items { type attachment { uri } } } } } }";
+    let request = |id: &str, content: Value| Request::new(document).variables(
+        plain_graphql::Variables::from_json(json!({"id":id,"content":content})),
+    );
+    let content = json!({"message":{"text":"after","items":[{"type":"FILE","attachment":{"id":"fixture","uri":fid,"size":7}}]}});
+    let result = server.graphql_executor().execute(request(id, content)).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.data.into_json().unwrap()["updateChatItem"]["content"]["items"][0]["attachment"]["uri"], fid);
+    store.release(file.id.clone()).await.unwrap();
+    assert_eq!(state.db.app_file_get(&file.id).unwrap().unwrap().ref_count, 1);
+
+    let received = DChat::new("other-device", "me", "", r#"{"type":"MESSAGE","value":{"text":"received","format":"PLAIN","items":[]}}"#);
+    state.db.insert_chat(&received).unwrap();
+    let mut events = state.events.subscribe();
+    for (id, content, error) in [
+        (id, json!({"message":{"text":" "}}), "Chat message requires text or an attachment"),
+        (id, json!({"share":{"shareId":"share","urlToken":"token","name":"fixture","peerInfo":{"id":"peer","ip":"192.0.2.1","port":8443}}}), "Only chat messages can be updated"),
+        (id, json!({"message":{"text":"after","items":[{"type":"FILE","attachment":{"id":"fixture","uri":"fid:missing","size":7}}]}}), "Unknown app file reference"),
+        (received.id.as_str(), json!({"message":{"text":"not permitted"}}), "Only messages sent by this device can be updated"),
+    ] {
+        let result = server.graphql_executor().execute(request(id, content)).await;
+        assert_eq!(result.errors.len(), 1);
+        assert!(result.errors[0].message.contains(error), "{:?}", result.errors);
+    }
+    assert!(events.try_recv().is_err());
+    assert_eq!(state.db.app_file_get(&file.id).unwrap().unwrap().ref_count, 1);
+    let result = server.graphql_executor().execute(request(id, json!({"message":{"text":"after","items":[]}}))).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.data.into_json().unwrap()["updateChatItem"]["content"]["items"], json!([]));
+    assert!(state.db.app_file_get(&file.id).unwrap().is_none());
+    server.shutdown().await;
+}
+
 #[tokio::test]
 async fn prepared_files_retain_metadata_and_message_owners_after_import_cleanup() {
     let dir = plain_libs::temporary::tempdir().unwrap();
@@ -281,7 +328,7 @@ async fn batch_forward_uses_current_content_and_owns_each_creation_event() {
     execute(
         &server,
         format!(
-            r#"mutation {{ editChatText(id:{}, text:"current") {{changed}} }}"#,
+            r#"mutation {{ updateChatItem(id:{}, content:{{message:{{text:"current"}}}}) {{id}} }}"#,
             json!(id)
         ),
     )

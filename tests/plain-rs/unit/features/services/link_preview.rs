@@ -114,7 +114,10 @@ async fn html_image_fetch_and_atomic_message_commit_use_same_rust_pipeline() {
     ).is_ok());
     assert!(no_image.get("imageUrl").is_none());
     assert!(no_image.get("imageLocalPath").is_none());
-    edit(&db, dir.path(), "message", "plain text").unwrap();
+    crate::features::chat::messages::message_lifecycle::update(
+        &db, dir.path(), "message",
+        &json!({"type":"MESSAGE","value":{"format":"PLAIN","items":[],"text":"plain text"}}).to_string(),
+    ).unwrap();
     assert!(db.app_file_get(hash).unwrap().is_none());
     server.abort();
 }

@@ -60,7 +60,6 @@ pub fn is_valid_url(url: &str) -> bool {
     true
 }
 
-use crate::features::chat::attachments::app_file_store::content_refs;
 use crate::infrastructure::db::CHAT_COLS;
 use crate::infrastructure::db::DChat;
 use crate::infrastructure::db::Db;
@@ -68,83 +67,7 @@ use crate::infrastructure::db::now_iso;
 use crate::infrastructure::db::row_to_chat;
 use plain_libs::anyhow::{Result, bail};
 use plain_libs::rusqlite::{OptionalExtension, params};
-use serde::Serialize;
 use plain_libs::serde_json::Value;
-use std::path::Path;
-#[derive(Serialize)]
-pub struct Edit {
-    pub changed: bool,
-    pub chat: DChat,
-}
-pub fn edit(db: &Db, directory: &Path, id: &str, text: &str) -> Result<Edit> {
-    let _files = db.app_files_lock()?;
-    let mut staged = Vec::new();
-    if text.trim().is_empty() {
-        bail!("Chat text must not be blank");
-    }
-    let result = db.with_conn(|conn| -> Result<Edit> {
-        let tx = conn.unchecked_transaction()?;
-        let mut row = tx
-            .query_row(
-                &format!("SELECT {CHAT_COLS} FROM chats WHERE id=?1"),
-                [id],
-                row_to_chat,
-            )
-            .optional()?
-            .ok_or_else(|| plain_libs::anyhow::anyhow!("Message unavailable"))?;
-        let old: Value = plain_libs::serde_json::from_str(&row.content)?;
-        if old["type"] != "MESSAGE" || !old["value"]["text"].is_string() {
-            bail!("Message is not text");
-        }
-        let urls = if old["value"]["format"] == "PLAIN" { extract_urls(text) } else { Vec::new() };
-        let mut content = old.clone();
-        content["value"]["text"] = Value::String(text.into());
-        let previews = old["value"]["linkPreviews"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|preview| {
-                preview["url"]
-                    .as_str()
-                    .is_some_and(|url| urls.iter().any(|candidate| candidate == url))
-            })
-            .collect::<Vec<_>>();
-        if !previews.is_empty() || old["value"].get("linkPreviews").is_some() {
-            content["value"]["linkPreviews"] = Value::Array(previews);
-        }
-        if content == old {
-            return Ok(Edit {
-                changed: false,
-                chat: row,
-            });
-        }
-        let remaining = content_refs::collect(&content);
-        let removed = content_refs::collect(&old)
-            .into_iter()
-            .filter_map(|(id, count)| {
-                let delta = count - remaining.get(&id).copied().unwrap_or(0);
-                (delta > 0).then_some((id, delta))
-            })
-            .collect();
-        content_refs::release(&tx, directory, removed, &mut staged)?;
-        row.content = content.to_string();
-        row.updated_at = now_iso();
-        if tx.execute(
-            "UPDATE chats SET content=?2,updated_at=?3 WHERE id=?1",
-            params![row.id, row.content, row.updated_at],
-        )? != 1
-        {
-            bail!("Message update failed");
-        }
-        tx.commit()?;
-        Ok(Edit {
-            changed: true,
-            chat: row,
-        })
-    });
-    content_refs::finish(result, staged)
-}
 pub fn append(db: &Db, id: &str, text: &str, preview: &Value) -> Result<Option<DChat>> {
     db.with_conn(|conn| -> Result<Option<DChat>> {
         let tx = conn.unchecked_transaction()?;

@@ -10,12 +10,6 @@ pub struct ChatConversation {
     pub chat: ChatItem,
 }
 
-#[derive(SimpleObject)]
-pub struct ChatTextEdit {
-    pub changed: bool,
-    pub chat: ChatItem,
-}
-
 #[cfg(test)]
 #[path = "../../../../../../tests/plain-server/unit/graphql/resolvers/chat/host/mod.rs"]
 mod tests;

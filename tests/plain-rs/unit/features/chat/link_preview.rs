@@ -1,4 +1,6 @@
 use super::*;
+use crate::features::chat::messages::message_lifecycle::update;
+use std::path::Path;
 use crate::features::chat::attachments::app_file_store::chat_deletion;
 use crate::features::chat::attachments::app_file_store::import_preview_image;
 use plain_libs::serde_json::json;
@@ -26,6 +28,9 @@ fn image(
     )
     .unwrap()
 }
+fn replacement(text: &str) -> String {
+    json!({"type":"MESSAGE","value":{"format":"PLAIN","items":[],"text":text}}).to_string()
+}
 #[test]
 fn preview_import_merges_current_content_and_edit_releases_per_occurrence() {
     let (dir, db) = fixture();
@@ -39,9 +44,9 @@ fn preview_import_merges_current_content_and_edit_releases_per_occurrence() {
     .unwrap();
     image(&db, dir.path(), "https://b.example");
     assert_eq!(db.app_file_get(&first.id).unwrap().unwrap().ref_count, 2);
-    let edited = edit(&db, dir.path(), "message", "https://b.example").unwrap();
-    assert!(edited.changed);
-    let content: Value = plain_libs::serde_json::from_str(&edited.chat.content).unwrap();
+    let (edited, changed) = update(&db, dir.path(), "message", &replacement("https://b.example")).unwrap();
+    assert!(changed);
+    let content: Value = plain_libs::serde_json::from_str(&edited.content).unwrap();
     assert_eq!(content["metadata"], "changed");
     assert_eq!(
         content["value"]["linkPreviews"].as_array().unwrap().len(),
@@ -50,9 +55,7 @@ fn preview_import_merges_current_content_and_edit_releases_per_occurrence() {
     assert_eq!(db.app_file_get(&first.id).unwrap().unwrap().ref_count, 1);
     assert!(first.real_path.exists());
     assert!(
-        !edit(&db, dir.path(), "message", "https://b.example")
-            .unwrap()
-            .changed
+        !update(&db, dir.path(), "message", &replacement("https://b.example")).unwrap().1
     );
     chat_deletion::delete(
         &db,
@@ -80,7 +83,7 @@ fn stale_duplicate_and_deleted_preview_images_never_retain_or_leave_files() {
         .is_err()
     );
     assert_eq!(db.app_file_get(&first.id).unwrap().unwrap().ref_count, 1);
-    edit(&db, dir.path(), "message", "new text").unwrap();
+    update(&db, dir.path(), "message", &replacement("new text")).unwrap();
     assert!(!first.real_path.exists());
     assert!(
         import_preview_image(
@@ -129,7 +132,7 @@ fn failed_edit_restores_quarantined_image_and_sql_state() {
     let (dir, db) = fixture();
     let first = image(&db, dir.path(), "https://a.example");
     db.with_conn(|c|c.execute_batch("CREATE TRIGGER reject BEFORE UPDATE ON chats BEGIN SELECT RAISE(ABORT,'fixture'); END;")).unwrap();
-    assert!(edit(&db, dir.path(), "message", "new text").is_err());
+    assert!(update(&db, dir.path(), "message", &replacement("new text")).is_err());
     assert!(first.real_path.exists());
     assert_eq!(db.app_file_get(&first.id).unwrap().unwrap().ref_count, 1);
     let content: Value = plain_libs::serde_json::from_str(

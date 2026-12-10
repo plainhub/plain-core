@@ -29,7 +29,6 @@ use crate::features::chat::link_preview::is_valid_url;
 mod schedule;
 use crate::features::chat::attachments::app_file_store::import_preview_image;
 use crate::infrastructure::db::{Db, now_iso};
-pub use commit::{Edit, edit};
 pub use schedule::Schedule;
 
 /// Maximum HTML response body we will parse.

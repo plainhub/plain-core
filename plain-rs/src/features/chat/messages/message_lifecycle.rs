@@ -1,3 +1,4 @@
+use crate::features::chat::attachments::app_file_store::content_refs;
 use crate::features::chat::channels::chat_helper::ChannelDeliveryResult;
 use crate::features::chat::channels::chat_helper::build_status_data_json;
 use crate::features::chat::channels::chat_helper::compute_status;
@@ -17,6 +18,8 @@ use crate::infrastructure::db::row_to_chat;
 use crate::infrastructure::db::row_to_peer;
 use plain_libs::anyhow::{Result, bail};
 use plain_libs::rusqlite::{OptionalExtension, params};
+use plain_libs::serde_json::Value;
+use std::path::Path;
 use sha2::{Digest, Sha256};
 #[derive(serde::Serialize)]
 pub struct Received {
@@ -87,14 +90,97 @@ fn create_in_transaction(
         }
         chats.push(chat);
     }
-    let refs = crate::features::chat::attachments::app_file_store::content_refs::collect(
+    let refs = content_refs::collect(
         &plain_libs::serde_json::from_str(content)?,
     );
     for chat in &chats {
-        crate::features::chat::attachments::app_file_store::content_refs::claim(tx, refs.clone())?;
+        content_refs::claim(tx, refs.clone())?;
         tx.execute("INSERT INTO chats(id,from_id,to_id,channel_id,content,status,status_data,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![chat.id,chat.from_id,chat.to_id,chat.channel_id.as_deref().filter(|value|!value.is_empty()),chat.content,chat.status,chat.status_data.as_deref().filter(|value|!value.is_empty()),chat.created_at,chat.updated_at])?;
     }
     Ok(chats)
+}
+pub fn update(
+    db: &Db,
+    directory: &Path,
+    id: &str,
+    content: &str,
+) -> Result<(DChat, bool)> {
+    let content = messages::validate_content(content)?;
+    if content["type"] != "MESSAGE" {
+        bail!("Only chat messages can be updated");
+    }
+    let _files = db.app_files_lock()?;
+    let mut staged = Vec::new();
+    let result = db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        let mut row = tx
+            .query_row(
+                &format!("SELECT {CHAT_COLS} FROM chats WHERE id=?1"),
+                [id],
+                row_to_chat,
+            )
+            .optional()?
+            .ok_or_else(|| plain_libs::anyhow::anyhow!("Message unavailable"))?;
+        if row.from_id != "me" {
+            bail!("Only messages sent by this device can be updated");
+        }
+        let old: Value = plain_libs::serde_json::from_str(&row.content)?;
+        if old["type"] != "MESSAGE" {
+            bail!("Only chat messages can be updated");
+        }
+
+        let previous = &old["value"];
+        let previous_items = previous["items"].as_array().into_iter().flatten();
+        for item in content["value"]["items"].as_array().into_iter().flatten() {
+            let uri = item["attachment"]["uri"].as_str().unwrap_or_default();
+            if let Some(fid) = uri.strip_prefix("fid:") {
+                if fid.split('.').next().unwrap_or_default().is_empty() {
+                    bail!("Invalid app file reference");
+                }
+            } else if !previous_items.clone().any(|existing| existing["attachment"]["uri"] == uri) {
+                bail!("New attachments must use an app file reference");
+            }
+        }
+
+        let mut next = content["value"].clone();
+        let urls = if next["format"] == "PLAIN" {
+            crate::features::chat::link_preview::extract_urls(next["text"].as_str().unwrap_or_default())
+        } else {
+            Vec::new()
+        };
+        if let Some(previews) = previous["linkPreviews"].as_array() {
+            next["linkPreviews"] = Value::Array(previews.iter().filter(|preview| {
+                preview["url"].as_str().is_some_and(|url| urls.iter().any(|candidate| candidate == url))
+            }).cloned().collect());
+        }
+        let mut content = old.clone();
+        content["value"] = next;
+        if content == old {
+            return Ok((row, false));
+        }
+
+        let before = content_refs::collect(&old);
+        let after = content_refs::collect(&content);
+        let added = after.iter().filter_map(|(id, count)| {
+            let delta = count - before.get(id).copied().unwrap_or_default();
+            (delta > 0).then(|| (id.clone(), delta))
+        }).collect();
+        let removed = before.into_iter().filter_map(|(id, count)| {
+            let delta = count - after.get(&id).copied().unwrap_or_default();
+            (delta > 0).then_some((id, delta))
+        }).collect();
+        content_refs::claim(&tx, added)?;
+        content_refs::release(&tx, directory, removed, &mut staged)?;
+        row.content = content.to_string();
+        row.updated_at = now_iso();
+        tx.execute(
+            "UPDATE chats SET content=?2,updated_at=?3 WHERE id=?1",
+            params![row.id, row.content, row.updated_at],
+        )?;
+        tx.commit()?;
+        Ok((row, true))
+    });
+    content_refs::finish(result, staged)
 }
 pub fn receive(
     db: &Db,

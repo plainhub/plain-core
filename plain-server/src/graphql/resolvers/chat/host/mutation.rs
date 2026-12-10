@@ -1,6 +1,5 @@
 use super::super::inputs::ChatContentInput;
 use super::super::{ChatItem, item};
-use super::ChatTextEdit;
 use crate::server::ServerState;
 use plain_graphql::{Context, ID, Object};
 use plain_rs::features::services::chat::chat_actions;
@@ -95,30 +94,20 @@ impl ChatHostMutation {
         .map(item)
         .collect::<plain_graphql::Result<Vec<_>>>()?)
     }
-    fn edit_chat_text(
+    fn update_chat_item(
         &self,
         ctx: &Context<'_>,
         id: ID,
-        text: String,
-    ) -> plain_graphql::Result<ChatTextEdit> {
+        content: ChatContentInput,
+    ) -> plain_graphql::Result<ChatItem> {
         let state = ctx.data::<ServerState>()?;
-        let result = plain_rs::features::services::link_preview::edit(
-            &state.db,
-            &state.directory,
-            id.as_str(),
-            &text,
+        let content = plain_libs::serde_json::to_string(&content.content()?)?;
+        let (chat, changed) = plain_rs::features::chat::messages::message_lifecycle::update(
+            &state.db, &state.directory, id.as_str(), &content,
         )?;
-        state.previews.request(id.as_str());
-        if result.changed {
-            chat_actions::committed(
-                state,
-                &result.chat,
-                plain_rs::features::chat::events::WS_MESSAGE_UPDATED,
-            );
+        if changed {
+            chat_actions::committed(state, &chat, plain_rs::features::chat::events::WS_MESSAGE_UPDATED);
         }
-        Ok(ChatTextEdit {
-            changed: result.changed,
-            chat: item(&result.chat)?,
-        })
+        item(&chat)
     }
 }

@@ -242,6 +242,7 @@ pub(crate) fn content_changes(request: &Request) -> bool {
                     | "deleteClipboardItems"
                     | "saveMediaPlayProgress"
                     | "sendChatItems"
+                    | "updateChatItem"
                     | "forwardChatItems"
                     | "sendShare"
                     | "sendFolderShare"
