@@ -90,7 +90,7 @@ async fn explicit_message_retry_root_probes_open_transport_and_sends_original_ro
                     plain_rs::features::services::peers::ble_transport::test_reply(
                         &ble,
                         &request["params"],
-                        json!({"data":{"createChatItem":[]}}),
+                        json!({"data":{"createChatItem":{"id":"01933aa4-5400-7a00-8000-000000000013"}}}),
                         &[7; 32],
                     )
                 }

@@ -310,7 +310,7 @@ async fn queued_ble_chat_does_not_sign_or_send_until_its_slot_opens() {
         assert_eq!(exchange_request.target, "/peer_graphql");
         let body = exchange_request.body;
         let encrypted = crate::infrastructure::transport::http_response::Context::new(&body)
-            .encrypt(&[7; 32], br#"{"data":{"createChatItem":[]}}"#).unwrap();
+            .encrypt(&[7; 32], br#"{"data":{"createChatItem":{"id":"01933aa4-5400-7a00-8000-000000000013"}}}"#).unwrap();
         let reply = state.ble_transport.reply_for_test(&exchange["params"], crate::features::services::peers::ble_transport::test_response(200, &encrypted).unwrap());
         state.host.reply(generation, json!({"id":exchange["id"],"result":reply})).unwrap();
     };

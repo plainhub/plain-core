@@ -50,41 +50,41 @@ impl Mutation {
         ctx: &Context<'_>,
         id: ID,
         content: PeerContentInput,
-    ) -> plain_graphql::Result<Vec<ChatItem>> {
+    ) -> plain_graphql::Result<ChatItem> {
         let c = ctx.data_unchecked::<PeerContext>();
         let content = plain_libs::serde_json::to_string(&content.into_content()?)?;
         let id = plain_rs::features::record_id::parse(id.as_str())
             .ok_or_else(|| plain_graphql::Error::new("Expected a UUIDv7 message ID"))?;
         let message_id = id.into_string();
         let actor = c.state.native_client_id().map_err(plain_graphql::Error::new)?;
-        let received = message_lifecycle::receive(
+        let (chat, created) = message_lifecycle::receive(
             &c.state.db, &actor, &c.authenticated.peer.id, &c.channel_id, &message_id, &content,
         )?;
-        let Some(received) = received else {
-            return Ok(vec![]);
-        };
-        let item = item(&received.chat)?;
+        let item = item(&chat)?;
+        if !created {
+            return Ok(item);
+        }
         let _ = c
             .state
             .events
             .send(plain_rs::infrastructure::events::WsEvent::broadcast(
                 plain_rs::features::chat::events::WS_MESSAGE_CREATED,
                 json!([plain_rs::features::chat::service::chat_to_json(
-                    &received.chat
+                    &chat
                 )])
                 .to_string(),
             ));
         if let Err(error) = plain_rs::features::services::downloads::chat::received(
             &c.state,
-            &received.chat,
-            &received.peer.id,
+            &chat,
+            &c.authenticated.peer.id,
         )
         .await
         {
             log::warn!("Incoming attachment queue: {error}");
         }
-        c.state.previews.request(&received.chat.id);
-        Ok(vec![item])
+        c.state.previews.request(&chat.id);
+        Ok(item)
     }
     async fn update_chat_item(
         &self,

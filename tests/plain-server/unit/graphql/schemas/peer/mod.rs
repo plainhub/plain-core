@@ -7,7 +7,7 @@ async fn peer_schema_preserves_required_arguments_and_exposes_channel_state() {
     let schema = schema();
     let sdl = schema.sdl();
     for field in [
-        "createChatItem(id: ID!, content: ChatContentInput!): [ChatItem!]!",
+        "createChatItem(id: ID!, content: ChatContentInput!): ChatItem!",
         "updateChatItem(id: ID!, content: ChatContentInput!): ChatItem!",
         "channelState(channelId: ID!): ChannelState",
         "notifyChannelInvite(channelId: ID!, input: ChannelStateInput!): Boolean!",
@@ -217,13 +217,13 @@ async fn encrypted_public_and_ble_rpc_share_auth_executor_and_receipts() {
         .unwrap();
     let content: Value = plain_libs::serde_json::from_slice(&content).unwrap();
     assert!(content.get("errors").is_none(), "{content}");
-    let id = content["data"]["renamed"][0]["id"].as_str().unwrap();
+    let id = content["data"]["renamed"]["id"].as_str().unwrap();
     assert_eq!(id, "01933aa4-5400-7a00-8000-000000000011");
     assert_eq!(
         messages::get(&db, id).unwrap().unwrap().from_id,
         "706c6169-89f1-81c6-8bc7-6b67c2ffa178"
     );
-    assert!(content["data"]["renamed"][0]["channelId"].is_null());
+    assert!(content["data"]["renamed"]["channelId"].is_null());
     let event = std::iter::from_fn(|| received_events.try_recv().ok())
         .take(32)
         .find(|event| event.event_type == plain_rs::features::chat::events::WS_MESSAGE_CREATED)
@@ -493,9 +493,9 @@ async fn signed_channel_notifications_apply_once_and_enforce_route_and_recipient
         }
     };
     let first = send_message("01933aa4-5400-7a00-8000-000000000012").await;
-    assert_eq!(first["data"]["createChatItem"][0]["fromId"], "new-peer", "{first}");
+    assert_eq!(first["data"]["createChatItem"]["fromId"], "new-peer", "{first}");
     let retry = send_message("01933aa4-5400-7a00-8000-000000000012").await;
-    assert_eq!(retry["data"]["createChatItem"], json!([]), "{retry}");
+    assert_eq!(retry["data"]["createChatItem"], first["data"]["createChatItem"], "{retry}");
     assert_eq!(state.db.get_all_chats().len(), 1);
 
     let removal = "mutation($peerId:ID!){notifyChannelMemberRemoved(channelId:\"channel\",removedPeerId:$peerId,version:3)}";
@@ -610,13 +610,15 @@ async fn delivery_retries_after_lost_ack_and_restart_only_store_one_message() {
         let (retry, response_key) = test_seal_peer_request(&dispatch(channel_id, key), &make_request(message_id));
         let assert_duplicate = |attempt: (String, Vec<u8>, [u8; 32])| {
             let state = state.clone();
+            let message_id = message_id.clone();
             tokio::spawn(async move {
                 let (channel_id, body, key) = attempt;
                 let (status, response) = execute(&state, "sender", &channel_id, &body).await;
                 assert_eq!(status, 200);
                 let response = http_response::Context::new(&body).decrypt(&key, &response).unwrap();
                 let result: Value = plain_libs::serde_json::from_slice(&response).unwrap();
-                assert_eq!(result, json!({"data":{"createChatItem":[]}}));
+                assert!(result.get("errors").is_none(), "{result}");
+                assert_eq!(result["data"]["createChatItem"]["id"], message_id);
             })
         };
         assert_eq!(execute(&state, "sender", channel_id, &first.1).await.0, 400);

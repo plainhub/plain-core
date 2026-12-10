@@ -6,27 +6,17 @@ use crate::features::chat::enums::ChannelStatus;
 use crate::features::chat::enums::ChatStatus;
 use crate::infrastructure::db::CHANNEL_COLS;
 use crate::infrastructure::db::CHAT_COLS;
-use crate::infrastructure::db::DChannel;
 use crate::infrastructure::db::DChat;
-use crate::infrastructure::db::DPeer;
 use crate::infrastructure::db::Db;
-use crate::infrastructure::db::PEER_COLS;
 use crate::infrastructure::db::chat_store::messages;
 use crate::infrastructure::db::now_iso;
 use crate::infrastructure::db::row_to_channel;
 use crate::infrastructure::db::row_to_chat;
-use crate::infrastructure::db::row_to_peer;
 use plain_libs::anyhow::{Result, bail};
 use plain_libs::rusqlite::{OptionalExtension, params};
 use plain_libs::serde_json::Value;
 use std::path::Path;
 use sha2::{Digest, Sha256};
-#[derive(serde::Serialize)]
-pub struct Received {
-    pub chat: DChat,
-    pub peer: DPeer,
-    pub channel: Option<DChannel>,
-}
 pub fn create(db: &Db, to_id: &str, channel_id: &str, content: &str) -> Result<DChat> {
     Ok(create_many(db, &[(to_id.to_owned(), channel_id.to_owned())], content)?.remove(0))
 }
@@ -258,7 +248,7 @@ pub fn receive(
     channel_id: &str,
     message_id: &str,
     content: &str,
-) -> Result<Option<Received>> {
+) -> Result<(DChat, bool)> {
     if message_id.is_empty() {
         bail!("Missing signed message ID");
     }
@@ -266,13 +256,12 @@ pub fn receive(
     let scope = if target.is_some() { "channel" } else { "direct" };
     let input = plain_libs::serde_json::to_vec(&(scope, channel_id, from_id, message_id))?;
     let receipt = plain_libs::utils::base64::base64_encode(&Sha256::digest(input));
-    db.with_conn(|c| -> Result<Option<Received>> {
+    db.with_conn(|c| -> Result<(DChat, bool)> {
         let tx = c.unchecked_transaction()?;
-        let peer = tx
-            .query_row(&format!("SELECT {PEER_COLS} FROM peers WHERE id=?1"), [from_id], row_to_peer)
-            .optional()?
-            .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid peer"))?;
-        let channel = if let Some(id) = target {
+        if !tx.query_row("SELECT EXISTS(SELECT 1 FROM peers WHERE id=?1)", [from_id], |row| row.get::<_, bool>(0))? {
+            bail!("Invalid peer");
+        }
+        if let Some(id) = target {
             let channel = tx
                 .query_row(&format!("SELECT {CHANNEL_COLS} FROM chat_channels WHERE id=?1"), [id], row_to_channel)
                 .optional()?
@@ -284,10 +273,7 @@ pub fn receive(
             {
                 bail!("Channel member not joined");
             }
-            Some(channel)
-        } else {
-            None
-        };
+        }
         let parsed = messages::validate_content(content)?;
         if parsed["type"] == "MESSAGE" && parsed["value"].get("linkPreviews").is_some() {
             bail!("Peer messages cannot include local link previews");
@@ -295,17 +281,22 @@ pub fn receive(
         if tx.execute("INSERT INTO chat_receipts(receipt_id,peer_id) VALUES(?1,?2) ON CONFLICT(receipt_id) DO NOTHING",
             params![receipt, from_id])? == 0
         {
+            let chat = tx.query_row(
+                &format!("SELECT {CHAT_COLS} FROM chats WHERE id=?1 AND from_id=?2 AND channel_id IS ?3"),
+                params![message_id, from_id, target],
+                row_to_chat,
+            ).optional()?.ok_or_else(|| plain_libs::anyhow::anyhow!("Message unavailable"))?;
             tx.commit()?;
-            return Ok(None);
+            return Ok((chat, false));
         }
         let chat = DChat::with_id(
-            message_id.to_owned(), from_id, if channel.is_some() { "" } else { "me" },
-            channel.as_ref().map_or("", |channel| channel.id.as_str()), content,
+            message_id.to_owned(), from_id, if target.is_some() { "" } else { "me" },
+            channel_id, content,
         );
         tx.execute("INSERT INTO chats(id,from_id,to_id,channel_id,content,status,status_data,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             params![chat.id,chat.from_id,chat.to_id,chat.channel_id.as_deref().filter(|value|!value.is_empty()),chat.content,chat.status,chat.status_data.as_deref().filter(|value|!value.is_empty()),chat.created_at,chat.updated_at])?;
         tx.commit()?;
-        Ok(Some(Received { chat, peer, channel }))
+        Ok((chat, true))
     })
 }
 

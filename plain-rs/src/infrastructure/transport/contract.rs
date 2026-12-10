@@ -180,7 +180,7 @@ pub fn message_response(value: &plain_libs::serde_json::Value) -> Result<(), Str
     if !value
         .get("data")
         .and_then(|data| data.get("createChatItem"))
-        .is_some_and(plain_libs::serde_json::Value::is_array)
+        .is_some_and(plain_libs::serde_json::Value::is_object)
     {
         return Err("Missing createChatItem delivery receipt".into());
     }

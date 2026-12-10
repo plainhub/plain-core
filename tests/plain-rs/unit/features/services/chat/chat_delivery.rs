@@ -55,6 +55,7 @@ async fn host_transport_preserves_signed_wire_and_requires_an_actual_receipt() {
         let ble = state.ble_transport.clone();
         tokio::spawn(async move {
             for (receipt, errors) in [
+                (json!({"id":"01933aa4-5400-7a00-8000-000000000013"}), Value::Null),
                 (json!([]), Value::Null),
                 (Value::Null, Value::Null),
                 (json!([]), json!([{"message":"REJECTED"}])),
@@ -103,6 +104,7 @@ async fn host_transport_preserves_signed_wire_and_requires_an_actual_receipt() {
         send().await.unwrap_err(),
         "Missing createChatItem delivery receipt"
     );
+    assert_eq!(send().await.unwrap_err(), "Missing createChatItem delivery receipt");
     assert!(send().await.unwrap_err().contains("REJECTED"));
     responder.await.unwrap();
     host.disconnect(generation);

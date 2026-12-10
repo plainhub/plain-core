@@ -288,7 +288,7 @@ async fn retry_returns_pending_before_platform_transport_completes() {
     let result = plain_rs::features::services::peers::ble_transport::test_reply(
         &state.ble_transport,
         &exchange["params"],
-        json!({"data":{"createChatItem":[]}}),
+        json!({"data":{"createChatItem":{"id":"01933aa4-5400-7a00-8000-000000000013"}}}),
         &[7; 32],
     );
     state

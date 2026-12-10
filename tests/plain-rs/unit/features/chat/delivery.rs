@@ -294,7 +294,7 @@ fn attachment_uris_and_response_receipts_match_mobile_contract() {
     }
     assert!(
         crate::infrastructure::transport::contract::message_response(
-            &json!({"data":{"createChatItem":[]},"errors":[]})
+            &json!({"data":{"createChatItem":{"id":"01933aa4-5400-7a00-8000-000000000013"}},"errors":[]})
         )
         .is_ok()
     );
@@ -306,7 +306,7 @@ fn attachment_uris_and_response_receipts_match_mobile_contract() {
     );
     assert!(
         crate::infrastructure::transport::contract::message_response(
-            &json!({"data":{"createChatItem":[]},"errors":[{"message":"REJECTED"}]})
+            &json!({"data":{"createChatItem":{"id":"01933aa4-5400-7a00-8000-000000000013"}},"errors":[{"message":"REJECTED"}]})
         )
         .is_err()
     );

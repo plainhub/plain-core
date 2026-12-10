@@ -198,7 +198,7 @@ async fn forwarding_delivers_the_original_then_the_note_in_two_peer_messages() {
                     ble_transport::test_reply(
                         &ble,
                         &request["params"],
-                        json!({"data":{"createChatItem":[]}}),
+                        json!({"data":{"createChatItem":{"id":"01933aa4-5400-7a00-8000-000000000013"}}}),
                         &key,
                     )
                 }

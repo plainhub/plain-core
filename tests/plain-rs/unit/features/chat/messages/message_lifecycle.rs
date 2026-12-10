@@ -1,4 +1,5 @@
 use super::*;
+use crate::infrastructure::db::{DChannel, DPeer};
 use crate::features::chat::attachments::app_file_store;
 use crate::features::chat::attachments::app_file_store::chat_deletion;
 use crate::features::chat::attachments::app_file_store::chat_deletion::Selection;
@@ -50,22 +51,20 @@ fn reception_is_atomic_and_receipt_survives_restart_and_message_deletion() {
     assert!(receive(&db, "me", "peer", "", "message", TEXT).is_err());
     db.with_conn(|c| c.execute_batch("DROP TRIGGER fail_chat;"))
         .unwrap();
-    let first = receive(&db, "me", "peer", "", "message", TEXT)
-        .unwrap()
-        .unwrap();
-    assert!(
-        receive(&db, "me", "peer", "", "message", TEXT)
-            .unwrap()
-            .is_none()
-    );
-    messages::delete(&db, &[first.chat.id]).unwrap();
+    let (first, created) = receive(&db, "me", "peer", "", "message", TEXT).unwrap();
+    assert!(created);
+    let (retry, created) = receive(&db, "me", "peer", "", "message", TEXT).unwrap();
+    assert!(!created);
+    assert_eq!(retry.id, first.id);
+    assert_eq!(retry.created_at, first.created_at);
+    messages::delete(&db, &[first.id]).unwrap();
     drop(db);
     let db = Db::open(&path).unwrap();
-    assert!(
-        receive(&db, "me", "peer", "", "message", TEXT)
-            .unwrap()
-            .is_none()
+    assert_eq!(
+        receive(&db, "me", "peer", "", "message", TEXT).err().unwrap().to_string(),
+        "Message unavailable"
     );
+    assert!(db.get_all_chats().is_empty());
     assert!(receive(&db, "me", "unknown", "", "message", TEXT).is_err());
     assert!(receive(&db, "me", "peer", "", "", TEXT).is_err());
     crate::infrastructure::db::chat_store::peers::delete(&db, &["peer".into()]).unwrap();
@@ -201,16 +200,13 @@ fn channel_reception_requires_current_joined_membership_before_consuming_receipt
         plain_libs::serde_json::to_string(&[ChannelMember::new("owner"), ChannelMember::new("peer")]).unwrap();
     channels::save(&db, std::slice::from_ref(&channel), SaveMode::Update).unwrap();
     let received = receive(&db, "owner", "peer", &channel.id, "message", TEXT)
-        .unwrap()
-        .unwrap();
+        .unwrap().0;
     assert_eq!(
-        received.chat.channel_id.as_deref(),
+        received.channel_id.as_deref(),
         Some(channel.id.as_str())
     );
     assert!(
-        receive(&db, "owner", "peer", &channel.id, "message", TEXT)
-            .unwrap()
-            .is_none()
+        !receive(&db, "owner", "peer", &channel.id, "message", TEXT).unwrap().1
     );
     channel.members = plain_libs::serde_json::to_string(&[ChannelMember::new("owner")]).unwrap();
     channels::save(&db, std::slice::from_ref(&channel), SaveMode::Update).unwrap();
@@ -248,9 +244,9 @@ fn the_same_message_id_cannot_overwrite_another_sender_or_conversation() {
         ]).unwrap();
     }
     channels::save(&db, &groups, SaveMode::Insert).unwrap();
-    let first = receive(&db, "me", "peer", "", "same-id", TEXT).unwrap().unwrap();
-    assert_eq!(first.chat.id, "same-id");
-    assert!(receive(&db, "me", "peer", "", "same-id", TEXT).unwrap().is_none());
+    let first = receive(&db, "me", "peer", "", "same-id", TEXT).unwrap().0;
+    assert_eq!(first.id, "same-id");
+    assert!(!receive(&db, "me", "peer", "", "same-id", TEXT).unwrap().1);
     assert!(receive(&db, "me", "other", "", "same-id", TEXT).is_err());
     assert!(receive(&db, "me", "peer", &groups[0].id, "same-id", TEXT).is_err());
     assert!(update_received(&db, "other", "same-id", Some("wrong author"), None).is_err());
@@ -465,7 +461,7 @@ fn received_message_previews_are_created_by_local_core() {
     supplied["value"]["linkPreviews"] = json!([{"url":"https://example.org","image":"fid:sender-only"}]);
     assert!(receive(&db, "me", "peer", "", "message", &supplied.to_string()).is_err());
     assert!(db.get_all_chats().is_empty());
-    assert!(receive(&db, "me", "peer", "", "message", TEXT).unwrap().is_some());
+    assert!(receive(&db, "me", "peer", "", "message", TEXT).unwrap().1);
 }
 
 #[test]
@@ -475,8 +471,8 @@ fn received_text_edits_keep_format_attachments_and_message_id() {
         {"type":"FILE","attachment":{"id":"attachment","uri":"fsid:fixture","size":12}}
     ]}});
     let id = crate::features::record_id::generate();
-    let received = receive(&db, "me", "peer", "", &id, &original.to_string()).unwrap().unwrap();
-    assert_eq!(received.chat.id, id);
+    let received = receive(&db, "me", "peer", "", &id, &original.to_string()).unwrap().0;
+    assert_eq!(received.id, id);
     assert!(update_received(&db, "other", &id, Some("wrong sender"), None).is_err());
     let (row, changed) = update_received(&db, "peer", &id, Some("**after**"), None).unwrap();
     assert!(changed);
