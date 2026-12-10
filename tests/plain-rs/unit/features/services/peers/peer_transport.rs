@@ -275,13 +275,13 @@ async fn queued_ble_chat_does_not_sign_or_send_until_its_slot_opens() {
     let signed = std::sync::atomic::AtomicUsize::new(0);
     let actor = state.native_client_id().unwrap();
     let signing_key = crate::features::prefs::security::signing_keypair(&state.prefs).unwrap();
-    let dispatch = |peer| PeerDispatch { peer, client_id: &actor, channel_id: "", key: &[7; 32], signing_key: &signing_key, message_id: None };
+    let dispatch = |peer| PeerDispatch { peer, client_id: &actor, channel_id: "", key: &[7; 32], signing_key: &signing_key, };
     let first_dispatch = dispatch(&first);
     let second_dispatch = dispatch(&second);
-    let mut a = std::pin::pin!(send_chat(&state, &first_dispatch, || crate::infrastructure::transport::contract::chat_item_request(r#"{"type":"MESSAGE","value":{"text":"first","format":"PLAIN","items":[]}}"#), Attempt::Automatic));
+    let mut a = std::pin::pin!(send_chat(&state, &first_dispatch, || crate::infrastructure::transport::contract::chat_item_request("01933aa4-5400-7a00-8000-000000000013", r#"{"type":"MESSAGE","value":{"text":"first","format":"PLAIN","items":[]}}"#), Attempt::Automatic));
     let mut b = std::pin::pin!(send_chat(&state, &second_dispatch, || {
         signed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        crate::infrastructure::transport::contract::chat_item_request(r#"{"type":"MESSAGE","value":{"text":"second","format":"PLAIN","items":[]}}"#)
+        crate::infrastructure::transport::contract::chat_item_request("01933aa4-5400-7a00-8000-000000000013", r#"{"type":"MESSAGE","value":{"text":"second","format":"PLAIN","items":[]}}"#)
     }, Attempt::Automatic));
     macro_rules! pending {
         ($send:ident) => {

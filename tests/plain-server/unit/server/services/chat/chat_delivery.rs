@@ -84,7 +84,8 @@ async fn explicit_message_retry_root_probes_open_transport_and_sends_original_ro
                         plain_rs::infrastructure::transport::contract::CREATE_CHAT_ITEM
                     );
                     assert_eq!(document["variables"]["content"], expected);
-                    assert_eq!(document["messageId"], expected_id);
+                    assert_eq!(document["variables"]["id"], expected_id);
+                    assert!(document.get("messageId").is_none());
                     count.fetch_add(1, Ordering::SeqCst);
                     plain_rs::features::services::peers::ble_transport::test_reply(
                         &ble,

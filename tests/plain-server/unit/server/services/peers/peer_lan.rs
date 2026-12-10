@@ -82,7 +82,7 @@ async fn direct_tls_peer_exchange_uses_xchacha_and_current_identity_without_host
             &a.runtime_state().core,
             &plain_rs::infrastructure::transport::contract::PeerDispatch {
                 peer: &remote, client_id: &a.runtime_state().native_client_id().unwrap(),
-                channel_id: "", key: &[7; 32], signing_key: &kp, message_id: None,
+                channel_id: "", key: &[7; 32], signing_key: &kp,
             },
             &wire,
             || Ok(())

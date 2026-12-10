@@ -12,11 +12,9 @@ pub struct AuthenticatedPeer {
     pub peer: DPeer,
     pub key: Vec<u8>,
     pub graphql_json: String,
-    pub message_id: Option<String>,
 }
 pub struct Envelope {
     pub request_id: RequestId,
-    message_id: Option<String>,
     pub content: String,
 }
 #[derive(Debug)]
@@ -61,9 +59,7 @@ fn verify(
     plaintext: &[u8],
 ) -> Result<Envelope, AuthError> {
     let (signed, id) = parse(plaintext)?;
-    if signed.signature.is_empty()
-        || signed.message_id.as_ref().is_some_and(|id| id.is_empty())
-    {
+    if signed.signature.is_empty() {
         return Err(AuthError::MissingFields);
     }
     if !ed25519_verify(public_key, &signed.signing_bytes(channel_id, recipient_id), &signed.signature) {
@@ -72,7 +68,6 @@ fn verify(
     Ok(Envelope {
         content: signed.graphql_json(),
         request_id: id,
-        message_id: signed.message_id,
     })
 }
 
@@ -170,30 +165,27 @@ fn admit(
     key: Vec<u8>,
     envelope: Envelope,
 ) -> Result<AuthenticatedPeer, AuthError> {
-    if envelope.message_id.is_none() {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as i64;
-        let admitted = envelope
-            .request_id
-            .admit_persistent(
-                db,
-                &format!("peer_graphql:{channel_id}"),
-                &peer.id,
-                now,
-                GRAPHQL_WINDOW_MS as i64,
-            )
-            .map_err(|_| AuthError::Storage)?;
-        if !admitted {
-            return Err(AuthError::Replay);
-        }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let admitted = envelope
+        .request_id
+        .admit_persistent(
+            db,
+            &format!("peer_graphql:{channel_id}"),
+            &peer.id,
+            now,
+            GRAPHQL_WINDOW_MS as i64,
+        )
+        .map_err(|_| AuthError::Storage)?;
+    if !admitted {
+        return Err(AuthError::Replay);
     }
     Ok(AuthenticatedPeer {
         peer,
         key,
         graphql_json: envelope.content,
-        message_id: envelope.message_id,
     })
 }
 #[cfg(test)]

@@ -37,15 +37,12 @@ pub(crate) async fn execute(
         Ok(authenticated) => authenticated,
         Err(error) => return (error.http_status(), vec![]),
     };
-    let mut request = match plain_libs::serde_json::from_str::<plain_graphql::Request>(
+    let request = match plain_libs::serde_json::from_str::<plain_graphql::Request>(
         &authenticated.graphql_json,
     ) {
         Ok(request) => request,
         Err(_) => return (400, vec![]),
     };
-    if authenticated.message_id.is_some() && !is_message_delivery(&mut request) {
-        return (400, vec![]);
-    }
     let key = authenticated.key.clone();
     let response = state
         .peer_schema
@@ -64,32 +61,6 @@ pub(crate) async fn execute(
             .unwrap_or((500, vec![])),
         Err(_) => (500, vec![]),
     }
-}
-
-fn is_message_delivery(request: &mut plain_graphql::Request) -> bool {
-    use plain_graphql::parser::types::OperationType;
-    use plain_graphql::parser::types::Selection;
-    let Ok(document) = request.parsed_query() else { return false };
-    let mut operations = document.operations.iter();
-    let Some((_, operation)) = operations.next() else { return false };
-    if operations.next().is_some() || operation.node.ty != OperationType::Mutation {
-        return false;
-    }
-    let mut selections = &operation.node.selection_set.node.items;
-    let mut visited = std::collections::HashSet::new();
-    while let [selection] = selections.as_slice() {
-        match &selection.node {
-            Selection::Field(field) => return field.node.name.node.as_str() == "createChatItem",
-            Selection::InlineFragment(fragment) => selections = &fragment.node.selection_set.node.items,
-            Selection::FragmentSpread(spread) => {
-                let name = &spread.node.fragment_name.node;
-                let Some(fragment) = document.fragments.get(name) else { return false };
-                if !visited.insert(name) { return false; }
-                selections = &fragment.node.selection_set.node.items;
-            }
-        }
-    }
-    false
 }
 
 #[cfg(test)]

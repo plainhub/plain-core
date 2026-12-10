@@ -185,10 +185,9 @@ fn authenticate_channel_decrypts_the_binary_body_and_checks_the_inner_signature(
     security::bootstrap(&prefs).unwrap();
     let recipient = security::encryption_public_key(&prefs).unwrap();
     let receive = |body: &[u8]| super::authenticate(&db, &prefs, "peer-a", "channel", body);
-    let wire = crate::infrastructure::transport::contract::chat_item_request(r#"{"type":"MESSAGE","value":{"text":"fixture","format":"PLAIN","items":[]}}"#).unwrap();
+    let wire = crate::infrastructure::transport::contract::chat_item_request("01933aa4-5400-7a00-8000-000000000013", r#"{"type":"MESSAGE","value":{"text":"fixture","format":"PLAIN","items":[]}}"#).unwrap();
     let seal = |key: &[u8; 32], intended: &str| {
         let mut request: SignedEnvelope = plain_libs::serde_json::from_str(&wire).unwrap();
-        request.message_id = Some("message-id".into());
         request.sign(&kp, Some("channel"), intended).unwrap();
         let plaintext = plain_libs::serde_json::to_vec(&request).unwrap();
         super::super::channel_request::seal(key, "channel", &super::super::channel_request::graphql_info(), &plaintext).unwrap()
@@ -202,10 +201,9 @@ fn authenticate_channel_decrypts_the_binary_body_and_checks_the_inner_signature(
     let plaintext = context.open(b"channel", ciphertext).expect("HPKE must use the existing peer HTTP context");
     let request: SignedEnvelope = plain_libs::serde_json::from_slice(&plaintext).unwrap();
     assert_eq!(body.len(), 32 + plaintext.len() + 16);
-    assert_eq!(request.message_id.as_deref(), Some("message-id"));
+    assert_eq!(request.variables["id"], "01933aa4-5400-7a00-8000-000000000013");
     assert!(!request.signature.is_empty());
     let received = receive(&body).unwrap();
-    assert_eq!(received.message_id.as_deref(), Some("message-id"));
     assert_eq!(received.key, response_key);
     let (wrong_recipient, _) = seal(&recipient, "other");
     assert!(matches!(receive(&wrong_recipient), Err(AuthError::BadSignature)));
@@ -216,7 +214,7 @@ fn authenticate_channel_decrypts_the_binary_body_and_checks_the_inner_signature(
     damaged[32] ^= 1;
     assert!(matches!(receive(&damaged), Err(AuthError::DecryptFailed)));
     let mut altered = request;
-    altered.message_id = Some("changed".into());
+    altered.variables.insert("id".into(), "changed".into());
     let (enc, context) = plain_libs::crypto::hpke::setup_sender(&recipient, &info).unwrap();
     let ciphertext = context.seal(b"channel", &plain_libs::serde_json::to_vec(&altered).unwrap()).unwrap();
     let reencrypted = [enc.as_slice(), &ciphertext].concat();
@@ -479,7 +477,7 @@ fn graphql_freshness_is_one_minute() {
     }
 }
 #[test]
-fn peer_signature_matches_portable_seven_field_vectors() {
+fn peer_signature_matches_portable_six_field_vectors() {
     // The fixed Ed25519 signatures are independently generated with Node crypto.
     let kp = plain_libs::crypto::ed25519_keypair_from_seed(&[0x11; 32]);
     let query = "{ __typename }";
@@ -490,17 +488,11 @@ fn peer_signature_matches_portable_seven_field_vectors() {
         request_id: request_id.into(),
         query: query.into(),
         variables,
-        message_id: None,
     };
-    for (channel, message, canonical, signature) in [
-        (None, None, r#"["PEER_REQUEST",null,"01a1cd7b-b900-7331-9331-313131313133","{ __typename }",{"a":[{"a":1,"b":2}],"z":true},"recipient",null]"#,
-            "yK6/HREJVnfA2P87R2s1kcI0vs2SfVTdlBQFifudVXrLM9mlwOponOYMuWpB6/Wz9YsdqXHr6Iz6DCzhWnL7Ag=="),
-        (None, Some("message"), r#"["PEER_REQUEST",null,"01a1cd7b-b900-7331-9331-313131313133","{ __typename }",{"a":[{"a":1,"b":2}],"z":true},"recipient","message"]"#,
-            "/+avtUEUEhOo+89wQzYuGEY91GSqgNrCyLeNd2NRRF9fL8PP0txXTBR3AjIkbaim+KHQy2OStLmpO7DIVHDnCQ=="),
-        (Some("channel"), Some("message"), r#"["PEER_REQUEST","channel","01a1cd7b-b900-7331-9331-313131313133","{ __typename }",{"a":[{"a":1,"b":2}],"z":true},"recipient","message"]"#,
-            "/97foLAYNaUzGXjk6UydCl2gXGnzRnQ+Xsg6E+iIyJh5kx8w4CDarjN4xr61rq6crOBxoFRmPT1D8OlgXMVCAA=="),
+    for (channel, canonical, signature) in [
+        (None, r#"["PEER_REQUEST",null,"01a1cd7b-b900-7331-9331-313131313133","{ __typename }",{"a":[{"a":1,"b":2}],"z":true},"recipient"]"#, "XUfbEZ4ykaYtXGO933C3MfnttgssAjene8BXosK1m00H8LJ2CCkMl+6jUQixdZ7lG1RS9TGBe8j/4neanbmnBw=="),
+        (Some("channel"), r#"["PEER_REQUEST","channel","01a1cd7b-b900-7331-9331-313131313133","{ __typename }",{"a":[{"a":1,"b":2}],"z":true},"recipient"]"#, "LUWH6DIPtVsoX+7SfXeIDzVfXkicRdcEyi/AfzuKiU6G07Laeqk7O+EarzrpWvWlSfqARJpAddQDxMMBpPxyDA=="),
     ] {
-        wire.message_id = message.map(str::to_owned);
         assert_eq!(wire.signing_bytes(channel, RECIPIENT), canonical.as_bytes());
         wire.sign(&kp, channel, RECIPIENT).unwrap();
         assert_eq!(wire.signature, signature);
@@ -524,13 +516,25 @@ fn peer_verification_requires_the_local_recipient_and_an_unambiguous_sender_key(
 }
 
 #[test]
-fn direct_send_and_verify_share_the_seven_field_signature() {
+fn signed_envelope_does_not_accept_a_second_message_id() {
+    let (db, _) = unique_db();
+    let (sender, key, signer) = seed_paired_peer(&db);
+    let request = request_at("{}", now_ms());
+    let signed = signed_payload(&signer, "", &request);
+    let mut value: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(&signed).unwrap();
+    value["messageId"] = plain_libs::serde_json::json!(crate::features::record_id::generate());
+    let body = encrypt_peer(&key, value.to_string().as_bytes()).unwrap();
+    assert!(matches!(authenticate(&db, &sender, "", &body), Err(AuthError::MissingFields)));
+}
+
+#[test]
+fn direct_send_and_verify_share_the_six_field_signature() {
     use super::super::contract::{PeerDispatch, peer_request};
     let db = Db::open(std::path::Path::new(":memory:")).unwrap();
     let (sender, key, kp) = seed_paired_peer(&db);
     let target = DPeer::new(RECIPIENT, "Recipient", "", None, DeviceType::Computer);
     let dispatch = PeerDispatch {
-        peer: &target, client_id: &sender, channel_id: "", key: &key, signing_key: &kp, message_id: None,
+        peer: &target, client_id: &sender, channel_id: "", key: &key, signing_key: &kp,
     };
     let body = peer_request("{ __typename }", plain_libs::serde_json::json!({})).unwrap();
     let (ciphertext, _) = dispatch.seal(&body).unwrap();
@@ -546,9 +550,8 @@ fn message_signatures_bind_every_payload_field_and_the_conversation() {
         let mut signed = SignedEnvelope {
             signature: String::new(),
             request_id: crate::features::record_id::generate(),
-            query: "mutation { createChatItem(content: $content) { id } }".into(),
-            variables: json!({"content": "fixture"}).as_object().unwrap().clone(),
-            message_id: Some("fixture-message".into()),
+            query: "mutation { createChatItem(id: $id, content: $content) { id } }".into(),
+            variables: json!({"id":"fixture-message","content": "fixture"}).as_object().unwrap().clone(),
         };
         signed.sign(&kp, channel, RECIPIENT).unwrap();
         let body = to_vec(&signed).unwrap();
@@ -559,7 +562,7 @@ fn message_signatures_bind_every_payload_field_and_the_conversation() {
             ("requestId", json!(crate::features::record_id::generate())),
             ("query", json!("{ __typename }")),
             ("variables", json!({"content": "changed"})),
-            ("messageId", json!("different-message")),
+            ("variables", json!({"id": "different-message", "content": "fixture"})),
         ] {
             let mut altered: plain_libs::serde_json::Value = plain_libs::serde_json::from_slice(&body).unwrap();
             altered[name] = value;

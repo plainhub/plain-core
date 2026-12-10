@@ -48,13 +48,12 @@ impl Mutation {
     async fn create_chat_item(
         &self,
         ctx: &Context<'_>,
+        id: ID,
         content: PeerContentInput,
     ) -> plain_graphql::Result<Vec<ChatItem>> {
         let c = ctx.data_unchecked::<PeerContext>();
         let content = plain_libs::serde_json::to_string(&content.into_content()?)?;
-        let message_id = c.authenticated.message_id.as_deref()
-            .ok_or_else(|| plain_graphql::Error::new("Missing signed message ID"))?;
-        let id = plain_rs::features::record_id::parse(message_id)
+        let id = plain_rs::features::record_id::parse(id.as_str())
             .ok_or_else(|| plain_graphql::Error::new("Expected a UUIDv7 message ID"))?;
         let message_id = id.into_string();
         let actor = c.state.native_client_id().map_err(plain_graphql::Error::new)?;

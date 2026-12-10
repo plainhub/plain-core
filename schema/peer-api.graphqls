@@ -196,7 +196,7 @@ scalar Instant
 scalar Long
 
 type Mutation {
-	createChatItem(content: ChatContentInput!): [ChatItem!]!
+	createChatItem(id: ID!, content: ChatContentInput!): [ChatItem!]!
 	updateChatItem(id: ID!, content: ChatContentInput!): ChatItem!
 	notifyChannelInvite(channelId: ID!, input: ChannelStateInput!): Boolean!
 	notifyChannelStateChanged(channelId: ID!, input: ChannelStateInput!): Boolean!

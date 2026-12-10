@@ -36,15 +36,13 @@ impl Envelope {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedEnvelope {
     pub signature: String,
     pub request_id: String,
     pub query: String,
     pub variables: Map<String, Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub message_id: Option<String>,
 }
 impl SignedEnvelope {
     pub fn signing_bytes(&self, channel: Option<&str>, recipient: &str) -> Vec<u8> {
@@ -55,7 +53,6 @@ impl SignedEnvelope {
             &self.query,
             &self.variables,
             recipient,
-            &self.message_id,
         ))
         .expect("peer signing fields are JSON")
     }

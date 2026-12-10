@@ -37,7 +37,6 @@ pub(super) fn prepare(
         channel_id: channel,
         key: &key,
         signing_key: &signing_key,
-        message_id: None,
     };
     let (proof, reply_key) = dispatch
         .channel_proof(&request.encode_head()?)
@@ -66,6 +65,5 @@ pub fn reply_key(state: &Runtime, request: &HttpRequest) -> Result<Vec<u8>> {
         &request.encode_head()?,
     )
     .map_err(|e| anyhow!(e.reason()))?;
-    ensure!(verified.message_id.is_none(), "Unexpected delivery proof");
     Ok(verified.key)
 }

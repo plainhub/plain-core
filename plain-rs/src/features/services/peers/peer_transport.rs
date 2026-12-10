@@ -131,7 +131,7 @@ pub async fn send_checked(
     let client_id = state.native_client_id()?;
     let signing_key = crate::features::prefs::security::signing_keypair(&state.prefs)
         .map_err(|error| error.to_string())?;
-    let dispatch = PeerDispatch { peer, client_id: &client_id, channel_id, key, signing_key: &signing_key, message_id: None };
+    let dispatch = PeerDispatch { peer, client_id: &client_id, channel_id, key, signing_key: &signing_key, };
     send_checked_with_attempt(
         state,
         &dispatch,

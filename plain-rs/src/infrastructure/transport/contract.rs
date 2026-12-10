@@ -20,7 +20,6 @@ pub struct PeerDispatch<'a> {
     pub channel_id: &'a str,
     pub key: &'a [u8],
     pub signing_key: &'a [u8],
-    pub message_id: Option<&'a str>,
 }
 
 impl PeerDispatch<'_> {
@@ -38,7 +37,6 @@ impl PeerDispatch<'_> {
     fn seal_signed(&self, mut request: SignedEnvelope, info: &[u8]) -> Result<(Vec<u8>, [u8; 32]), String> {
         let key: &[u8; 32] = self.key.try_into().map_err(|_| "Invalid peer encryption key")?;
         let channel = (!self.channel_id.is_empty()).then_some(self.channel_id);
-        request.message_id = self.message_id.map(ToOwned::to_owned);
         request.sign(self.signing_key, channel, &self.peer.id)?;
         let bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         let sealed = if let Some(channel) = channel {
@@ -125,11 +123,15 @@ async fn deliver_signed<T: PeerTransport + ?Sized>(
     dispatch: &PeerDispatch<'_>,
     payload: &str,
 ) -> Result<(), String> {
-    let (encrypted, key) = dispatch.seal(payload)?;
-    let context = crate::infrastructure::transport::http_response::Context::new(&encrypted);
+    let mut request: SignedEnvelope = serde_json::from_str(payload).map_err(|e| e.to_string())?;
     let mut errors = Vec::new();
 
-    for peer_graphql_url in peer_graphql_urls(dispatch.peer) {
+    for (attempt, peer_graphql_url) in peer_graphql_urls(dispatch.peer).into_iter().enumerate() {
+        if attempt != 0 {
+            request.request_id = crate::features::record_id::generate();
+        }
+        let (encrypted, key) = dispatch.seal_signed(request.clone(), &super::channel_request::graphql_info())?;
+        let context = crate::infrastructure::transport::http_response::Context::new(&encrypted);
         let response = match transport
             .post(&peer_graphql_url, dispatch.client_id, (!dispatch.channel_id.is_empty()).then_some(dispatch.channel_id), &encrypted)
             .await
@@ -185,7 +187,7 @@ pub fn message_response(value: &plain_libs::serde_json::Value) -> Result<(), Str
     Ok(())
 }
 
-pub const CREATE_CHAT_ITEM: &str = "mutation CreateChatItem($content: ChatContentInput!) { createChatItem(content: $content) { id fromId toId createdAt } }";
+pub const CREATE_CHAT_ITEM: &str = "mutation CreateChatItem($id: ID!, $content: ChatContentInput!) { createChatItem(id: $id, content: $content) { id fromId toId createdAt } }";
 
 fn request(query: &str, variables: Value) -> Result<SignedEnvelope, String> {
     let Value::Object(variables) = variables else {
@@ -193,7 +195,6 @@ fn request(query: &str, variables: Value) -> Result<SignedEnvelope, String> {
     };
     Ok(SignedEnvelope {
         signature: String::new(),
-        message_id: None,
         request_id: crate::features::record_id::generate(),
         query: query.to_owned(),
         variables,
@@ -216,7 +217,7 @@ pub fn signed_request(
     serde_json::to_string(&request).map_err(|e| e.to_string())
 }
 
-pub fn chat_item_request(content: &str) -> Result<String, String> {
+pub fn chat_item_request(id: &str, content: &str) -> Result<String, String> {
     let mut envelope: Value = serde_json::from_str(content).map_err(|error| error.to_string())?;
     let content = match envelope["type"].as_str() {
         Some("MESSAGE") => {
@@ -229,5 +230,5 @@ pub fn chat_item_request(content: &str) -> Result<String, String> {
         Some("SHARE") => json!({"share": envelope["value"].take()}),
         _ => return Err("Invalid chat content".into()),
     };
-    peer_request(CREATE_CHAT_ITEM, json!({"content": content}))
+    peer_request(CREATE_CHAT_ITEM, json!({"id": id, "content": content}))
 }

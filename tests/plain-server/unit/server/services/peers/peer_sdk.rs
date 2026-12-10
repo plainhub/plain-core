@@ -172,7 +172,7 @@ async fn aware_host_only_moves_raw_socket_bytes_rust_performs_tls_crypto_and_gra
             &state,
             &plain_rs::infrastructure::transport::contract::PeerDispatch {
                 peer: &remote, client_id: &state.native_client_id().unwrap(), channel_id: "",
-                key: &[7; 32], signing_key: &kp, message_id: None,
+                key: &[7; 32], signing_key: &kp,
             },
             &wire,
         ),

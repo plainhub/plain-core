@@ -92,10 +92,10 @@ async fn host_transport_preserves_signed_wire_and_requires_an_actual_receipt() {
         })
     };
     let key = peer.encryption_public_key.unwrap();
-    let dispatch = PeerDispatch { peer: &peer, client_id: ACTOR, channel_id: CHANNEL, key: &key, signing_key: &signing_key, message_id: Some("message") };
+    let dispatch = PeerDispatch { peer: &peer, client_id: ACTOR, channel_id: CHANNEL, key: &key, signing_key: &signing_key, };
     let send = || {
         transport.queued_message(&dispatch, || {
-            chat_item_request(CONTENT)
+            chat_item_request("01933aa4-5400-7a00-8000-000000000013", CONTENT)
         })
     };
     send().await.unwrap();

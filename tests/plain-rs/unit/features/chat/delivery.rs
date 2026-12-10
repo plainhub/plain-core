@@ -35,7 +35,7 @@ impl PeerTransport for Transport {
         assert_eq!(dispatch.key, if channel_id.is_empty() { &[7; 32] } else { &[41; 32] });
         let graphql: Value = plain_libs::serde_json::from_str(&body).unwrap();
         self.dispatches.lock().unwrap().push((
-            dispatch.message_id.expect("every delivery uses the saved message ID").into(),
+            graphql["variables"]["id"].as_str().expect("every delivery uses the saved message ID").into(),
             graphql["requestId"].as_str().unwrap().into(),
         ));
         let message = &graphql["variables"]["content"]["message"];
