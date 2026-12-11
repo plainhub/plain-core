@@ -151,7 +151,7 @@ fn selected_rows(
         "{} ORDER BY {order} LIMIT ? OFFSET ?",
         sql.replace("{columns}", crate::infrastructure::db::media_file::COLUMNS)
     );
-    Ok(db.with_conn(|conn| {
+    Ok(db.with_media_reader(|conn| {
         let mut statement = conn.prepare(&sql)?;
         statement
             .query_map(
@@ -164,7 +164,7 @@ fn selected_rows(
 
 pub fn count(db: &Db, prefs: &Prefs, data_type: DataType, query: &str) -> Result<i64> {
     let (sql, args) = selection(db, prefs, data_type, query)?;
-    Ok(db.with_conn(|conn| {
+    Ok(db.with_media_reader(|conn| {
         conn.query_row(
             &sql.replace("{columns}", "COUNT(*)"),
             params_from_iter(args.iter()),
@@ -212,72 +212,36 @@ pub fn add_document_extension(counts: &mut std::collections::BTreeMap<String, i3
     }
 }
 
-fn bucket_selection(db: &Db, prefs: &Prefs, data_type: DataType) -> Result<(String, Vec<Value>)> {
-    let (sql, args) = selection(db, prefs, data_type, "")?;
-    let selection = sql.replace(
-        "{columns}",
-        "bucket_id,file_id,path,size_bytes,ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY updated_at DESC,file_id) AS position",
-    );
-    Ok((
-        format!(
-            "WITH ranked AS ({selection}), covers AS (
-                SELECT bucket_id,COUNT(*) AS item_count,SUM(size_bytes) AS size,
-                MAX(CASE WHEN position=1 THEN file_id END) AS id1,
-                MAX(CASE WHEN position=2 THEN file_id END) AS id2,
-                MAX(CASE WHEN position=3 THEN file_id END) AS id3,
-                MAX(CASE WHEN position=4 THEN file_id END) AS id4,
-                MAX(CASE WHEN position=1 THEN path END) AS path1,
-                MAX(CASE WHEN position=2 THEN path END) AS path2,
-                MAX(CASE WHEN position=3 THEN path END) AS path3,
-                MAX(CASE WHEN position=4 THEN path END) AS path4
-                FROM ranked GROUP BY bucket_id
-             )
-             SELECT bucket_id,item_count,size,
-                path1,f1.updated_at,f1.thumb_hash,path2,f2.updated_at,f2.thumb_hash,
-                path3,f3.updated_at,f3.thumb_hash,path4,f4.updated_at,f4.thumb_hash
-             FROM covers
-             LEFT JOIN files f1 ON f1.id=id1 LEFT JOIN files f2 ON f2.id=id2
-             LEFT JOIN files f3 ON f3.id=id3 LEFT JOIN files f4 ON f4.id=id4"
-        ),
-        args,
-    ))
-}
-
 pub fn buckets(db: &Db, prefs: &Prefs, data_type: DataType) -> Result<Vec<super::media_buckets::Bucket>> {
-    let (sql, args) = bucket_selection(db, prefs, data_type)?;
-    let mut buckets = db.with_conn(|conn| {
+    use super::media_buckets::{Buckets, CoverItem};
+
+    let (sql, args) = selection(db, prefs, data_type, "")?;
+    let order = crate::infrastructure::db::files::media_order_sql(MediaSortBy::UpdatedAtDesc);
+    let sql = format!(
+        "{} ORDER BY {order}",
+        sql.replace("{columns}", "bucket_id,size_bytes,path,updated_at,thumb_hash"),
+    );
+    let mut buckets = Buckets::new(plain_libs::utils::sort_name::sort_name);
+    db.with_conn(|conn| -> Result<()> {
         let mut statement = conn.prepare(&sql)?;
-        statement
-            .query_map(params_from_iter(args.iter()), |row| {
-                let id: String = row.get(0)?;
-                let name = std::path::Path::new(&id)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or(&id)
-                    .to_owned();
-                let mut cover_items = Vec::with_capacity(4);
-                for column in [3, 6, 9, 12] {
-                    if let Some(path) = row.get::<_, Option<String>>(column)? {
-                        cover_items.push(super::media_buckets::CoverItem {
-                            path,
-                            updated_at: row.get(column + 1)?,
-                            thumb_hash: row.get(column + 2)?,
-                        });
-                    }
-                }
-                Ok(super::media_buckets::Bucket {
-                    sort_name: plain_libs::utils::sort_name::sort_name(&name),
-                    id,
-                    name,
-                    item_count: row.get::<_, i64>(1)? as u64,
-                    size: row.get(2)?,
-                    cover_items,
+        let mut rows = statement.query(params_from_iter(args.iter()))?;
+        while let Some(row) = rows.next()? {
+            let id = row.get_ref(0)?.as_str()?;
+            let name = std::path::Path::new(id)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(id);
+            buckets.add(id, name, row.get(1)?, || {
+                Ok(CoverItem {
+                    path: row.get(2)?,
+                    updated_at: row.get(3)?,
+                    thumb_hash: row.get(4)?,
                 })
-            })?
-            .collect::<plain_libs::rusqlite::Result<Vec<_>>>()
+            })?;
+        }
+        Ok(())
     })?;
-    super::media_buckets::sort(&mut buckets);
-    Ok(buckets)
+    Ok(buckets.finish())
 }
 
 #[cfg(test)]

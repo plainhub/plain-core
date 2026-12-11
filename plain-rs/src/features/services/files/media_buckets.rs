@@ -73,48 +73,68 @@ fn aggregate_with_sort_key(
         ),
         "unsupported media bucket type"
     );
-    let mut positions = HashMap::<String, usize>::new();
-    let mut buckets = Vec::<Bucket>::new();
+    let mut buckets = Buckets::new(&mut sort_key);
     for item in items {
-        plain_libs::anyhow::ensure!(item.size >= 0, "invalid media bucket item size");
-        let cover = CoverItem {
-            path: item.path,
-            updated_at: item.updated_at,
-            thumb_hash: None,
-        };
-        if let Some(&index) = positions.get(&item.id) {
-            let bucket = &mut buckets[index];
-            plain_libs::anyhow::ensure!(bucket.name == item.name, "inconsistent media bucket name");
+        buckets.add(&item.id, &item.name, item.size, || {
+            Ok(CoverItem {
+                path: item.path,
+                updated_at: item.updated_at,
+                thumb_hash: None,
+            })
+        })?;
+    }
+    Ok(buckets.finish())
+}
+
+pub(super) struct Buckets<F> {
+    buckets: HashMap<String, Bucket>,
+    sort_key: F,
+}
+
+impl<F: FnMut(&str) -> String> Buckets<F> {
+    pub(super) fn new(sort_key: F) -> Self {
+        Self { buckets: HashMap::new(), sort_key }
+    }
+
+    pub(super) fn add(
+        &mut self,
+        id: &str,
+        name: &str,
+        size: i64,
+        cover: impl FnOnce() -> plain_libs::anyhow::Result<CoverItem>,
+    ) -> plain_libs::anyhow::Result<()> {
+        plain_libs::anyhow::ensure!(size >= 0, "invalid media bucket item size");
+        if let Some(bucket) = self.buckets.get_mut(id) {
+            plain_libs::anyhow::ensure!(bucket.name == name, "inconsistent media bucket name");
             bucket.item_count = bucket
                 .item_count
                 .checked_add(1)
                 .ok_or_else(|| plain_libs::anyhow::anyhow!("media bucket item count overflow"))?;
             bucket.size = bucket
                 .size
-                .checked_add(item.size)
+                .checked_add(size)
                 .ok_or_else(|| plain_libs::anyhow::anyhow!("media bucket size overflow"))?;
             if bucket.cover_items.len() < 4 {
-                bucket.cover_items.push(cover);
+                bucket.cover_items.push(cover()?);
             }
         } else {
-            positions.insert(item.id.clone(), buckets.len());
-            let sort_name = sort_key(&item.name);
-            buckets.push(Bucket {
-                id: item.id,
-                name: item.name,
+            self.buckets.insert(id.to_owned(), Bucket {
+                id: id.to_owned(),
+                name: name.to_owned(),
                 item_count: 1,
-                size: item.size,
-                cover_items: vec![cover],
-                sort_name,
+                size,
+                cover_items: vec![cover()?],
+                sort_name: (self.sort_key)(name),
             });
         }
+        Ok(())
     }
-    sort(&mut buckets);
-    Ok(buckets)
-}
 
-pub(super) fn sort(buckets: &mut [Bucket]) {
-    buckets.sort_by(|a, b| a.sort_name.cmp(&b.sort_name).then_with(|| a.id.cmp(&b.id)));
+    pub(super) fn finish(self) -> Vec<Bucket> {
+        let mut buckets = self.buckets.into_values().collect::<Vec<_>>();
+        buckets.sort_by(|a, b| a.sort_name.cmp(&b.sort_name).then_with(|| a.id.cmp(&b.id)));
+        buckets
+    }
 }
 
 #[cfg(test)]

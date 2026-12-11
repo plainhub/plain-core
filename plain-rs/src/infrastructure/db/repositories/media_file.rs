@@ -55,6 +55,13 @@ fn kind(data_type: DataType) -> plain_libs::rusqlite::Result<crate::infrastructu
 }
 
 impl Db {
+    pub(crate) fn with_media_reader<T>(&self, read: impl FnOnce(&plain_libs::rusqlite::Connection) -> T) -> T {
+        match &self.1.media_reader {
+            Some(reader) => read(&reader.lock().unwrap()),
+            None => self.with_conn(|conn| read(conn)),
+        }
+    }
+
     pub fn record_media_files(
         &self,
         files: &[MediaFileMetadata],

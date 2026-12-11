@@ -6,6 +6,43 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+#[tokio::test]
+async fn bookmark_groups_count_links_without_reading_bookmark_details() {
+    use plain_libs::rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use plain_libs::serde_json::json;
+
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let token = plain_libs::utils::base64::base64_encode(&[10; 32]);
+    let prefs = Arc::new(plain_rs::features::prefs::Prefs::in_memory());
+    let server = ContentServer::start(dir.path(), &token, prefs).unwrap();
+    let db = &server.runtime_state().db;
+    db.with_conn(|conn| {
+        conn.execute_batch("
+            INSERT INTO bookmark_groups VALUES
+                ('filled', 'Filled', 1, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                ('empty', 'Empty', 0, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+            INSERT INTO bookmarks VALUES
+                ('a', 'https://example.test/a', 'A', '', 'filled', 0, 0, NULL, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                ('b', 'https://example.test/b', 'B', '', 'filled', 0, 0, NULL, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                ('c', 'https://example.test/c', 'C', '', NULL, 0, 0, NULL, 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+        ").unwrap();
+        conn.authorizer(Some(|context: AuthContext<'_>| {
+            if matches!(context.action, AuthAction::Read { table_name: "bookmarks", column_name: "url", .. }) {
+                Authorization::Deny
+            } else {
+                Authorization::Allow
+            }
+        })).unwrap();
+    });
+    let result = call(server.port, &token, "{ bookmarkGroups { id name collapsed itemCount } }").await;
+    assert!(result.get("errors").is_none(), "{result}");
+    assert_eq!(result["data"]["bookmarkGroups"], json!([
+        {"id":"filled", "name":"Filled", "collapsed":true, "itemCount":2},
+        {"id":"empty", "name":"Empty", "collapsed":false, "itemCount":0}
+    ]));
+    server.shutdown().await;
+}
+
 async fn metadata_updated(
     events: &mut tokio::sync::broadcast::Receiver<plain_rs::infrastructure::events::WsEvent>,
     id: &str,

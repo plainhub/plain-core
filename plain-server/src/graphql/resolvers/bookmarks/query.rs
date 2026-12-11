@@ -23,21 +23,9 @@ impl BookmarkQuery {
 
     fn bookmark_groups(&self, ctx: &Context<'_>) -> Vec<BookmarkGroup> {
         let db = ctx.data_unchecked::<Arc<Db>>();
-        let counts = bookmark_db::get_bookmarks(db).into_iter().fold(
-            std::collections::HashMap::new(),
-            |mut acc, b| {
-                if let Some(group_id) = b.group_id {
-                    *acc.entry(group_id).or_insert(0i32) += 1;
-                }
-                acc
-            },
-        );
-        bookmark_db::get_bookmark_groups(db)
+        bookmark_db::bookmark_groups_with_counts(db)
             .into_iter()
-            .map(|g| {
-                let count = counts.get(&g.id).copied().unwrap_or(0);
-                BookmarkGroup::from_group(g, count)
-            })
+            .map(|(group, count)| BookmarkGroup::from_group(group, count))
             .collect()
     }
 }

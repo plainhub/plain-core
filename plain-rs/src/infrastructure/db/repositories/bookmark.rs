@@ -170,6 +170,22 @@ pub fn get_bookmark_groups(db: &Db) -> Vec<DBookmarkGroup> {
     })
 }
 
+pub fn bookmark_groups_with_counts(db: &Db) -> Vec<(DBookmarkGroup, i32)> {
+    db.with_conn(|conn| {
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT g.id,g.name,g.collapsed,g.sort_order,g.created_at,g.updated_at,
+                (SELECT COUNT(*) FROM bookmarks WHERE group_id=g.id)
+             FROM bookmark_groups g ORDER BY g.sort_order,g.id",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map([], |row| Ok((row_to_bookmark_group(row)?, row.get::<_, i64>(6)? as i32)))
+            .ok()
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default()
+    })
+}
+
 pub fn get_bookmark_group_by_id(db: &Db, id: &str) -> Option<DBookmarkGroup> {
     db.with_conn(|conn| {
         conn.query_row(

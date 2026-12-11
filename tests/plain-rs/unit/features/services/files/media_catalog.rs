@@ -416,39 +416,12 @@ fn name_title_modified_and_capture_time_have_distinct_ordering() {
 }
 
 #[test]
-fn sqlite_buckets_return_one_row_per_folder_with_four_ordered_covers() {
+fn buckets_return_one_folder_summary_with_four_ordered_covers() {
     let db = Db::open(std::path::Path::new(":memory:")).unwrap();
     db.with_conn(|conn| conn.execute_batch("INSERT INTO volumes(id,identity,path,is_available) VALUES('v','v','/media',1);
 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000)
 INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,size_bytes)
 SELECT printf('f%04d',x),'v','images/'||x||'.jpg',x||'.jpg','IMAGE',CASE WHEN x=2 THEN '2027' ELSE '2026' END,100 FROM n;")).unwrap();
-    let (sql, args) = bucket_selection(&db, &crate::features::prefs::Prefs::in_memory(), DataType::Image).unwrap();
-    db.with_conn(|conn| {
-        let mut statement = conn.prepare(&sql).unwrap();
-        let mut rows = statement.query(params_from_iter(args.iter())).unwrap();
-        let row = rows.next().unwrap().unwrap();
-        assert_eq!(row.get::<_, String>(0).unwrap(), "/media/images");
-        assert_eq!(row.get::<_, i64>(1).unwrap(), 1000);
-        assert_eq!(row.get::<_, i64>(2).unwrap(), 100_000);
-        assert_eq!(row.as_ref().column_count(), 3 + 4 * 3);
-        assert!(
-            rows.next().unwrap().is_none(),
-            "SQLite must return one row, not 1000 file facts"
-        );
-    });
-    let details = db
-        .with_conn(|conn| {
-            conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
-                .query_map(params_from_iter(args.iter()), |row| row.get::<_, String>(3))?
-                .collect::<plain_libs::rusqlite::Result<Vec<_>>>()
-        })
-        .unwrap();
-    assert!(
-        details
-            .iter()
-            .any(|detail| detail.contains("COVERING INDEX idx_files_kind_indexed_updated_at_id")),
-        "{details:?}"
-    );
     let result = buckets(&db, &crate::features::prefs::Prefs::in_memory(), DataType::Image).unwrap();
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].item_count, 1000);

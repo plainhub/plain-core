@@ -487,6 +487,114 @@ async fn buckets_collapse_rows_into_folders() {
     assert_eq!(buckets[1]["coverItems"].as_array().unwrap().len(), 4);
 }
 
+fn seed_photo_folders(db: &Db, count: i32) {
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO volumes (id, identity, path, is_available) VALUES ('photos', 'photos', '/photos', 1)",
+            [],
+        )?;
+        conn.execute(
+            "WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<?1)
+             INSERT INTO files (id, volume_id, path, file_name, kind, size_bytes, updated_at)
+             SELECT printf('%09d', i), 'photos', printf('album-%03d/%09d.jpg', i%200, i),
+                    printf('%09d.jpg', i), 'IMAGE', 4096, '2026-01-02T03:04:05.000Z'
+             FROM ids",
+            [count],
+        )?;
+        Ok::<_, plain_libs::rusqlite::Error>(())
+    }).unwrap();
+}
+
+const PHOTO_FOLDERS_QUERY: &str = "{ mediaBuckets(type: IMAGE) { id itemCount size coverItems { path updatedAt thumbHash } } }";
+
+#[tokio::test]
+async fn image_folder_query_limits_sql_work_to_a_single_catalog_pass() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (_dir, schema, db) = fixture_seeded(GRANTED, true, |db| seed_photo_folders(db, 20_000), |method, _| {
+        panic!("unexpected host call {method}")
+    });
+    let steps = Arc::new(AtomicUsize::new(0));
+    db.with_conn(|conn| {
+        let steps = steps.clone();
+        conn.progress_handler(1000, Some(move || {
+            steps.fetch_add(1, Ordering::Relaxed);
+            false
+        })).unwrap();
+    });
+    let response = schema.execute(PHOTO_FOLDERS_QUERY).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    let folders = data["mediaBuckets"].as_array().unwrap();
+    assert_eq!(folders.len(), 200);
+    assert_eq!(folders[0]["id"], "/photos/album-000");
+    assert_eq!(folders[0]["itemCount"], 100);
+    assert_eq!(folders[0]["size"], 409600);
+    let covers = folders[0]["coverItems"].as_array().unwrap();
+    assert_eq!(covers.iter().map(|cover| cover["path"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["/photos/album-000/000000200.jpg", "/photos/album-000/000000400.jpg",
+         "/photos/album-000/000000600.jpg", "/photos/album-000/000000800.jpg"]);
+    let steps = steps.load(Ordering::Relaxed);
+    assert!(steps < 1100, "{steps} groups of 1000 SQLite instructions");
+}
+
+#[tokio::test]
+async fn image_rows_and_counts_do_not_query_the_writer_connection() {
+    use plain_libs::rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (_dir, schema, db) = fixture_seeded(GRANTED, true, |db| seed_photo_folders(db, 4), |method, _| {
+        panic!("unexpected host call {method}")
+    });
+    let reads = Arc::new(AtomicUsize::new(0));
+    db.with_conn(|conn| {
+        let reads = reads.clone();
+        conn.authorizer(Some(move |context: AuthContext<'_>| {
+            if matches!(context.action, AuthAction::Read { table_name: "files", .. }) {
+                reads.fetch_add(1, Ordering::Relaxed);
+            }
+            Authorization::Allow
+        })).unwrap();
+    });
+    let response = schema.execute(r#"{
+        imageCount(query: "")
+        trash: imageCount(query: "trash:true")
+        images(offset: 0, limit: 2, query: "", sortBy: UPDATED_AT_DESC) { id path }
+    }"#).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    assert_eq!(data["imageCount"], 4);
+    assert_eq!(data["trash"], 0);
+    assert_eq!(data["images"], json!([
+        {"id": "000000001", "path": "/photos/album-001/000000001.jpg"},
+        {"id": "000000002", "path": "/photos/album-002/000000002.jpg"}
+    ]));
+    assert_eq!(reads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+#[ignore = "measures GraphQL media queries on a generated catalog"]
+async fn photo_catalog_query_latency() {
+    let (_dir, schema, _) = fixture_seeded(GRANTED, true, |db| seed_photo_folders(db, 150_000), |method, _| {
+        panic!("unexpected host call {method}")
+    });
+    for (name, query) in [
+        ("mediaBuckets", PHOTO_FOLDERS_QUERY),
+        ("imageCount", r#"{ imageCount(query:"") }"#),
+        ("images", r#"{ images(offset:0, limit:50, query:"", sortBy:UPDATED_AT_DESC) { id path title thumbHash } }"#),
+    ] {
+        let mut times = Vec::new();
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            let response = schema.execute(query).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            times.push(start.elapsed());
+        }
+        times.sort_unstable();
+        eprintln!("{name}: {:?}", times[3]);
+    }
+}
+
 #[tokio::test]
 async fn doc_extension_groups_count_the_catalogue() {
     let (_dir, schema, _) = fixture_seeded(

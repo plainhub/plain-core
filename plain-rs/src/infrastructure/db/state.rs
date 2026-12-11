@@ -10,6 +10,8 @@ pub(super) struct SessionSnapshot {
 }
 
 pub(super) struct State {
+    #[cfg(feature = "library")]
+    pub(super) media_reader: Option<Mutex<Connection>>,
     #[cfg(all(feature = "chat", feature = "library"))]
     pub(super) media_paths: std::sync::Arc<super::media_paths::MediaPaths>,
     #[cfg(all(feature = "chat", feature = "library"))]
@@ -25,6 +27,18 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn new(_connection: &mut Connection) -> plain_libs::rusqlite::Result<Self> {
+        #[cfg(feature = "library")]
+        let media_reader = match _connection.path().filter(|path| !path.is_empty()) {
+            Some(path) => {
+                let reader = Connection::open_with_flags(
+                    path,
+                    plain_libs::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )?;
+                super::repositories::media_file::init(&reader)?;
+                Some(Mutex::new(reader))
+            }
+            None => None,
+        };
         #[cfg(all(feature = "chat", feature = "library"))]
         _connection.authorizer(Some(|context: plain_libs::rusqlite::hooks::AuthContext<'_>| {
             // Preserve DELETE row callbacks for session-cache revocation: https://sqlite.org/lang_delete.html#the_truncate_optimization
@@ -74,6 +88,8 @@ impl State {
             sender
         };
         Ok(Self {
+            #[cfg(feature = "library")]
+            media_reader,
             #[cfg(all(feature = "chat", feature = "library"))]
             media_paths,
             #[cfg(feature = "library")]
