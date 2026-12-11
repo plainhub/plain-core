@@ -155,6 +155,10 @@ pub fn snapshot(prefs: &Prefs) -> Result<Settings> {
         settings.audio_sort_by =
             plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode)?;
     }
+    if let Some(value) = entries.get(keys::AUDIO_PLAYLIST_SORT_BY) {
+        settings.audio_playlist_sort_by =
+            plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode)?;
+    }
     if let Some(value) = entries.get(keys::VIDEO_SORT_BY) {
         settings.video_sort_by =
             plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode)?;
@@ -420,6 +424,13 @@ pub fn patch(prefs: &Prefs, patch: SettingsPatch) -> plain_libs::anyhow::Result<
             let value = plain_libs::serde_json::to_value(value).map_err(PrefsError::Encode)?;
             if entries.get(keys::AUDIO_SORT_BY) != Some(&value) {
                 entries.insert(keys::AUDIO_SORT_BY.into(), value);
+                changed = true;
+            }
+        }
+        if let Some(value) = patch.audio_playlist_sort_by {
+            let value = plain_libs::serde_json::to_value(value).map_err(PrefsError::Encode)?;
+            if entries.get(keys::AUDIO_PLAYLIST_SORT_BY) != Some(&value) {
+                entries.insert(keys::AUDIO_PLAYLIST_SORT_BY.into(), value);
                 changed = true;
             }
         }

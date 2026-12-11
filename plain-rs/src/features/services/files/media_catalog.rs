@@ -142,17 +142,7 @@ fn selected_rows(
     limit: u32,
     offset: u32,
 ) -> Result<Vec<MediaFileRow>> {
-    let order = match sort {
-        MediaSortBy::UpdatedAtAsc => "updated_at ASC,file_id",
-        MediaSortBy::UpdatedAtDesc => "updated_at DESC,file_id",
-        MediaSortBy::SizeAsc => "size_bytes ASC,file_id",
-        MediaSortBy::SizeDesc => "size_bytes DESC,file_id",
-        MediaSortBy::TitleAsc => "title COLLATE NOCASE ASC,file_id",
-        MediaSortBy::NameAsc => "file_name COLLATE NOCASE ASC,file_id",
-        MediaSortBy::TitleDesc => "title COLLATE NOCASE DESC,file_id",
-        MediaSortBy::NameDesc => "file_name COLLATE NOCASE DESC,file_id",
-        MediaSortBy::TakenAtDesc => "capture_at DESC,updated_at DESC,file_id",
-    };
+    let order = crate::infrastructure::db::files::media_order_sql(sort);
     args.extend([
         Value::Integer(i64::from(limit)),
         Value::Integer(i64::from(offset)),

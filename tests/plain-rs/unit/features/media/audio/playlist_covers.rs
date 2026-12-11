@@ -7,6 +7,8 @@ fn add(db: &Db, playlist: &str, id: &str, order: i64) {
         &[crate::infrastructure::db::audio_catalog::AudioMedia {
             file_id: Some(id.into()),
             aliases: Vec::new(),
+            size_bytes: None,
+            updated_at: None,
             track: crate::features::media::audio::queue::AudioTrack {
                 file_id: None,
                 path: format!("/{id}.mp3"),

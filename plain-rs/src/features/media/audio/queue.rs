@@ -723,6 +723,28 @@ pub fn playlist_item_records_page(
     )
 }
 
+pub fn sorted_playlist_item_records_page(
+    db: &Db,
+    playlist_id: &str,
+    offset: i64,
+    limit: i64,
+    text: &str,
+    sort_by: crate::features::prefs::settings::AudioSortBy,
+) -> DomainResult<Vec<PlaylistItem>> {
+    validate_page(offset, limit)?;
+    use crate::infrastructure::db::audio_queue::sorted_playlist_items_page;
+    let fields = plain_libs::utils::search_dsl::parse(text);
+    if fields.is_empty() || limit == 0 {
+        return Ok(sorted_playlist_items_page(db, playlist_id, offset, limit, sort_by)?);
+    }
+    Ok(sorted_playlist_items_page(db, playlist_id, 0, -1, sort_by)?
+        .into_iter()
+        .filter(|item| matches_fields(&AudioTrack::from(item), &fields))
+        .skip(offset as usize)
+        .take(limit as usize)
+        .collect())
+}
+
 pub fn remove_playlist_items(db: &Db, playlist_id: &str, paths: &[String]) -> DomainResult<()> {
     transaction(db, |c, _| {
         for path in paths {

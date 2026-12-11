@@ -420,7 +420,7 @@ fn public_schema_exposes_the_contract_it_has_to_serve() {
         "audioQueueItemCount(query: String!): Int!",
         "audioPlayback: AudioPlayback!",
         "audioPlaylists: [AudioPlaylist!]!",
-        "audioPlaylistItems(id: ID!, query: String!, offset: Int!, limit: Int!): [AudioItem!]!",
+        "audioPlaylistItems(id: ID!, query: String!, offset: Int!, limit: Int!, sortBy: AudioSortBy!): [AudioItem!]!",
         "audioPlaylistItemCount(id: ID!, query: String!): Int!",
         "recordMediaPlay(mediaId: ID!, type: PlaybackType!, positionMs: Long!): Boolean!",
         "saveMediaPlayProgress(mediaId: ID!, type: PlaybackType!, positionMs: Long!): Boolean!",

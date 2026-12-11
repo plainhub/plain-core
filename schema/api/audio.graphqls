@@ -67,7 +67,7 @@ extend type Query {
 	audioPlayback: AudioPlayback!
 	audioPlaylist(id: ID!): AudioPlaylist
 	audioPlaylistItemCount(id: ID!, query: String!): Int!
-	audioPlaylistItems(id: ID!, query: String!, offset: Int!, limit: Int!): [AudioItem!]!
+	audioPlaylistItems(id: ID!, query: String!, offset: Int!, limit: Int!, sortBy: AudioSortBy!): [AudioItem!]!
 	audioPlaylists: [AudioPlaylist!]!
 	audioQueueItemCount(query: String!): Int!
 	audioQueueItems(query: String!, offset: Int!, limit: Int!): [AudioItem!]!

@@ -9,6 +9,8 @@ pub struct AudioMedia {
     pub file_id: Option<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
+    pub size_bytes: Option<i64>,
+    pub updated_at: Option<String>,
     #[serde(flatten)]
     pub track: AudioTrack,
 }
@@ -17,7 +19,7 @@ pub(crate) fn init(conn: &Connection) -> plain_libs::rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TEMP TABLE platform_audio_media (
             file_id TEXT NOT NULL PRIMARY KEY,path TEXT NOT NULL UNIQUE,
-            title TEXT NOT NULL,artist TEXT NOT NULL,duration_ms INTEGER NOT NULL
+            title TEXT NOT NULL,artist TEXT NOT NULL,duration_ms INTEGER NOT NULL,size_bytes INTEGER,updated_at TEXT
         );
         CREATE TEMP TABLE platform_audio_aliases(path TEXT NOT NULL PRIMARY KEY,file_id TEXT NOT NULL);
         CREATE TEMP TABLE platform_audio_catalog (enabled INTEGER NOT NULL);
@@ -69,8 +71,8 @@ impl Db {
             if replace { tx.execute("DELETE FROM platform_audio_media", [])?; }
             for row in rows {
                 let Some(id) = row.file_id.as_deref().filter(|id| !id.is_empty()) else { continue; };
-                tx.execute("INSERT INTO platform_audio_media(file_id,path,title,artist,duration_ms) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(file_id) DO UPDATE SET path=excluded.path,title=excluded.title,artist=excluded.artist,duration_ms=excluded.duration_ms",
-                    params![id,row.track.path,row.track.title,row.track.artist,row.track.duration_ms])?;
+                tx.execute("INSERT INTO platform_audio_media(file_id,path,title,artist,duration_ms,size_bytes,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(file_id) DO UPDATE SET path=excluded.path,title=excluded.title,artist=excluded.artist,duration_ms=excluded.duration_ms,size_bytes=excluded.size_bytes,updated_at=excluded.updated_at",
+                    params![id,row.track.path,row.track.title,row.track.artist,row.track.duration_ms,row.size_bytes,row.updated_at])?;
                 for path in &row.aliases { tx.execute("INSERT INTO platform_audio_aliases(path,file_id) VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET file_id=excluded.file_id",params![path,id])?; }
             }
             tx.commit()

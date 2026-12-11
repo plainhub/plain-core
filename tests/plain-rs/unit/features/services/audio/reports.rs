@@ -95,6 +95,8 @@ async fn a_direct_host_start_notifies_the_library_once_without_echoing_the_sdk_f
             &[crate::infrastructure::db::audio_catalog::AudioMedia {
                 file_id: Some("track".into()),
                 aliases: vec![],
+                size_bytes: None,
+                updated_at: None,
                 track: AudioTrack::from_path_stem("one"),
             }],
             false,

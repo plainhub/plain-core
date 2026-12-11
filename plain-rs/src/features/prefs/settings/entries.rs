@@ -68,6 +68,7 @@ settings_keys! {
     APP_HOME_FEATURES => app_home_features,
     LAUNCHER_SHORTCUTS => launcher_shortcuts,
     AUDIO_SORT_BY => audio_sort_by,
+    AUDIO_PLAYLIST_SORT_BY => audio_playlist_sort_by,
     VIDEO_SORT_BY => video_sort_by,
     IMAGE_SORT_BY => image_sort_by,
     DOC_SORT_BY => doc_sort_by,

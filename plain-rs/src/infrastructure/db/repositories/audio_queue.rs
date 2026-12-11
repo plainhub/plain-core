@@ -105,7 +105,7 @@ pub(crate) mod io {
     }
     const QUEUE_COLUMNS: &str = "m.path,member.sort_order,m.title,m.artist,m.duration_ms,member.file_id AS file_id";
     const PLAYLIST_COLUMNS: &str =
-        "member.id,member.playlist_id,m.path,m.title,m.artist,m.duration_ms,member.sort_order,member.added_at,member.file_id";
+        "member.id,member.playlist_id,m.path,m.title,m.artist,m.duration_ms,member.sort_order,member.added_at,member.file_id,m.size_bytes,m.updated_at";
 
     fn member_audio_rows(table: &'static str, columns: &'static str, membership: &'static str) -> String {
         format!(
@@ -239,8 +239,18 @@ pub(crate) mod io {
         offset: i64,
         limit: i64,
     ) -> plain_libs::rusqlite::Result<Vec<PlaylistItem>> {
+        playlist_items_ordered(c, id, offset, limit, "sort_order,id")
+    }
+
+    pub(super) fn playlist_items_ordered(
+        c: &Connection,
+        id: &str,
+        offset: i64,
+        limit: i64,
+        order: &'static str,
+    ) -> plain_libs::rusqlite::Result<Vec<PlaylistItem>> {
         let sql = member_audio_rows("audio_playlist_items", PLAYLIST_COLUMNS, "member.playlist_id=?1");
-        c.prepare_cached(&format!("{sql} ORDER BY sort_order,id LIMIT ?2 OFFSET ?3"))?
+        c.prepare_cached(&format!("SELECT * FROM ({sql}) ORDER BY {order} LIMIT ?2 OFFSET ?3"))?
             .query_map(params![id,limit,offset],item_row)?.collect()
     }
     pub fn playlist_cover_paths(c: &Connection, ids: &[String]) -> plain_libs::rusqlite::Result<Vec<Vec<String>>> {
@@ -391,3 +401,14 @@ pub fn playlist_items_page(
 #[cfg(test)]
 #[path = "../../../../../tests/plain-rs/unit/infrastructure/db/repositories/audio_queue.rs"]
 mod tests;
+
+pub(crate) fn sorted_playlist_items_page(
+    db: &Db,
+    id: &str,
+    offset: i64,
+    limit: i64,
+    sort_by: crate::features::prefs::settings::AudioSortBy,
+) -> plain_libs::rusqlite::Result<Vec<PlaylistItem>> {
+    let order = crate::infrastructure::db::files::media_order_sql(sort_by.into());
+    db.with_conn(|c| io::playlist_items_ordered(c, id, offset, limit, order))
+}

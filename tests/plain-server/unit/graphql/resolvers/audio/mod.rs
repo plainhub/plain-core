@@ -772,7 +772,7 @@ async fn playlist_items_expose_catalog_identity_and_path() {
     )
     .unwrap();
     let response = schema.execute(format!(r#"
-        query {{ audioPlaylistItems(id: "{}", query: "", offset: 1, limit: 1) {{ ...OriginalTrack }} }}
+        query {{ audioPlaylistItems(id: "{}", query: "", offset: 1, limit: 1, sortBy: TITLE_ASC) {{ ...OriginalTrack }} }}
         fragment OriginalTrack on AudioItem {{ __typename title artist path durationMs }}
     "#, playlist.id)).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -781,6 +781,57 @@ async fn playlist_items_expose_catalog_identity_and_path() {
         json!([
             {"__typename":"AudioItem", "title":"Second", "artist":"Artist", "path":"/music/second.mp3", "durationMs":1000}
         ])
+    );
+}
+
+#[tokio::test]
+async fn playlist_sort_filters_and_sorts_before_paging_without_changing_saved_order() {
+    let (_dir, schema) = fixture();
+    let db = database(&schema);
+    let tracks = [
+        ("/music/z", "Zulu", "Band"),
+        ("/music/a", "alpha", "Band"),
+        ("/music/m", "Middle", "Other"),
+    ];
+    seed_queue(&schema, &tracks);
+    let playlist = domain::create_playlist(db, "Saved order").unwrap();
+    domain::add_playlist_items(
+        db,
+        &playlist.id,
+        &tracks.map(|(path, title, artist)| track(path, title, artist)),
+    )
+    .unwrap();
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "UPDATE platform_audio_media SET size_bytes=CASE title WHEN 'Zulu' THEN 10 WHEN 'alpha' THEN 30 ELSE 20 END,
+                updated_at=CASE title WHEN 'Middle' THEN '2026-01-01T00:00:00Z' WHEN 'Zulu' THEN '2026-02-01T00:00:00Z' ELSE '2026-03-01T00:00:00Z' END",
+        )
+    })
+    .unwrap();
+    for (sort_by, filter, offset, expected) in [
+        ("TITLE_ASC", "", 0, "alpha"),
+        ("TITLE_DESC", "", 1, "Middle"),
+        ("TITLE_ASC", "text:Band", 1, "Zulu"),
+        ("SIZE_ASC", "", 0, "Zulu"),
+        ("SIZE_DESC", "", 0, "alpha"),
+        ("UPDATED_AT_ASC", "", 0, "Middle"),
+        ("UPDATED_AT_DESC", "", 0, "alpha"),
+    ] {
+        let response = query(&schema, &format!(
+            "{{ audioPlaylistItems(id:{},query:{},offset:{offset},limit:1,sortBy:{sort_by}) {{ title }} }}",
+            json!(playlist.id), json!(filter),
+        )).await;
+        assert_eq!(response["data"]["audioPlaylistItems"], json!([{"title": expected}]), "{response}");
+    }
+    let response = query(&schema, &format!(
+        "{{ audioPlaylistItems(id:{},query:\"\",offset:0,limit:1) {{ title }} }}",
+        json!(playlist.id),
+    )).await;
+    assert!(response["errors"].is_array(), "{response}");
+    assert_eq!(
+        domain::playlist_items_page(db, &playlist.id, 0, 10, "").unwrap()
+            .iter().map(|track| track.title.as_str()).collect::<Vec<_>>(),
+        ["Zulu", "alpha", "Middle"],
     );
 }
 
@@ -910,7 +961,7 @@ async fn playlist_query_removal_reports_actual_count_without_changing_other_list
     let tracks = domain::queue_page(db, 0, 10, "").unwrap();
     domain::add_playlist_items(db, &first.id, &tracks).unwrap();
     domain::add_playlist_items(db, &second.id, &tracks).unwrap();
-    let page=query(&schema,&format!(r#"{{ audioPlaylistItems(id:"{}",query:"text:Two",offset:0,limit:10) {{ mediaId }} audioPlaylistItemCount(id:"{}",query:"text:Two") }}"#,first.id,first.id)).await;
+    let page=query(&schema,&format!(r#"{{ audioPlaylistItems(id:"{}",query:"text:Two",offset:0,limit:10,sortBy:TITLE_DESC) {{ mediaId }} audioPlaylistItemCount(id:"{}",query:"text:Two") }}"#,first.id,first.id)).await;
     assert_eq!(page["data"]["audioPlaylistItemCount"], 1, "{page}");
     assert_eq!(
         page["data"]["audioPlaylistItems"],
@@ -1090,6 +1141,8 @@ async fn playlist_covers_use_the_shared_catalog_without_platform_requests() {
         &[plain_rs::infrastructure::db::audio_catalog::AudioMedia {
             file_id: Some("track".into()),
             aliases: Vec::new(),
+            size_bytes: None,
+            updated_at: None,
             track: track("/music/a.mp3", "A", "Artist"),
         }],
         false,

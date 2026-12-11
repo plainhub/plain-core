@@ -112,6 +112,25 @@ async fn call(state: ServerState, headers: &HeaderMap, document: &str) -> (Statu
     )
 }
 #[tokio::test]
+async fn playlist_sort_preference_accepts_api_tokens_without_changing_library_sort() {
+    let (_directory, server, headers) = device(false);
+    let state = server.runtime_state();
+    let read = r#"{ prefs(keys:["audio_sort_by", "audio_playlist_sort_by"]) }"#;
+    let (status, before) = call(state.clone(), &headers, read).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(before["data"]["prefs"]["audio_playlist_sort_by"], "TITLE_ASC", "{before}");
+
+    let update = r#"mutation { setPref(key:"audio_playlist_sort_by",value:"SIZE_DESC") }"#;
+    assert_eq!(call(state.clone(), &HeaderMap::new(), update).await.0, StatusCode::UNAUTHORIZED);
+    let (_, response) = call(state.clone(), &headers, update).await;
+    assert_eq!(response["data"]["setPref"], true, "{response}");
+    let (_, after) = call(state, &headers, read).await;
+    assert_eq!(after["data"]["prefs"]["audio_playlist_sort_by"], "SIZE_DESC");
+    assert_eq!(after["data"]["prefs"]["audio_sort_by"], before["data"]["prefs"]["audio_sort_by"]);
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn wifi_aware_preference_is_writable_over_authenticated_remote_access() {
     let (_directory, server, headers) = device(false);
     let state = server.runtime_state();

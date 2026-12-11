@@ -41,6 +41,8 @@ pub fn from_row(row: MediaFileRow) -> AudioMedia {
     AudioMedia {
         file_id: Some(row.id),
         aliases: Vec::new(),
+        size_bytes: Some(row.size_bytes),
+        updated_at: Some(row.updated_at),
         track: AudioTrack {
             file_id: None,
             path: row.path.clone(),

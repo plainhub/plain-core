@@ -6,7 +6,7 @@ use super::{files_preference_allowed, is_local, preference_capabilities, prefs};
 use plain_graphql::Object;
 use plain_libs::serde_json::Value;
 use plain_rs::features::prefs::pref_keys::{
-    self, APP_HOME_FEATURES, DESKTOP_DOWNLOAD_DIRS, PrefAccess, RECENT_SELECTED_DIRS, access,
+    self, APP_HOME_FEATURES, AUDIO_PLAYLIST_SORT_BY, DESKTOP_DOWNLOAD_DIRS, PrefAccess, RECENT_SELECTED_DIRS, access,
 };
 
 #[derive(Default)]
@@ -51,17 +51,13 @@ impl PrefsQuery {
             if !readable(ctx, &key).await? {
                 return Err(plain_graphql::Error::new("Preference is not accessible"));
             }
-            if let Some(value) = prefs.get::<Value>(&key)? {
-                let value =
-                    plain_rs::features::prefs::settings::get_entry(prefs, &key)?.unwrap_or(value);
-                values.insert(key, value);
-            } else if key == APP_HOME_FEATURES {
-                values.insert(
-                    key,
-                    Value::String(
-                        plain_rs::features::prefs::settings::Settings::default().app_home_features,
-                    ),
-                );
+            let value = prefs.get::<Value>(&key)?;
+            if value.is_some() || matches!(key.as_str(), APP_HOME_FEATURES | AUDIO_PLAYLIST_SORT_BY) {
+                if let Some(value) =
+                    plain_rs::features::prefs::settings::get_entry(prefs, &key)?.or(value)
+                {
+                    values.insert(key, value);
+                }
             }
         }
         Ok(Json(Value::Object(values)))

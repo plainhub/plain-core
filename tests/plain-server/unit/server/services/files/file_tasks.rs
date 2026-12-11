@@ -239,6 +239,8 @@ async fn media_move_case(missing_destination: bool) {
         &[plain_rs::infrastructure::db::audio_catalog::AudioMedia {
             file_id: Some("1".into()),
             aliases: Vec::new(),
+            size_bytes: None,
+            updated_at: None,
             track: plain_rs::features::media::audio::queue::AudioTrack::from_path_stem(&audio_path),
         }],
         false,

@@ -42,6 +42,7 @@ pref_keys! {
         MEDIA_EXCLUDED_DIRS = "media_excluded_dirs",
         DESKTOP_UPLOAD_DIRS = "desktop_upload_dirs",
         AUDIO_SORT_BY = "audio_sort_by",
+        AUDIO_PLAYLIST_SORT_BY = "audio_playlist_sort_by",
         VIDEO_SORT_BY = "video_sort_by",
         IMAGE_SORT_BY = "image_sort_by",
         DOC_SORT_BY = "doc_sort_by",

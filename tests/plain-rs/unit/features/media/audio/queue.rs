@@ -677,6 +677,8 @@ fn file_cleanup_clears_a_selected_uri_alias_even_when_it_is_not_queued() {
         &[crate::infrastructure::db::audio_catalog::AudioMedia {
             file_id: Some("42".into()),
             aliases: vec![uri.into()],
+            size_bytes: None,
+            updated_at: None,
             track: AudioTrack::from_path_stem("/music/one.mp3"),
         }],
         true,

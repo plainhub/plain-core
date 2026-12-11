@@ -775,3 +775,18 @@ impl Db {
 #[cfg(test)]
 #[path = "../../../../../tests/plain-rs/unit/infrastructure/db/repositories/files.rs"]
 mod tests;
+
+pub(crate) fn media_order_sql(sort: crate::features::prefs::settings::MediaSortBy) -> &'static str {
+    use crate::features::prefs::settings::MediaSortBy;
+    match sort {
+        MediaSortBy::UpdatedAtAsc => "updated_at ASC,file_id",
+        MediaSortBy::UpdatedAtDesc => "updated_at DESC,file_id",
+        MediaSortBy::SizeAsc => "size_bytes ASC,file_id",
+        MediaSortBy::SizeDesc => "size_bytes DESC,file_id",
+        MediaSortBy::TitleAsc => "title COLLATE NOCASE ASC,file_id",
+        MediaSortBy::NameAsc => "file_name COLLATE NOCASE ASC,file_id",
+        MediaSortBy::TitleDesc => "title COLLATE NOCASE DESC,file_id",
+        MediaSortBy::NameDesc => "file_name COLLATE NOCASE DESC,file_id",
+        MediaSortBy::TakenAtDesc => "capture_at DESC,updated_at DESC,file_id",
+    }
+}

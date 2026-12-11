@@ -137,6 +137,8 @@ fn platform_system_ids_and_uri_aliases_are_used_without_persisting_metadata() {
         &[crate::infrastructure::db::audio_catalog::AudioMedia {
             file_id: Some("42".into()),
             aliases: vec![uri.into()],
+            size_bytes: None,
+            updated_at: None,
             track: crate::features::media::audio::queue::AudioTrack::from_path_stem(
                 "/music/one.mp3",
             ),
@@ -193,6 +195,8 @@ fn current_system_media_is_restored_after_the_platform_catalog_resolves_it() {
         &[crate::infrastructure::db::audio_catalog::AudioMedia {
             file_id: Some("42".into()),
             aliases: Vec::new(),
+            size_bytes: None,
+            updated_at: None,
             track: crate::features::media::audio::queue::AudioTrack::from_path_stem(
                 "/music/one.mp3",
             ),
@@ -282,6 +286,8 @@ fn aliases_of_one_system_media_are_deduplicated_in_queue_and_playlist() {
     let media = crate::infrastructure::db::audio_catalog::AudioMedia {
         file_id: Some("42".into()),
         aliases: vec![uri.into()],
+        size_bytes: None,
+        updated_at: None,
         track: crate::features::media::audio::queue::AudioTrack::from_path_stem("/music/one.mp3"),
     };
     db.cache_platform_audio(&[media], true).unwrap();

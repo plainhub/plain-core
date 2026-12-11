@@ -253,15 +253,17 @@ impl AudioQuery {
         query: String,
         offset: i32,
         limit: i32,
+        sort_by: AudioSortBy,
     ) -> plain_graphql::Result<Vec<AudioItem>> {
         Ok(audio(ctx)?
             .run(move |db, _| {
-                domain::playlist_item_records_page(
+                domain::sorted_playlist_item_records_page(
                     db,
                     id.as_str(),
                     offset as i64,
                     limit as i64,
                     &query,
+                    sort_by,
                 )
             })
             .await?

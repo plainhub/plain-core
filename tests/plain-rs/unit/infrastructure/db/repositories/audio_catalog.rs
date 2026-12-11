@@ -7,6 +7,8 @@ fn selected_audio_follows_its_file_identity_after_the_catalog_path_changes() {
     let row = |path: &str| AudioMedia {
         file_id: Some("track".into()),
         aliases: Vec::new(),
+        size_bytes: None,
+        updated_at: None,
         track: AudioTrack::from_path_stem(path),
     };
     db.cache_platform_audio(&[row("/previous-container/song.mp3")], false)
@@ -42,6 +44,8 @@ fn parsed_metadata_updates_only_existing_platform_rows_and_preserves_identity_an
         &[AudioMedia {
             file_id: Some("7".into()),
             aliases: vec!["content://documents/audio/7".into()],
+            size_bytes: None,
+            updated_at: None,
             track: AudioTrack::from_path_stem(&track.path),
         }],
         false,

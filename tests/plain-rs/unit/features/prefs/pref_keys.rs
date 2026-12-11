@@ -7,7 +7,7 @@ fn every_registered_key_has_the_expected_read_and_write_policy() {
             ai_image_search_enabled ai_image_search_model dlna_allowed_senders dlna_denied_senders
             dark_theme amoled_dark_theme
             pdf_follow_dark_theme locale show_hidden_files feed_font_scale editor_wrap_content
-            editor_font_size editor_status_bar desktop_home_features desktop_rail_features media_excluded_dirs desktop_upload_dirs audio_sort_by video_sort_by
+            editor_font_size editor_status_bar desktop_home_features desktop_rail_features media_excluded_dirs desktop_upload_dirs audio_sort_by audio_playlist_sort_by video_sort_by
             image_sort_by doc_sort_by file_sort_by pkg_sort_by audio_play_mode audio_playback_speed
             pomodoro_settings screen_mirror_quality"),
         (PrefAccess::LocalOnly, "desktop_download_dirs clipboard_directions http_port https_port remote_access developer_mode

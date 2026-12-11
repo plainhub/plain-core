@@ -40,6 +40,7 @@ pub struct SettingsPatch {
     pub app_home_features: Option<String>,
     pub launcher_shortcuts: Option<String>,
     pub audio_sort_by: Option<AudioSortBy>,
+    pub audio_playlist_sort_by: Option<AudioSortBy>,
     pub video_sort_by: Option<VideoSortBy>,
     pub image_sort_by: Option<ImageSortBy>,
     pub doc_sort_by: Option<DocSortBy>,
