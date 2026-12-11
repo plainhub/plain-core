@@ -1232,6 +1232,133 @@ async fn fs_thumbnail_latency_benchmark() {
     core.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn fs_thumbnail_refresh_batch_benchmark() {
+    use futures_util::{StreamExt, stream};
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+
+    const COUNT: usize = 24;
+    const P95_INDEX: usize = (COUNT * 95).div_ceil(100) - 1;
+    let (_root, core, state, _key) = test_state();
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let (cert, key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
+    let (port, _) = core.start_public(0, 0, cert, key).await.unwrap();
+    let client = http_client::builder().build().unwrap();
+    let url = format!("http://127.0.0.1:{port}/fs");
+    let pattern = |x: u32, y: u32| {
+        let grain = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) >> 28;
+        [
+            ((x / 3 + grain) % 251) as u8,
+            ((y / 4 + grain) % 241) as u8,
+            ((x / 32 * 7 + y / 32 * 5) % 239) as u8,
+        ]
+    };
+    let image = plain_libs::image::RgbImage::from_fn(1600, 1200, |x, y| {
+        plain_libs::image::Rgb(pattern(x, y))
+    });
+    let jpeg = directory.path().join("fixture.jpg");
+    image.save(&jpeg).unwrap();
+    let png = directory.path().join("fixture.png");
+    image.save(&png).unwrap();
+
+    for (label, sources) in [
+        ("JPEG", [&jpeg, &jpeg]),
+        ("PNG", [&png, &png]),
+        ("mixed", [&jpeg, &png]),
+    ] {
+        for concurrency in [1, 6, COUNT] {
+            let paths: Vec<_> = (0..COUNT)
+                .map(|index| {
+                    let source = sources[index % sources.len()];
+                    let path = directory.path().join(format!(
+                        "{label}-{concurrency}-{index}.{}",
+                        source.extension().unwrap().to_str().unwrap()
+                    ));
+                    std::fs::copy(source, &path).unwrap();
+                    path
+                })
+                .collect();
+            let initial_ids: Vec<_> = paths
+                .iter()
+                .map(|path| file_id(&state, path.to_str().unwrap()))
+                .collect();
+            let rotated_ids: Vec<_> = paths
+                .iter()
+                .map(|path| file_id(&state, path.to_str().unwrap()))
+                .collect();
+            assert!(initial_ids.iter().zip(&rotated_ids).all(|(a, b)| a != b));
+            let mut etags = vec![None; COUNT];
+            for (phase, ids, conditional) in [
+                ("cold", &initial_ids, false),
+                ("hot_new_url", &rotated_ids, false),
+                ("hot_revalidated", &initial_ids, true),
+            ] {
+                let expected = if conditional {
+                    StatusCode::NOT_MODIFIED
+                } else {
+                    StatusCode::OK
+                };
+                let decodes = state.thumbnails.native_decodes.load(Ordering::SeqCst);
+                let started = Instant::now();
+                let mut results = stream::iter(ids.iter().enumerate())
+                    .map(|(index, id)| {
+                        let mut request = client.get(&url).query(&[
+                            ("id", id.as_str()),
+                            ("action", "PREVIEW"),
+                            ("size", "SM"),
+                        ]);
+                        if conditional {
+                            request = request
+                                .header(header::IF_NONE_MATCH, etags[index].as_ref().unwrap());
+                        }
+                        async move {
+                            let sent = Instant::now();
+                            let response = request.send().await.unwrap();
+                            let headers = sent.elapsed();
+                            assert_eq!(response.status(), expected);
+                            assert_eq!(
+                                response.headers()[header::CACHE_CONTROL],
+                                "private, no-cache"
+                            );
+                            let etag = response.headers()[header::ETAG].clone();
+                            let size = response.bytes().await.unwrap().len();
+                            (index, etag, size, headers, sent.elapsed())
+                        }
+                    })
+                    .buffer_unordered(concurrency)
+                    .collect::<Vec<_>>()
+                    .await;
+                let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+                let bytes: usize = results.iter().map(|result| result.2).sum();
+                let added_decodes =
+                    state.thumbnails.native_decodes.load(Ordering::SeqCst) - decodes;
+                assert_eq!(added_decodes, if phase == "cold" { COUNT } else { 0 });
+                if conditional {
+                    assert_eq!(bytes, 0);
+                }
+                for (index, etag, _, _, _) in &results {
+                    if let Some(current) = &etags[*index] {
+                        assert_eq!(etag, current);
+                    } else {
+                        etags[*index] = Some(etag.clone());
+                    }
+                }
+                let ms = |value: std::time::Duration| value.as_secs_f64() * 1000.0;
+                results.sort_unstable_by_key(|row| row.3);
+                let header_p95 = ms(results[P95_INDEX].3);
+                results.sort_unstable_by_key(|row| row.4);
+                println!(
+                    "{label} {phase} count={COUNT} concurrency={concurrency} batch_ms={elapsed:.2} ttfb_p95_ms={header_p95:.2} request_p95_ms={:.2} bytes={bytes} decodes={added_decodes}",
+                    ms(results[P95_INDEX].4)
+                );
+            }
+        }
+    }
+    core.shutdown().await;
+}
+
 #[tokio::test]
 async fn fs_300_cached_thumbnails_do_not_write_recent_files() {
     let (_root, core, state, _key) = test_state();
