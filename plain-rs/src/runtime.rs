@@ -297,7 +297,8 @@ impl Runtime {
             db.clone(),
             prefs.clone(),
             events.clone(),
-        );
+        )
+        .map_err(|error| error.to_string())?;
         let image_updates = crate::features::media::images::editor::Updates::new(events.clone());
         let uploads = Arc::new(crate::features::files::uploads::Runtime::with_completion({
             let platform = file_platform.clone();

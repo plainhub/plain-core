@@ -45,6 +45,78 @@ async fn call(server: &ContentServer, token: &str, query: &str) -> Value {
     plain_libs::serde_json::from_str(&text).unwrap()
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measures encrypted HTTP latency under SQLite contention"]
+async fn pomodoro_today_http_latency_with_busy_sqlite() {
+    use plain_rs::infrastructure::transport::{http_request, http_response};
+    use std::time::{Duration, Instant};
+
+    let fixture = fixture();
+    let token = plain_libs::utils::base64::base64_encode(&[12; 32]);
+    let server =
+        ContentServer::start(fixture._directory.path(), &token, fixture.prefs.clone()).unwrap();
+    let state = server.runtime_state();
+    let session = plain_rs::features::services::sessions::create(&state, "fixture".into()).unwrap();
+    let key = plain_rs::features::sessions::token_key(&session.token).unwrap();
+    let client = http_client::builder().build().unwrap();
+    let url = format!("http://127.0.0.1:{}/graphql", server.port);
+    let query = "query {
+        pomodoroToday { date completedCount currentRound timeLeftSec totalTimeSec isRunning isPaused state }
+        pomodoroSettings { workDurationMin shortBreakDurationMin longBreakDurationMin pomodorosBeforeLongBreak showNotification playSoundOnComplete }
+    }";
+    let request = async || {
+        let plain = json!({
+            "query": query,
+            "requestId": plain_rs::features::record_id::generate()
+        });
+        let body = http_request::encrypt_raw(&key, "POST", "/graphql", plain.to_string().as_bytes())
+            .unwrap();
+        let response_cipher = http_response::Context::new(&body);
+        let start = Instant::now();
+        let response = client
+            .post(&url)
+            .header("c-id", &session.client_id)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{}", response.status());
+        let bytes = response.bytes().await.unwrap();
+        let elapsed = start.elapsed();
+        let result: Value =
+            plain_libs::serde_json::from_slice(&response_cipher.decrypt(&key, &bytes).unwrap())
+                .unwrap();
+        assert!(result.get("errors").is_none(), "{result}");
+        assert_eq!(result["data"]["pomodoroToday"]["completedCount"], 0);
+        assert_eq!(result["data"]["pomodoroToday"]["isRunning"], false);
+        assert_eq!(result["data"]["pomodoroSettings"]["workDurationMin"], 1);
+        elapsed
+    };
+    for _ in 0..3 {
+        request().await;
+    }
+    let mut idle = Vec::new();
+    let mut busy = Vec::new();
+    for _ in 0..5 {
+        idle.push(request().await);
+        let db = state.db.clone();
+        let (held, acquired) = tokio::sync::oneshot::channel();
+        let holder = tokio::task::spawn_blocking(move || {
+            db.with_conn(|_| {
+                held.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(800));
+            });
+        });
+        acquired.await.unwrap();
+        busy.push(request().await);
+        holder.await.unwrap();
+    }
+    idle.sort_unstable();
+    busy.sort_unstable();
+    eprintln!("encrypted HTTP median: idle {:?}, busy {:?}", idle[2], busy[2]);
+    server.shutdown().await;
+}
+
 #[tokio::test]
 async fn server_assembly_runs_the_timer_and_main_controls_share_its_statistics() {
     let fixture = fixture();

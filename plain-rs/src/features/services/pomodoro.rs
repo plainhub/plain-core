@@ -7,7 +7,7 @@ use plain_libs::chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use plain_graphql::{Enum, SimpleObject};
 
-use plain_libs::rusqlite::{OptionalExtension, params};
+use plain_libs::rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::{broadcast, watch};
@@ -72,22 +72,41 @@ impl Runtime {
             .unwrap_or(self.remaining)
     }
 }
+struct Timer {
+    current: Option<Runtime>,
+    stats_reader: Option<Connection>,
+}
+
 pub struct Service {
     db: Arc<Db>,
     prefs: Arc<Prefs>,
     events: broadcast::Sender<WsEvent>,
-    runtime: Mutex<Option<Runtime>>,
+    timer: Mutex<Timer>,
     changed: watch::Sender<u64>,
 }
 impl Service {
-    pub fn new(db: Arc<Db>, prefs: Arc<Prefs>, events: broadcast::Sender<WsEvent>) -> Arc<Self> {
-        Arc::new(Self {
+    pub fn new(
+        db: Arc<Db>,
+        prefs: Arc<Prefs>,
+        events: broadcast::Sender<WsEvent>,
+    ) -> plain_libs::rusqlite::Result<Arc<Self>> {
+        // An unnamed in-memory database is visible only on its original connection.
+        let path = db.with_conn(|connection| {
+            connection.path().filter(|path| !path.is_empty()).map(str::to_owned)
+        });
+        let stats_reader = path
+            .map(|path| Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY))
+            .transpose()?;
+        Ok(Arc::new(Self {
             db,
             prefs,
             events,
-            runtime: Mutex::new(None),
+            timer: Mutex::new(Timer {
+                current: None,
+                stats_reader,
+            }),
             changed: watch::channel(0).0,
-        })
+        }))
     }
     pub fn settings(&self) -> plain_libs::anyhow::Result<PomodoroSettings> {
         let settings: PomodoroSettings = plain_libs::serde_json::from_value(
@@ -134,10 +153,10 @@ impl Service {
         &self,
         settings: &PomodoroSettings,
         now: DateTime<Utc>,
-    ) -> plain_libs::anyhow::Result<parking_lot::MutexGuard<'_, Option<Runtime>>> {
-        let mut runtime = self.runtime.lock();
+    ) -> plain_libs::anyhow::Result<parking_lot::MutexGuard<'_, Timer>> {
+        let mut timer = self.timer.lock();
         let local = Self::initial_runtime(settings, now)?;
-        if let Some(r) = runtime.as_mut() {
+        if let Some(r) = timer.current.as_mut() {
             if r.calendar_date != local.calendar_date {
                 r.round = 1;
             }
@@ -150,21 +169,18 @@ impl Service {
                 r.settings_duration = duration;
             }
         } else {
-            *runtime = Some(local);
+            timer.current = Some(local);
         }
-        Ok(runtime)
+        Ok(timer)
     }
     fn snapshot(
-        conn: &plain_libs::rusqlite::Connection,
+        conn: &Connection,
         runtime: &Runtime,
         now: DateTime<Utc>,
     ) -> plain_libs::anyhow::Result<PomodoroToday> {
         let count: Option<i32> = conn
-            .query_row(
-                "SELECT completed_count FROM pomodoro_items WHERE date=?1",
-                [&runtime.calendar_date],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT completed_count FROM pomodoro_items WHERE date=?1")?
+            .query_row([&runtime.calendar_date], |r| r.get(0))
             .optional()?;
         Ok(PomodoroToday {
             date: Instant(runtime.day_start),
@@ -176,6 +192,17 @@ impl Service {
             is_paused: runtime.paused,
             state: runtime.state,
         })
+    }
+    fn read_snapshot(
+        &self,
+        timer: &Timer,
+        runtime: &Runtime,
+        now: DateTime<Utc>,
+    ) -> plain_libs::anyhow::Result<PomodoroToday> {
+        match &timer.stats_reader {
+            Some(conn) => Self::snapshot(conn, runtime, now),
+            None => self.db.with_conn(|conn| Self::snapshot(conn, runtime, now)),
+        }
     }
     pub fn today(&self) -> plain_libs::anyhow::Result<PomodoroToday> {
         self.tick_at(Utc::now())
@@ -192,42 +219,40 @@ impl Service {
         now: DateTime<Utc>,
     ) -> plain_libs::anyhow::Result<PomodoroToday> {
         let settings = self.settings()?;
-        let mut runtime = self.runtime(&settings, now)?;
-        let mut r = runtime.as_ref().unwrap().clone();
-        let today = self.db.with_conn(|c| {
-            match action {
-                "start" => {
-                    let seconds = duration.unwrap_or(r.remaining(now));
-                    plain_libs::anyhow::ensure!((1..=86400).contains(&seconds), "invalid duration");
-                    r.remaining = seconds;
-                    r.deadline = Some(now + plain_libs::chrono::Duration::seconds(seconds as i64));
-                    r.paused = false;
-                }
-                "pause" => {
-                    r.remaining = r.remaining(now);
-                    r.deadline = None;
-                    r.paused = true;
-                }
-                "stop" => {
-                    r.state = PomodoroState::Work;
-                    r.remaining = Self::duration(&settings, r.state);
-                    r.total = r.remaining;
-                    r.deadline = None;
-                    r.paused = false;
-                }
-                "adjust" => {
-                    let seconds = duration.ok_or_else(|| plain_libs::anyhow::anyhow!("duration required"))?;
-                    plain_libs::anyhow::ensure!((0..=r.total).contains(&seconds), "invalid duration");
-                    r.remaining = seconds;
-                    if r.deadline.is_some() {
-                        r.deadline = Some(now + plain_libs::chrono::Duration::seconds(seconds as i64));
-                    }
-                }
-                _ => plain_libs::anyhow::bail!("unknown pomodoro action"),
+        let mut timer = self.runtime(&settings, now)?;
+        let mut r = timer.current.as_ref().unwrap().clone();
+        match action {
+            "start" => {
+                let seconds = duration.unwrap_or(r.remaining(now));
+                plain_libs::anyhow::ensure!((1..=86400).contains(&seconds), "invalid duration");
+                r.remaining = seconds;
+                r.deadline = Some(now + plain_libs::chrono::Duration::seconds(seconds as i64));
+                r.paused = false;
             }
-            Self::snapshot(c, &r, now)
-        })?;
-        *runtime = Some(r);
+            "pause" => {
+                r.remaining = r.remaining(now);
+                r.deadline = None;
+                r.paused = true;
+            }
+            "stop" => {
+                r.state = PomodoroState::Work;
+                r.remaining = Self::duration(&settings, r.state);
+                r.total = r.remaining;
+                r.deadline = None;
+                r.paused = false;
+            }
+            "adjust" => {
+                let seconds = duration.ok_or_else(|| plain_libs::anyhow::anyhow!("duration required"))?;
+                plain_libs::anyhow::ensure!((0..=r.total).contains(&seconds), "invalid duration");
+                r.remaining = seconds;
+                if r.deadline.is_some() {
+                    r.deadline = Some(now + plain_libs::chrono::Duration::seconds(seconds as i64));
+                }
+            }
+            _ => plain_libs::anyhow::bail!("unknown pomodoro action"),
+        }
+        let today = self.read_snapshot(&timer, &r, now)?;
+        timer.current = Some(r);
         self.publish(action, &today, None);
         self.changed
             .send_modify(|revision| *revision = revision.wrapping_add(1));
@@ -238,16 +263,16 @@ impl Service {
     }
     fn advance_at(&self, now: DateTime<Utc>, progress: bool) -> plain_libs::anyhow::Result<PomodoroToday> {
         let settings = self.settings()?;
-        let mut runtime = self.runtime(&settings, now)?;
-        let mut r = runtime.as_ref().unwrap().clone();
+        let mut timer = self.runtime(&settings, now)?;
+        let r = timer.current.as_ref().unwrap();
         if !(r.deadline.is_some() && r.remaining(now) == 0) {
-            let today = self.db.with_conn(|c| Self::snapshot(c, &r, now))?;
-            *runtime = Some(r);
+            let today = self.read_snapshot(&timer, r, now)?;
             if progress {
                 self.publish("progress", &today, None);
             }
             return Ok(today);
         }
+        let mut r = r.clone();
         let result = self.db.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let completed = r.state;
@@ -293,7 +318,7 @@ impl Service {
             tx.commit()?;
             Ok::<_, plain_libs::anyhow::Error>((today, completed))
         })?;
-        *runtime = Some(r);
+        timer.current = Some(r);
         let (today, completed) = result;
         self.publish("complete", &today, Some(completed));
         Ok(today)

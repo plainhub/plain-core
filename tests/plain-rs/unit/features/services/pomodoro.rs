@@ -23,7 +23,7 @@ fn fixture() -> Fixture {
     let (events, _) = broadcast::channel(128);
     Fixture {
         _directory: directory,
-        service: Service::new(db, prefs, events),
+        service: Service::new(db, prefs, events).unwrap(),
     }
 }
 
@@ -36,6 +36,49 @@ fn noon(day: u32) -> DateTime<Utc> {
         .earliest()
         .unwrap()
         .with_timezone(&Utc)
+}
+
+#[test]
+fn today_does_not_query_shared_sqlite_after_loading_an_empty_day() {
+    let fixture = fixture();
+    let service = fixture.service;
+    let first = service.today().unwrap();
+    assert_eq!(first.completed_count, 0);
+    assert!(!first.is_running && !first.is_paused);
+
+    let operations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    service.db.with_conn(|conn| {
+        let operations = operations.clone();
+        conn.progress_handler(
+            1,
+            Some(move || {
+                operations.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                false
+            }),
+        )
+        .unwrap();
+    });
+    let next = service.today().unwrap();
+    assert_eq!(next.completed_count, 0);
+    assert_eq!(next.time_left_sec, 60);
+    assert!(!next.is_running && !next.is_paused);
+    assert_eq!(operations.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[test]
+fn today_observes_statistics_committed_by_another_connection() {
+    let fixture = fixture();
+    let service = fixture.service;
+    let now = noon(3);
+    assert_eq!(service.tick_at(now).unwrap().completed_count, 0);
+    let external = Connection::open(fixture._directory.path().join("plain.db")).unwrap();
+    external.execute(
+        "INSERT INTO pomodoro_items VALUES ('fixture', '2026-10-03', 3, 180, 0, ?1, ?1)",
+        ["2026-10-03T12:00:00.000Z"],
+    ).unwrap();
+    assert_eq!(service.tick_at(now).unwrap().completed_count, 3);
+    external.execute("DELETE FROM pomodoro_items WHERE id='fixture'", []).unwrap();
+    assert_eq!(service.tick_at(now).unwrap().completed_count, 0);
 }
 
 #[test]
@@ -198,7 +241,7 @@ fn failed_completion_keeps_deadline_and_emits_no_success_until_commit() {
     service.db.with_conn(|c| c.execute_batch("CREATE TRIGGER fail_pomodoro BEFORE INSERT ON pomodoro_items BEGIN SELECT RAISE(FAIL, 'test failure'); END")).unwrap();
     assert!(service.tick_at(now + plain_libs::chrono::Duration::seconds(1)).is_err());
     assert!(events.try_recv().is_err());
-    assert!(service.runtime.lock().as_ref().unwrap().deadline.is_some());
+    assert!(service.timer.lock().current.as_ref().unwrap().deadline.is_some());
     service
         .db
         .with_conn(|c| c.execute_batch("DROP TRIGGER fail_pomodoro"))
@@ -290,7 +333,7 @@ async fn stopped_lifecycle_performs_no_initial_work() {
     let mut events = service.events.subscribe();
     let (_stop, receiver) = watch::channel(true);
     service.follow(receiver).await.unwrap();
-    assert!(service.runtime.lock().is_none());
+    assert!(service.timer.lock().current.is_none());
     assert!(events.try_recv().is_err());
 }
 
@@ -306,7 +349,8 @@ fn core_restart_restores_statistics_but_does_not_restart_a_timer() {
         service.db.clone(),
         service.prefs.clone(),
         service.events.clone(),
-    );
+    )
+    .unwrap();
     let today = next.tick_at(now).unwrap();
     assert_eq!(today.completed_count, 1);
     assert_eq!(today.state, PomodoroState::Work);
@@ -333,7 +377,7 @@ async fn idle_lifecycle_initialization_does_not_emit_a_false_progress_change() {
     let (stop, receiver) = watch::channel(false);
     let task = service.follow(receiver);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while service.runtime.lock().is_none() {
+        while service.timer.lock().current.is_none() {
             tokio::task::yield_now().await;
         }
     })
