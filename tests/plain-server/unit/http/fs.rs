@@ -110,6 +110,7 @@ async fn fs_icons_return_original_bytes_for_all_preview_sizes() {
 async fn fs_animated_png_preserves_frames_for_both_extensions_and_preview_sizes() {
     use plain_libs::image::AnimationDecoder;
     let (_root, _core, state, _key) = test_state();
+    let (_, mut requests) = state.host.connect();
     let files = plain_libs::temporary::tempdir().unwrap();
     let original = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -145,6 +146,7 @@ async fn fs_animated_png_preserves_frames_for_both_extensions_and_preview_sizes(
             .load(std::sync::atomic::Ordering::Relaxed),
         0
     );
+    assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -1221,7 +1223,7 @@ async fn fs_thumbnail_latency_benchmark() {
         }
         cold.sort_by(f64::total_cmp);
         warm.sort_by(f64::total_cmp);
-        reports.push(plain_libs::serde_json::json!({"input":label,"samples":20,"target":"256x192 aspect fit","coldMedianMs":cold[10],"coldP95Ms":cold[18],"coldMaxMs":cold[19],"warmMedianMs":warm[10],"warmP95Ms":warm[18],"warmMaxMs":warm[19]}));
+        reports.push(plain_libs::serde_json::json!({"input":label,"samples":20,"target":"341x256 aspect fit","coldMedianMs":cold[10],"coldP95Ms":cold[18],"coldMaxMs":cold[19],"warmMedianMs":warm[10],"warmP95Ms":warm[18],"warmMaxMs":warm[19]}));
     }
     println!(
         "{}",

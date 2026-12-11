@@ -456,6 +456,33 @@ async fn sufficient_originals_skip_generation_and_thumbnail_cache_files() {
     core.stop_core().await;
 }
 
+#[cfg(feature = "media")]
+#[tokio::test]
+async fn local_thumbnail_requests_check_paths_without_using_the_host() {
+    let (directory, core, _) = server_with_cache();
+    let state = core.runtime_state();
+    state.file_platform.use_sdk_for_test();
+    let (_, mut requests) = state.host.connect();
+    let path = directory.path().join("image.jpg");
+    plain_libs::image::RgbImage::from_pixel(16, 16, plain_libs::image::Rgb([200, 40, 50]))
+        .save(&path)
+        .unwrap();
+    let request = request_for(&path);
+    assert_eq!(
+        state.thumbnails.get(&state, request.clone()).await.unwrap().unwrap(),
+        std::fs::read(&path).unwrap(),
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert!(state.thumbnails.get(&state, request.clone()).await.unwrap().is_none());
+    std::fs::create_dir(&path).unwrap();
+    assert!(state.thumbnails.get(&state, request).await.is_err());
+    for path in ["content://images/1", "relative"] {
+        assert!(state.thumbnails.get(&state, request_for(std::path::Path::new(path))).await.is_err());
+    }
+    assert!(requests.try_recv().is_err());
+    core.stop_core().await;
+}
+
 #[tokio::test]
 async fn concurrent_misses_share_one_failed_generation_and_a_later_request_can_retry() {
     use std::sync::atomic::Ordering;
@@ -621,7 +648,7 @@ async fn audio_cover_writes_only_the_shared_thumbnail_cache() {
     let first = state.thumbnails.get(&state, request_for(&path)).await.unwrap().unwrap();
     let cover = plain_libs::image::load_from_memory(&first).unwrap();
     assert_eq!((cover.width(), cover.height()), (256, 256));
-    let thumbs = state.file_platform.thumbnail_cache(path.to_str().unwrap()).unwrap().join("thumbs");
+    let thumbs = state.cache.thumbnails();
     let entries = std::fs::read_dir(&thumbs).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(entries.len(), 1, "audio covers must not create a second cache tree");
     let cached_file = entries[0].path();
@@ -665,12 +692,9 @@ async fn video_thumbnail_batch_decodes_and_persists_once_per_file() {
         paths.len()
     );
     assert_eq!(state.thumbnails.cache_reads.load(Ordering::Relaxed), reads);
-    let cache = state
-        .file_platform
-        .thumbnail_cache(paths[0].to_str().unwrap())
-        .unwrap();
+    let cache = state.cache.thumbnails();
     assert_eq!(
-        video_cache_entries(&cache.join("thumbs")),
+        video_cache_entries(&cache),
         (paths.len(), jpeg_bytes)
     );
     core.stop_core().await;
@@ -756,11 +780,8 @@ async fn video_thumbnail_batch_benchmark() {
             assert!(results.iter().all(|bytes| bytes.starts_with(&[0xff, 0xd8])));
             *elapsed = start.elapsed().as_secs_f64() * 1000.;
         }
-        let cache = state
-            .file_platform
-            .thumbnail_cache(paths[0].to_str().unwrap())
-            .unwrap();
-        cache_entries = video_cache_entries(&cache.join("thumbs"));
+        let cache = state.cache.thumbnails();
+        cache_entries = video_cache_entries(&cache);
         if round > 0 {
             cold.push(timings[0]);
             warm.push(timings[1]);
@@ -880,11 +901,7 @@ async fn png_thumbnail_cache_preserves_alpha_and_uses_requested_size() {
         .save(&source)
         .unwrap();
     let source = source.canonicalize().unwrap();
-    let cache = state
-        .file_platform
-        .thumbnail_cache(source.to_str().unwrap())
-        .unwrap()
-        .join("thumbs");
+    let cache = state.cache.thumbnails();
 
     for (short_edge, size) in [(None, 256), (Some(128), 128)] {
         let request = Request {

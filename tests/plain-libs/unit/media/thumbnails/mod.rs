@@ -112,9 +112,66 @@ fn passthrough_small_images() {
         .save(&png)
         .unwrap();
     for path in [&jpg, &png] {
-        assert_eq!(read_original_thumbnail(path, 64, 64, None).unwrap().unwrap(), std::fs::read(path).unwrap());
-        assert!(read_original_thumbnail(path, 16, 16, None).unwrap().is_none());
+        let bytes = std::fs::read(path).unwrap();
+        let attempt = |edge| {
+            read_original_thumbnail(
+                std::io::Cursor::new(&bytes),
+                bytes.len() as u64,
+                edge,
+                edge,
+                None,
+            )
+            .unwrap()
+        };
+        assert_eq!(attempt(64).unwrap(), bytes);
+        assert!(attempt(16).is_none());
     }
+}
+
+#[test]
+fn original_jpeg_with_late_dimensions_skips_the_scan_when_it_needs_resizing() {
+    use std::io::{Cursor, Read, Seek, SeekFrom};
+
+    struct Input<'a> {
+        cursor: Cursor<&'a [u8]>,
+        bytes_read: usize,
+    }
+    impl Read for Input<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.cursor.read(buffer)?;
+            self.bytes_read += count;
+            Ok(count)
+        }
+    }
+    impl Seek for Input<'_> {
+        fn seek(&mut self, from: SeekFrom) -> std::io::Result<u64> {
+            self.cursor.seek(from)
+        }
+    }
+
+    let directory = fresh_dir("late-jpeg");
+    let path = directory.path().join("source.jpg");
+    write_jpeg(&path, 1600, 1200);
+    let source = std::fs::read(&path).unwrap();
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xfe, 0xc0, 0x00];
+    jpeg.resize(4 + 0xc000, 0);
+    jpeg.extend_from_slice(&source[2..]);
+    let mut input = Input {
+        cursor: Cursor::new(&jpeg),
+        bytes_read: 0,
+    };
+    assert!(
+        read_original_thumbnail(&mut input, jpeg.len() as u64, 512, 512, Some(256))
+            .unwrap()
+            .is_none()
+    );
+    assert!(input.bytes_read <= 24 * 1024, "read {} bytes", input.bytes_read);
+    assert_eq!(
+        read_original_thumbnail(Cursor::new(&jpeg), jpeg.len() as u64, 1600, 1200, None)
+            .unwrap()
+            .unwrap(),
+        jpeg
+    );
 }
 
 #[tokio::test]
@@ -379,9 +436,14 @@ fn original_thumbnail_selection_preserves_transfer_budget() {
     let directory = fresh_dir("passthrough-budget");
     let path = directory.path().join("large.jpg");
     write_jpeg(&path, 80, 80);
-    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-    file.set_len(PASSTHROUGH_MAX_BYTES + 1).unwrap();
-    assert!(read_original_thumbnail(&path, 96, 96, None).unwrap().is_none());
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let size = PASSTHROUGH_MAX_BYTES + 1;
+    file.set_len(size).unwrap();
+    assert!(read_original_thumbnail(file, size, 96, 96, None).unwrap().is_none());
 }
 
 #[test]

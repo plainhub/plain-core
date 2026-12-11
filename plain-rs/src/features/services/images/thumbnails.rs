@@ -115,6 +115,10 @@ fn source_fingerprint(request: &Request) -> Result<Option<String>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
+    cache_key(request, &metadata).map(Some)
+}
+
+fn cache_key(request: &Request, metadata: &std::fs::Metadata) -> Result<String, String> {
     let modified = metadata.modified().map_err(|e| e.to_string())?;
     let system =
         crate::features::services::images::thumbnail_decoder::uses_system_thumbnail(request);
@@ -130,9 +134,9 @@ fn source_fingerprint(request: &Request) -> Result<Option<String>, String> {
         request.short_edge,
     ])
     .to_string();
-    Ok(Some(plain_libs::utils::hex::bytes_to_hex(&Sha256::digest(
+    Ok(plain_libs::utils::hex::bytes_to_hex(&Sha256::digest(
         input.as_bytes(),
-    ))))
+    )))
 }
 fn validate_output(bytes: &[u8]) -> Result<(), String> {
     if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
@@ -363,14 +367,13 @@ impl Thumbnails {
                 Err(error) => return Err(error.to_string()),
             };
             request.path = canonical.to_string_lossy().into_owned();
-            let cache = state_for_io
-                .file_platform
-                .thumbnail_cache(&request.path)
-                .map_err(|error| error.to_string())?;
-            let Some(key) = source_fingerprint(&request)? else {
-                return Ok(None);
-            };
-            let cached = cache.join("thumbs").join(format!(
+            let metadata = std::fs::metadata(&request.path).map_err(|error| error.to_string())?;
+            if !metadata.is_file() {
+                return Err("regular thumbnail source required".into());
+            }
+            let file = std::fs::File::open(&request.path).map_err(|error| error.to_string())?;
+            let key = cache_key(&request, &metadata)?;
+            let cached = state_for_io.cache.thumbnails().join(format!(
                 "{key}.{}",
                 if plain_libs::utils::mime::mime_from_ext(&request.path) == "image/png" {
                     "png"
@@ -390,7 +393,8 @@ impl Thumbnails {
             #[cfg(feature = "media")]
             let bytes = if !system && bytes.is_none() {
                 plain_libs::media::thumbnails::read_original_thumbnail(
-                    Path::new(&request.path),
+                    &file,
+                    metadata.len(),
                     request.width,
                     request.height,
                     request.short_edge,
@@ -400,6 +404,7 @@ impl Thumbnails {
             } else {
                 bytes
             };
+            drop(file);
             if bytes.is_some() && source_fingerprint(&request)?.as_deref() != Some(&key) {
                 return Ok(None);
             }

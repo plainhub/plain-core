@@ -272,18 +272,6 @@ impl FilePlatform {
         self.sdk.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    pub fn thumbnail_cache(&self, path: &str) -> Result<PathBuf> {
-        if !Path::new(path).is_absolute() {
-            bail!("absolute thumbnail path required");
-        }
-        let metadata = std::fs::metadata(path)?;
-        if !metadata.is_file() {
-            bail!("regular thumbnail source required");
-        }
-        let _file = std::fs::File::open(path)?;
-        Ok(self.cache.clone())
-    }
-
     pub async fn recent_files(&self) -> Result<Vec<plain_libs::serde_json::Value>> {
         if self.uses_sdk() {
             if self.host.startup().recent_files_catalog {

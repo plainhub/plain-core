@@ -22,10 +22,6 @@ pub fn extract_cover(path: &str) -> Option<CoverData> {
     extract_embedded_cover(path)
 }
 
-pub fn thumbnail_cache_ref_path(path: &str) -> String {
-    find_sidecar_cover_path(path).unwrap_or_else(|| path.to_string())
-}
-
 fn find_sidecar_cover_path(path: &str) -> Option<String> {
     let p = Path::new(path);
     let dir = p.parent()?;

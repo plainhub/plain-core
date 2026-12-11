@@ -247,11 +247,25 @@ pub async fn read(
             },
         );
     }
-    let meta = match tokio::fs::metadata(&path).await {
-        Ok(meta) => meta,
+    let mime = plain_libs::utils::mime::mime_from_ext(&path);
+    let inspect_path = path.clone();
+    let (is_dir, animated) = match tokio::task::spawn_blocking(move || {
+        let is_dir = std::fs::metadata(&inspect_path)?.is_dir();
+        let animated = !is_dir
+            && preview
+            && mime.starts_with("image/")
+            && !matches!(mime, "image/jpeg" | "image/x-icon")
+            && plain_libs::filesystem::image_format::is_animated_image_or_svg(
+                std::path::Path::new(&inspect_path),
+            );
+        Ok::<_, std::io::Error>((is_dir, animated))
+    })
+    .await?
+    {
+        Ok(facts) => facts,
         Err(_) => return Ok(Content::NotFound),
     };
-    if meta.is_dir() {
+    if is_dir {
         return Ok(Content::Directory);
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -269,106 +283,89 @@ pub async fn read(
                 name: filename.to_owned(),
             });
     }
-    let mime = plain_libs::utils::mime::mime_from_ext(&path);
     if options.action == Action::Probe {
         return read_codec(state, &path).await;
     }
     if options.action == Action::Transcode && !mime.starts_with("video/") {
         return Ok(Content::TranscodingUnavailable);
     }
-    if !download && mime != "image/x-icon" {
-        let animated = if mime.starts_with("image/") {
-            crate::features::services::files::resources::read(
-                &state.host,
-                "animated",
-                &path,
-                json!({"fileName":plain_libs::utils::query::url_encode(filename)}),
-            )
-            .await
-            .map_err(plain_libs::anyhow::Error::msg)?
-            .as_bool()
-                == Some(true)
-        } else {
-            false
-        };
-        if !animated {
-            if let Some(size) = options.size {
-                let short_edge = size.edge();
-                let bytes = state
-                    .thumbnails
-                    .get_exact(
-                        state,
-                        crate::features::services::images::thumbnails::Request {
-                            access_order: Some(options.access_order),
-                            path: path.clone(),
-                            width: short_edge * 2,
-                            height: short_edge * 2,
-                            center_crop: false,
-                            short_edge: Some(short_edge),
-                            file_id: media_id,
-                            file_name: plain_libs::utils::query::url_encode(filename),
-                        },
-                    )
-                    .await;
-                return Ok(Content::Thumbnail {
-                    bytes,
-                    name: filename.to_owned(),
-                });
-            }
-            if let Some(file) = previews::convert(state, previews::Conversion::Png, &path).await? {
-                return Ok(Content::Temporary {
-                    file,
-                    mime: "image/png",
-                    name: Some(filename.to_owned()),
-                });
-            }
-            if mime == "video/mp4" || (preview && matches!(mime, "video/quicktime" | "video/3gpp")) {
-                if options.action == Action::Transcode {
-                    let codec = crate::features::services::files::resources::read(
-                        &state.host,
-                        "probe",
-                        &path,
-                        json!({}),
-                    )
-                    .await
-                    .map_err(plain_libs::anyhow::Error::msg)?;
-                    if matches!(codec.as_str(), Some("hvc1" | "hev1")) {
-                        return Ok(
-                            match state
-                                .browser
-                                .convert(
-                                    &path,
-                                    crate::features::services::files::browser::Operation::Transcode,
-                                )
-                                .await
-                            {
-                                Ok(Some(path)) => Content::File {
-                                    path,
-                                    mime: mime.into(),
-                                    name: filename.to_owned(),
-                                    download: false,
-                                },
-                                _ => Content::TranscodingUnavailable,
+    if !download && !animated && mime != "image/x-icon" {
+        if let Some(size) = options.size {
+            let short_edge = size.edge();
+            let bytes = state
+                .thumbnails
+                .get_exact(
+                    state,
+                    crate::features::services::images::thumbnails::Request {
+                        access_order: Some(options.access_order),
+                        path: path.clone(),
+                        width: short_edge * 2,
+                        height: short_edge * 2,
+                        center_crop: false,
+                        short_edge: Some(short_edge),
+                        file_id: media_id,
+                        file_name: plain_libs::utils::query::url_encode(filename),
+                    },
+                )
+                .await;
+            return Ok(Content::Thumbnail {
+                bytes,
+                name: filename.to_owned(),
+            });
+        }
+        if let Some(file) = previews::convert(state, previews::Conversion::Png, &path).await? {
+            return Ok(Content::Temporary {
+                file,
+                mime: "image/png",
+                name: Some(filename.to_owned()),
+            });
+        }
+        if mime == "video/mp4" || (preview && matches!(mime, "video/quicktime" | "video/3gpp")) {
+            if options.action == Action::Transcode {
+                let codec = crate::features::services::files::resources::read(
+                    &state.host,
+                    "probe",
+                    &path,
+                    json!({}),
+                )
+                .await
+                .map_err(plain_libs::anyhow::Error::msg)?;
+                if matches!(codec.as_str(), Some("hvc1" | "hev1")) {
+                    return Ok(
+                        match state
+                            .browser
+                            .convert(
+                                &path,
+                                crate::features::services::files::browser::Operation::Transcode,
+                            )
+                            .await
+                        {
+                            Ok(Some(path)) => Content::File {
+                                path,
+                                mime: mime.into(),
+                                name: filename.to_owned(),
+                                download: false,
                             },
-                        );
-                    }
+                            _ => Content::TranscodingUnavailable,
+                        },
+                    );
                 }
-                if let Some(path) = state
-                    .browser
-                    .convert(
-                        &path,
-                        crate::features::services::files::browser::Operation::Remux,
-                    )
-                    .await
-                    .map_err(plain_libs::anyhow::Error::msg)?
-                {
-                    return Ok(Content::File {
-                        path,
-                        mime: mime.into(),
-                        name: filename.to_owned(),
-                        download: false,
-                    });
-                }
+            }
+            if let Some(path) = state
+                .browser
+                .convert(
+                    &path,
+                    crate::features::services::files::browser::Operation::Remux,
+                )
+                .await
+                .map_err(plain_libs::anyhow::Error::msg)?
+            {
+                return Ok(Content::File {
+                    path,
+                    mime: mime.into(),
+                    name: filename.to_owned(),
+                    download: false,
+                });
             }
         }
     }

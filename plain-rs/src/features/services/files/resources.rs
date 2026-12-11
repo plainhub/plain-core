@@ -10,7 +10,7 @@ pub async fn read(
 ) -> Result<Value, String> {
     if !matches!(
         operation,
-        "mime" | "probe" | "animated" | "decodePng" | "packageIcon"
+        "mime" | "probe" | "decodePng" | "packageIcon"
     ) {
         return Err(format!("Unsupported resource primitive: {operation}"));
     }
@@ -60,15 +60,6 @@ pub async fn read(
             return Ok(Value::String(String::new()));
         }
         return native(operation, path, params).await;
-    }
-    if operation == "animated" {
-        let path = path.to_owned();
-        return tokio::task::spawn_blocking(move || {
-            plain_libs::filesystem::image_format::is_animated_image_or_svg(Path::new(&path))
-        })
-        .await
-        .map(Value::Bool)
-        .map_err(|error| error.to_string());
     }
     if cfg!(any(target_os = "android", target_os = "ios")) {
         return host

@@ -20,20 +20,6 @@ pub enum ImageKind {
 }
 
 impl ImageKind {
-    /// MIME type used when raw source bytes are served as-is.
-    pub fn mime(self) -> &'static str {
-        match self {
-            ImageKind::Jpeg => "image/jpeg",
-            ImageKind::Png => "image/png",
-            ImageKind::Gif => "image/gif",
-            ImageKind::WebP => "image/webp",
-            ImageKind::Bmp => "image/bmp",
-            ImageKind::Tiff => "image/tiff",
-            ImageKind::Avif => "image/avif",
-            ImageKind::Heif => "image/heic",
-        }
-    }
-
     pub fn can_passthrough(self) -> bool {
         !matches!(
             self,
@@ -182,13 +168,15 @@ pub(super) fn sniff_jpeg(
         }
         let length = reader.read_u16::<BigEndian>().map_err(|_| SniffError::Truncated)?
             .checked_sub(2).ok_or(SniffError::Unknown)?;
-        let start = reader.stream_position().map_err(|_| SniffError::Truncated)?;
+        let mut remaining = length;
+        let mut exif_end = None;
         if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
             if length < 5 {
                 return Err(SniffError::Truncated);
             }
             let mut shape = [0; 5];
             reader.read_exact(&mut shape).map_err(|_| SniffError::Truncated)?;
+            remaining -= 5;
             let width = u32::from(u16::from_be_bytes([shape[3], shape[4]]));
             let height = u32::from(u16::from_be_bytes([shape[1], shape[2]]));
             if width == 0 || height == 0 {
@@ -206,10 +194,13 @@ pub(super) fn sniff_jpeg(
         } else if read_orientation && marker == 0xe1 && length >= 6 {
             let mut exif = [0; 6];
             reader.read_exact(&mut exif).map_err(|_| SniffError::Truncated)?;
+            remaining -= 6;
             if &exif == b"Exif\0\0" {
-                let mut tiff = RangeReader::new(&mut *reader, start + 6, u64::from(length - 6))
+                let start = reader.stream_position().map_err(|_| SniffError::Truncated)?;
+                let mut tiff = RangeReader::new(&mut *reader, start, u64::from(remaining))
                     .map_err(|_| SniffError::Truncated)?;
                 orientation = Orientation::from_exif_reader(&mut tiff);
+                exif_end = Some(start + u64::from(remaining));
             }
         }
         if let Some(mut source) = source
@@ -218,8 +209,11 @@ pub(super) fn sniff_jpeg(
             source.orientation = orientation.map_or(1, Orientation::to_exif);
             return Ok(source);
         }
-        reader.seek(SeekFrom::Start(start + u64::from(length)))
-            .map_err(|_| SniffError::Truncated)?;
+        if let Some(end) = exif_end {
+            reader.seek(SeekFrom::Start(end)).map_err(|_| SniffError::Truncated)?;
+        } else {
+            reader.seek_relative(i64::from(remaining)).map_err(|_| SniffError::Truncated)?;
+        }
     }
     source.ok_or(SniffError::Truncated)
 }

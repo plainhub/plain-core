@@ -75,19 +75,18 @@ impl ThumbSpec {
 }
 
 pub fn read_original_thumbnail(
-    path: &std::path::Path,
+    file: impl std::io::Read + std::io::Seek,
+    size: u64,
     width: u32,
     height: u32,
     short_edge: Option<u32>,
 ) -> std::io::Result<Option<Vec<u8>>> {
-    use std::io::Read;
-    let file = std::fs::File::open(path)?;
-    let size = file.metadata()?.len();
+    use crate::utils::range_reader::RangeReader;
+    use std::io::{BufRead, BufReader, Cursor, Read, Seek};
     if size > PASSTHROUGH_MAX_BYTES {
         return Ok(None);
     }
-    let mut reader = std::io::BufReader::new(file);
-    use std::io::BufRead;
+    let mut reader = BufReader::new(file);
     let head = reader.fill_buf()?;
     if let Ok(source) = sniff::sniff_header(head) {
         if !source.kind.can_passthrough() {
@@ -101,29 +100,39 @@ pub fn read_original_thumbnail(
             return Ok(None);
         }
     }
+    let jpeg = head.starts_with(b"\xff\xd8");
+    let fits = |source: Sniffed| {
+        source.orientation == 1
+            && target_size(source.width, source.height, (width, height), short_edge)
+                == (source.width, source.height)
+    };
+    if jpeg {
+        let mut prefix = Cursor::new(head);
+        match sniff::sniff_jpeg(&mut prefix, true) {
+            Ok(source) if prefix.position() < head.len() as u64 => {
+                if !fits(source) {
+                    return Ok(None);
+                }
+            }
+            _ => {
+                let range = RangeReader::new(reader.get_mut(), 0, PASSTHROUGH_MAX_BYTES + 1)?;
+                if !sniff::sniff_jpeg(&mut BufReader::new(range), true).is_ok_and(fits) {
+                    return Ok(None);
+                }
+                reader.rewind()?;
+            }
+        }
+    }
     let mut bytes = Vec::new();
     reader.take(PASSTHROUGH_MAX_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > PASSTHROUGH_MAX_BYTES {
         return Ok(None);
     }
-    let jpeg = bytes.starts_with(b"\xff\xd8");
-    let header = if jpeg {
-        sniff::sniff_jpeg(&mut std::io::Cursor::new(&bytes), true)
-    } else {
-        sniff::sniff_header(&bytes)
-    };
-    let Ok(sniffed) = header else {
-        return Ok(None);
-    };
-    if !sniffed.kind.can_passthrough()
-        || sniffed.orientation != 1
-        || (!jpeg && exif::orientation(&bytes).is_some_and(|value| value != 1))
-    {
-        return Ok(None);
-    }
-    let (w, h) = (sniffed.width, sniffed.height);
-    Ok((target_size(w, h, (width, height), short_edge) == (w, h)).then_some(bytes))
+    let original = jpeg
+        || (sniff::sniff_header(&bytes).is_ok_and(|source| source.kind.can_passthrough() && fits(source))
+            && exif::orientation(&bytes).is_none_or(|value| value == 1));
+    Ok(original.then_some(bytes))
 }
 
 fn stored_target_size(spec: &ThumbSpec, s: Sniffed, orientation: Orientation) -> (u32, u32) {
