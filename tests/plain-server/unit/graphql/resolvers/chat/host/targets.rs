@@ -80,10 +80,11 @@ async fn forwarding_a_note_preserves_the_source_and_returns_real_rows_per_target
         .with_conn(|db| db.execute_batch("DROP TRIGGER fixture_abort_note;"))
         .unwrap();
 
+    let mut events = state.events.subscribe();
     let result = execute(&server, operation("  separate note  ")).await;
     let rows = result["forwardChatItem"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
-    for (offset, target, status) in [(0, "local", "SENT"), (2, "unavailable", "FAILED")] {
+    for (offset, target, status) in [(0, "local", "SENT"), (2, "unavailable", "PENDING")] {
         assert_eq!(rows[offset]["content"]["text"], "**unchanged**");
         assert_eq!(rows[offset]["content"]["format"], "MARKDOWN");
         assert_eq!(rows[offset + 1]["content"]["text"], "separate note");
@@ -95,9 +96,29 @@ async fn forwarding_a_note_preserves_the_source_and_returns_real_rows_per_target
         }
         assert_ne!(rows[offset]["id"], rows[offset + 1]["id"]);
     }
-    assert_eq!(rows[3]["deliveryResults"][0]["peerId"], "unavailable");
-    assert!(rows[3]["deliveryResults"][0]["error"].is_string());
+    assert_eq!(rows[3]["deliveryResults"], json!([]));
     let note_id = &rows[3]["id"];
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.event_type == plain_rs::features::chat::events::WS_MESSAGE_UPDATED {
+                let payload: Value = plain_libs::serde_json::from_str(&event.payload).unwrap();
+                if &payload[0]["id"] == note_id && payload[0]["status"] == "FAILED" {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("failed delivery update in the target chat");
+    let chat = execute(&server, r#"{ chatItems(query:"peer:unavailable",offset:0,limit:10,sortBy:NEWEST_FIRST) { id status deliveryResults {peerId error} } }"#.into()).await;
+    let saved = chat["chatItems"].as_array().unwrap();
+    assert_eq!(saved.len(), 2);
+    for row in saved {
+        assert_eq!(row["status"], "FAILED");
+        assert_eq!(row["deliveryResults"][0]["peerId"], "unavailable");
+        assert!(row["deliveryResults"][0]["error"].is_string());
+    }
     // Retrying the independent note reuses its existing outbox ID and
     // doesn't re-forward the already successful original.
     let _ = execute(
@@ -139,7 +160,7 @@ async fn forwarding_a_note_preserves_the_source_and_returns_real_rows_per_target
     );
     assert_eq!(rows[0]["status"], "SENT");
     assert_eq!(rows[1]["status"], "SENT");
-    assert_eq!(rows[2]["status"], "FAILED");
+    assert_eq!(rows[2]["status"], "PENDING");
     assert_eq!(
         rows[3]["status"], "PENDING",
         "don't misreport an ambiguous delivery"
@@ -183,7 +204,9 @@ async fn forwarding_delivers_the_original_then_the_note_in_two_peer_messages() {
     let (generation, mut requests) = crate::test_support::HostRequests::connect(&state.host);
     let (host, ble) = (state.host.clone(), state.ble_transport.clone());
     let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let (release, gate) = tokio::sync::oneshot::channel();
     let responder = tokio::spawn(async move {
+        gate.await.unwrap();
         while let Some(request) = requests.recv().await {
             let result = match request["method"].as_str().unwrap() {
                 "peerTransportCapabilities" => json!(["BLE"]),
@@ -208,18 +231,25 @@ async fn forwarding_delivers_the_original_then_the_note_in_two_peer_messages() {
                 .unwrap();
         }
     });
-    let result = execute(&server, format!(
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), execute(&server, format!(
         r#"mutation {{ forwardChatItem(id:{},targets:["peer:peer"],note:"attached note") {{ id status }} }}"#,
         json!(original.id),
-    )).await;
+    ))).await.expect("forward returns before the peer responds");
     let rows = result["forwardChatItem"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|row| row["status"] == "SENT"));
+    assert!(rows.iter().all(|row| row["status"] == "PENDING"));
+    release.send(()).unwrap();
     assert_eq!(
-        received.try_recv().unwrap()["message"]["text"],
+        tokio::time::timeout(std::time::Duration::from_secs(5), received.recv())
+            .await
+            .unwrap()
+            .unwrap()["message"]["text"],
         "**original**"
     );
-    let note = received.try_recv().unwrap();
+    let note = tokio::time::timeout(std::time::Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         note,
         json!({"message":{"text":"attached note","format":"PLAIN","items":[]}})

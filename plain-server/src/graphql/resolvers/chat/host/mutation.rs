@@ -55,8 +55,7 @@ impl ChatHostMutation {
             id.as_str(),
             targets,
             note.as_deref(),
-        )
-        .await?
+        )?
         .iter()
         .map(item)
         .collect::<plain_graphql::Result<Vec<_>>>()?)
