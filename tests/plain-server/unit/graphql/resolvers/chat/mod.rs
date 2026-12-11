@@ -658,7 +658,7 @@ async fn channel_action_projection_matches_rust_event_projection_without_host_ca
 
 #[cfg(feature = "http_transport")]
 #[tokio::test]
-async fn pull_refresh_returns_cached_channels_then_applies_the_owners_signed_snapshot() {
+async fn channel_list_is_local_and_sync_applies_the_signed_snapshot_before_returning() {
     use plain_rs::features::chat::channels::messages::ChannelMember;
     use plain_rs::infrastructure::db::chat_store::{SaveMode, channels, peers};
 
@@ -685,31 +685,28 @@ async fn pull_refresh_returns_cached_channels_then_applies_the_owners_signed_sna
     let normal = channel_query(&member_state, "{chatChannels { name version }}").await;
     assert_eq!(normal["data"]["chatChannels"][0]["name"], "Before");
     assert!(events.try_recv().is_err());
-    let refreshed = channel_query(&member_state, "{chatChannels(refreshFromOwners:true) { name version }}").await;
-    assert_eq!(refreshed["data"]["chatChannels"][0]["name"], "Before", "{refreshed}");
-    let updated = tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            if event.event_type == plain_rs::features::chat::events::WS_CHANNELS_UPDATED {
-                break event;
-            }
-        }
-    }).await.unwrap();
+    let synced = channel_query(&member_state, "mutation { syncChatChannels }").await;
+    assert_eq!(synced["data"]["syncChatChannels"], true, "{synced}");
+    let updated = events.try_recv().expect("sync emits the change before returning");
+    assert_eq!(updated.event_type, plain_rs::features::chat::events::WS_CHANNELS_UPDATED);
     let update: Value = plain_libs::serde_json::from_str(&updated.payload).unwrap();
     assert_eq!(update["channels"][0]["name"], "After");
     assert_eq!(channels::get(&member_state.db, &stale.id).unwrap().unwrap().version, stale.version + 1);
-    plain_rs::features::services::chat::channel_runtime::refresh_from_owners(&member_state).await.unwrap();
+    let synced = channel_query(&member_state, "mutation { syncChatChannels }").await;
+    assert_eq!(synced["data"]["syncChatChannels"], true, "{synced}");
     assert!(events.try_recv().is_err());
     let mut incomplete = channels::get(&owner_state.db, &stale.id).unwrap().unwrap();
     incomplete.members = plain_libs::serde_json::to_string(&[
         ChannelMember::new(&owner_id), ChannelMember::new(&member_id), ChannelMember::new("missing-peer"),
     ]).unwrap();
     channels::save(&owner_state.db, &[incomplete], SaveMode::Update).unwrap();
-    plain_rs::features::services::chat::channel_runtime::refresh_from_owners(&member_state).await.unwrap();
+    let synced = channel_query(&member_state, "mutation { syncChatChannels }").await;
+    assert_eq!(synced["data"]["syncChatChannels"], true, "{synced}");
     assert_eq!(channels::get(&member_state.db, &stale.id).unwrap().unwrap().status, stale.status);
     assert!(events.try_recv().is_err());
     owner_state.db.with_conn(|conn| conn.execute("DELETE FROM chat_channels WHERE id=?1", [&stale.id])).unwrap();
-    plain_rs::features::services::chat::channel_runtime::refresh_from_owners(&member_state).await.unwrap();
+    let synced = channel_query(&member_state, "mutation { syncChatChannels }").await;
+    assert_eq!(synced["data"]["syncChatChannels"], true, "{synced}");
     let removed = channels::get(&member_state.db, &stale.id).unwrap().unwrap();
     assert_eq!(removed.status, plain_rs::features::chat::enums::ChannelStatus::Kicked);
     assert_eq!(removed.version, stale.version + 1);

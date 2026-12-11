@@ -38,6 +38,14 @@ impl ChatMutation {
         item(&row)
     }
 
+    async fn sync_chat_channels(&self, ctx: &Context<'_>) -> plain_graphql::Result<bool> {
+        plain_rs::features::services::chat::channel_runtime::refresh_from_owners(
+            ctx.data::<crate::server::ServerState>()?,
+        )
+        .await?;
+        Ok(true)
+    }
+
     async fn create_chat_channel(
         &self,
         ctx: &Context<'_>,

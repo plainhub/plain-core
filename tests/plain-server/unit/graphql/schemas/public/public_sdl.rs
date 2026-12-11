@@ -406,6 +406,7 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
                             | "deleteChatChannel"
                             | "leaveChatChannel"
                             | "removeChatChannelMember"
+                            | "syncChatChannels"
                             | "updateChatChannel"
                     ) {
                         "chat_channel".into()
