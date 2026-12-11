@@ -265,7 +265,7 @@ impl Confirmations {
                 })?;
             let (reply, shared) = if let Some(qr) = qr.as_ref() {
                 ensure!(
-                    state.pairing_runtime.qr.active().is_some_and(|(id, _)| id == qr.display_id)
+                    state.pairing_runtime.displayed_qr.active().is_some_and(|(id, _)| id == qr.display_id)
                         && qr.sender.receiver_count() > 0,
                     "Pairing QR expired"
                 );

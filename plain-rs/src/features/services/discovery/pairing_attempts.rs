@@ -1,5 +1,5 @@
 use crate::features::services::discovery::pairing_error::PairingFailure;
-use crate::features::discovery::nearby_devices::DiscoveryMethod;
+use crate::features::discovery::nearby_devices::{Device, DiscoveryMethod};
 use crate::features::services::discovery::pairing_runtime;
 use crate::runtime::Runtime as CoreRuntime;
 use plain_libs::anyhow::{Result, ensure};
@@ -136,13 +136,17 @@ pub async fn start(
         mode == Mode::Manage || password.is_none(),
         "Chat pairing does not accept a password"
     );
-    let qr = if mode == Mode::Chat {
-        state.pairing_runtime.qr.pending(&peer_id)?
+    let (nearby, qr) = if mode == Mode::Chat {
+        state.nearby_devices.pairing(&peer_id)
     } else {
-        None
+        (state.nearby_devices.discovered(&peer_id), None)
     };
+    ensure!(
+        qr.as_ref().is_none_or(|code| !code.expired()),
+        PairingFailure::Timeout
+    );
     let target = if qr.is_none() {
-        Some(resolve(state, &peer_id, mode)?)
+        Some(resolve(state, &peer_id, mode, nearby.as_ref())?)
     } else {
         None
     };
@@ -157,7 +161,7 @@ pub async fn start(
         let mut events = state.events.subscribe();
         let work = async {
             if let Some(qr) = qr {
-                return super::pairing_qr::respond(&state, qr).await;
+                return super::pairing_qr::respond(&state, &peer_id, nearby.as_ref(), &qr).await;
             }
             let target = target.unwrap();
             match mode {
@@ -233,30 +237,22 @@ pub(super) struct Resolved {
     pub url: Option<http_client::Url>,
 }
 pub fn nearby_management_address(state: &CoreRuntime, id: &str) -> Result<http_client::Url> {
-    ensure!(
-        state.nearby_devices.contains(id),
-        "Nearby device unavailable"
-    );
-    resolve(state, id, Mode::Manage)?
+    let nearby = state
+        .nearby_devices
+        .discovered(id)
+        .ok_or_else(|| plain_libs::anyhow::anyhow!("Nearby device unavailable"))?;
+    resolve(state, id, Mode::Manage, Some(&nearby))?
         .url
         .ok_or_else(|| plain_libs::anyhow::anyhow!("No management address available"))
 }
 
-fn resolve(state: &CoreRuntime, id: &str, mode: Mode) -> Result<Resolved> {
-    let nearby = state
-        .nearby_devices
-        .snapshot()
-        .devices
-        .into_iter()
-        .find(|d| d.id == id);
+fn resolve(state: &CoreRuntime, id: &str, mode: Mode, nearby: Option<&Device>) -> Result<Resolved> {
     let saved = crate::infrastructure::db::chat_store::peers::get(&state.db, id)?;
     let name = nearby
-        .as_ref()
         .map(|d| d.name.clone())
         .or_else(|| saved.as_ref().map(|p| p.name.clone()))
         .unwrap_or_default();
     let ips = nearby
-        .as_ref()
         .map(|d| d.ips.clone())
         .or_else(|| {
             saved
@@ -265,16 +261,13 @@ fn resolve(state: &CoreRuntime, id: &str, mode: Mode) -> Result<Resolved> {
         })
         .unwrap_or_default();
     let port = nearby
-        .as_ref()
         .map(|d| d.port)
         .or_else(|| saved.as_ref().and_then(|p| p.port))
         .unwrap_or(0);
     let methods = nearby
-        .as_ref()
         .map(|d| d.discovery_methods.clone())
         .unwrap_or_else(|| vec![DiscoveryMethod::Lan]);
     let device_type = nearby
-        .as_ref()
         .map(|d| d.device_type)
         .or_else(|| saved.as_ref().map(|p| p.device_type))
         .unwrap_or(crate::features::chat::enums::DeviceType::Unknown);
@@ -303,7 +296,6 @@ fn resolve(state: &CoreRuntime, id: &str, mode: Mode) -> Result<Resolved> {
         .map(|peer| &peer.public_key)
         .filter(|key| !key.is_empty());
     let advertised_key = nearby
-        .as_ref()
         .map(|device| &device.signature_public_key)
         .filter(|key| !key.is_empty());
     let public_key = if mode == Mode::Chat {

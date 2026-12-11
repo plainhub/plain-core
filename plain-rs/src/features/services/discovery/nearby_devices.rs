@@ -74,14 +74,7 @@ impl Context {
                 ));
             }
         }
-        if visible
-            || self
-                .devices
-                .snapshot()
-                .devices
-                .iter()
-                .any(|d| d.id == device.id)
-        {
+        if visible || self.devices.contains_discovered(&device.id) {
             self.devices.observe(device)?;
         }
         Ok(true)

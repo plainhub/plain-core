@@ -1,4 +1,117 @@
 use super::*;
+
+fn qr_code(id: &str, port: u16) -> String {
+    pairing_code::format(&pairing_code::Payload {
+        device_id: id.into(),
+        ips: vec!["192.0.2.1".into()],
+        port,
+        signature_public_key_fingerprint: pairing_code::fingerprint(&[7; 32]),
+    })
+    .unwrap()
+}
+
+#[test]
+fn scanned_code_preserves_discovered_identity_and_expires_independently() {
+    let devices = Devices::default();
+    let now = Instant::now();
+    assert!(devices.scan_pairing_qr_at("ordinary text", now).is_err());
+    assert!(devices.snapshot_at(now).devices.is_empty());
+
+    let preview = devices
+        .scan_pairing_qr_at(&qr_code("peer", 9001), now)
+        .unwrap();
+    assert_eq!(preview.port, 9001);
+    assert!(preview.signature_public_key.is_empty());
+    assert!(!devices.contains_discovered("peer"));
+    assert_eq!(
+        devices.snapshot_at(now).devices[0].discovery_methods,
+        [DiscoveryMethod::Qr]
+    );
+
+    let mut advertised = device("peer", DiscoveryMethod::Lan);
+    let (_, public_key) = plain_libs::crypto::ed25519_generate();
+    advertised.signature_public_key = plain_libs::utils::base64::base64_encode(&public_key);
+    devices.seen_at(advertised.clone(), now).unwrap();
+    let snapshot = devices.snapshot_at(now);
+    assert_eq!(snapshot.devices.len(), 1);
+    assert_eq!(snapshot.devices[0].ips, advertised.ips);
+    assert_eq!(snapshot.devices[0].port, advertised.port);
+    assert_eq!(
+        snapshot.devices[0].signature_public_key,
+        advertised.signature_public_key
+    );
+    assert_eq!(
+        snapshot.devices[0].discovery_methods,
+        [DiscoveryMethod::Lan, DiscoveryMethod::Qr]
+    );
+    let (discovered, scanned) = devices.pairing("peer");
+    assert_eq!(discovered.unwrap().port, advertised.port);
+    let scanned = scanned.unwrap();
+    assert_eq!(scanned.port, 9001);
+    assert_eq!(scanned.fingerprint, pairing_code::fingerprint(&[7; 32]));
+    assert!(scanned.active_at(now + RESPONSE_TIMEOUT - Duration::from_millis(1)));
+    assert!(!scanned.active_at(now + RESPONSE_TIMEOUT));
+    assert_eq!(
+        devices.snapshot_at(now + RESPONSE_TIMEOUT).devices[0].discovery_methods,
+        [DiscoveryMethod::Lan]
+    );
+
+    let next = now + RESPONSE_TIMEOUT;
+    devices
+        .scan_pairing_qr_at(&qr_code("peer", 9002), next)
+        .unwrap();
+    devices.finish_qr_pairing("peer", &scanned);
+    let replacement = devices.pairing("peer").1.unwrap();
+    assert_eq!(replacement.port, 9002);
+    devices.finish_qr_pairing("peer", &replacement);
+    assert!(devices.pairing("peer").1.is_none());
+    assert!(devices.contains_discovered("peer"));
+}
+
+#[test]
+fn qr_capacity_and_failed_lan_probe_preserve_independent_evidence() {
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let db = crate::infrastructure::db::Db::open(&dir.path().join("nearby.db")).unwrap();
+    let devices = Devices::default();
+    let now = Instant::now();
+    for index in 0..MAX_SCANNED {
+        devices
+            .scan_pairing_qr_at(&qr_code(&index.to_string(), 9001), now)
+            .unwrap();
+    }
+    assert!(
+        devices
+            .scan_pairing_qr_at(&qr_code("overflow", 9001), now)
+            .is_err()
+    );
+    devices
+        .scan_pairing_qr_at(&qr_code("0", 9002), now)
+        .unwrap();
+
+    let observed = device("0", DiscoveryMethod::Lan);
+    devices
+        .scanning(true, false, vec![observed.cache()])
+        .unwrap();
+    assert!(devices.contains_discovered("0"));
+    devices.seen_at(observed, now).unwrap();
+    let probes = devices
+        .stale_at(&db, now + Duration::from_secs(61))
+        .unwrap();
+    assert_eq!(probes.len(), 1);
+    assert!(devices.verified(&db, &probes[0], false).unwrap());
+    assert!(!devices.contains_discovered("0"));
+    assert_eq!(devices.pairing("0").1.unwrap().port, 9002);
+    assert!(
+        devices
+            .snapshot_at(now + RESPONSE_TIMEOUT)
+            .devices
+            .is_empty()
+    );
+    devices
+        .scan_pairing_qr_at(&qr_code("overflow", 9001), now + RESPONSE_TIMEOUT)
+        .unwrap();
+    assert_eq!(devices.snapshot_at(now + RESPONSE_TIMEOUT).devices.len(), 1);
+}
 fn device(id: &str, method: DiscoveryMethod) -> Device {
     Device {
         id: id.into(),

@@ -11,7 +11,7 @@ pub struct DiscoveryHostQuery;
 impl DiscoveryHostQuery {
     fn parse_pairing_qr_code(&self, ctx: &Context<'_>, code: String) -> Result<Option<NearbyDevice>> {
         let state = ctx.data::<ServerState>()?;
-        match state.pairing_runtime.qr.remember(state, &code) {
+        match state.nearby_devices.scan_pairing_qr(&code) {
             Ok(device) => {
                 let best_ip = lan::best(&device.ips, &lan::local_interfaces());
                 Ok(Some(NearbyDevice::from_snapshot_device(device, best_ip)))

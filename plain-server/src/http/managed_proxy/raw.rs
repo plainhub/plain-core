@@ -33,7 +33,7 @@ impl PairingTarget {
             peer_address::current(&state.db, &self.id, peer)?;
         } else {
             ensure!(
-                state.nearby_devices.contains(&self.id),
+                state.nearby_devices.contains_discovered(&self.id),
                 "Nearby device unavailable"
             );
         }

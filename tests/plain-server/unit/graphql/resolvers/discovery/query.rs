@@ -243,6 +243,23 @@ async fn pairing_code_query_returns_a_lan_ready_model_without_starting_discovery
         .await;
     assert!(response.errors.is_empty());
     assert!(response.data.into_json().unwrap()["parsePairingQrCode"].is_null());
+    let response = native
+        .execute(plain_graphql::Request::new(
+            "{ nearbyDevices { id port discoveryMethods signaturePublicKey } }",
+        ))
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["nearbyDevices"],
+        plain_libs::serde_json::json!([{
+            "id": "fixture", "port": 8443, "discoveryMethods": ["QR"],
+            "signaturePublicKey": ""
+        }])
+    );
+    assert!(plain_rs::features::services::discovery::pairing_attempts::nearby_management_address(
+        &core.runtime_state().core,
+        "fixture",
+    ).is_err());
     assert!(!core.runtime_state().host.connected());
     core.shutdown().await;
 }

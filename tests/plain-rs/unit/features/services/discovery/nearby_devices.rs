@@ -36,7 +36,7 @@ fn nearby_snapshot_keeps_only_recent_devices_and_latest_per_endpoint() {
     let ids: std::collections::HashSet<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["latest-id", "other-port", "other-ip", "no-ip-first", "no-ip-second"].into());
     assert_eq!(rows.iter().find(|row| row["id"] == "latest-id").unwrap()["remoteAccess"], true);
-    assert!(devices.contains("older-id"));
+    assert!(devices.contains_discovered("older-id"));
 }
 
 #[tokio::test]

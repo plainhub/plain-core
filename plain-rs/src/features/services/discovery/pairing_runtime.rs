@@ -26,7 +26,7 @@ struct Association {
 }
 #[derive(Default)]
 pub struct Runtime {
-    pub qr: super::pairing_qr::Pairings,
+    pub(super) displayed_qr: super::pairing_qr::DisplayedQr,
     associations: Mutex<HashMap<String, Association>>,
     pub confirmations: crate::features::services::discovery::pairing_confirmation::Confirmations,
     pub attempts: crate::features::services::discovery::pairing_attempts::Attempts,

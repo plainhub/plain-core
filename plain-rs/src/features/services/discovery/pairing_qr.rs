@@ -5,7 +5,10 @@ use super::{
     pairing_runtime::{self, local_device},
 };
 use crate::features::{
-    discovery::{nearby_devices, nearby_http, nearby_wire::Message, pairing_code},
+    discovery::{
+        nearby_devices::{Device as NearbyDevice, ScannedQr},
+        nearby_http, nearby_wire::Message, pairing_code,
+    },
     peers::pairing::{
         peer_store::{self, Facts}, prefer_sender_ip,
         protocol::{PairingAccept, PairingRequest},
@@ -23,7 +26,7 @@ use plain_libs::{
     utils::{base64::base64_encode, uuid::Uuid},
 };
 use serde::Serialize;
-use std::{collections::HashMap, net::IpAddr, sync::Mutex, time::Instant};
+use std::{net::IpAddr, sync::Mutex, time::Instant};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,45 +36,11 @@ pub struct Display {
 }
 
 #[derive(Default)]
-pub struct Pairings {
-    displayed: Mutex<Option<(String, Instant)>>,
-    scanned: Mutex<HashMap<String, (pairing_code::Payload, Instant)>>,
-}
+pub(super) struct DisplayedQr(Mutex<Option<(String, Instant)>>);
 
-impl Pairings {
-    pub fn remember(&self, state: &Runtime, code: &str) -> Result<nearby_devices::Device> {
-        let qr = pairing_code::parse(code)?;
-        let mut scanned = self.scanned.lock().unwrap();
-        scanned.retain(|_, (_, started)| started.elapsed() < RESPONSE_TIMEOUT);
-        ensure!(scanned.contains_key(&qr.device_id) || scanned.len() < 128, "Pairing capacity exceeded");
-        let advertised = state.nearby_devices.snapshot().devices.into_iter().find(|d| d.id == qr.device_id);
-        let device = nearby_devices::Device {
-            id: qr.device_id.clone(),
-            name: advertised.as_ref().map(|d| d.name.clone()).filter(|name| !name.is_empty())
-                .unwrap_or_else(|| qr.ips[0].clone()),
-            ips: qr.ips.clone(),
-            port: qr.port,
-            remote_access: advertised.as_ref().is_some_and(|d| d.remote_access),
-            signature_public_key: String::new(),
-            device_type: advertised.map(|d| d.device_type).unwrap_or(crate::features::chat::enums::DeviceType::Unknown),
-            version: String::new(),
-            platform: String::new(),
-            last_seen_at: crate::infrastructure::db::now_iso(),
-            discovery_methods: vec![nearby_devices::DiscoveryMethod::Lan, nearby_devices::DiscoveryMethod::Qr],
-        };
-        scanned.insert(qr.device_id.clone(), (qr, Instant::now()));
-        Ok(device)
-    }
-
-    pub fn pending(&self, peer_id: &str) -> Result<Option<pairing_code::Payload>> {
-        self.scanned.lock().unwrap().get(peer_id).map(|(qr, started)| {
-            ensure!(started.elapsed() < RESPONSE_TIMEOUT, PairingFailure::Timeout);
-            Ok(qr.clone())
-        }).transpose()
-    }
-
+impl DisplayedQr {
     pub(super) fn active(&self) -> Option<(String, Instant)> {
-        self.displayed.lock().unwrap().as_ref()
+        self.0.lock().unwrap().as_ref()
             .filter(|(_, started)| started.elapsed() < RESPONSE_TIMEOUT)
             .cloned()
     }
@@ -109,7 +78,7 @@ pub fn create_display(state: &Runtime, id: String, device: Device) -> Result<Dis
     })?;
     let request_id = Uuid::new_v4().into_string();
     let _commit = state.pairing_runtime.commit.lock().unwrap();
-    *state.pairing_runtime.qr.displayed.lock().unwrap() = Some((request_id.clone(), Instant::now()));
+    *state.pairing_runtime.displayed_qr.0.lock().unwrap() = Some((request_id.clone(), Instant::now()));
     Ok(Display { payload, request_id })
 }
 
@@ -119,7 +88,7 @@ pub(super) async fn receive(state: &Runtime, request: PairingRequest) -> Result<
     let signature = &request.payload.signature;
     let (mut replies, started) = {
         let _commit = state.pairing_runtime.commit.lock().unwrap();
-        let (qr_id, started) = state.pairing_runtime.qr.active().ok_or(PairingFailure::Timeout)?;
+        let (qr_id, started) = state.pairing_runtime.displayed_qr.active().ok_or(PairingFailure::Timeout)?;
         let (replies, is_new) = state.pairing_runtime.confirmations.register_qr(state, &request, &qr_id)?;
         if is_new {
             ensure!(state.pairing.receive(&request), "Pairing request superseded");
@@ -141,11 +110,14 @@ pub(super) async fn receive(state: &Runtime, request: PairingRequest) -> Result<
     Ok(response?.into())
 }
 
-pub async fn respond(state: &Runtime, qr: pairing_code::Payload) -> Result<()> {
+pub(super) async fn respond(
+    state: &Runtime,
+    peer_id: &str,
+    nearby: Option<&NearbyDevice>,
+    qr: &ScannedQr,
+) -> Result<()> {
     let interfaces = lan::local_interfaces();
-    let (address, port) = state
-        .nearby_devices
-        .get(&qr.device_id)
+    let (address, port) = nearby
         .filter(|device| {
             device.port != 0 && device.discovery_methods.iter().any(|method| method.is_lan())
         })
@@ -154,13 +126,13 @@ pub async fn respond(state: &Runtime, qr: pairing_code::Payload) -> Result<()> {
         .unwrap_or_else(|| (lan::best_host(&qr.ips, &interfaces), qr.port));
     ensure!(!address.is_empty(), "No reachable pairing address");
     let target = Target {
-        device_id: qr.device_id.clone(),
+        device_id: peer_id.into(),
         device_name: address.clone(),
         device_ip: address.clone(),
         device_port: port,
-        device_public_key: qr.signature_public_key_fingerprint.clone(),
+        device_public_key: qr.fingerprint.clone(),
     };
-    let previous = crate::infrastructure::db::chat_store::peers::get(&state.db, &qr.device_id)?;
+    let previous = crate::infrastructure::db::chat_store::peers::get(&state.db, peer_id)?;
     if let Some(peer) = previous.as_ref().filter(|peer| !peer.public_key.is_empty()) {
         let key = peer_store::signature_key(&peer.public_key)?;
         ensure!(same_public_key(&pairing_code::fingerprint(&key), &target.device_public_key), PairingFailure::PeerIdentityChanged);
@@ -196,19 +168,19 @@ pub async fn respond(state: &Runtime, qr: pairing_code::Payload) -> Result<()> {
             && response.port != 0
             && response.has_kem_ciphertext()
             && response.from_name.as_deref().is_some_and(|name| !name.trim().is_empty())
-            && ed25519_verify(public_key, &response_input(&request, &response, &qr.device_id), &response.signature),
+            && ed25519_verify(public_key, &response_input(&request, &response, peer_id), &response.signature),
         "Invalid pairing response"
     );
     let shared = key.decapsulate(&response.kem_ciphertext)?;
     let _commit = state.pairing_runtime.commit.lock().unwrap();
     ensure!(
-        state.pairing_runtime.attempts.contains(&qr.device_id),
+        state.pairing_runtime.attempts.contains(peer_id),
         PairingFailure::Canceled
     );
     save_peer(
         state,
         Facts {
-            id: qr.device_id.clone(),
+            id: peer_id.into(),
             name: response.from_name.clone().unwrap_or_default(),
             ip: prefer_sender_ip(&response.ips, &address),
             port: response.port,
@@ -221,7 +193,7 @@ pub async fn respond(state: &Runtime, qr: pairing_code::Payload) -> Result<()> {
         &address,
         None,
     )?;
-    state.pairing_runtime.qr.scanned.lock().unwrap().remove(&qr.device_id);
+    state.nearby_devices.finish_qr_pairing(peer_id, qr);
     Ok(())
 }
 

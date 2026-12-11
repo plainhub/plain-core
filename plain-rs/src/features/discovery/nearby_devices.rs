@@ -1,3 +1,5 @@
+use super::pairing_code;
+use crate::features::peers::pairing::sessions::RESPONSE_TIMEOUT;
 use crate::infrastructure::transport::lan::{self, Interface};
 use plain_libs::anyhow::{Result, ensure};
 use plain_libs::chrono::{DateTime, Utc};
@@ -11,6 +13,8 @@ use std::{
 };
 
 pub(crate) const MAX_AGE: plain_libs::chrono::Duration = plain_libs::chrono::Duration::hours(24);
+const MAX_DISCOVERED: usize = 512;
+const MAX_SCANNED: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -100,10 +104,15 @@ impl Snapshot {
         recent
             .into_iter()
             .filter_map(|(_, device)| {
-                let endpoints = device
-                    .ips
-                    .iter()
-                    .filter_map(|ip| ip.parse::<IpAddr>().ok().map(|address| (address, device.port)));
+                if device.discovery_methods == [DiscoveryMethod::Qr] {
+                    let best_ip = lan::best(&device.ips, interfaces);
+                    return Some((device, best_ip));
+                }
+                let endpoints = device.ips.iter().filter_map(|ip| {
+                    ip.parse::<IpAddr>()
+                        .ok()
+                        .map(|address| (address, device.port))
+                });
                 if endpoints.clone().any(|endpoint| seen.contains(&endpoint)) {
                     return None;
                 }
@@ -120,12 +129,77 @@ pub struct Probe {
     generation: String,
     cache_seen: Option<String>,
 }
-struct Entry {
+struct Observation {
     device: Device,
     generation: String,
     seen: Instant,
     age: Duration,
 }
+
+#[derive(Clone)]
+pub(crate) struct ScannedQr {
+    pub ips: Vec<String>,
+    pub port: u16,
+    pub fingerprint: String,
+    scanned_at: Instant,
+    last_seen_at: String,
+}
+impl ScannedQr {
+    fn active_at(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.scanned_at) < RESPONSE_TIMEOUT
+    }
+
+    pub(crate) fn expired(&self) -> bool {
+        !self.active_at(Instant::now())
+    }
+
+    fn preview(&self, id: &str, advertised: Option<&Device>) -> Device {
+        Device {
+            id: id.into(),
+            name: advertised
+                .map(|device| &device.name)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&self.ips[0])
+                .clone(),
+            ips: self.ips.clone(),
+            port: self.port,
+            remote_access: advertised.is_some_and(|device| device.remote_access),
+            signature_public_key: String::new(),
+            device_type: advertised
+                .map(|device| device.device_type)
+                .unwrap_or(crate::features::chat::enums::DeviceType::Unknown),
+            version: String::new(),
+            platform: String::new(),
+            last_seen_at: self.last_seen_at.clone(),
+            discovery_methods: vec![DiscoveryMethod::Lan, DiscoveryMethod::Qr],
+        }
+    }
+}
+
+#[derive(Default)]
+struct Entry {
+    observed: Option<Observation>,
+    scanned: Option<ScannedQr>,
+}
+impl Entry {
+    fn snapshot_device(&self, id: &str, now: Instant) -> Option<Device> {
+        let scanned = self.scanned.as_ref().filter(|code| code.active_at(now));
+        if let Some(observed) = &self.observed {
+            let mut device = observed.device.clone();
+            if scanned.is_some() && !device.discovery_methods.contains(&DiscoveryMethod::Qr) {
+                device.discovery_methods.push(DiscoveryMethod::Qr);
+            }
+            Some(device)
+        } else {
+            scanned.map(|code| {
+                let mut device = code.preview(id, None);
+                device.discovery_methods = vec![DiscoveryMethod::Qr];
+                device
+            })
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     entries: HashMap<String, Entry>,
@@ -134,6 +208,26 @@ struct State {
     lan: bool,
     ble: bool,
 }
+impl State {
+    fn entry(&mut self, id: &str) -> &mut Entry {
+        self.entries.entry(id.into()).or_insert_with(|| {
+            self.order.push(id.into());
+            Entry::default()
+        })
+    }
+
+    fn remove_empty(&mut self, id: &str) {
+        if self
+            .entries
+            .get(id)
+            .is_some_and(|entry| entry.observed.is_none() && entry.scanned.is_none())
+        {
+            self.entries.remove(id);
+            self.order.retain(|value| value != id);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Devices(Mutex<State>);
 impl Devices {
@@ -168,15 +262,19 @@ impl Devices {
         let lan = lan.unwrap_or(s.lan);
         let ble = ble.unwrap_or(s.ble);
         if s.lan != lan || s.ble != ble {
-            for entry in s.entries.values_mut() {
-                entry.generation = plain_libs::utils::uuid::Uuid::new_v4().into_string();
+            for observed in s
+                .entries
+                .values_mut()
+                .filter_map(|entry| entry.observed.as_mut())
+            {
+                observed.generation = plain_libs::utils::uuid::Uuid::new_v4().into_string();
             }
         }
         s.lan = lan;
         s.ble = ble;
-        if s.entries.is_empty() && (lan || ble) {
+        if (lan || ble) && s.entries.values().all(|entry| entry.observed.is_none()) {
             let now = Instant::now();
-            for d in cached.into_iter().take(512) {
+            for d in cached.into_iter().take(MAX_DISCOVERED) {
                 let age = plain_libs::chrono::DateTime::parse_from_rfc3339(&d.last_seen_at)
                     .map(|t| {
                         (plain_libs::chrono::Utc::now() - t.with_timezone(&plain_libs::chrono::Utc))
@@ -198,16 +296,13 @@ impl Devices {
                     signature_public_key: d.signature_public_key,
                     discovery_methods: vec![DiscoveryMethod::Lan],
                 };
-                s.order.push(device.id.clone());
-                s.entries.insert(
-                    device.id.clone(),
-                    Entry {
-                        device,
-                        generation: plain_libs::utils::uuid::Uuid::new_v4().into_string(),
-                        seen: now,
-                        age: Duration::from_secs(age),
-                    },
-                );
+                let entry = s.entry(&device.id);
+                entry.observed = Some(Observation {
+                    device,
+                    generation: plain_libs::utils::uuid::Uuid::new_v4().into_string(),
+                    seen: now,
+                    age: Duration::from_secs(age),
+                });
             }
             s.revision += 1;
         }
@@ -226,7 +321,11 @@ impl Devices {
     fn observe_at(&self, mut device: Device, now: Instant, fresh: bool) -> Result<()> {
         device.validate()?;
         let mut s = self.0.lock().unwrap();
-        if let Some(old) = s.entries.get(&device.id) {
+        if let Some(old) = s
+            .entries
+            .get(&device.id)
+            .and_then(|entry| entry.observed.as_ref())
+        {
             if !fresh {
                 device = Device {
                     last_seen_at: device.last_seen_at,
@@ -255,51 +354,139 @@ impl Devices {
                 device.last_seen_at = old.device.last_seen_at.clone();
             }
         } else {
-            if s.entries.len() >= 512 {
-                let id = s
-                    .entries
-                    .iter()
-                    .min_by_key(|(_, e)| e.seen)
-                    .map(|(id, _)| id.clone())
-                    .unwrap();
-                s.entries.remove(&id);
-                s.order.retain(|v| v != &id);
+            let discovered = s.entries.iter().filter_map(|(id, entry)| {
+                entry.observed.as_ref().map(|observed| (id, observed.seen))
+            });
+            if discovered.clone().count() >= MAX_DISCOVERED {
+                let id = discovered.min_by_key(|(_, seen)| *seen).unwrap().0.clone();
+                s.entries.get_mut(&id).unwrap().observed = None;
+                s.remove_empty(&id);
             }
-            s.order.push(device.id.clone());
         }
-        s.entries.insert(
-            device.id.clone(),
-            Entry {
-                device,
-                generation: plain_libs::utils::uuid::Uuid::new_v4().into_string(),
-                seen: now,
-                age: Duration::ZERO,
-            },
-        );
+        let entry = s.entry(&device.id);
+        entry.observed = Some(Observation {
+            device,
+            generation: plain_libs::utils::uuid::Uuid::new_v4().into_string(),
+            seen: now,
+            age: Duration::ZERO,
+        });
         s.revision += 1;
         Ok(())
     }
-    pub fn contains(&self, id: &str) -> bool {
-        self.0.lock().unwrap().entries.contains_key(id)
-    }
-
-    pub(crate) fn get(&self, id: &str) -> Option<Device> {
+    pub fn contains_discovered(&self, id: &str) -> bool {
         self.0
             .lock()
             .unwrap()
             .entries
             .get(id)
-            .map(|entry| entry.device.clone())
+            .is_some_and(|entry| entry.observed.is_some())
+    }
+
+    pub(crate) fn discovered(&self, id: &str) -> Option<Device> {
+        self.0
+            .lock()
+            .unwrap()
+            .entries
+            .get(id)
+            .and_then(|entry| entry.observed.as_ref())
+            .map(|observed| observed.device.clone())
+    }
+
+    pub fn scan_pairing_qr(&self, code: &str) -> Result<Device> {
+        self.scan_pairing_qr_at(code, Instant::now())
+    }
+
+    fn scan_pairing_qr_at(&self, code: &str, now: Instant) -> Result<Device> {
+        let pairing_code::Payload {
+            device_id,
+            ips,
+            port,
+            signature_public_key_fingerprint,
+        } = pairing_code::parse(code)?;
+        let mut state = self.0.lock().unwrap();
+        let mut scanned_count = 0;
+        state.entries.retain(|_, entry| {
+            if entry
+                .scanned
+                .as_ref()
+                .is_some_and(|scanned| !scanned.active_at(now))
+            {
+                entry.scanned = None;
+            }
+            scanned_count += usize::from(entry.scanned.is_some());
+            entry.observed.is_some() || entry.scanned.is_some()
+        });
+        let state = &mut *state;
+        state.order.retain(|id| state.entries.contains_key(id));
+        ensure!(
+            scanned_count < MAX_SCANNED
+                || state
+                    .entries
+                    .get(&device_id)
+                    .is_some_and(|entry| entry.scanned.is_some()),
+            "Pairing capacity exceeded"
+        );
+        let scanned = ScannedQr {
+            ips,
+            port,
+            fingerprint: signature_public_key_fingerprint,
+            scanned_at: now,
+            last_seen_at: crate::infrastructure::db::now_iso(),
+        };
+        let entry = state.entry(&device_id);
+        let preview = scanned.preview(
+            &device_id,
+            entry.observed.as_ref().map(|observed| &observed.device),
+        );
+        entry.scanned = Some(scanned);
+        state.revision += 1;
+        Ok(preview)
+    }
+
+    pub(crate) fn pairing(&self, id: &str) -> (Option<Device>, Option<ScannedQr>) {
+        self.0
+            .lock()
+            .unwrap()
+            .entries
+            .get(id)
+            .map_or((None, None), |entry| {
+                (
+                    entry.observed.as_ref().map(|record| record.device.clone()),
+                    entry.scanned.clone(),
+                )
+            })
+    }
+
+    pub(crate) fn finish_qr_pairing(&self, id: &str, scanned: &ScannedQr) {
+        let mut state = self.0.lock().unwrap();
+        if let Some(entry) = state.entries.get_mut(id)
+            && entry
+                .scanned
+                .as_ref()
+                .is_some_and(|current| current.scanned_at == scanned.scanned_at)
+        {
+            entry.scanned = None;
+            state.remove_empty(id);
+            state.revision += 1;
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        self.snapshot_at(Instant::now())
+    }
+
+    fn snapshot_at(&self, now: Instant) -> Snapshot {
         let s = self.0.lock().unwrap();
         Snapshot {
             revision: s.revision,
             devices: s
                 .order
                 .iter()
-                .filter_map(|id| s.entries.get(id).map(|e| e.device.clone()))
+                .filter_map(|id| {
+                    s.entries
+                        .get(id)
+                        .and_then(|entry| entry.snapshot_device(id, now))
+                })
                 .collect(),
         }
     }
@@ -317,6 +504,7 @@ impl Devices {
             .collect();
         Ok(s.entries
             .values()
+            .filter_map(|entry| entry.observed.as_ref())
             .filter(|e| {
                 now.saturating_duration_since(e.seen).saturating_add(e.age)
                     > Duration::from_secs(60)
@@ -339,6 +527,7 @@ impl Devices {
             || !s
                 .entries
                 .get(&probe.device.id)
+                .and_then(|entry| entry.observed.as_ref())
                 .is_some_and(|e| e.generation == probe.generation)
         {
             return Ok(false);
@@ -350,7 +539,13 @@ impl Devices {
             return Ok(false);
         }
         if alive {
-            let e = s.entries.get_mut(&probe.device.id).unwrap();
+            let e = s
+                .entries
+                .get_mut(&probe.device.id)
+                .unwrap()
+                .observed
+                .as_mut()
+                .unwrap();
             e.seen = Instant::now();
             e.age = Duration::ZERO;
             e.generation = plain_libs::utils::uuid::Uuid::new_v4().into_string();
@@ -362,8 +557,8 @@ impl Devices {
             if cached.is_some() && !updated {
                 return Ok(false);
             }
-            s.entries.remove(&probe.device.id);
-            s.order.retain(|v| v != &probe.device.id);
+            s.entries.get_mut(&probe.device.id).unwrap().observed = None;
+            s.remove_empty(&probe.device.id);
         }
         s.revision += 1;
         Ok(true)
