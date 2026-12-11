@@ -394,7 +394,20 @@ async fn unavailable_nearby_transport_reports_a_generic_pairing_failure() {
 #[cfg(feature = "http_transport")]
 #[tokio::test]
 async fn first_nearby_chat_pairing_waits_for_matching_code_approval_without_qr() {
-    use plain_rs::features::chat::events::{WS_PAIRING_COMPLETED, WS_PAIRING_REQUESTED, WS_PAIRING_STARTED};
+    nearby_chat_pairing(false).await;
+}
+
+#[cfg(feature = "http_transport")]
+#[tokio::test]
+async fn nearby_chat_pairing_uses_discovered_address_before_scanned_qr() {
+    nearby_chat_pairing(true).await;
+}
+
+#[cfg(feature = "http_transport")]
+async fn nearby_chat_pairing(remember_qr: bool) {
+    use plain_rs::features::chat::events::{
+        WS_PAIRING_COMPLETED, WS_PAIRING_FAILED, WS_PAIRING_REQUESTED, WS_PAIRING_STARTED,
+    };
     use plain_rs::features::discovery::nearby_devices::{Device as NearbyDevice, DiscoveryMethod};
     use plain_rs::infrastructure::db::chat_store::peers;
     use plain_rs::infrastructure::events::WsEvent;
@@ -417,7 +430,7 @@ async fn first_nearby_chat_pairing_waits_for_matching_code_approval_without_qr()
     let (_a_dir, a) = fixture(a_id);
     let (_b_dir, b) = fixture(b_id);
     let (cert, cert_key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
-    a.start_public(0, 0, cert.clone(), cert_key.clone()).await.unwrap();
+    let (_, a_port) = a.start_public(0, 0, cert.clone(), cert_key.clone()).await.unwrap();
     let (_, port) = b.start_public(0, 0, cert, cert_key).await.unwrap();
     let a_state = a.runtime_state();
     let b_state = b.runtime_state();
@@ -438,15 +451,45 @@ async fn first_nearby_chat_pairing_waits_for_matching_code_approval_without_qr()
     assert!(peers::get(&a_state.db, b_id).unwrap().is_none());
     assert!(peers::get(&b_state.db, a_id).unwrap().is_none());
 
+    let a_api = a.native_graphql().unwrap();
+    let qr_display = if remember_qr {
+        let mut advertised = device();
+        advertised.ips = vec!["127.0.0.1".into()];
+        advertised.port = a_port;
+        let qr = plain_rs::features::services::discovery::pairing_qr::create_display(
+            &b_state,
+            b_id.into(),
+            advertised,
+        )
+        .unwrap();
+        let code = plain_libs::serde_json::to_string(&qr.payload).unwrap();
+        let preview = a_api
+            .execute(format!("{{ parsePairingQrCode(code: {code}) {{ id port }} }}").into())
+            .await;
+        assert!(preview.errors.is_empty(), "{:?}", preview.errors);
+        let preview = preview.data.into_json().unwrap();
+        assert_eq!(preview["parsePairingQrCode"]["id"], b_id);
+        assert_eq!(preview["parsePairingQrCode"]["port"], a_port);
+        assert_ne!(a_port, port);
+        Some(qr.request_id)
+    } else {
+        None
+    };
+
     let mut a_events = a_state.events.subscribe();
     let mut b_events = b_state.events.subscribe();
-    let response = a.native_graphql().unwrap().execute(format!(
+    let response = a_api.execute(format!(
         r#"mutation {{ pairPeer(peerId:"{b_id}",input:{{ mode:CHAT}}) }}"#
     ).into()).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(response.data.into_json().unwrap()["pairPeer"], true);
     let sent = next_event(&mut a_events, WS_PAIRING_STARTED).await;
-    let received = next_event(&mut b_events, WS_PAIRING_REQUESTED).await;
+    let received = tokio::select! {
+        received = next_event(&mut b_events, WS_PAIRING_REQUESTED) => received,
+        failure = next_event(&mut a_events, WS_PAIRING_FAILED) => {
+            panic!("pairing did not reach the discovered port {port}: {failure}");
+        }
+    };
     assert_eq!(sent["deviceId"], b_id);
     assert_eq!(received["fromId"], a_id);
     assert_eq!(sent["verificationCode"].as_str().map(str::len), Some(8));
@@ -460,7 +503,10 @@ async fn first_nearby_chat_pairing_waits_for_matching_code_approval_without_qr()
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(response.data.into_json().unwrap()["respondToPairing"], true);
     next_event(&mut a_events, WS_PAIRING_COMPLETED).await;
-    next_event(&mut b_events, WS_PAIRING_COMPLETED).await;
+    let completed = next_event(&mut b_events, WS_PAIRING_COMPLETED).await;
+    if let Some(display_id) = qr_display {
+        assert_eq!(completed["requestId"], display_id);
+    }
     let saved_a = peers::get(&b_state.db, a_id).unwrap().unwrap();
     let saved_b = peers::get(&a_state.db, b_id).unwrap().unwrap();
     assert!(saved_a.is_paired() && saved_b.is_paired());

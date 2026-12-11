@@ -283,6 +283,15 @@ impl Devices {
         self.0.lock().unwrap().entries.contains_key(id)
     }
 
+    pub(crate) fn get(&self, id: &str) -> Option<Device> {
+        self.0
+            .lock()
+            .unwrap()
+            .entries
+            .get(id)
+            .map(|entry| entry.device.clone())
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let s = self.0.lock().unwrap();
         Snapshot {

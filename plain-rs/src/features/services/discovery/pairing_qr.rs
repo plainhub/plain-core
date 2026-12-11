@@ -14,7 +14,7 @@ use crate::features::{
     },
     prefs::security::signing_keypair,
 };
-use crate::infrastructure::signature::SignaturePurpose;
+use crate::infrastructure::{signature::SignaturePurpose, transport::lan};
 use crate::runtime::Runtime;
 use hmac::{Hmac, KeyInit, Mac};
 use plain_libs::anyhow::{Result, ensure};
@@ -142,15 +142,22 @@ pub(super) async fn receive(state: &Runtime, request: PairingRequest) -> Result<
 }
 
 pub async fn respond(state: &Runtime, qr: pairing_code::Payload) -> Result<()> {
-    let address = crate::infrastructure::transport::lan::best_host(
-        &qr.ips, &crate::infrastructure::transport::lan::local_interfaces(),
-    );
+    let interfaces = lan::local_interfaces();
+    let (address, port) = state
+        .nearby_devices
+        .get(&qr.device_id)
+        .filter(|device| {
+            device.port != 0 && device.discovery_methods.iter().any(|method| method.is_lan())
+        })
+        .map(|device| (lan::best(&device.ips, &interfaces), device.port))
+        .filter(|(address, _)| !address.is_empty())
+        .unwrap_or_else(|| (lan::best_host(&qr.ips, &interfaces), qr.port));
     ensure!(!address.is_empty(), "No reachable pairing address");
     let target = Target {
         device_id: qr.device_id.clone(),
         device_name: address.clone(),
         device_ip: address.clone(),
-        device_port: qr.port,
+        device_port: port,
         device_public_key: qr.signature_public_key_fingerprint.clone(),
     };
     let previous = crate::infrastructure::db::chat_store::peers::get(&state.db, &qr.device_id)?;
@@ -169,7 +176,7 @@ pub async fn respond(state: &Runtime, qr: pairing_code::Payload) -> Result<()> {
         }),
     );
     let message = Message::PairRequest(request.payload.clone());
-    let response = nearby_http::exchange(&address, qr.port, &message, &request.from_id, RESPONSE_TIMEOUT).await?;
+    let response = nearby_http::exchange(&address, port, &message, &request.from_id, RESPONSE_TIMEOUT).await?;
     let response = match response {
         Message::PairingAccept(value) => value,
         Message::PairingReject(value) => {
