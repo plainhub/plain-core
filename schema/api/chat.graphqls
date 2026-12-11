@@ -140,11 +140,6 @@ enum ChatTextFormat {
 }
 
 extend type Mutation {
-	"""
-	Always true: an id that is already gone is the state the caller asked
-	for, and the contract has no way to say "nothing was there".
-	"""
-	deleteChatItem(id: ID!): Boolean!
 	deleteChatItems(query: String!): ActionResult!
 	forwardChatItem(id: ID!, targets: [String!]!, note: String): [ChatItem!]!
 	retryChatItem(id: ID!, recipientIds: [ID!]): ChatItem!

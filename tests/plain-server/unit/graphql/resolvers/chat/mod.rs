@@ -362,9 +362,9 @@ async fn deleting_one_item_is_idempotent() {
         r#"{"type":"MESSAGE","value":{"format":"PLAIN","items":[],"text":"hello"}}"#,
         T1,
     );
-    for _ in 0..2 {
-        let deleted = channel_query(&state, r#"mutation { deleteChatItem(id: "m1") }"#).await;
-        assert_eq!(deleted["data"]["deleteChatItem"], true, "{deleted}");
+    for count in [1, 0] {
+        let deleted = channel_query(&state, r#"mutation { deleteChatItems(query: "ids:m1") { affectedCount } }"#).await;
+        assert_eq!(deleted["data"]["deleteChatItems"]["affectedCount"], count, "{deleted}");
     }
     server.shutdown().await;
 }

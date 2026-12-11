@@ -8,20 +8,6 @@ pub struct ChatMutation;
 
 #[Object]
 impl ChatMutation {
-    /// Always true: an id that is already gone is the state the caller asked
-    /// for, and the contract has no way to say "nothing was there".
-    fn delete_chat_item(
-        &self,
-        ctx: &Context<'_>,
-        id: plain_graphql::ID,
-    ) -> plain_graphql::Result<bool> {
-        plain_rs::features::services::chat::chat_actions::delete(
-            ctx.data::<crate::server::ServerState>()?,
-            vec![id.to_string()],
-        )?;
-        Ok(true)
-    }
-
     fn delete_chat_items(
         &self,
         ctx: &Context<'_>,

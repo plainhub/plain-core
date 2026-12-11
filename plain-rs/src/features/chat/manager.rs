@@ -35,30 +35,6 @@ impl<T: PeerTransport + 'static> ChatService<T> {
         Ok(vec![chat])
     }
 
-    /// Delete a single chat item and broadcast `WS_MESSAGE_DELETED`.
-    pub fn delete_chat_item(&self, id: String) -> bool {
-        if self.db.get_chat_by_id(&id).is_none() {
-            return false;
-        }
-        match crate::features::chat::attachments::app_file_store::chat_deletion::delete(
-            &self.db,
-            &self.data_dir,
-            crate::features::chat::attachments::app_file_store::chat_deletion::Selection::Ids(
-                std::slice::from_ref(&id),
-            ),
-        ) {
-            Ok(0) => return false,
-            Ok(_) => {}
-            Err(error) => {
-                log::error!("chat deletion failed: {error}");
-                return false;
-            }
-        }
-        self.cacher.load(&self.db);
-        self.emit(WS_MESSAGE_DELETED, json!([id]).to_string());
-        true
-    }
-
     /// Bulk-delete chats by query (see `resolve_chat_ids`). Emits a single
     /// `WS_MESSAGE_DELETED` event whose payload is the `ids=...` string the
     /// web's `message_deleted` handler expects.

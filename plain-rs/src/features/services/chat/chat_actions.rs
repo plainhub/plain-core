@@ -98,7 +98,7 @@ pub fn delete_query(state: &CoreRuntime, query: &str) -> Result<usize> {
     delete(state, ids)
 }
 
-pub fn delete(state: &CoreRuntime, ids: Vec<String>) -> Result<usize> {
+fn delete(state: &CoreRuntime, ids: Vec<String>) -> Result<usize> {
     let count = crate::features::chat::attachments::app_file_store::chat_deletion::delete(
         &state.db,
         &state.directory,

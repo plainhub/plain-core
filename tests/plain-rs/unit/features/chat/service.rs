@@ -197,7 +197,7 @@ async fn unpaired_peer_send_fails_and_local_cache_tracks_deletion() {
         service.cacher.get_latest_chat("local").unwrap().id,
         local[0].id
     );
-    assert!(service.delete_chat_item(local[0].id.clone()));
+    assert_eq!(service.delete_chat_items(format!("ids:{}", local[0].id)), 1);
     assert!(service.cacher.get_latest_chat("local").is_none());
 }
 

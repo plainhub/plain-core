@@ -122,6 +122,7 @@ fn public_schema_exposes_the_contract_it_has_to_serve() {
     );
     assert!(sdl.contains("setKeyValue(key: String!, value: JSON!): Boolean!"));
     for removed in [
+        "deleteChatItem(",
         "savedValue(",
         "setSavedValue(",
         "resetPassword:",
@@ -445,7 +446,6 @@ fn public_schema_exposes_the_contract_it_has_to_serve() {
         "addAudioPlaylistItems(id: ID!, query: String!): Boolean!",
         "renameFile(path: String!, name: String!): String",
         "sendChatItems(id: ID!, targets: [String!]!, content: ChatContentInput!): [ChatItem!]!",
-        "deleteChatItem(id: ID!): Boolean!",
         "deleteChatItems(query: String!): ActionResult!",
         "retryChatItem(id: ID!, recipientIds: [ID!]): ChatItem!",
         "createChatChannel(name: String!): ChatChannel!",
