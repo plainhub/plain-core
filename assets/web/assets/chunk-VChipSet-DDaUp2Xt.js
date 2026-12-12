@@ -1,1 +1,0 @@
-import{U as e,m as t,t as n,z as r}from"./chunk-_plugin-vue_export-helper-VlZWXiHw.js";var i={},a={class:`v-chip-set`};function o(n,i){return r(),t(`div`,a,[e(n.$slots,`default`,{},void 0,!0)])}var s=n(i,[[`render`,o],[`__scopeId`,`data-v-113a3b29`]]);export{s as t};

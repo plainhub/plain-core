@@ -1,1 +1,0 @@
-import{et as e}from"./chunk-gql-client-rduBug3e.js";import{et as t}from"./chunk-http-RaelxBbB.js";import{t as n}from"./chunk-eventbus-Ca-q0d_H.js";function r(r){n.emit(`toast`,r instanceof t?r.message:e.NetworkError)}export{r as t};
