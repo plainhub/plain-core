@@ -286,6 +286,47 @@ fn counting_one_media_kind_does_not_scan_unrelated_files() {
 }
 
 #[test]
+fn trash_count_only_visits_the_requested_media_kind() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    db.with_conn(|conn| conn.execute_batch(
+        "INSERT INTO volumes(id,identity,path,is_available) VALUES
+            ('online','online','/online',1), ('offline','offline','/offline',0);
+         WITH samples(id,volume_id,missing,indexed,trashed_at) AS (VALUES
+            ('trashed','online',0,1,'2026-01-02'),
+            ('live','online',0,1,NULL),
+            ('missing','online',1,1,'2026-01-02'),
+            ('unindexed','online',0,0,'2026-01-02'),
+            ('detached','offline',0,1,'2026-01-02'))
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,missing,indexed,trashed_at,original_path)
+            SELECT id,volume_id,id,id,'AUDIO','2026-01-01',missing,indexed,trashed_at,
+                CASE WHEN trashed_at IS NOT NULL THEN id END FROM samples;"
+    )).unwrap();
+    let prefs = Prefs::in_memory();
+    let count_steps = || {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let observed = steps.clone();
+        db.with_conn(|conn| conn.progress_handler(1, Some(move || {
+            observed.fetch_add(1, Ordering::Relaxed);
+            false
+        }))).unwrap();
+        assert_eq!(count(&db, &prefs, DataType::Audio, "trash:true").unwrap(), 1);
+        db.with_conn(|conn| conn.progress_handler(0, None::<fn() -> bool>)).unwrap();
+        steps.load(Ordering::Relaxed)
+    };
+
+    let before = count_steps();
+    db.with_conn(|conn| conn.execute_batch(
+        "WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<2000)
+         INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,trashed_at,original_path)
+            SELECT 'other-'||n,'online','other-'||n,'other-'||n,'FILE','2026-01-01','2026-01-02','other-'||n
+            FROM numbers;"
+    )).unwrap();
+    assert_eq!(count_steps(), before, "unrelated trash increased SQLite VM steps");
+}
+
+#[test]
 fn counts_use_a_covering_index_without_sorting_all_media() {
     let db = crate::infrastructure::db::Db::open(std::path::Path::new(":memory:")).unwrap();
     db.with_conn(|c|c.execute_batch("INSERT INTO volumes(id,identity,path,is_available) VALUES('v','v','/media',1); WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,size_bytes) SELECT 'f'||x,'v','images/'||x||'.jpg',x||'.jpg','IMAGE','2026',100 FROM n;")).unwrap();

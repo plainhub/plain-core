@@ -75,6 +75,9 @@ CREATE INDEX IF NOT EXISTS idx_files_kind_indexed_capture_at_updated_at_id
     WHERE kind='VIDEO' AND indexed=1 AND missing=0 AND trashed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_files_thumb_hash_pending ON files(kind,updated_at DESC,id DESC)
     WHERE thumb_hash IS NULL AND kind IN ('IMAGE','VIDEO') AND indexed=1 AND missing=0 AND trashed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_files_trashed_media_kind_volume ON files(kind,volume_id)
+    WHERE trashed_at IS NOT NULL AND missing=0 AND indexed=1
+      AND (kind='AUDIO' OR kind='VIDEO' OR kind='IMAGE' OR kind='DOC');
 CREATE INDEX IF NOT EXISTS idx_files_trashed_at_id ON files(trashed_at,id) WHERE trashed_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_files_volume_id_path_missing_trashed ON files(volume_id,path,missing)
     WHERE trashed_at IS NOT NULL;
