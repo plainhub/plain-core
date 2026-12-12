@@ -77,6 +77,7 @@ fn exported_constants_match_the_registered_keys() {
         MEDIA_EXCLUDED_DIRS,
         DESKTOP_UPLOAD_DIRS,
         AUDIO_SORT_BY,
+        AUDIO_PLAYLIST_SORT_BY,
         VIDEO_SORT_BY,
         IMAGE_SORT_BY,
         DOC_SORT_BY,
