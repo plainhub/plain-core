@@ -370,17 +370,21 @@ impl NativeMediaCatalog {
 
     #[cfg(feature = "runtime-media")]
     async fn apply_watch_event(&self, event: plain_libs::file_events::Event) -> Result<(), String> {
-        self.state
-            .db
-            .refresh_volume_availability()
-            .map_err(|error| error.to_string())?;
         use crate::features::services::files::media_watch::Effect;
         use crate::features::services::files::media_watch::effect_for;
         use plain_libs::file_events::event::{EventKind, ModifyKind, RenameMode};
-        if !self.state.file_platform.uses_sdk() {
-            let volumes = if matches!(event.kind, EventKind::Other)
-                || event.paths.iter().any(|path| path.is_dir())
-            {
+        let uses_sdk = self.state.file_platform.uses_sdk();
+        let discover_volumes = !uses_sdk
+            && (matches!(event.kind, EventKind::Other)
+                || event.paths.iter().any(|path| path.is_dir()));
+        if !discover_volumes {
+            self.state
+                .db
+                .refresh_volume_availability()
+                .map_err(|error| error.to_string())?;
+        }
+        if !uses_sdk {
+            let volumes = if discover_volumes {
                 crate::features::services::files::indexing::discover(&self.state)
                     .await?
                     .volumes
