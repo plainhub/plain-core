@@ -835,3 +835,38 @@ async fn benchmark_directory_restore_http() {
     server.shutdown().await;
     assert!(pending, "HTTP requests must complete during the index update");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn catalog_waiter_keeps_http_available_during_a_write() {
+    let temp = plain_libs::temporary::tempdir().unwrap();
+    let prefs = plain_rs::features::prefs::Prefs::load(&temp.path().join("prefs.json")).unwrap();
+    let token = plain_libs::utils::base64::base64_encode(&[19; 32]);
+    let server = ContentServer::start(&temp.path().join("core"), &token, Arc::new(prefs)).unwrap();
+    let db = server.runtime_state().core.db.clone();
+    let writer = db.clone();
+    let (locked, ready) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let write = tokio::task::spawn_blocking(move || writer.with_conn(|conn| {
+        let tx = conn.unchecked_transaction().unwrap();
+        locked.send(()).unwrap();
+        let served = wait.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        tx.commit().unwrap();
+        served
+    }));
+    ready.await.unwrap();
+    let (reading, started) = tokio::sync::oneshot::channel();
+    let read = tokio::spawn(async move {
+        reading.send(()).unwrap();
+        plain_rs::features::files::trash::Trash::new(db).trash_count("").unwrap()
+    });
+    started.await.unwrap();
+    let client = http_client::builder().build().unwrap();
+    for path in ["/health", "/"] {
+        let response = client.get(format!("http://127.0.0.1:{}{path}", server.port))
+            .bearer_auth(&token).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+    }
+    assert!(release.send(()).is_ok() && write.await.unwrap(), "HTTP waited for the catalog lock");
+    read.await.unwrap();
+    server.shutdown().await;
+}

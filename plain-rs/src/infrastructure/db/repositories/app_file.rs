@@ -89,7 +89,7 @@ impl Db {
     }
 
     pub fn get_app_file(&self, id: &str) -> Option<DAppFile> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.query_row(
             &format!("SELECT {APP_FILE_COLS} FROM app_files WHERE id=?"),
             params![id],
@@ -99,7 +99,7 @@ impl Db {
     }
 
     pub fn find_app_files_by_weak(&self, size: i64, weak_hash: &str) -> Vec<DAppFile> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {APP_FILE_COLS} FROM app_files WHERE size_bytes=? AND weak_hash=?"
         )) {
@@ -113,7 +113,7 @@ impl Db {
     }
 
     pub fn insert_app_file(&self, f: &DAppFile) -> plain_libs::rusqlite::Result<()> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.execute(
             "INSERT OR IGNORE INTO app_files \
              (id,size_bytes,mime_type,real_path,ref_count,weak_hash,created_at,updated_at) \
@@ -133,7 +133,7 @@ impl Db {
     }
 
     pub fn increment_app_file_ref(&self, id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let _ = conn.execute(
             "UPDATE app_files SET ref_count=ref_count+1 WHERE id=?",
             params![id],
@@ -142,13 +142,13 @@ impl Db {
 
     pub fn decrement_app_file_ref(&self, id: &str) -> i32 {
         {
-            let conn = self.0.lock().unwrap();
+            let conn = self.connection();
             let _ = conn.execute(
                 "UPDATE app_files SET ref_count=ref_count-1 WHERE id=?",
                 params![id],
             );
         }
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.query_row(
             "SELECT ref_count FROM app_files WHERE id=?",
             params![id],
@@ -158,12 +158,12 @@ impl Db {
     }
 
     pub fn delete_app_file(&self, id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let _ = conn.execute("DELETE FROM app_files WHERE id=?", params![id]);
     }
 
     pub fn get_app_file_page(&self, limit: i32, offset: i32) -> Vec<DAppFile> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {APP_FILE_COLS} FROM app_files ORDER BY created_at DESC LIMIT ?1 OFFSET ?2"
         )) {
@@ -177,7 +177,7 @@ impl Db {
     }
 
     pub fn get_all_app_files(&self) -> Vec<DAppFile> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {APP_FILE_COLS} FROM app_files ORDER BY created_at DESC"
         )) {
@@ -191,7 +191,7 @@ impl Db {
     }
 
     pub fn count_app_files(&self) -> i32 {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.query_row("SELECT COUNT(*) FROM app_files", params![], |r| {
             r.get::<_, i64>(0)
         })

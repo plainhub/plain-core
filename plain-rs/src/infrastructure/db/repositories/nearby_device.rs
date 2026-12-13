@@ -8,7 +8,7 @@ impl Db {
         id: &str,
         last_seen_at: &str,
     ) -> plain_libs::rusqlite::Result<bool> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         Ok(conn.execute(
             "DELETE FROM nearby_devices WHERE id=?1 AND last_seen_at=?2",
             params![id, last_seen_at],

@@ -200,11 +200,26 @@ impl Db {
         self.1.peers.subscribe()
     }
 
+    fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
+        #[cfg(feature = "runtime")]
+        {
+            if let Ok(conn) = self.0.try_lock() {
+                return conn;
+            }
+            if tokio::runtime::Handle::try_current().is_ok_and(|handle| {
+                handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+            }) {
+                return tokio::task::block_in_place(|| self.0.lock().unwrap());
+            }
+        }
+        self.0.lock().unwrap()
+    }
+
     pub fn with_conn<F, T>(&self, f: F) -> T
     where
         F: FnOnce(&mut Connection) -> T,
     {
-        let mut conn = self.0.lock().unwrap();
+        let mut conn = self.connection();
         let result = f(&mut conn);
         #[cfg(all(feature = "chat", feature = "library"))]
         self.1.media_paths.publish(&conn);

@@ -50,7 +50,7 @@ impl Db {
     }
 
     pub fn delete_chat(&self, id: &str) -> bool {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.execute("DELETE FROM chats WHERE id=?", params![id])
             .map(|n| n > 0)
             .unwrap_or(false)
@@ -59,7 +59,7 @@ impl Db {
     pub fn update_chat_status(&self, id: &str, status: ChatStatus) -> Option<DChat> {
         let now = now_iso();
         {
-            let conn = self.0.lock().unwrap();
+            let conn = self.connection();
             let _ = conn.execute(
                 "UPDATE chats SET status=?1, updated_at=?2 WHERE id=?3",
                 params![status, now, id],
@@ -76,7 +76,7 @@ impl Db {
     ) -> Option<DChat> {
         let now = now_iso();
         {
-            let conn = self.0.lock().unwrap();
+            let conn = self.connection();
             let _ = conn.execute(
                 "UPDATE chats SET status=?1, status_data=?2, updated_at=?3 WHERE id=?4",
                 params![
@@ -91,7 +91,7 @@ impl Db {
     }
 
     pub fn get_chat_by_id(&self, id: &str) -> Option<DChat> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.query_row(
             &format!("SELECT {CHAT_COLS} FROM chats WHERE id=?"),
             params![id],
@@ -102,7 +102,7 @@ impl Db {
 
     pub fn update_chat_content(&self, id: &str, content: &str) -> bool {
         let now = now_iso();
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.execute(
             "UPDATE chats SET content=?1, updated_at=?2 WHERE id=?3",
             params![content, now, id],
@@ -112,7 +112,7 @@ impl Db {
     }
 
     pub fn get_all_chats(&self) -> Vec<DChat> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {CHAT_COLS} FROM chats ORDER BY created_at ASC"
         )) {
@@ -126,12 +126,12 @@ impl Db {
     }
 
     pub fn delete_chats_by_channel(&self, channel_id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let _ = conn.execute("DELETE FROM chats WHERE channel_id=?", params![channel_id]);
     }
 
     pub fn delete_chats_by_peer(&self, peer_id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let _ = conn.execute(
             "DELETE FROM chats WHERE channel_id IS NULL AND (to_id=? OR from_id=?)",
             params![peer_id, peer_id],
@@ -142,7 +142,7 @@ impl Db {
         if ids.is_empty() {
             return;
         }
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
         let sql = format!("DELETE FROM chats WHERE id IN ({placeholders})");
         let params: Vec<&dyn plain_libs::rusqlite::ToSql> =
@@ -151,7 +151,7 @@ impl Db {
     }
 
     pub fn get_chats_by_peer(&self, peer_id: &str) -> Vec<DChat> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {CHAT_COLS} FROM chats WHERE channel_id IS NULL AND (to_id=? OR from_id=?) ORDER BY created_at ASC"
         )) {
@@ -165,7 +165,7 @@ impl Db {
     }
 
     pub fn get_chats_by_channel(&self, channel_id: &str) -> Vec<DChat> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {CHAT_COLS} FROM chats WHERE channel_id=? ORDER BY created_at ASC"
         )) {

@@ -23,7 +23,7 @@ pub(crate) fn row_to_channel(row: &plain_libs::rusqlite::Row<'_>) -> plain_libs:
 
 impl Db {
     pub fn get_channels(&self, status: ChannelStatus) -> Vec<DChannel> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {CHANNEL_COLS} FROM chat_channels WHERE status=? ORDER BY name ASC"
         )) {
@@ -39,7 +39,7 @@ impl Db {
     /// Return all channels regardless of status. Mirrors Kotlin's
     /// `chatChannelDao().getAll()` used by `ChatCacher.load()`.
     pub fn get_all_channels(&self) -> Vec<DChannel> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {CHANNEL_COLS} FROM chat_channels ORDER BY name ASC"
         )) {
@@ -53,7 +53,7 @@ impl Db {
     }
 
     pub fn get_channel_by_id(&self, id: &str) -> Option<DChannel> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.query_row(
             &format!("SELECT {CHANNEL_COLS} FROM chat_channels WHERE id=?"),
             params![id],
@@ -63,7 +63,7 @@ impl Db {
     }
 
     pub fn insert_channel(&self, channel: &DChannel) -> plain_libs::rusqlite::Result<()> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.execute(
             "INSERT INTO chat_channels (id,name,owner_id,members,version,status,created_at,updated_at) \
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
@@ -76,7 +76,7 @@ impl Db {
     }
 
     pub fn update_channel(&self, channel: &DChannel) -> plain_libs::rusqlite::Result<()> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.execute(
             "UPDATE chat_channels SET name=?1,owner_id=?2,members=?3,version=?4,status=?5,updated_at=?6 WHERE id=?7",
             params![
@@ -87,7 +87,7 @@ impl Db {
     }
 
     pub fn upsert_channel(&self, channel: &DChannel) -> plain_libs::rusqlite::Result<()> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.execute(
             "INSERT INTO chat_channels (id,name,owner_id,members,version,status,created_at,updated_at) \
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8) \
@@ -104,12 +104,12 @@ impl Db {
     }
 
     pub fn delete_channel(&self, id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let _ = conn.execute("DELETE FROM chat_channels WHERE id=?", params![id]);
     }
 
     pub fn any_channel_has_member(&self, peer_id: &str) -> bool {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare("SELECT members FROM chat_channels WHERE status=?") {
             Ok(s) => s,
             Err(_) => return false,

@@ -29,7 +29,7 @@ pub(crate) fn row_to_peer(row: &plain_libs::rusqlite::Row<'_>) -> plain_libs::ru
 
 impl Db {
     pub fn get_peers(&self) -> Vec<DPeer> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt =
             match conn.prepare(&format!("SELECT {PEER_COLS} FROM peers ORDER BY name ASC")) {
                 Ok(s) => s,
@@ -42,7 +42,7 @@ impl Db {
     }
 
     pub fn get_peer_by_id(&self, id: &str) -> Option<DPeer> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.query_row(
             &format!("SELECT {PEER_COLS} FROM peers WHERE id=?"),
             params![id],
@@ -52,7 +52,7 @@ impl Db {
     }
 
     pub fn upsert_peer(&self, peer: &DPeer) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let result = (|| -> plain_libs::rusqlite::Result<usize> {
             conn.execute(
             "INSERT INTO peers (id,name,ip,chat_token,signature_public_key,status,port,device_type,manage_token,created_at,updated_at)
@@ -82,13 +82,13 @@ impl Db {
     }
 
     pub fn delete_peer(&self, id: &str) {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let _ = conn.execute("DELETE FROM peers WHERE id=?", params![id]);
     }
 
     pub fn update_peer_status(&self, id: &str, status: PeerStatus) {
         let now = now_iso();
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let _ = conn.execute(
             "UPDATE peers SET status=?1, updated_at=?2 WHERE id=?3",
             params![status, now, id],
@@ -97,7 +97,7 @@ impl Db {
 
     pub fn update_peer_status_and_key(&self, id: &str, status: PeerStatus, key: &str) {
         let now = now_iso();
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let result = key_blob::optional(key).and_then(|key| {
             conn.execute(
                 "UPDATE peers SET status=?1, chat_token=?2, updated_at=?3 WHERE id=?4",
@@ -111,7 +111,7 @@ impl Db {
 
     pub fn logout_peer(&self, id: &str) -> Result<(), String> {
         let now = now_iso();
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         conn.execute(
             "UPDATE peers SET manage_token=NULL, updated_at=?1 WHERE id=?2",
             params![now, id],
@@ -122,7 +122,7 @@ impl Db {
 
     /// Peers with an active login token (the device-switcher list).
     pub fn get_login_peers(&self) -> Vec<DPeer> {
-        let conn = self.0.lock().unwrap();
+        let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
             "SELECT {PEER_COLS} FROM peers WHERE manage_token IS NOT NULL ORDER BY created_at DESC"
         )) {
