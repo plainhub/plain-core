@@ -48,6 +48,11 @@ pub async fn set(
     crate::features::services::files::catalog_scan::NativeMediaCatalog::new(state.clone())
         .refresh_scope(id)
         .await?;
+    publish_changes(state);
+    Ok(())
+}
+
+pub(super) fn publish_changes(state: &Runtime) {
     crate::features::services::files::catalog_events::publish(
         &state.events,
         [
@@ -60,7 +65,6 @@ pub async fn set(
         .into_iter()
         .map(|kind| kind.kind()),
     );
-    Ok(())
 }
 
 pub fn defaults(state: &Runtime) -> Result<index_scope::Defaults, String> {

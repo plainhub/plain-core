@@ -36,8 +36,8 @@ fn photo_snapshot_populates_shared_image_queries_and_preserves_identity() {
             .path,
         rows[0].path
     );
-    let scope = crate::features::files::index_scope::Scope::load(
-        &db,
+    let scope = crate::features::files::index_scope::Scope::new(
+        db.volumes().unwrap(),
         &directory.path().join("private"),
         &directory.path().join("cache"),
         &[],
@@ -45,8 +45,7 @@ fn photo_snapshot_populates_shared_image_queries_and_preserves_identity() {
             excluded_directories: vec![],
             excluded_names: vec![],
         },
-    )
-    .unwrap();
+    );
     for paths in [None, Some(vec!["/".to_owned()])] {
         db.update_index_visibility(&scope, paths.as_deref())
             .unwrap();
