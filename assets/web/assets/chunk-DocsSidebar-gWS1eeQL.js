@@ -1,0 +1,1 @@
+import{br as e,ea as t}from"./chunk-full-app-fyCk7GxC.js";import{$ as n,A as r,Et as i,R as a}from"./chunk-framework-BjwJwsS8.js";import{v as o}from"./chunk-media-DjnQNXfz.js";var s=a({__name:`DocsSidebar`,setup(a){return(a,s)=>{let c=o;return n(),r(c,{type:i(t).DOC,gql:i(e)},null,8,[`type`,`gql`])}}});export{s as default};

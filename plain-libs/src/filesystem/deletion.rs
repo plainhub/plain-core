@@ -133,6 +133,17 @@ impl Plan {
             .map(|p| p.to_string_lossy().into_owned())
             .collect()
     }
+    pub fn transfer_directories(&self) -> io::Result<&[PathBuf]> {
+        if let Some(failure) = self.failures.first() {
+            return Err(io::Error::other(failure.error.clone()));
+        }
+        if self.leaves.len() != self.files.len() || self.identities.is_empty()
+            || self.identities.keys().any(|path| path.to_str().is_none())
+        {
+            return Err(io::Error::other("Expected regular files and directories"));
+        }
+        Ok(&self.directories)
+    }
     fn unchanged(&self, path: &Path) -> io::Result<()> {
         let current = Identity::of(&fs::symlink_metadata(path)?);
         if self.identities.get(path) != Some(&current) {

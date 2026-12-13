@@ -92,7 +92,7 @@ async fn main_tasks_track_resolved_paths_and_gate_sdk_execution_on_platform_auth
     std::fs::write(&src, b"synthetic").unwrap();
     std::fs::write(&dst, b"existing").unwrap();
     let document = format!(
-        "mutation {{ copyFiles(src:[{}],dst:{}) {{ id status }} }}",
+        "mutation {{ copyFiles(src:[{}],dstDir:{}) {{ id status }} }}",
         json!(src.to_str().unwrap()),
         json!(target.to_str().unwrap())
     );
@@ -324,7 +324,7 @@ async fn media_move_case(missing_destination: bool) {
         server.port,
         &token,
         format!(
-            "mutation {{ moveFiles(src:[{}],dst:{}) {{ id }} }}",
+            "mutation {{ moveFiles(src:[{}],dstDir:{}) {{ id }} }}",
             json!(source.to_str().unwrap()),
             json!(target.to_str().unwrap())
         ),
@@ -464,10 +464,10 @@ async fn enqueued_copy_results_preserve_partial_failure_receipts() {
     std::fs::create_dir(&target).unwrap();
     let copied = target.join("source.txt");
     let native = server.native_graphql().unwrap();
-    let document = r#"mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst){id status error completedPaths}}"#;
+    let document = r#"mutation($src:[String!]!,$dstDir:String!){copyFiles(src:$src,dstDir:$dstDir){id status error completedPaths}}"#;
     let response = native
         .execute(plain_graphql::Request::new(document).variables(
-            plain_graphql::Variables::from_json(json!({"src":[source],"dst":target})),
+            plain_graphql::Variables::from_json(json!({"src":[source],"dstDir":target})),
         ))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -484,7 +484,7 @@ async fn enqueued_copy_results_preserve_partial_failure_receipts() {
     let partial = child.join("source.txt");
     let response = native
         .execute(plain_graphql::Request::new(document).variables(
-            plain_graphql::Variables::from_json(json!({"src":[source,tree],"dst":child})),
+            plain_graphql::Variables::from_json(json!({"src":[source,tree],"dstDir":child})),
         ))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);

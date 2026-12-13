@@ -1,5 +1,5 @@
 use super::{FileTaskResult, caller};
-use plain_graphql::{Context, Object, Result};
+use plain_graphql::{Context, ID, Object, Result};
 use plain_rs::features::access::AccessFeature;
 use plain_rs::features::files::tasks::{FileTaskOp, FileTaskType};
 use plain_rs::features::services::files::{archive_operations, file_tasks::FileTasks};
@@ -14,20 +14,22 @@ impl FileTaskMutation {
         &self,
         ctx: &Context<'_>,
         src: Vec<String>,
-        dst: String,
+        dst_dir: String,
         #[graphql(default)] overwrite: bool,
+        dst_peer_id: Option<ID>,
     ) -> Result<FileTaskResult> {
-        transfer(ctx, FileTaskType::Copy, src, dst, overwrite).await
+        transfer(ctx, FileTaskType::Copy, src, dst_dir, overwrite, dst_peer_id).await
     }
 
     async fn move_files(
         &self,
         ctx: &Context<'_>,
         src: Vec<String>,
-        dst: String,
+        dst_dir: String,
         #[graphql(default)] overwrite: bool,
+        dst_peer_id: Option<ID>,
     ) -> Result<FileTaskResult> {
-        transfer(ctx, FileTaskType::Move, src, dst, overwrite).await
+        transfer(ctx, FileTaskType::Move, src, dst_dir, overwrite, dst_peer_id).await
     }
 
     async fn trash_files(&self, ctx: &Context<'_>, paths: Vec<String>) -> Result<FileTaskResult> {
@@ -109,14 +111,19 @@ async fn transfer(
     ctx: &Context<'_>,
     kind: FileTaskType,
     src: Vec<String>,
-    dst: String,
+    dst_dir: String,
     overwrite: bool,
+    dst_peer_id: Option<ID>,
 ) -> Result<FileTaskResult> {
     let (client, tasks) = context(ctx)?;
+    if let Some(peer) = dst_peer_id {
+        let state = ctx.data::<crate::server::ServerState>()?.clone();
+        return Ok(crate::managed_peers::transfer::enqueue(state, &client, kind, src, dst_dir, overwrite, peer.0)?.into());
+    }
     let platform =
         ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?;
-    platform.authorize(&dst, true).await?;
-    if !tokio::fs::metadata(&dst)
+    platform.authorize(&dst_dir, true).await?;
+    if !tokio::fs::metadata(&dst_dir)
         .await
         .is_ok_and(|entry| entry.is_dir())
     {
@@ -126,7 +133,7 @@ async fn transfer(
         .into_iter()
         .map(|src| FileTaskOp {
             src,
-            dst: dst.clone(),
+            dst: dst_dir.clone(),
             overwrite,
         })
         .collect();

@@ -401,7 +401,7 @@ impl FilePlatform {
         Ok(())
     }
 
-    pub(super) async fn protect_tree(&self, path: &str, write: bool) -> Result<()> {
+    pub async fn protect_tree(&self, path: &str, write: bool) -> Result<()> {
         let [root, _] = self
             .private_roots
             .as_ref()

@@ -124,8 +124,8 @@ async fn file_writes_are_gated_on_storage_permission() {
         r#"createDir(path:"/a/b") { name }"#,
         r#"renameFile(path:"/a", name:"c")"#,
         r#"writeTextFile(path:"/a/b.txt", content:"x", overwrite:false) { name }"#,
-        r#"copyFiles(src:["/a"],dst:"/b") { status error }"#,
-        r#"moveFiles(src:["/a"],dst:"/b") { status error }"#,
+        r#"copyFiles(src:["/a"],dstDir:"/b") { status error }"#,
+        r#"moveFiles(src:["/a"],dstDir:"/b") { status error }"#,
     ] {
         let response = schema.execute(format!("mutation {{ {operation} }}")).await;
         assert_eq!(
@@ -236,8 +236,8 @@ async fn copy_and_move_use_the_shared_file_tasks() {
     for action in ["copyFiles", "moveFiles"] {
         std::fs::write(&source, "new").unwrap();
         std::fs::write(&destination, "old").unwrap();
-        let response = schema.execute(plain_graphql::Request::new(format!("mutation($src:[String!]!,$dst:String!){{{action}(src:$src,dst:$dst,overwrite:true){{id status error completedPaths}}}}"))
-            .variables(plain_graphql::Variables::from_json(json!({"src":[source],"dst":target}))).data("706c6169-3c49-873c-ad12-6bcff602a9bd".to_owned())).await;
+        let response = schema.execute(plain_graphql::Request::new(format!("mutation($src:[String!]!,$dstDir:String!){{{action}(src:$src,dstDir:$dstDir,overwrite:true){{id status error completedPaths}}}}"))
+            .variables(plain_graphql::Variables::from_json(json!({"src":[source],"dstDir":target}))).data("706c6169-3c49-873c-ad12-6bcff602a9bd".to_owned())).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         let task = schema.complete_file_task("706c6169-3c49-873c-ad12-6bcff602a9bd", response, action).await;
         assert_eq!(task["status"], "DONE");

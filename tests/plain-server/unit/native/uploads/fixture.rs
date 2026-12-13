@@ -13,7 +13,7 @@ use plain_rs::{
 };
 use std::sync::Arc;
 
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     pub root: plain_libs::temporary::TempDir,
     pub local: ContentServer,
     pub remote: ContentServer,

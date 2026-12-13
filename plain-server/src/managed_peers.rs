@@ -1,5 +1,6 @@
 use plain_rs::features::peers::error::PeerConnectionErrorCode;
 pub(crate) mod resource;
+pub(crate) mod transfer;
 pub(crate) mod upload;
 
 use plain_libs::protocols::http_client;

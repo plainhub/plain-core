@@ -284,10 +284,10 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
     let response = native
         .execute(
             Request::new(
-                "mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst,overwrite:true){id status error completedPaths}}",
+                "mutation($src:[String!]!,$dstDir:String!){copyFiles(src:$src,dstDir:$dstDir,overwrite:true){id status error completedPaths}}",
             )
             .variables(plain_graphql::Variables::from_json(
-                json!({"src":[replacement],"dst":target}),
+                json!({"src":[replacement],"dstDir":target}),
             )),
         )
         .await;
@@ -334,11 +334,11 @@ async fn named_copy_creates_parents_and_explicit_copy_overwrite_keeps_the_reques
         .public
         .execute(
             Request::new(
-                "mutation($src:[String!]!,$dst:String!){copyFiles(src:$src,dst:$dst,overwrite:true){id status error completedPaths}}",
+                "mutation($src:[String!]!,$dstDir:String!){copyFiles(src:$src,dstDir:$dstDir,overwrite:true){id status error completedPaths}}",
             )
             .data("copy-request-owner".to_owned())
             .variables(plain_graphql::Variables::from_json(
-                json!({"src":[source],"dst":foreign_target}),
+                json!({"src":[source],"dstDir":foreign_target}),
             )),
         )
         .await;

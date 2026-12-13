@@ -176,7 +176,7 @@ type VolumeBookmark {
 extend type Mutation {
 	cacheZipEntry(path: String!): String!
 	copyFileToDirectory(src: String!, directory: String!, name: String!): String!
-	copyFiles(src: [String!]!, dst: String!, overwrite: Boolean! = false): FileTask!
+	copyFiles(src: [String!]!, dstDir: String!, overwrite: Boolean! = false, dstPeerId: ID): FileTask!
 	createDir(path: String!): File!
 	createFile(path: String!): File!
 	createZip(paths: [String!]!, target: String!): FileTask!
@@ -201,7 +201,7 @@ extend type Mutation {
 	websocket, and `mergeStatus` is the polling fallback for a lost event.
 	"""
 	mergeChunks(fileId: String!, totalChunks: Int!, path: String!, replace: Boolean!, totalSize: Long!): MergeTask!
-	moveFiles(src: [String!]!, dst: String!, overwrite: Boolean! = false): FileTask!
+	moveFiles(src: [String!]!, dstDir: String!, overwrite: Boolean! = false, dstPeerId: ID): FileTask!
 	moveMediaItems(type: MediaDataType!, query: String!, destDir: String!): ActionResult!
 	releaseAppFile(fileId: String!): Boolean!
 	renameFile(path: String!, name: String!): String

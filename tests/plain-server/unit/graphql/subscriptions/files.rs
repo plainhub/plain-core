@@ -26,7 +26,7 @@ async fn file_task_returns_at_admission_and_subscription_restores_its_state() {
         (vec![], Ok(()))
     }).unwrap();
     let response = tokio::time::timeout(std::time::Duration::from_secs(2), executor.execute(
-        plain_graphql::Request::new("mutation($source:[String!]!,$destination:String!){copyFiles(src:$source,dst:$destination){id status sourcePaths completedPaths}}")
+        plain_graphql::Request::new("mutation($source:[String!]!,$destination:String!){copyFiles(src:$source,dstDir:$destination){id status sourcePaths completedPaths}}")
             .variables(plain_graphql::Variables::from_json(json!({"source":[source], "destination":destination}))),
     )).await.expect("copy must return while the worker is busy");
     assert!(response.errors.is_empty(), "{:?}", response.errors);

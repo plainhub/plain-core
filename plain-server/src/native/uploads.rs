@@ -56,7 +56,7 @@ mod tests;
 
 #[cfg(all(test, feature = "http_transport"))]
 #[path = "../../../tests/plain-server/unit/native/uploads/fixture.rs"]
-mod fixture;
+pub(crate) mod fixture;
 
 #[cfg(test)]
 #[path = "../../../tests/plain-server/unit/native/uploads/local.rs"]
