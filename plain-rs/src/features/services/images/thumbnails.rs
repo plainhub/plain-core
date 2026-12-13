@@ -148,10 +148,14 @@ fn validate_output(bytes: &[u8]) -> Result<(), String> {
 async fn decode(
     state: &CoreRuntime,
     request: &Request,
-    system: bool,
 ) -> Result<Option<Bytes>, String> {
     let rust_still = super::thumbnail_decoder::uses_rust_still_decoder(request);
-    if rust_still || !cfg!(any(target_os = "android", target_os = "ios")) {
+    let sdk = state.file_platform.uses_sdk();
+    let video = sdk && cfg!(feature = "media") && matches!(
+        plain_libs::utils::mime::mime_from_ext(&request.path),
+        "video/mp4" | "video/quicktime"
+    );
+    if rust_still || !sdk || video {
         #[cfg(any(test, feature = "test-seams"))]
         state
             .thumbnails
@@ -175,17 +179,22 @@ async fn decode(
             .await
             .map_err(|error| error.to_string())?
         } else {
-            Some(
-                plain_libs::media::thumbnails::render(
-                    &request.path,
-                    request.width,
-                    request.height,
-                    request.center_crop,
-                    request.short_edge,
-                )
-                .await
-                .map_err(|error| error.to_string())?,
+            match plain_libs::media::thumbnails::render(
+                &request.path,
+                request.width,
+                request.height,
+                request.center_crop,
+                request.short_edge,
             )
+            .await
+            {
+                Ok(bytes) => Some(bytes),
+                Err(error) if video && error.downcast_ref::<std::io::Error>()
+                    .is_some_and(|cause| cause.kind() == std::io::ErrorKind::InvalidData) => {
+                    return decode_system(state, request).await;
+                }
+                Err(error) => return Err(error.to_string()),
+            }
         };
         #[cfg(not(feature = "media"))]
         let bytes = crate::features::services::images::thumbnail_decoder::native(request)
@@ -196,7 +205,15 @@ async fn decode(
         }
         return Ok(bytes);
     }
-    let bytes = decode_sdk(state, request, system).await?;
+    decode_system(state, request).await
+}
+
+async fn decode_system(state: &CoreRuntime, request: &Request) -> Result<Option<Bytes>, String> {
+    let system = super::thumbnail_decoder::uses_system_thumbnail(request);
+    let bytes = match decode_sdk(state, request, system).await? {
+        None if system => decode_sdk(state, request, false).await?,
+        bytes => bytes,
+    };
     match (request.short_edge, bytes) {
         (Some(short), Some(bytes)) => {
             validate_output(&bytes)?;
@@ -381,17 +398,9 @@ impl Thumbnails {
                     "jpg"
                 }
             ));
-            let system =
-                crate::features::services::images::thumbnail_decoder::uses_system_thumbnail(
-                    &request,
-                );
-            let bytes = if system {
-                None
-            } else {
-                state_for_io.thumbnails.cached_bytes(&cached)?
-            };
+            let bytes = state_for_io.thumbnails.cached_bytes(&cached)?;
             #[cfg(feature = "media")]
-            let bytes = if !system && bytes.is_none() {
+            let bytes = if bytes.is_none() {
                 plain_libs::media::thumbnails::read_original_thumbnail(
                     &file,
                     metadata.len(),
@@ -436,18 +445,6 @@ impl Thumbnails {
             key,
             cached,
         } = job;
-        let system = super::thumbnail_decoder::uses_system_thumbnail(request);
-        if system {
-            if let Some(bytes) = decode(state, request, true).await? {
-                return Ok(
-                    if fingerprint(request).await?.as_deref() == Some(key.as_str()) {
-                        Some(bytes)
-                    } else {
-                        None
-                    },
-                );
-            }
-        }
         let cached_for_io = cached.clone();
         let thumbnails = state.thumbnails.clone();
         let bytes = tokio::task::spawn_blocking(move || thumbnails.cached_bytes(&cached_for_io))
@@ -462,7 +459,7 @@ impl Thumbnails {
                 },
             );
         }
-        let Some(bytes) = decode(state, request, false).await? else {
+        let Some(bytes) = decode(state, request).await? else {
             return Ok(None);
         };
         if fingerprint(request).await?.as_deref() != Some(key.as_str()) {

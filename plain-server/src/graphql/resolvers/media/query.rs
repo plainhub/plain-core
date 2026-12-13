@@ -195,6 +195,8 @@ pub(crate) async fn library_rows(
         .rows(data_type, &query, sort_by, limit, offset)
         .await
         .map_err(plain_graphql::Error::new)?;
+    ctx.data_unchecked::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()
+        .remember_preview_paths(&rows);
     ctx.data::<Arc<plain_rs::features::services::files::duration_updates::Runtime>>()?
         .enrich(data_type, &mut rows)
         .await

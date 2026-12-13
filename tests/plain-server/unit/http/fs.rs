@@ -2067,3 +2067,7 @@ async fn fs_streams_a_native_video_after_moving_it_to_trash() {
     assert_eq!(removed.status(), StatusCode::FORBIDDEN);
     core.stop_core().await;
 }
+
+#[cfg(feature = "media")]
+#[path = "fs/catalog_thumbnails.rs"]
+mod catalog_thumbnails;

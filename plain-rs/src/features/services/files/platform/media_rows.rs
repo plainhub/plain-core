@@ -1,6 +1,10 @@
 use crate::features::enums::DataType;
 use crate::features::services::files::file_task_media::Identity;
+use crate::features::services::files::links::File;
+use plain_libs::chrono::{DateTime, Utc};
+use plain_libs::serde_json::Value;
 use serde::Deserialize;
+use std::path::Path;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -34,6 +38,64 @@ pub(super) fn identities(facts: plain_libs::serde_json::Value) -> plain_libs::an
             })
         })
         .collect())
+}
+
+#[derive(Clone)]
+pub(super) struct PreviewPath {
+    path: String,
+    size: u64,
+    modified: i64,
+}
+
+impl PreviewPath {
+    fn from_row(row: &Value) -> Option<Self> {
+        let path = row["path"].as_str()?;
+        if !Path::new(path).is_absolute() || path.contains("!zip!/") {
+            return None;
+        }
+        Some(Self {
+            path: path.to_owned(),
+            size: row["size"].as_u64()?,
+            modified: DateTime::parse_from_rfc3339(row["updatedAt"].as_str()?)
+                .ok()?.timestamp(),
+        })
+    }
+}
+
+impl super::FilePlatform {
+    pub fn remember_preview_paths(&self, rows: &[Value]) {
+        if !self.host.uses_system_media_catalog() {
+            return;
+        }
+        let mut paths = self.preview_paths.lock().unwrap();
+        for row in rows {
+            let Some(id) = row["id"].as_str() else { continue };
+            if let Some(path) = PreviewPath::from_row(row) {
+                paths.insert(id.to_owned(), path);
+            } else {
+                paths.remove(id);
+            }
+        }
+    }
+
+    pub(in crate::features::services::files) fn listed_thumbnail(&self, id: &str) -> Option<File> {
+        if !self.host.uses_system_media_catalog() {
+            return None;
+        }
+        let entry = self.preview_paths.lock().unwrap().get(id)?.clone();
+        let path = Path::new(&entry.path);
+        let metadata = path.symlink_metadata().ok()?;
+        if !metadata.is_file() || metadata.len() != entry.size
+            || DateTime::<Utc>::from(metadata.modified().ok()?).timestamp() != entry.modified
+        {
+            return None;
+        }
+        Some(File {
+            name: path.file_name()?.to_str()?.to_owned(),
+            path: entry.path,
+            media_id: id.to_owned(),
+        })
+    }
 }
 
 #[cfg(test)]

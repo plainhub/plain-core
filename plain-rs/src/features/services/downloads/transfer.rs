@@ -38,6 +38,7 @@ async fn input(
             state,
             &id,
             crate::features::services::files::content::Action::Download,
+            None,
         )
         .await?;
         if file.path.starts_with("content://") || file.path.starts_with("ph://") {

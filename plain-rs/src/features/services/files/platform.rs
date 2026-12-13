@@ -14,6 +14,7 @@ use std::{
 };
 
 pub struct FilePlatform {
+    preview_paths: std::sync::Mutex<plain_libs::LruCache<String, media_rows::PreviewPath>>,
     pub photos: super::photo_catalog::PhotoCatalog,
     pub(super) host: Arc<Host>,
     pub(super) db: Arc<Db>,
@@ -99,6 +100,7 @@ impl FilePlatform {
                     .unwrap_or_else(|_| directory.clone()),
                 crate::features::services::backups::restore::reserved,
             ),
+            preview_paths: std::sync::Mutex::new(plain_libs::LruCache::new(4096)),
             photos: super::photo_catalog::PhotoCatalog::default(),
             recent_files: Arc::new(crate::features::recent_files::RecentFiles::new(
                 db.key_values(),

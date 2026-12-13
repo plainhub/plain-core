@@ -143,6 +143,8 @@ mod hashbrown;
 
 #[cfg(feature = "sqlite")]
 mod hashlink;
+#[cfg(feature = "sqlite")]
+pub use hashlink::LruCache;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-runtime"))]
 pub mod http;

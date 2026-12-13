@@ -99,6 +99,8 @@ impl ImagesQuery {
         )
         .await
         .map_err(plain_graphql::Error::new)?;
+        ctx.data_unchecked::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()
+            .remember_preview_paths(&items);
         #[cfg(any(target_os = "ios", test))]
         {
             let state = ctx.data_unchecked::<plain_rs::runtime::Runtime>();

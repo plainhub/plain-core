@@ -62,6 +62,7 @@ pub async fn resolve_native_reference(
         Scope::Session(client_id),
         resource_link::Resource::reference(reference),
         false,
+        None,
     )
     .await?;
     let physical_path = file
@@ -79,16 +80,22 @@ pub async fn resolve(
     state: &CoreRuntime,
     id: &str,
     action: Action,
+    size: Option<super::content::Size>,
 ) -> plain_libs::anyhow::Result<File> {
     let owner = state.clone();
     let id = id.to_owned();
-    let (scope, resource) = tokio::task::spawn_blocking(move || -> plain_libs::anyhow::Result<_> {
+    let (scope, resource, listed) = tokio::task::spawn_blocking(move || -> plain_libs::anyhow::Result<_> {
         let (scope, payload) = resource_link::parse(&id)?;
         let resource = resource_link::open(&scope, &key(&owner, &scope)?, payload)?;
-        Ok((scope, resource))
+        let listed = if size.is_some() && resource.r#type == ResourceType::Media {
+            owner.file_platform.listed_thumbnail(&resource.id)
+        } else {
+            None
+        };
+        Ok((scope, resource, listed))
     })
     .await??;
-    resolve_resource(state, scope, resource, action == Action::Preview).await
+    resolve_resource(state, scope, resource, action == Action::Preview, listed).await
 }
 
 async fn resolve_resource(
@@ -96,8 +103,11 @@ async fn resolve_resource(
     scope: Scope,
     resource: resource_link::Resource,
     preview: bool,
+    listed: Option<File>,
 ) -> plain_libs::anyhow::Result<File> {
-    let media = if resource.r#type == ResourceType::Media {
+    let media = if let Some(file) = listed {
+        file
+    } else if resource.r#type == ResourceType::Media {
         state
             .file_platform
             .resource_media_file(&resource.id)
