@@ -42,61 +42,39 @@ fn explicit(query: &str) -> DomainResult<()> {
 
 pub fn trash(db: &Db, query: &str) -> DomainResult<usize> {
     explicit(query)?;
-    let ids = db.note_ids(query, Some(false))?;
-    Ok(db.notes_set_deleted(&ids, true, &now())?)
+    Ok(db.notes_set_deleted(query, true, &now())?)
 }
 
 pub fn restore(db: &Db, query: &str) -> DomainResult<usize> {
     explicit(query)?;
-    let ids = db.note_ids(query, Some(true))?;
-    Ok(db.notes_set_deleted(&ids, false, &now())?)
+    Ok(db.notes_set_deleted(query, false, &now())?)
 }
 
 pub fn delete(db: &Db, query: &str) -> DomainResult<usize> {
     explicit(query)?;
-    let ids = db.note_ids(query, Some(true))?;
-    Ok(db.notes_delete(&ids)?)
+    Ok(db.notes_delete(query)?)
 }
 
 pub fn save_feed_entries(db: &Db, query: &str) -> DomainResult<Vec<String>> {
     explicit(query)?;
-    let entries = db.feed_entries_list(query, i64::MAX, 0)?;
-    let mut ids = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let content = format!(
-            "# {}\n\n{}",
-            entry.title,
-            if entry.content.is_empty() {
-                &entry.description
-            } else {
-                &entry.content
-            }
-        );
-        db.note_save(&entry.id, &entry.title, &content, &now())?;
-        ids.push(entry.id);
-    }
-    Ok(ids)
+    Ok(db.save_feed_notes(query, &now())?)
 }
 
 pub fn export(db: &Db, query: &str) -> DomainResult<String> {
     let notes = db.notes_list(query, i64::MAX, 0)?;
-    let values: Vec<_> = notes
-        .into_iter()
-        .map(|note| -> DomainResult<plain_libs::serde_json::Value> {
-            let tag_values: Vec<_> = tags::tags_for_key_of_kind(
-                db,
-                &note.id,
-                DataType::Note,
-            )?
-            .into_iter()
-            .map(|tag| plain_libs::serde_json::json!({ "id": tag.id, "name": tag.name, "count": tag.count }))
-            .collect();
-            Ok(
-                plain_libs::serde_json::json!({ "id": note.id, "title": note.title, "content": note.content,
-            "createdAt": note.created_at, "updatedAt": note.updated_at, "tags": tag_values }),
-            )
-        })
-        .collect::<DomainResult<Vec<_>>>()?;
+    let labels: std::collections::HashMap<_,_> = tags::tags_by_type(db, DataType::Note)?.into_iter()
+        .map(|tag| (tag.id.clone(), plain_libs::serde_json::json!({"id":tag.id,"name":tag.name,"count":tag.count}))).collect();
+    let mut by_note = std::collections::HashMap::<_,Vec<_>>::new();
+    let keys: Vec<_> = notes.iter().map(|n| n.id.clone()).collect();
+    for relation in tags::relations_for_keys_of_kind(db,&keys,DataType::Note)? {
+        if let Some(tag) = labels.get(&relation.tag_id) {
+            by_note.entry(relation.target_key).or_default().push(tag);
+        }
+    }
+    let values: Vec<_> = notes.into_iter().map(|note| plain_libs::serde_json::json!({
+        "id": note.id, "title": note.title, "content": note.content, "createdAt": note.created_at,
+        "updatedAt": note.updated_at, "tags": by_note.remove(&note.id).unwrap_or_default()
+    })).collect();
     Ok(plain_libs::serde_json::to_string(&values).map_err(|e| DomainError::Other(e.to_string()))?)
 }
 

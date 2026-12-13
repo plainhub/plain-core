@@ -188,14 +188,8 @@ impl SyncService {
         let mut subscriptions = Vec::new();
         let mut state = self.state.lock().unwrap();
         plain_libs::anyhow::ensure!(!state.stopped, "Feed sync stopped");
-        let feeds = feeds
-            .into_iter()
-            .filter(|feed| !state.deleting.contains(&feed.id))
-            .map(|feed| self.db.feed_get(&feed.id))
-            .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
+        let ids = feeds.into_iter().filter(|feed|!state.deleting.contains(&feed.id)).map(|feed|feed.id).collect::<Vec<_>>();
+        let feeds = self.db.feeds_at_ids(&ids)?;
         plain_libs::anyhow::ensure!(
             !feeds
                 .iter()

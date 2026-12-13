@@ -335,3 +335,17 @@ async fn commits_only_full_successful_batches_and_the_final_partial_batch() {
     );
     core.stop_core().await;
 }
+
+#[test]
+fn thumbnail_updates_use_one_statement_per_batch() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    for i in 0..12 {
+        seed(&db,format!("/media/{i}.jpg"),"2026-10-08T12:00:00.000Z".into(),DataType::Image);
+    }
+    let batch=read_batch(&db,None).unwrap().into_iter().map(|row|(row,Bytes::from_static(&[1;20]))).collect::<Vec<_>>();
+    assert_eq!(batch.len(),12);
+    let (changed,count)=db.count_sql(||write_batch(&db,&batch).unwrap());
+    assert_eq!(changed,[DataType::Image.kind()]);
+    assert!(read_batch(&db,None).unwrap().is_empty());
+    assert!(count<=5,"{count} statements");
+}

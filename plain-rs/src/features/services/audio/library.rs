@@ -76,9 +76,7 @@ impl HostLibrary {
 
     pub fn tracks_by_ids(&mut self, ids: &[String]) -> DomainResult<Vec<AudioTrack>> {
         self.cache_ids(ids)?;
-        ids.iter()
-            .map(|id| crate::features::media::audio::queue::track_by_id(&self.db, id))
-            .collect()
+        crate::features::media::audio::queue::tracks_by_ids(&self.db,ids)
     }
 
     pub fn cache_ids(&mut self, ids: &[String]) -> DomainResult<()> {

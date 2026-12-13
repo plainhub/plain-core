@@ -57,17 +57,17 @@ impl MediaPaths {
             CREATE TEMP TABLE media_path_changes(id TEXT PRIMARY KEY NOT NULL);
             CREATE TEMP TRIGGER media_path_delete AFTER DELETE ON main.files
             WHEN OLD.kind IN ('IMAGE','VIDEO','AUDIO','DOC')
-            BEGIN INSERT OR IGNORE INTO media_path_changes VALUES(OLD.id); END;
+            BEGIN INSERT INTO media_path_changes VALUES(OLD.id) ON CONFLICT(id) DO NOTHING; END;
             CREATE TEMP TRIGGER media_path_insert AFTER INSERT ON main.files
             WHEN NEW.kind IN ('IMAGE','VIDEO','AUDIO','DOC')
-            BEGIN INSERT OR IGNORE INTO media_path_changes VALUES(NEW.id); END;
+            BEGIN INSERT INTO media_path_changes VALUES(NEW.id) ON CONFLICT(id) DO NOTHING; END;
             CREATE TEMP TRIGGER media_path_update AFTER UPDATE ON main.files
             WHEN (OLD.kind IN ('IMAGE','VIDEO','AUDIO','DOC') OR NEW.kind IN ('IMAGE','VIDEO','AUDIO','DOC'))
             AND ((OLD.id,OLD.volume_id,OLD.path,OLD.kind,OLD.missing) IS NOT (NEW.id,NEW.volume_id,NEW.path,NEW.kind,NEW.missing)
                 OR (NEW.volume_id='photos' AND OLD.file_name IS NOT NEW.file_name))
             BEGIN
-                INSERT OR IGNORE INTO media_path_changes VALUES(OLD.id);
-                INSERT OR IGNORE INTO media_path_changes VALUES(NEW.id);
+                INSERT INTO media_path_changes VALUES(OLD.id) ON CONFLICT(id) DO NOTHING;
+                INSERT INTO media_path_changes VALUES(NEW.id) ON CONFLICT(id) DO NOTHING;
             END;",
         )?;
         let files = conn

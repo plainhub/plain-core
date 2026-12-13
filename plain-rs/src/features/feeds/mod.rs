@@ -125,20 +125,11 @@ pub fn import_opml(db: &Db, content: &str) -> DomainResult<()> {
         let fetch_full_content = tag.attr("fetchContent") == Some("true");
         feeds.push((name, url.to_string(), fetch_full_content));
     }
-    for (name, url, fetch_full_content) in feeds {
-        // One malformed outline must not cost the user the rest of the file:
-        // OPML is hand-edited and exported by plenty of other readers.
-        if require_url(&url).is_err() || db.feed_get_by_url(&url)?.is_some() {
-            continue;
-        }
-        db.feed_save(
-            &crate::features::record_id::generate(),
-            &name,
-            &url,
-            fetch_full_content,
-            &now(),
-        )?;
-    }
+    let rows:Vec<_> = feeds.into_iter().filter(|(_,url,_)|require_url(url).is_ok())
+        .map(|(name,url,full)|(crate::features::record_id::generate(),name,url,full)).collect();
+    db.with_conn(|c| c.execute("INSERT INTO feeds(id,name,url,fetch_full_content,created_at,updated_at)
+        SELECT value->>0,value->>1,value->>2,value->>3,?2,?2 FROM json_each(?1) WHERE true
+        ON CONFLICT(url) DO NOTHING", [crate::infrastructure::db::json_param(&rows)?,now()]))?;
     Ok(())
 }
 

@@ -208,13 +208,8 @@ pub fn delete_rows(
     check_table(table)?;
     let tx = conn.unchecked_transaction()?;
     let columns = primary_key(&tx, table)?;
-    let predicate = columns
-        .iter()
-        .map(|name| format!("\"{}\" = ?", name.replace('"', "\"\"")))
-        .collect::<Vec<_>>()
-        .join(" AND ");
-    let mut statement = tx.prepare(&format!("DELETE FROM `{table}` WHERE {predicate}"))?;
-    let mut total = 0;
+    let names = columns.iter().map(|name| format!("\"{}\"",name.replace('"',"\"\""))).collect::<Vec<_>>().join(",");
+    let mut rows = Vec::with_capacity(keys.len());
     for key in keys {
         if key.len() != columns.len() {
             return Err(SqliteBrowseError::Invalid(
@@ -231,9 +226,11 @@ pub fn delete_rows(
                 ))),
             })
             .collect::<Result<Vec<_>>>()?;
-        total += statement.execute(rusqlite::params_from_iter(values))?;
+        rows.push(values);
     }
-    drop(statement);
+    let fields = (0..columns.len()).map(|i|format!("value->>{i}")).collect::<Vec<_>>().join(",");
+    let total = tx.execute(&format!("DELETE FROM `{table}` WHERE ({names}) IN (SELECT {fields} FROM json_each(?))"),
+        [crate::infrastructure::db::json_param(&rows)?])?;
     tx.commit()?;
     Ok(total)
 }

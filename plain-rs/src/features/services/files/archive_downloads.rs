@@ -278,33 +278,23 @@ fn stored_path(directory: &Path, stored: &str) -> PathBuf {
 }
 
 fn app_file_entries(
-    state: &CoreRuntime,
+    db: &crate::infrastructure::db::Db, directory: &Path,
     query: &str,
 ) -> plain_libs::anyhow::Result<Vec<(PathBuf, String)>> {
     let names = crate::features::chat::attachments::app_file_store::file_name_map(
-        &state.db.get_all_chats(),
+        &db.get_all_chats(),
     );
     let files = match query.strip_prefix("ids:") {
-        Some(ids) => {
-            let mut rows = Vec::new();
-            for id in ids.split(',').filter(|id| !id.is_empty()) {
-                if let Some(row) = state
-                    .db
-                    .app_file_get(id.split('.').next().unwrap_or_default())?
-                {
-                    rows.push(row);
-                }
-            }
-            rows
-        }
-        None => state.db.app_file_items(0, i32::MAX, query)?,
+        Some(ids) => db.app_files_by_ids(&ids.split(',').filter(|id|!id.is_empty())
+            .map(|id|id.split('.').next().unwrap_or_default()).collect::<Vec<_>>())?,
+        None => db.app_file_items(0, i32::MAX, query)?,
     };
     Ok(files
         .into_iter()
         .map(|file| {
             let entry_name =
                 crate::features::chat::attachments::app_file_store::display_name(&file, &names);
-            (stored_path(&state.directory, &file.real_path), entry_name)
+            (stored_path(directory, &file.real_path), entry_name)
         })
         .collect())
 }
@@ -439,7 +429,7 @@ async fn zip_items(
     let is_media = data_type.media_type_str().is_some();
     let mut items = match data_type {
         kind if is_media => media_entries(state, kind, &request.query).await,
-        DataType::AppFile => app_file_entries(state, &request.query),
+        DataType::AppFile => app_file_entries(&state.db,&state.directory,&request.query),
         DataType::Package => package_entries(state, &request.query).await,
         DataType::File => Ok(temp_file_entries(state, &request.id)),
         _ => plain_libs::anyhow::bail!("unsupported archive type"),

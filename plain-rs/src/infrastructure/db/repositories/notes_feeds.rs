@@ -282,40 +282,44 @@ impl Db {
         })
     }
 
-    pub fn notes_set_deleted(
-        &self,
-        ids: &[String],
-        deleted: bool,
-        now: &str,
-    ) -> plain_libs::rusqlite::Result<usize> {
+    pub fn notes_set_deleted(&self, query: &str, deleted: bool, now: &str) -> plain_libs::rusqlite::Result<usize> {
+        let (condition, mut values) = filter(query, true, Some(!deleted))?;
+        values.insert(0, Value::Text(now.into()));
+        let time = if deleted { "?1" } else { "NULL" };
+        let sql = format!("UPDATE notes SET deleted_at={time},updated_at=?1 WHERE {condition}");
+        if deleted {
+            self.change_tagged(sql, values, DataType::Note)
+        } else {
+            self.with_conn(|c| c.execute(&sql, params_from_iter(values)))
+        }
+    }
+
+    pub fn notes_delete(&self, query: &str) -> plain_libs::rusqlite::Result<usize> {
+        let (condition, values) = filter(query, true, Some(true))?;
+        self.change_tagged(format!("DELETE FROM notes WHERE {condition}"), values, DataType::Note)
+    }
+
+    fn change_tagged(&self, sql: String, values: Vec<Value>, kind: DataType) -> plain_libs::rusqlite::Result<usize> {
         self.with_conn(|c| {
             let tx = c.unchecked_transaction()?;
-            let mut count = 0;
-            for id in ids {
-                count += tx.execute("UPDATE notes SET deleted_at=?2,updated_at=?3 WHERE id=?1 AND ((?4=1 AND deleted_at IS NULL) OR (?4=0 AND deleted_at IS NOT NULL))", params![id, if deleted { Some(now) } else { None }, now, deleted])?;
-                if deleted {
-                    tx.execute("DELETE FROM tag_relations WHERE target_key=?1 AND tag_id IN (SELECT id FROM tags WHERE type=?2)", params![id, DataType::Note])?;
-                }
-            }
+            let ids = tx.prepare(&format!("{sql} RETURNING id"))?
+                .query_map(params_from_iter(values), |r| r.get::<_,String>(0))?
+                .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+            tx.execute("DELETE FROM tag_relations WHERE target_key IN (SELECT value FROM json_each(?1)) AND tag_id IN (SELECT id FROM tags WHERE type=?2)",
+                params![crate::infrastructure::db::json_param(&ids)?,kind])?;
             tx.commit()?;
-            Ok(count)
+            Ok(ids.len())
         })
     }
 
-    pub fn notes_delete(&self, ids: &[String]) -> plain_libs::rusqlite::Result<usize> {
-        self.with_conn(|c| {
-            let tx = c.unchecked_transaction()?;
-            let mut count = 0;
-            for id in ids {
-                count += tx.execute(
-                    "DELETE FROM notes WHERE id=? AND deleted_at IS NOT NULL",
-                    [id],
-                )?;
-                tx.execute("DELETE FROM tag_relations WHERE target_key=?1 AND tag_id IN (SELECT id FROM tags WHERE type=?2)", params![id, DataType::Note])?;
-            }
-            tx.commit()?;
-            Ok(count)
-        })
+    pub fn save_feed_notes(&self, query: &str, now: &str) -> plain_libs::rusqlite::Result<Vec<String>> {
+        let (condition, mut values) = filter(query, false, None)?;
+        values.insert(0,Value::Text(now.into()));
+        self.with_conn(|c| c.prepare(&format!("INSERT INTO notes(id,title,content,created_at,updated_at)
+            SELECT id,title,'# '||title||char(10,10)||CASE WHEN content='' THEN description ELSE content END,?1,?1
+            FROM feed_entries WHERE {condition} ORDER BY published_at DESC,id DESC
+            ON CONFLICT(id) DO UPDATE SET title=excluded.title,content=excluded.content,updated_at=excluded.updated_at RETURNING id"))?
+            .query_map(params_from_iter(values),|r|r.get(0))?.collect())
     }
 
     pub fn feeds_list(&self) -> plain_libs::rusqlite::Result<Vec<FeedRow>> {
@@ -325,6 +329,12 @@ impl Db {
             ))?;
             stmt.query_map([], feed_from_row)?.collect()
         })
+    }
+
+    pub(crate) fn feeds_at_ids(&self, ids: &[String]) -> plain_libs::rusqlite::Result<Vec<FeedRow>> {
+        self.with_conn(|c| c.prepare("SELECT f.id,f.name,f.url,f.logo,f.fetch_full_content,f.last_sync_at,f.last_error,f.created_at,f.updated_at
+            FROM json_each(?) j CROSS JOIN feeds f ON f.id=j.value ORDER BY j.key")?
+            .query_map([crate::infrastructure::db::json_param(ids)?],feed_from_row)?.collect())
     }
 
     pub fn feed_get(&self, id: &str) -> plain_libs::rusqlite::Result<Option<FeedRow>> {
@@ -453,28 +463,25 @@ impl Db {
         &self,
         entries: &[FeedEntryRow],
     ) -> plain_libs::rusqlite::Result<Vec<FeedEntryRow>> {
-        if entries.is_empty() {
-            return Ok(Vec::new());
-        }
         self.with_conn(|c| {
             let tx = c.unchecked_transaction()?;
             let mut inserted = Vec::new();
-            {
-                let mut insert = tx.prepare("INSERT INTO feed_entries(id,title,url,image,description,author,content,feed_id,source_entry_id,published_at,is_read,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) ON CONFLICT(feed_id,source_entry_id) DO NOTHING")?;
-                let mut read = tx.prepare(&format!("SELECT {ENTRY_COLUMNS} FROM feed_entries WHERE id=?1"))?;
-                for entry in entries {
-                    let count = insert.execute(params![
-                        entry.id, entry.title, entry.url, entry.image, entry.description,
-                        entry.author, entry.content, entry.feed_id, entry.source_entry_id,
-                        plain_libs::utils::dbtime::normalize(&entry.published_at)?, entry.is_read,
-                        plain_libs::utils::dbtime::normalize(&entry.created_at)?,
-                        plain_libs::utils::dbtime::normalize(&entry.updated_at)?,
-                    ])?;
-                    if count > 0 {
-                        inserted.push(read.query_row([&entry.id], entry_from_row)?);
+            let mut stmt = tx.prepare(&format!("INSERT INTO feed_entries({ENTRY_COLUMNS})
+                SELECT value->>'id',value->>'title',value->>'url',value->>'image',value->>'description',value->>'author',value->>'content',
+                    value->>'feed_id',value->>'source_entry_id',value->>'published_at',value->>'is_read',value->>'created_at',value->>'updated_at'
+                FROM json_each(?) WHERE true ON CONFLICT(feed_id,source_entry_id) DO NOTHING RETURNING {ENTRY_COLUMNS}"))?;
+            for batch in entries.chunks(256) {
+                let mut rows = batch.to_vec();
+                for row in &mut rows {
+                    for time in [&mut row.published_at,&mut row.created_at,&mut row.updated_at] {
+                        *time = plain_libs::utils::dbtime::normalize(time)?;
                     }
                 }
+                for row in stmt.query_map([crate::infrastructure::db::json_param(&rows)?], entry_from_row)? {
+                    inserted.push(row?);
+                }
             }
+            drop(stmt);
             tx.commit()?;
             Ok(inserted)
         })
@@ -497,19 +504,6 @@ impl Db {
 
     pub fn feed_entries_delete(&self, query: &str) -> plain_libs::rusqlite::Result<usize> {
         let (where_sql, values) = filter(query, false, None)?;
-        self.with_conn(|c| {
-            let tx = c.unchecked_transaction()?;
-            let mut stmt = tx.prepare(&format!("SELECT id FROM feed_entries WHERE {where_sql}"))?;
-            let ids: Vec<String> = stmt
-                .query_map(params_from_iter(values), |r| r.get(0))?
-                .collect::<plain_libs::rusqlite::Result<_>>()?;
-            drop(stmt);
-            for id in &ids {
-                tx.execute("DELETE FROM tag_relations WHERE target_key=?1 AND tag_id IN (SELECT id FROM tags WHERE type=?2)", params![id, DataType::FeedEntry])?;
-                tx.execute("DELETE FROM feed_entries WHERE id=?", [id])?;
-            }
-            tx.commit()?;
-            Ok(ids.len())
-        })
+        self.change_tagged(format!("DELETE FROM feed_entries WHERE {where_sql}"), values, DataType::FeedEntry)
     }
 }

@@ -203,27 +203,23 @@ fn indexed_time(modified: SystemTime) -> String {
 }
 
 fn write_batch(db: &Db, batch: &[(Candidate, Bytes)]) -> SqlResult<Vec<i32>> {
+    if batch.is_empty() { return Ok(Vec::new()); }
     db.with_conn(|conn| {
-        let tx = conn.unchecked_transaction()?;
-        let mut changed = Vec::with_capacity(2);
-        {
-            let mut statement = tx.prepare_cached(
-                "UPDATE files SET thumb_hash=?1
-                 WHERE id=?2 AND updated_at=?3 AND size_bytes=?4 AND thumb_hash IS NULL
-                 AND kind=?6 AND missing=0 AND indexed=1 AND trashed_at IS NULL
-                 AND EXISTS (SELECT 1 FROM file_catalog WHERE file_id=?2 AND path=?5 AND is_available=1)",
-            )?;
-            for (candidate, hash) in batch {
-                let updated = statement.execute(params![
-                    hash.as_ref(), candidate.id, candidate.modified, candidate.size, candidate.path, candidate.kind
-                ])?;
-                let kind = candidate.kind.data_type().kind();
-                if updated != 0 && !changed.contains(&kind) {
-                    changed.push(kind);
-                }
-            }
+        use plain_libs::rusqlite::{params_from_iter,types::Value};
+        let values = batch.iter().flat_map(|(item,hash)|[
+            Value::Text(item.id.clone()),Value::Blob(hash.to_vec()),Value::Text(item.modified.clone()),
+            Value::Integer(item.size),Value::Text(item.path.clone()),Value::Text(item.kind.as_str().into()),
+        ]);
+        let tuples = vec!["(?,?,?,?,?,?)";batch.len()].join(",");
+        let mut stmt=conn.prepare(&format!("WITH pending(id,hash,modified,size,path,kind) AS (VALUES {tuples})
+            UPDATE files SET thumb_hash=p.hash FROM pending p JOIN file_catalog c ON c.file_id=p.id AND c.path=p.path AND c.is_available=1
+            WHERE files.id=p.id AND files.updated_at=p.modified AND files.size_bytes=p.size AND files.thumb_hash IS NULL
+            AND files.kind=p.kind AND files.missing=0 AND files.indexed=1 AND files.trashed_at IS NULL RETURNING kind"))?;
+        let mut changed=Vec::new();
+        for kind in stmt.query_map(params_from_iter(values),|r|r.get::<_,FileKind>(0))? {
+            let value=kind?.data_type().kind();
+            if !changed.contains(&value) { changed.push(value); }
         }
-        tx.commit()?;
         Ok(changed)
     })
 }

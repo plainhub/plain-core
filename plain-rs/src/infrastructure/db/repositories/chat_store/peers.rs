@@ -41,21 +41,27 @@ pub fn save(db: &Db, rows: &[DPeer], mode: SaveMode) -> Result<()> {
     for row in rows {
         validate(&row.id, &row.created_at, &row.updated_at)?;
     }
-    db.with_conn(|c|->Result<()>{ let tx=c.unchecked_transaction()?;
- for row in rows {
-  let sql=match mode { SaveMode::Insert=>"INSERT INTO peers(id,name,ip,chat_token,signature_public_key,status,port,device_type,manage_token,created_at,updated_at,encryption_public_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)", SaveMode::Update=>"UPDATE peers SET name=?2,ip=?3,chat_token=?4,signature_public_key=?5,status=?6,port=?7,device_type=?8,created_at=?10,updated_at=?11,encryption_public_key=?12 WHERE id=?1",SaveMode::Upsert=>"INSERT INTO peers(id,name,ip,chat_token,signature_public_key,status,port,device_type,manage_token,created_at,updated_at,encryption_public_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(id) DO UPDATE SET name=excluded.name,ip=excluded.ip,chat_token=excluded.chat_token,signature_public_key=excluded.signature_public_key,status=excluded.status,port=excluded.port,device_type=excluded.device_type,updated_at=excluded.updated_at,encryption_public_key=excluded.encryption_public_key" };
-  let changed=tx.execute(sql,params![row.id,row.name,row.ip,key_blob::optional(&row.key)?,key_blob::optional(&row.public_key)?,row.status,row.port,row.device_type,key_blob::optional(&row.token)?,plain_libs::utils::dbtime::normalize(&row.created_at)?,plain_libs::utils::dbtime::normalize(&row.updated_at)?,row.encryption_public_key])?;
-  if changed!=1 { bail!("peers record missing"); }
- } tx.commit()?; Ok(()) })
+    super::save_rows(db,rows,mode,"peers",["id","name","ip","chat_token","signature_public_key","status","port","device_type","manage_token","created_at","updated_at","encryption_public_key"],"peers record missing",|row|Ok([
+        row.id.clone().into(),
+        row.name.clone().into(),
+        row.ip.clone().into(),
+        key_blob::optional(&row.key)?.map(Vec::from).into(),
+        key_blob::optional(&row.public_key)?.map(Vec::from).into(),
+        row.status.to_string().into(),
+        row.port.clone().into(),
+        row.device_type.to_string().into(),
+        key_blob::optional(&row.token)?.map(Vec::from).into(),
+        plain_libs::utils::dbtime::normalize(&row.created_at)?.into(),
+        plain_libs::utils::dbtime::normalize(&row.updated_at)?.into(),
+        row.encryption_public_key.map(Vec::from).into()
+    ]))
 }
 pub fn delete(db: &Db, ids: &[String]) -> Result<usize> {
     db.with_conn(|c| -> Result<usize> {
         let tx = c.unchecked_transaction()?;
-        let mut n = 0;
-        for id in ids {
-            tx.execute("DELETE FROM chat_receipts WHERE peer_id=?1", [id])?;
-            n += tx.execute("DELETE FROM peers WHERE id=?1", [id])?;
-        }
+        let ids = crate::infrastructure::db::json_param(ids)?;
+        tx.execute("DELETE FROM chat_receipts WHERE peer_id IN (SELECT value FROM json_each(?))",[&ids])?;
+        let n = tx.execute("DELETE FROM peers WHERE id IN (SELECT value FROM json_each(?))",[ids])?;
         tx.commit()?;
         Ok(n)
     })

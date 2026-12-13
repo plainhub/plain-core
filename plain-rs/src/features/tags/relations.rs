@@ -16,16 +16,21 @@ pub fn update_relations(
     }
     db.with_conn(|conn| {
         let tx = conn.unchecked_transaction()?;
-        for id in add.iter().chain(remove) {
-            if tag::io::tag_by_id(&tx, id)?.is_none_or(|row| row.kind != kind) {
-                return Err(DomainError::Other("tag type mismatch".into()));
-            }
+        use crate::infrastructure::db::json_param;
+        use plain_libs::rusqlite::params;
+        let adding = json_param(add)?;
+        let valid: i64 = tx.query_row("SELECT count(*) FROM tags WHERE type=?1 AND id IN
+            (SELECT value FROM json_each(?2) UNION ALL SELECT value FROM json_each(?3))",
+            params![kind,adding,json_param(remove)?],|r|r.get(0))?;
+        if valid as usize != add.iter().chain(remove).collect::<std::collections::HashSet<_>>().len() {
+            return Err(DomainError::Other("tag type mismatch".into()));
         }
-        let relations = add
-            .iter()
-            .flat_map(|id| keys.iter().map(move |key| (id.clone(), key.clone())))
-            .collect::<Vec<_>>();
-        tag::io::insert_relations(&tx, &relations)?;
+        if !add.is_empty() {
+            tx.execute("INSERT INTO tag_relations(tag_id,target_key,created_at)
+                SELECT t.value,k.value,?3 FROM json_each(?1) t CROSS JOIN json_each(?2) k WHERE true
+                ON CONFLICT(tag_id,target_key) DO NOTHING",
+                params![adding,json_param(keys)?,plain_libs::utils::dbtime::now_iso_millis()])?;
+        }
         tag::io::remove_relations(&tx, keys, remove)?;
         tx.commit()?;
         Ok(())

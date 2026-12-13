@@ -30,20 +30,23 @@ pub fn save(db: &Db, rows: &[DChat], mode: SaveMode) -> Result<()> {
         validate(&row.id, &row.created_at, &row.updated_at)?;
         validate_content(&row.content)?;
     }
-    db.with_conn(|c|->Result<()>{ let tx=c.unchecked_transaction()?;
- for row in rows {
-  let sql=match mode { SaveMode::Insert=>"INSERT INTO chats(id,from_id,to_id,channel_id,content,status,status_data,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)", SaveMode::Update=>"UPDATE chats SET from_id=?2,to_id=?3,channel_id=?4,content=?5,status=?6,status_data=?7,created_at=?8,updated_at=?9 WHERE id=?1",SaveMode::Upsert=>"INSERT INTO chats(id,from_id,to_id,channel_id,content,status,status_data,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET from_id=excluded.from_id,to_id=excluded.to_id,channel_id=excluded.channel_id,content=excluded.content,status=excluded.status,status_data=excluded.status_data,updated_at=excluded.updated_at" };
-  let changed=tx.execute(sql,params![row.id,row.from_id,row.to_id,row.channel_id.as_deref().filter(|value|!value.is_empty()),row.content,row.status,row.status_data.as_deref().filter(|value|!value.is_empty()),plain_libs::utils::dbtime::normalize(&row.created_at)?,plain_libs::utils::dbtime::normalize(&row.updated_at)?])?;
-  if changed!=1 { bail!("messages record missing"); }
- } tx.commit()?; Ok(()) })
+    super::save_rows(db,rows,mode,"chats",["id","from_id","to_id","channel_id","content","status","status_data","created_at","updated_at"],"messages record missing",|row|Ok([
+        row.id.clone().into(),
+        row.from_id.clone().into(),
+        row.to_id.clone().into(),
+        row.channel_id.as_deref().filter(|value|!value.is_empty()).map(str::to_owned).into(),
+        row.content.clone().into(),
+        row.status.to_string().into(),
+        row.status_data.as_deref().filter(|value|!value.is_empty()).map(str::to_owned).into(),
+        plain_libs::utils::dbtime::normalize(&row.created_at)?.into(),
+        plain_libs::utils::dbtime::normalize(&row.updated_at)?.into()
+    ]))
 }
 pub fn delete(db: &Db, ids: &[String]) -> Result<usize> {
     db.with_conn(|c| -> Result<usize> {
         let tx = c.unchecked_transaction()?;
-        let mut n = 0;
-        for id in ids {
-            n += tx.execute("DELETE FROM chats WHERE id=?1", [id])?;
-        }
+        let ids = crate::infrastructure::db::json_param(ids)?;
+        let n = tx.execute("DELETE FROM chats WHERE id IN (SELECT value FROM json_each(?))",[ids])?;
         tx.commit()?;
         Ok(n)
     })

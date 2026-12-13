@@ -35,20 +35,22 @@ pub fn save(db: &Db, rows: &[DChannel], mode: SaveMode) -> Result<()> {
             bail!("negative channel version");
         }
     }
-    db.with_conn(|c|->Result<()>{ let tx=c.unchecked_transaction()?;
- for row in rows {
-  let sql=match mode { SaveMode::Insert=>"INSERT INTO chat_channels(id,name,owner_id,members,version,status,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)", SaveMode::Update=>"UPDATE chat_channels SET name=?2,owner_id=?3,members=?4,version=?5,status=?6,created_at=?7,updated_at=?8 WHERE id=?1",SaveMode::Upsert=>"INSERT INTO chat_channels(id,name,owner_id,members,version,status,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET name=excluded.name,owner_id=excluded.owner_id,members=excluded.members,version=excluded.version,status=excluded.status,updated_at=excluded.updated_at" };
-  let changed=tx.execute(sql,params![row.id,row.name,row.owner_id.as_deref().filter(|value|!value.is_empty()),row.members,row.version,row.status,plain_libs::utils::dbtime::normalize(&row.created_at)?,plain_libs::utils::dbtime::normalize(&row.updated_at)?])?;
-  if changed!=1 { bail!("channels record missing"); }
- } tx.commit()?; Ok(()) })
+    super::save_rows(db,rows,mode,"chat_channels",["id","name","owner_id","members","version","status","created_at","updated_at"],"channels record missing",|row|Ok([
+        row.id.clone().into(),
+        row.name.clone().into(),
+        row.owner_id.as_deref().filter(|value|!value.is_empty()).map(str::to_owned).into(),
+        row.members.clone().into(),
+        row.version.clone().into(),
+        row.status.to_string().into(),
+        plain_libs::utils::dbtime::normalize(&row.created_at)?.into(),
+        plain_libs::utils::dbtime::normalize(&row.updated_at)?.into()
+    ]))
 }
 pub fn delete(db: &Db, ids: &[String]) -> Result<usize> {
     db.with_conn(|c| -> Result<usize> {
         let tx = c.unchecked_transaction()?;
-        let mut n = 0;
-        for id in ids {
-            n += tx.execute("DELETE FROM chat_channels WHERE id=?1", [id])?;
-        }
+        let ids = crate::infrastructure::db::json_param(ids)?;
+        let n = tx.execute("DELETE FROM chat_channels WHERE id IN (SELECT value FROM json_each(?))",[ids])?;
         tx.commit()?;
         Ok(n)
     })

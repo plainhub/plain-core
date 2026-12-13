@@ -69,12 +69,16 @@ impl Db {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             if replace { tx.execute("DELETE FROM platform_audio_media", [])?; }
-            for row in rows {
-                let Some(id) = row.file_id.as_deref().filter(|id| !id.is_empty()) else { continue; };
-                tx.execute("INSERT INTO platform_audio_media(file_id,path,title,artist,duration_ms,size_bytes,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(file_id) DO UPDATE SET path=excluded.path,title=excluded.title,artist=excluded.artist,duration_ms=excluded.duration_ms,size_bytes=excluded.size_bytes,updated_at=excluded.updated_at",
-                    params![id,row.track.path,row.track.title,row.track.artist,row.track.duration_ms,row.size_bytes,row.updated_at])?;
-                for path in &row.aliases { tx.execute("INSERT INTO platform_audio_aliases(path,file_id) VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET file_id=excluded.file_id",params![path,id])?; }
-            }
+            let tracks: Vec<_> = rows.iter().filter_map(|r| Some((r.file_id.as_ref().filter(|id| !id.is_empty())?,
+                &r.track.path,&r.track.title,&r.track.artist,r.track.duration_ms,r.size_bytes,&r.updated_at))).collect();
+            tx.execute("INSERT INTO platform_audio_media(file_id,path,title,artist,duration_ms,size_bytes,updated_at)
+                SELECT value->>0,value->>1,value->>2,value->>3,value->>4,value->>5,value->>6 FROM json_each(?) WHERE true
+                ON CONFLICT(file_id) DO UPDATE SET path=excluded.path,title=excluded.title,artist=excluded.artist,duration_ms=excluded.duration_ms,size_bytes=excluded.size_bytes,updated_at=excluded.updated_at",
+                [crate::infrastructure::db::json_param(&tracks)?])?;
+            let aliases: Vec<_> = rows.iter().filter_map(|r| r.file_id.as_ref().filter(|id| !id.is_empty()).map(|id| (id,&r.aliases)))
+                .flat_map(|(id,paths)| paths.iter().map(move |path| (path,id))).collect();
+            tx.execute("INSERT INTO platform_audio_aliases(path,file_id) SELECT value->>0,value->>1 FROM json_each(?) WHERE true
+                ON CONFLICT(path) DO UPDATE SET file_id=excluded.file_id",[crate::infrastructure::db::json_param(&aliases)?])?;
             tx.commit()
         })
     }

@@ -309,14 +309,9 @@ impl Db {
                     .iter()
                     .map(|(id, at)| (id, at))
                     .collect::<std::collections::BTreeMap<_, _>>();
-                let transaction = connection.unchecked_transaction()?;
-                for (id, at) in latest {
-                    transaction.execute(
-                        "UPDATE sessions SET last_seen_at=?2 WHERE client_id=?1",
-                        params![id, at],
-                    )?;
-                }
-                transaction.commit()
+                connection.execute("UPDATE sessions SET last_seen_at=j.value FROM json_each(?) j WHERE client_id=j.key",
+                    [crate::infrastructure::db::json_param(&latest)?])?;
+                Ok(())
             };
             let result = if force {
                 batch.flush(write)
@@ -619,47 +614,20 @@ impl Db {
         &self,
         rows: &[TrashedMessageRow],
     ) -> plain_libs::rusqlite::Result<usize> {
-        self.with_conn(|c| {
-            let tx = c.unchecked_transaction()?;
-            let mut inserted = 0;
-            {
-                let mut stmt = tx.prepare(
-                    "INSERT OR IGNORE INTO trashed_sms (message_id, is_mms, trashed_at)
-                     VALUES (?1, ?2, ?3)",
-                )?;
-                for row in rows {
-                    inserted += stmt.execute(params![
-                        row.message_id,
-                        row.is_mms as i64,
-                        plain_libs::utils::dbtime::normalize(&row.trashed_at)?
-                    ])?;
-                }
-            }
-            tx.commit()?;
-            Ok(inserted)
-        })
+        let rows = rows.iter().map(|r| Ok((&r.message_id,r.is_mms,plain_libs::utils::dbtime::normalize(&r.trashed_at)?)))
+            .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+        self.with_conn(|c| c.execute("INSERT OR IGNORE INTO trashed_sms(message_id,is_mms,trashed_at)
+            SELECT value->>0,value->>1,value->>2 FROM json_each(?)",[crate::infrastructure::db::json_param(&rows)?]))
     }
 
     pub fn trashed_message_delete_by_ids(
         &self,
         ids: &[String],
     ) -> plain_libs::rusqlite::Result<usize> {
-        self.with_conn(|c| {
-            let tx = c.unchecked_transaction()?;
-            let mut count = 0;
-            for id in ids {
-                let (message_id, is_mms) = match id.strip_prefix("mms_") {
-                    Some(id) => (id, true),
-                    None => (id.as_str(), false),
-                };
-                count += tx.execute(
-                    "DELETE FROM trashed_sms WHERE message_id=?1 AND is_mms=?2",
-                    params![message_id, is_mms],
-                )?;
-            }
-            tx.commit()?;
-            Ok(count)
-        })
+        let keys: Vec<_> = ids.iter().map(|id| id.strip_prefix("mms_")
+            .map_or((id.as_str(),false),|id| (id,true))).collect();
+        self.with_conn(|c| c.execute("DELETE FROM trashed_sms WHERE (message_id,is_mms) IN
+            (SELECT value->>0,value->>1 FROM json_each(?))",[crate::infrastructure::db::json_param(&keys)?]))
     }
 
     pub fn trashed_message_delete_older_than(

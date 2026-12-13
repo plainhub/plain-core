@@ -141,7 +141,6 @@ fn save_size(db: &Db, path_id: &str, revision: &str, length: i64) -> bool {
 }
 
 fn replace(db: &Db, assets: &[Asset]) -> plain_libs::rusqlite::Result<()> {
-    use plain_libs::rusqlite::params;
     for asset in assets {
         if asset.id.is_empty()
             || asset.id.contains(['\\', '\0'])
@@ -161,16 +160,21 @@ fn replace(db: &Db, assets: &[Asset]) -> plain_libs::rusqlite::Result<()> {
         let tx = conn.unchecked_transaction()?;
         tx.execute("INSERT INTO volumes(id,identity,path,is_available) VALUES('photos','photos','ph://',1) ON CONFLICT(identity) DO UPDATE SET is_available=1", [])?;
         tx.execute("UPDATE files SET missing=1 WHERE volume_id='photos'", [])?;
-        for asset in assets {
-            let created = plain_libs::utils::dbtime::normalize(&asset.created_at).map_err(|_| plain_libs::rusqlite::Error::InvalidQuery)?;
-            let updated = plain_libs::utils::dbtime::normalize(&asset.updated_at).map_err(|_| plain_libs::rusqlite::Error::InvalidQuery)?;
-            let id = format!("{ID_PREFIX}{}", asset.id);
-            let kind = if asset.media_type == 1 { "IMAGE" } else { "VIDEO" };
-            let mime = plain_libs::utils::mime::mime_from_ext(&asset.name);
-            let changed = tx.execute("UPDATE files SET file_name=?3,created_at=?4,taken_at=?4,size_bytes=CASE WHEN updated_at=?5 THEN size_bytes ELSE 0 END,updated_at=?5,width=?6,height=?7,title=?3,favorited=?8,kind=?9,duration_ms=?10,mime_type=?11,missing=0,indexed=1 WHERE id=?1 AND volume_id='photos' AND path=?2", params![id, asset.id, asset.name, created, updated, asset.width, asset.height, asset.favorite, kind, asset.duration_ms, mime])?;
-            if changed == 0 {
-                tx.execute("INSERT INTO files(id,volume_id,path,file_name,kind,size_bytes,created_at,updated_at,width,height,taken_at,title,favorited,duration_ms,mime_type) VALUES(?1,'photos',?2,?3,?9,0,?4,?5,?6,?7,?4,?3,?8,?10,?11)", params![id, asset.id, asset.name, created, updated, asset.width, asset.height, asset.favorite, kind, asset.duration_ms, mime])?;
-            }
+        for batch in assets.chunks(500) {
+            let rows = batch.iter().map(|a| {
+                let created = plain_libs::utils::dbtime::normalize(&a.created_at).map_err(|_| plain_libs::rusqlite::Error::InvalidQuery)?;
+                let updated = plain_libs::utils::dbtime::normalize(&a.updated_at).map_err(|_| plain_libs::rusqlite::Error::InvalidQuery)?;
+                let kind = if a.media_type == 1 { "IMAGE" } else { "VIDEO" };
+                Ok((format!("{ID_PREFIX}{}",a.id),&a.id,&a.name,created,updated,a.width,a.height,a.favorite,kind,a.duration_ms,plain_libs::utils::mime::mime_from_ext(&a.name)))
+            }).collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+            let count=tx.execute("INSERT INTO files(id,volume_id,path,file_name,kind,size_bytes,created_at,updated_at,width,height,taken_at,title,favorited,duration_ms,mime_type)
+                SELECT value->>0,'photos',value->>1,value->>2,value->>8,0,value->>3,value->>4,value->>5,value->>6,value->>3,value->>2,value->>7,value->>9,value->>10 FROM json_each(?) WHERE true
+                ON CONFLICT(id) DO UPDATE SET file_name=excluded.file_name,created_at=excluded.created_at,taken_at=excluded.taken_at,
+                size_bytes=CASE WHEN files.updated_at=excluded.updated_at THEN files.size_bytes ELSE 0 END,
+                updated_at=excluded.updated_at,width=excluded.width,height=excluded.height,title=excluded.title,favorited=excluded.favorited,
+                kind=excluded.kind,duration_ms=excluded.duration_ms,mime_type=excluded.mime_type,missing=0,indexed=1
+                WHERE files.volume_id='photos' AND files.path=excluded.path",[crate::infrastructure::db::json_param(&rows)?])?;
+            if count!=batch.len() { return Err(plain_libs::rusqlite::Error::InvalidQuery); }
         }
         tx.commit()
     })

@@ -41,17 +41,10 @@ pub(crate) mod io {
         .optional()
     }
     pub fn insert_relations(c: &Connection, rels: &[(String, String)]) -> plain_libs::rusqlite::Result<()> {
-        let mut statement=c.prepare("INSERT INTO tag_relations(tag_id,target_key,created_at) VALUES(?1,?2,?3) ON CONFLICT(tag_id,target_key) DO NOTHING")?;
-        for (tag_id, key) in rels {
-            if tag_id.is_empty() || key.is_empty() {
-                continue;
-            }
-            statement.execute(params![
-                tag_id,
-                key,
-                plain_libs::utils::dbtime::now_iso_millis()
-            ])?;
-        }
+        c.execute("INSERT INTO tag_relations(tag_id,target_key,created_at)
+            SELECT value->>0,value->>1,?2 FROM json_each(?1) WHERE value->>0!='' AND value->>1!=''
+            ON CONFLICT(tag_id,target_key) DO NOTHING",
+            params![crate::infrastructure::db::json_param(rels)?,plain_libs::utils::dbtime::now_iso_millis()])?;
         Ok(())
     }
     pub fn remove_relations(
@@ -182,22 +175,6 @@ pub fn remove_relations_for_keys(db: &Db, keys: &[String]) -> plain_libs::rusqli
     })
 }
 
-pub(crate) fn move_file_path(
-    conn: &Connection,
-    source: &str,
-    destination: &str,
-) -> plain_libs::rusqlite::Result<()> {
-    if source == destination {
-        return Ok(());
-    }
-    let kind = DataType::File;
-    conn.execute("INSERT INTO tag_relations(tag_id,target_key,created_at) SELECT tag_id,?1,created_at FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?2) AND target_key=?3 ON CONFLICT(tag_id,target_key) DO UPDATE SET created_at=min(tag_relations.created_at,excluded.created_at)",params![destination,kind,source])?;
-    conn.execute(
-        "DELETE FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1) AND target_key=?2",
-        params![kind, source],
-    )?;
-    Ok(())
-}
 #[cfg(test)]
 #[path = "../../../../../tests/plain-rs/unit/infrastructure/db/repositories/tag.rs"]
 mod tests;

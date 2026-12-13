@@ -8,7 +8,6 @@ use crate::infrastructure::db::Db;
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
 use crate::infrastructure::host::bridge::Host;
-use plain_libs::rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "runtime-media")]
 use std::sync::Arc;
@@ -163,17 +162,12 @@ fn files(
         None
     };
     let rows = db.with_conn(|connection| {
-        let mut statement = connection
-            .prepare("SELECT path,trashed FROM file_catalog WHERE id=?1 AND data_type=?2")?;
-        ids.iter()
-            .map(|id| {
-                statement
-                    .query_row(plain_libs::rusqlite::params![id, kind.kind()], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-                    })
-                    .optional()
-            })
-            .collect::<plain_libs::rusqlite::Result<Vec<_>>>()
+        connection.prepare("SELECT c.path,c.trashed FROM json_each(?1) j
+            LEFT JOIN file_catalog c ON c.id=j.value AND c.data_type=?2 ORDER BY j.key")?
+            .query_map(plain_libs::rusqlite::params![crate::infrastructure::db::json_param(ids)?,kind.kind()],|row|{
+                let path: Option<String> = row.get(0)?;
+                path.map(|path| Ok((path,row.get::<_,bool>(1)?))).transpose()
+            })?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()
     })?;
     let mut outcome = Outcome {
         successful: Vec::new(),

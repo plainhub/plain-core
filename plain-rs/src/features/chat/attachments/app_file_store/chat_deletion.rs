@@ -4,7 +4,7 @@ use plain_libs::rusqlite::{OptionalExtension, params};
 #[cfg(test)]
 use std::fs;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
@@ -94,19 +94,9 @@ fn mutate(
             }
         }
         let rows: Vec<(String, String)> = match &selection {
-            Selection::Ids(ids) => {
-                let mut statement = tx.prepare("SELECT id,content FROM chats WHERE id=?1")?;
-                let mut rows = Vec::new();
-                for id in ids.iter().collect::<BTreeSet<_>>() {
-                    if let Some(row) = statement
-                        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
-                        .optional()?
-                    {
-                        rows.push(row);
-                    }
-                }
-                rows
-            }
+            Selection::Ids(ids) => tx.prepare("SELECT id,content FROM chats WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id")?
+                .query_map([crate::infrastructure::db::json_param(ids)?], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<plain_libs::rusqlite::Result<_>>()?,
             Selection::Peer(id) | Selection::PeerRecord(id) => {
                 if id.is_empty() {
                     bail!("peer id is empty");
@@ -137,9 +127,8 @@ fn mutate(
             }
         }
         super::content_refs::release(&tx, directory, releases, &mut staged)?;
-        for (id, _) in &rows {
-            tx.execute("DELETE FROM chats WHERE id=?1", [id])?;
-        }
+        tx.execute("DELETE FROM chats WHERE id IN (SELECT value FROM json_each(?))",
+            [crate::infrastructure::db::json_param(&rows.iter().map(|r| &r.0).collect::<Vec<_>>())?])?;
         let count = match selection {
             Selection::PeerRecord(id) => {
                 let mut statement = tx.prepare("SELECT members FROM chat_channels")?;

@@ -1,7 +1,7 @@
 use crate::infrastructure::db::Db;
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
-use plain_libs::rusqlite::params;
+use plain_libs::rusqlite::{params_from_iter,types::Value};
 pub struct EmbeddingInput {
     pub id: String,
     pub path: String,
@@ -35,18 +35,15 @@ pub fn save(db: &Db, items: &[EmbeddingInput]) -> DomainResult<()> {
             return Err(DomainError::Other("invalid embedding values".into()));
         }
     }
+    if items.is_empty() { return Ok(()); }
     db.with_conn(|c| {
-        let tx = c.unchecked_transaction()?;
-        {
-            let mut insert = tx.prepare("INSERT INTO image_embeddings (file_id,path,embedding) VALUES (?1,?2,?3) ON CONFLICT(file_id) DO UPDATE SET path=excluded.path,embedding=excluded.embedding")?;
-            let mut blob = Vec::new();
-            for item in items {
-                blob.clear();
-                blob.extend(item.embedding.iter().flat_map(|value| value.to_be_bytes()));
-                insert.execute(params![item.id, item.path, &blob])?;
-            }
-        }
-        tx.commit()?;
+        let values = items.iter().flat_map(|item| [
+            Value::Text(item.id.clone()),Value::Text(item.path.clone()),
+            Value::Blob(item.embedding.iter().flat_map(|v| v.to_be_bytes()).collect()),
+        ]);
+        let rows = vec!["(?,?,?)";items.len()].join(",");
+        c.execute(&format!("INSERT INTO image_embeddings(file_id,path,embedding) VALUES {rows}
+            ON CONFLICT(file_id) DO UPDATE SET path=excluded.path,embedding=excluded.embedding"),params_from_iter(values))?;
         Ok(())
     })
 }

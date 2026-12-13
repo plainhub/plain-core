@@ -91,16 +91,8 @@ fn remount_changes_only_the_volume_root_and_preserves_file_id_and_relative_path(
     };
     let before = db.with_conn(|conn| {
         let tx = conn.unchecked_transaction().unwrap();
-        let id = upsert(
-            &tx,
-            &make(&old),
-            Some(FileKind::File),
-            Some("inode:birth"),
-            Some(10),
-            None,
-            "2026-01-01T00:00:00Z",
-            None,
-        )
+        let id = upsert(&tx,&[FileInput{location:make(&old),kind:Some(FileKind::File),identity:Some("inode:birth".into()),
+            size:Some(10),created:None,updated:"2026-01-01T00:00:00Z".into()}],None).unwrap().pop()
         .unwrap();
         tx.execute("UPDATE files SET favorited=1 WHERE id=?1", [&id])
             .unwrap();
@@ -109,16 +101,8 @@ fn remount_changes_only_the_volume_root_and_preserves_file_id_and_relative_path(
     });
     let after = db.with_conn(|conn| {
         let tx = conn.unchecked_transaction().unwrap();
-        let id = upsert(
-            &tx,
-            &make(&new),
-            Some(FileKind::File),
-            Some("inode:birth"),
-            Some(10),
-            None,
-            "2026-01-01T00:00:00Z",
-            None,
-        )
+        let id = upsert(&tx,&[FileInput{location:make(&new),kind:Some(FileKind::File),identity:Some("inode:birth".into()),
+            size:Some(10),created:None,updated:"2026-01-01T00:00:00Z".into()}],None).unwrap().pop()
         .unwrap();
         tx.commit().unwrap();
         id

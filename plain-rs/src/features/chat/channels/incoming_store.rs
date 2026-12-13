@@ -32,31 +32,33 @@ pub(crate) fn members(raw: &str) -> Result<Vec<ChannelMember>> {
     Ok(plain_libs::serde_json::from_str(raw)?)
 }
 pub(crate) fn ensure_peers(c: &Connection, items: &[MemberSnapshot], actor: &str) -> Result<()> {
+    use plain_libs::rusqlite::{params_from_iter, types::Value};
+    let ids = items.iter().map(|item| &item.peer_id).collect::<Vec<_>>();
+    let existing = c.prepare(&format!("SELECT {PEER_COLS} FROM peers WHERE id IN (SELECT value FROM json_each(?))"))?
+        .query_map([crate::infrastructure::db::json_param(&ids)?], row_to_peer)?
+        .map(|row| row.map(|peer| (peer.id.clone(), peer))).collect::<plain_libs::rusqlite::Result<std::collections::HashMap<_,_>>>()?;
+    let now = now_iso();
+    let mut rows = Vec::<[Value; 10]>::new();
     for item in items {
         let signature = peer_store::signature_key(&item.signature_public_key)?;
         let encryption = peer_store::encryption_key(&item.encryption_public_key)?;
-        if item.peer_id == actor {
-            continue;
-        }
-        if let Some(existing) = peer(c, &item.peer_id)? {
-            peer_store::verify_identity(&existing, &signature, &encryption)
+        if item.peer_id == actor { continue; }
+        if let Some(peer) = existing.get(&item.peer_id) {
+            peer_store::verify_identity(peer, &signature, &encryption)
                 .map_err(|_| plain_libs::anyhow::anyhow!("Channel member identity changed"))?;
-            c.execute(
-                "UPDATE peers SET signature_public_key=?2,encryption_public_key=?3 WHERE id=?1 AND (signature_public_key IS NULL OR encryption_public_key IS NULL)",
-                params![item.peer_id, signature, encryption],
-            )?;
-            continue;
+            if !peer.public_key.is_empty() && peer.encryption_public_key.is_some() { continue; }
         }
-        let now = now_iso();
-        let device_type = item
-            .device_type
-            .unwrap_or(crate::features::chat::enums::DeviceType::Unknown);
-        if c.execute(
-            "INSERT INTO peers(id,name,ip,signature_public_key,encryption_public_key,status,port,device_type,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
-            params![item.peer_id,item.name.as_deref().unwrap_or_default(),item.ip.as_deref().unwrap_or_default(),signature,encryption,PeerStatus::Channel,item.port,device_type,now],
-        )? != 1 {
-            bail!("Member peer insert failed");
-        }
+        let device = item.device_type.unwrap_or(crate::features::chat::enums::DeviceType::Unknown);
+        rows.push([item.peer_id.clone().into(), item.name.clone().unwrap_or_default().into(), item.ip.clone().unwrap_or_default().into(),
+            signature.to_vec().into(), encryption.to_vec().into(), PeerStatus::Channel.to_string().into(),
+            item.port.clone().into(), device.to_string().into(), now.clone().into(), now.clone().into()]);
+    }
+    for batch in rows.chunks(99) {
+        let values = vec!["(?,?,?,?,?,?,?,?,?,?)"; batch.len()].join(",");
+        let sql = format!("INSERT INTO peers(id,name,ip,signature_public_key,encryption_public_key,status,port,device_type,created_at,updated_at)
+            VALUES {values} ON CONFLICT(id) DO UPDATE SET signature_public_key=excluded.signature_public_key,encryption_public_key=excluded.encryption_public_key");
+        let params = batch.iter().flatten();
+        if c.execute(&sql, params_from_iter(params))? != batch.len() { bail!("Member peer insert failed"); }
     }
     Ok(())
 }

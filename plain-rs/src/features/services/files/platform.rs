@@ -630,11 +630,11 @@ impl FilePlatform {
         }
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || {
+            let mut missing = Vec::new();
             for path in paths {
-                if !Path::new(&path).try_exists()? {
-                    db.forget_media_file(&path)?;
-                }
+                if !Path::new(&path).try_exists()? { missing.push(path); }
             }
+            db.forget_media_files(&missing,false)?;
             Ok::<(), plain_libs::anyhow::Error>(())
         })
         .await?

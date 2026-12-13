@@ -40,9 +40,9 @@ pub fn add_bookmarks(
                 continue;
             }
             let row = bookmark::DBookmark::new(&url, group_id);
-            bookmark::insert_bookmark_with_conn(&tx, &row)?;
             added.push(row);
         }
+        bookmark::insert_bookmarks(&tx,&added)?;
         tx.commit()?;
         Ok(added)
     })
@@ -94,7 +94,8 @@ pub fn import_bookmarks(db: &Db, html: &str) -> Result<i32> {
                 groups.entry(name).or_insert(id);
             }
         }
-        let mut count = 0;
+        let mut added = Vec::new();
+        let mut new_groups = Vec::new();
         for (url, title, group) in entries {
             if !urls.insert(url.clone()) {
                 continue;
@@ -105,17 +106,18 @@ pub fn import_bookmarks(db: &Db, html: &str) -> Result<i32> {
                 Some(id.clone())
             } else {
                 let created = bookmark::DBookmarkGroup::new(&group);
-                bookmark::insert_bookmark_group_with_conn(&tx, &created)?;
-                groups.insert(group, created.id.clone());
-                Some(created.id)
+                groups.insert(group.clone(), created.id.clone());
+                new_groups.push(created);
+                groups.get(&group).cloned()
             };
             let mut row = bookmark::DBookmark::new(&url, group_id.as_deref());
             if !title.is_empty() {
                 row.title = title;
             }
-            bookmark::insert_bookmark_with_conn(&tx, &row)?;
-            count += 1;
+            added.push(row);
         }
+        bookmark::insert_groups(&tx,&new_groups)?;
+        let count = bookmark::insert_bookmarks(&tx,&added)? as i32;
         tx.commit()?;
         Ok::<_, plain_libs::rusqlite::Error>(count)
     })

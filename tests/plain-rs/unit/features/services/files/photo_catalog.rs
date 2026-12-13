@@ -296,3 +296,17 @@ async fn photo_list_measures_exact_sizes_in_background_and_discards_old_results(
     assert_eq!(read_rows()[0].size_bytes, 5678);
     core.stop_core().await;
 }
+
+#[test]
+fn photo_replacement_batches_catalog_writes() {
+    let run = |n| {
+        let db=Db::open(std::path::Path::new(":memory:")).unwrap();
+        let assets:Vec<_>=(0..n).map(|i|Asset{id:i.to_string(),name:format!("{i}.jpg"),media_type:1,
+            duration_ms:0,width:1,height:1,created_at:"2026-01-01T00:00:00Z".into(),updated_at:"2026-01-01T00:00:00Z".into(),favorite:false}).collect();
+        let first=db.count_sql(||replace(&db,&assets).unwrap()).1;
+        let second=db.count_sql(||replace(&db,&assets).unwrap()).1;
+        assert_eq!(db.with_conn(|c|c.query_row("SELECT count(*) FROM files WHERE missing=0",[],|r|r.get::<_,i32>(0))).unwrap(),n);
+        (first,second)
+    };
+    assert_eq!(run(1),run(12));
+}

@@ -1,12 +1,24 @@
 use plain_libs::anyhow::{Result, bail};
-use plain_libs::rusqlite::{OptionalExtension, Transaction, params};
+use plain_libs::rusqlite::{Transaction, params};
 use plain_libs::serde_json::Value;
+use crate::infrastructure::db::json_param;
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
-const USED_REFS: &str = "SELECT count(*) FROM chats c,json_tree(c.content) j WHERE j.type='text' AND json_extract(c.content,'$.type')='MESSAGE' AND ((j.key='uri' AND j.path GLOB '$.value.items[[]*].attachment') OR (j.key='image' AND j.path GLOB '$.value.linkPreviews[[]*]')) AND substr(j.atom,1,4)='fid:' AND (CASE WHEN instr(substr(j.atom,5),'.')=0 THEN substr(j.atom,5) ELSE substr(j.atom,5,instr(substr(j.atom,5),'.')-1) END)=?1";
+const USED_REFS: &str = "SELECT (CASE WHEN instr(substr(j.atom,5),'.')=0 THEN substr(j.atom,5) ELSE substr(j.atom,5,instr(substr(j.atom,5),'.')-1) END) AS file_key,count(*) FROM chats c,json_tree(c.content) j WHERE j.type='text' AND json_extract(c.content,'$.type')='MESSAGE' AND ((j.key='uri' AND j.path GLOB '$.value.items[[]*].attachment') OR (j.key='image' AND j.path GLOB '$.value.linkPreviews[[]*]')) AND substr(j.atom,1,4)='fid:' AND file_key IN (SELECT key FROM json_each(?1)) GROUP BY file_key";
+fn references(tx: &Transaction<'_>, ids: &BTreeMap<String,i64>) -> Result<BTreeMap<String,(i64,i64)>> {
+    let keys = json_param(ids)?;
+    let mut counts = tx.prepare("SELECT id,ref_count FROM app_files WHERE id IN (SELECT key FROM json_each(?))")?
+        .query_map([&keys], |r| Ok((r.get::<_,String>(0)?,(r.get::<_,i64>(1)?,0))))?
+        .collect::<plain_libs::rusqlite::Result<BTreeMap<_,_>>>()?;
+    for row in tx.prepare(USED_REFS)?.query_map([keys],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))? {
+        let (id, used) = row?;
+        if let Some(pair) = counts.get_mut(&id) { pair.1 = used; }
+    }
+    Ok(counts)
+}
 pub fn collect(content: &Value) -> BTreeMap<String, i64> {
     let mut refs = BTreeMap::new();
     if content["type"] != "MESSAGE" {
@@ -28,14 +40,11 @@ pub fn collect(content: &Value) -> BTreeMap<String, i64> {
     refs
 }
 pub fn claim(tx: &Transaction<'_>, additions: BTreeMap<String, i64>) -> Result<()> {
+    if additions.is_empty() { return Ok(()); }
+    let counts = references(tx,&additions)?;
+    let mut updates = BTreeMap::new();
     for (id, count) in additions {
-        let refs: i64 = tx
-            .query_row("SELECT ref_count FROM app_files WHERE id=?1", [&id], |r| {
-                r.get(0)
-            })
-            .optional()?
-            .ok_or_else(|| plain_libs::anyhow::anyhow!("Unknown app file reference"))?;
-        let used: i64 = tx.query_row(USED_REFS,[&id],|r|r.get(0))?;
+        let &(refs,used) = counts.get(&id).ok_or_else(|| plain_libs::anyhow::anyhow!("Unknown app file reference"))?;
         let reserved = refs
             .checked_sub(used)
             .filter(|n| *n >= 0)
@@ -45,12 +54,11 @@ pub fn claim(tx: &Transaction<'_>, additions: BTreeMap<String, i64>) -> Result<(
             .checked_add(extra)
             .filter(|n| *n <= i64::from(i32::MAX))
             .ok_or_else(|| plain_libs::anyhow::anyhow!("App file reference count overflow"))?;
-        if extra > 0 {
-            tx.execute(
-                "UPDATE app_files SET ref_count=?2,updated_at=?3 WHERE id=?1",
-                params![id, next, crate::infrastructure::db::now_iso()],
-            )?;
-        }
+        if extra > 0 { updates.insert(id,next); }
+    }
+    if !updates.is_empty() {
+        tx.execute("UPDATE app_files SET ref_count=j.value,updated_at=?2 FROM json_each(?1) j WHERE app_files.id=j.key",
+            params![json_param(&updates)?,crate::infrastructure::db::now_iso()])?;
     }
     Ok(())
 }
@@ -60,23 +68,14 @@ pub fn release(
     releases: BTreeMap<String, i64>,
     staged: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<()> {
-    for (id, count) in releases {
-        let file: Option<(String, i64)> = tx
-            .query_row(
-                "SELECT real_path,ref_count FROM app_files WHERE id=?1",
-                [&id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let Some((relative, refs)) = file else {
-            continue;
-        };
-        if refs > count {
-            tx.execute(
-                "UPDATE app_files SET ref_count=ref_count-?1,updated_at=?2 WHERE id=?3",
-                params![count, crate::infrastructure::db::now_iso(), id],
-            )?;
-        } else {
+    if releases.is_empty() { return Ok(()); }
+    let changes = json_param(&releases)?;
+    let mut removed = Vec::new();
+    {
+        let mut stmt = tx.prepare("SELECT app_files.id,real_path FROM json_each(?) j JOIN app_files ON app_files.id=j.key WHERE ref_count<=j.value ORDER BY j.key")?;
+        for row in stmt.query_map([&changes],|r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
+            let (id,relative) = row?;
+            removed.push(id);
             let path = crate::features::chat::attachments::app_file_store::owned_path(
                 directory, &relative,
             )?;
@@ -93,9 +92,11 @@ pub fn release(
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
-            tx.execute("DELETE FROM app_files WHERE id=?1", [&id])?;
         }
     }
+    tx.execute("DELETE FROM app_files WHERE id IN (SELECT value FROM json_each(?))",[json_param(&removed)?])?;
+    tx.execute("UPDATE app_files SET ref_count=ref_count-j.value,updated_at=?2 FROM json_each(?1) j WHERE app_files.id=j.key",
+        params![changes,crate::infrastructure::db::now_iso()])?;
     Ok(())
 }
 pub fn finish<T>(result: Result<T>, staged: Vec<(PathBuf, PathBuf)>) -> Result<T> {
@@ -135,15 +136,15 @@ pub fn release_unbound(
     directory: &Path,
     imports: BTreeMap<String, i64>,
 ) -> Result<()> {
+    if imports.is_empty() { return Ok(()); }
     let _files = db.app_files_lock()?;
     let mut staged = vec![];
     let result=db.with_conn(|c| -> Result<()> {
         let tx=c.unchecked_transaction()?;
         let mut releases=BTreeMap::new();
+        let counts = references(&tx,&imports)?;
         for (id,count) in imports {
-            let refs: Option<i64>=tx.query_row("SELECT ref_count FROM app_files WHERE id=?1",[&id],|r|r.get(0)).optional()?;
-            let Some(refs)=refs else { continue };
-            let used:i64=tx.query_row(USED_REFS,[&id],|r|r.get(0))?;
+            let Some(&(refs,used))=counts.get(&id) else {continue};
             let count=count.min(refs.saturating_sub(used)).max(0);
             if count>0 { releases.insert(id,count); }
         }

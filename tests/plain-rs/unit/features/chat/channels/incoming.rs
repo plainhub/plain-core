@@ -327,3 +327,18 @@ fn roster_rejects_weak_signing_key_without_saving_member_or_channel() {
     assert!(stored(&db).is_none());
     assert!(peers::get(&db, "weak-identity").unwrap().is_none());
 }
+
+#[cfg(feature = "library")]
+#[test]
+fn invite_batches_member_identity_checks_and_writes() {
+    let invite = |n| {
+        let db = db();
+        let mut state = state(1);
+        state.members.extend((0..n).map(|i| member(&format!("member-{i}"), MemberStatus::Joined)));
+        sign(&mut state);
+        let (_, count) = db.count_sql(|| receive(&db, "guest", "owner", "channel", Notification::Invite(state)).unwrap());
+        assert_eq!(peers::all(&db).unwrap().len(), n + 1);
+        count
+    };
+    assert_eq!(invite(1), invite(12));
+}

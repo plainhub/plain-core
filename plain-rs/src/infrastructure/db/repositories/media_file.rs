@@ -89,21 +89,29 @@ impl Db {
             ),
         >,
     ) -> plain_libs::rusqlite::Result<Vec<MediaFileRow>> {
-        let inputs = files
-            .into_iter()
-            .map(|(file, available, identity)| {
-                Ok((file, available, identity, super::files::locate(&file.path)?))
-            })
-            .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+        use crate::infrastructure::db::json_param;
+        use plain_libs::utils::dbtime::normalize;
+        let mut inputs = Vec::new();
+        let mut metadata = Vec::new();
+        for (file,a,identity) in files {
+            inputs.push(super::files::FileInput{ location:super::files::locate(&file.path)?,kind:Some(kind(file.data_type)?),
+                identity:identity.map(str::to_owned),size:Some(file.size_bytes),created:Some(normalize(&file.created_at)?),updated:normalize(&file.updated_at)? });
+            metadata.push((a.tags,&file.title,&file.artist,&file.album,&file.album_artist,a.duration,file.duration_ms,a.dimensions,
+                file.width,file.height,a.rotation,file.rotation,a.taken_at,file.taken_at.as_deref().map(normalize).transpose()?));
+        }
         self.with_conn(|conn| {
             let tx=conn.unchecked_transaction()?;
-            let mut rows=Vec::with_capacity(inputs.len());
-            for (file,available,identity,location) in inputs {
-                let id=super::files::upsert(&tx,&location,Some(kind(file.data_type)?),identity,Some(file.size_bytes),Some(&plain_libs::utils::dbtime::normalize(&file.created_at)?),&plain_libs::utils::dbtime::normalize(&file.updated_at)?,None)?;
-                tx.execute("UPDATE files SET title=CASE WHEN ?1 THEN ?2 ELSE title END,artist=CASE WHEN ?1 THEN ?3 ELSE artist END,album=CASE WHEN ?1 THEN ?4 ELSE album END,album_artist=CASE WHEN ?1 THEN ?5 ELSE album_artist END,duration_ms=CASE WHEN ?6 THEN ?7 ELSE duration_ms END,width=CASE WHEN ?8 THEN ?9 ELSE width END,height=CASE WHEN ?8 THEN ?10 ELSE height END,rotation=CASE WHEN ?11 THEN ?12 ELSE rotation END,taken_at=CASE WHEN ?13 THEN ?14 ELSE taken_at END WHERE id=?15",
-                    params![available.tags,file.title,file.artist,file.album,file.album_artist,available.duration,file.duration_ms,available.dimensions,file.width,file.height,available.rotation,file.rotation,available.taken_at,file.taken_at.as_deref().map(plain_libs::utils::dbtime::normalize).transpose()?,id])?;
-                rows.push(tx.query_row(&format!("SELECT {COLUMNS} FROM {SOURCE} WHERE file_id=?1"),[id],from_row)?);
-            }
+            let ids=super::files::upsert(&tx,&inputs,None)?;
+            let rows = ids.iter().zip(metadata).collect::<Vec<_>>();
+            tx.execute("UPDATE files SET title=CASE WHEN j.value->1->>0 THEN j.value->1->>1 ELSE title END,
+                artist=CASE WHEN j.value->1->>0 THEN j.value->1->>2 ELSE artist END,album=CASE WHEN j.value->1->>0 THEN j.value->1->>3 ELSE album END,
+                album_artist=CASE WHEN j.value->1->>0 THEN j.value->1->>4 ELSE album_artist END,duration_ms=CASE WHEN j.value->1->>5 THEN j.value->1->>6 ELSE duration_ms END,
+                width=CASE WHEN j.value->1->>7 THEN j.value->1->>8 ELSE width END,height=CASE WHEN j.value->1->>7 THEN j.value->1->>9 ELSE height END,
+                rotation=CASE WHEN j.value->1->>10 THEN j.value->1->>11 ELSE rotation END,taken_at=CASE WHEN j.value->1->>12 THEN j.value->1->>13 ELSE taken_at END
+                FROM json_each(?) j WHERE files.id=j.value->>0",[json_param(&rows)?])?;
+            let fields = COLUMNS.split(',').map(|c|format!("f.{c}")).collect::<Vec<_>>().join(",");
+            let rows = tx.prepare(&format!("SELECT {fields} FROM json_each(?) j CROSS JOIN {SOURCE} f ON f.id=j.value ORDER BY j.key"))?
+                .query_map([json_param(&ids)?],from_row)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
             tx.commit()?;
             Ok(rows)
         })
@@ -129,35 +137,23 @@ impl Db {
         self.forget_media_file_types(path).map(|types| types.len())
     }
     pub fn forget_media_file_types(&self, path: &str) -> plain_libs::rusqlite::Result<Vec<i32>> {
-        self.forget_media_path_rows(path, false)
+        self.forget_media_files(&[path.to_owned()],false)
     }
     pub fn forget_media_path_types(&self, path: &str) -> plain_libs::rusqlite::Result<Vec<i32>> {
-        self.forget_media_path_rows(path, true)
+        self.forget_media_files(&[path.to_owned()],true)
     }
 
-    fn forget_media_path_rows(&self, path: &str, recursive: bool) -> plain_libs::rusqlite::Result<Vec<i32>> {
-        if path.is_empty() {
-            return Ok(Vec::new());
-        }
-        let location = super::files::locate(path)?;
-        let path = location
-            .path
-            .to_str()
-            .ok_or(plain_libs::rusqlite::Error::InvalidQuery)?;
+    pub(crate) fn forget_media_files(&self, paths:&[String], recursive:bool) -> plain_libs::rusqlite::Result<Vec<i32>> {
+        let paths = paths.iter().filter(|p|!p.is_empty()).map(|path| {
+            super::files::locate(path)?.path.into_os_string().into_string().map_err(|_|plain_libs::rusqlite::Error::InvalidQuery)
+        }).collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+        if paths.is_empty() { return Ok(Vec::new()); }
         self.audio_transaction(|tx, state| {
-            let rows = if recursive {
-                super::files::catalog_under_path(tx, path)?
-            } else {
-                super::files::catalog_at_paths(tx, &[path.to_owned()])?
-            };
-            let mut types = Vec::new();
-            for row in rows.into_iter().filter(|row| !row.missing) {
-                tx.execute("UPDATE files SET missing=1 WHERE id=?1", [&row.id])?;
-                if state.current_file_id.as_deref() == Some(row.id.as_str()) {
-                    state.select("")?;
-                }
-                types.push(row.data_type);
-            }
+            let rows = if recursive { super::files::catalog_under_path(tx,&paths[0])? }
+                else { super::files::catalog_at_paths(tx,&paths)? };
+            let (ids,types):(Vec<_>,Vec<_>)=rows.into_iter().filter(|r|!r.missing).map(|r|(r.id,r.data_type)).unzip();
+            if state.current_file_id.as_ref().is_some_and(|id|ids.contains(id)) { state.select("")?; }
+            tx.execute("UPDATE files SET missing=1 WHERE id IN (SELECT value FROM json_each(?))",[crate::infrastructure::db::json_param(&ids)?])?;
             Ok(types)
         }).map_err(|error|match error {
             crate::infrastructure::error::DomainError::Sqlite(error)=>error,

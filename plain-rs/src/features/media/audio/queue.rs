@@ -1,6 +1,6 @@
 use crate::infrastructure::db::audio_queue::io;
 use crate::infrastructure::error::DomainError;
-use plain_libs::rusqlite::OptionalExtension;
+use crate::infrastructure::db::json_param;
 use std::collections::HashSet;
 
 use crate::infrastructure::db::Db;
@@ -134,87 +134,31 @@ fn enqueue_with_selection(
         }
     }
     transaction(db, |c, state| {
-        enqueue_conn(c, items, play_next)?;
-        if select_if_idle && state.playback.path.is_empty() {
-            for item in items {
-                if let Some(track) = io::audio_by_path(c, &item.path)? {
-                    io::save_current(c, &track.path, state)?;
+        let resolved = io::resolve_tracks(c,items,!play_next)?;
+        let mut seen = HashSet::new();
+        if play_next {
+            let mut queued = io::all_queue_items(c)?;
+            let mut incoming: Vec<_> = resolved.into_iter().rev().flatten().filter(|t|seen.insert(t.path.clone()))
+                .map(|t| QueueItem{file_id:t.file_id.unwrap(),path:t.path,sort_order:0,title:t.title,artist:t.artist,duration_ms:t.duration_ms}).collect();
+            incoming.reverse();
+            incoming.extend(queued.drain(..).filter(|q|!seen.contains(&q.path)));
+            io::replace_queue_items(c,&incoming)?;
+        } else {
+            let ids: Vec<_> = resolved.iter().flatten().filter_map(|t|t.file_id.as_ref()).collect();
+            let start: i64 = c.query_row("SELECT COALESCE(MAX(sort_order),-1)+1 FROM audio_queue_items",[],|r|r.get(0))?;
+            c.execute("INSERT INTO audio_queue_items(file_id,sort_order)
+                SELECT j.value,?2+row_number() OVER (ORDER BY min(j.key))-1 FROM json_each(?1) j
+                LEFT JOIN audio_queue_items q ON q.file_id=j.value WHERE q.file_id IS NULL GROUP BY j.value",
+                plain_libs::rusqlite::params![json_param(&ids)?,start])?;
+            if select_if_idle && state.playback.path.is_empty() {
+                if let Some(track) = resolved.iter().flatten().next() {
+                    io::save_current(c,&track.path,state)?;
                     state.select(&track.path)?;
-                    break;
                 }
             }
         }
         Ok(())
     })
-}
-
-pub(crate) fn enqueue_conn(
-    c: &plain_libs::rusqlite::Connection,
-    items: &[AudioTrack],
-    play_next: bool,
-) -> DomainResult<()> {
-    if !play_next {
-        let mut order: i64 = c.query_row(
-            "SELECT COALESCE(MAX(sort_order),-1)+1 FROM audio_queue_items",
-            [],
-            |row| row.get(0),
-        )?;
-        for track in items {
-            let resolved = if let Some(id) = &track.file_id {
-                let path: Option<String> = c
-                    .query_row(
-                        "SELECT path FROM audio_media WHERE file_id=?1",
-                        [id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                path.map(|path| io::audio_by_path(c, &path))
-                    .transpose()?
-                    .flatten()
-            } else {
-                io::audio_by_path(c, &track.path)?
-            };
-            if let Some(id) = resolved.and_then(|track| track.file_id) {
-                if c.execute(
-                    "INSERT OR IGNORE INTO audio_queue_items(file_id,sort_order) VALUES(?1,?2)",
-                    plain_libs::rusqlite::params![id, order],
-                )? > 0
-                {
-                    order += 1;
-                }
-            }
-        }
-        return Ok(());
-    }
-    let mut queued = io::all_queue_items(c)?;
-    let mut incoming = Vec::new();
-    let mut seen = HashSet::new();
-    for item in items.iter().rev() {
-        let Some(item) = io::audio_by_path(c, &item.path)? else {
-            continue;
-        };
-        if !seen.insert(item.path.clone()) {
-            continue;
-        }
-        incoming.push(QueueItem {
-            file_id: item.file_id.clone().unwrap(),
-            path: item.path.clone(),
-            sort_order: 0,
-            title: item.title.clone(),
-            artist: item.artist.clone(),
-            duration_ms: item.duration_ms,
-        });
-    }
-    incoming.reverse();
-    queued.retain(|q| !seen.contains(&q.path));
-    if play_next {
-        incoming.extend(queued);
-        queued = incoming;
-    } else {
-        queued.extend(incoming);
-    }
-    io::replace_queue_items(c, &queued)?;
-    Ok(())
 }
 
 pub fn remove_queued(db: &Db, file_id: &str) -> DomainResult<bool> {
@@ -234,9 +178,8 @@ pub fn reorder_queued(db: &Db, file_ids: &[String]) -> DomainResult<()> {
             .prepare("SELECT file_id FROM audio_queue_items ORDER BY sort_order,file_id")?
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-        if file_ids
-            .iter()
-            .any(|id| !seen.insert(id.clone()) || !exists.contains(id))
+        let known = exists.iter().collect::<HashSet<_>>();
+        if file_ids.iter().any(|id| !seen.insert(id.clone()) || !known.contains(id))
         {
             return Err(DomainError::Other("invalid queue media IDs".into()));
         }
@@ -244,12 +187,8 @@ pub fn reorder_queued(db: &Db, file_ids: &[String]) -> DomainResult<()> {
             .iter()
             .cloned()
             .chain(exists.into_iter().filter(|id| !seen.contains(id)));
-        for (order, id) in ordered.enumerate() {
-            c.execute(
-                "UPDATE audio_queue_items SET sort_order=?1 WHERE file_id=?2",
-                plain_libs::rusqlite::params![order as i64, id],
-            )?;
-        }
+        c.execute("UPDATE audio_queue_items SET sort_order=j.key FROM json_each(?) j WHERE file_id=j.value",
+            [json_param(&ordered.collect::<Vec<_>>())?])?;
         Ok(())
     })
 }
@@ -337,8 +276,8 @@ pub fn replace_queue(
     transaction(db, |connection, state| {
         let mut seen = HashSet::new();
         let mut queued = Vec::new();
-        for item in items {
-            let track = io::audio_by_path(connection, &item.path)?
+        for (item,track) in items.iter().zip(io::resolve_tracks(connection,items,false)?) {
+            let track = track
                 .ok_or_else(|| DomainError::Other("audio track unavailable".into()))?;
             if item
                 .file_id
@@ -480,19 +419,12 @@ fn matches_fields(track: &AudioTrack, fields: &[plain_libs::utils::search_dsl::F
     })
 }
 
+pub fn tracks_by_ids(db: &Db, ids: &[String]) -> DomainResult<Vec<AudioTrack>> {
+    let tracks = db.with_conn(|c| io::tracks_by_ids(c,ids))?;
+    ids.iter().map(|id| tracks.get(id).cloned().ok_or_else(|| DomainError::Other("audio not found".into()))).collect()
+}
 pub fn track_by_id(db: &Db, file_id: &str) -> DomainResult<AudioTrack> {
-    db.with_conn(|c| {
-        c.query_row(
-            "SELECT path FROM audio_media WHERE file_id=?1",
-            [file_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-    })?
-    .map(|path| db.with_conn(|c| io::audio_by_path(c, &path)))
-    .transpose()?
-    .flatten()
-    .ok_or_else(|| DomainError::Other("audio not found".into()))
+    Ok(tracks_by_ids(db,&[file_id.to_owned()])?.remove(0))
 }
 
 pub fn playlists(db: &Db) -> DomainResult<Vec<(Playlist, usize)>> {
@@ -554,32 +486,14 @@ pub fn add_playlist_items(db: &Db, playlist_id: &str, items: &[AudioTrack]) -> D
         let mut pl = io::playlist_by_id(c, playlist_id)?
             .ok_or_else(|| DomainError::Other("playlist not found".into()))?;
         let existing = io::playlist_items(c, playlist_id)?;
-        let mut next = existing.last().map(|i| i.sort_order + 1).unwrap_or(0);
+        let next = existing.last().map(|i| i.sort_order + 1).unwrap_or(0);
         let mut paths: HashSet<String> = existing.into_iter().map(|i| i.audio_path).collect();
-        let mut added = 0;
         let now = now_iso_millis();
-        for a in items {
-            let Some(a) = io::audio_by_path(c, &a.path)? else {
-                continue;
-            };
-            if !paths.insert(a.path.clone()) {
-                continue;
-            }
-            let row = PlaylistItem {
-                file_id: a.file_id.clone().unwrap(),
-                id: crate::features::record_id::generate(),
-                playlist_id: playlist_id.into(),
-                audio_path: a.path.clone(),
-                title: a.title.clone(),
-                artist: a.artist.clone(),
-                duration_ms: a.duration_ms,
-                sort_order: next,
-                added_at: now.clone(),
-            };
-            io::insert_playlist_item(c, &row)?;
-            next += 1;
-            added += 1;
-        }
+        let rows: Vec<_> = io::resolve_tracks(c,items,false)?.into_iter().flatten()
+            .filter(|t| paths.insert(t.path.clone())).map(|t| (crate::features::record_id::generate(),t.file_id.unwrap())).collect();
+        let added = c.execute("INSERT INTO audio_playlist_items(id,playlist_id,file_id,sort_order,added_at)
+            SELECT value->>0,?2,value->>1,?3+key,?4 FROM json_each(?1)",
+            plain_libs::rusqlite::params![json_param(&rows)?,playlist_id,next,now])?;
         pl.updated_at = now;
         io::update_playlist(c, &pl)?;
         Ok(added)
@@ -641,15 +555,10 @@ pub fn remove_playlist_query(db: &Db, playlist_id: &str, query: &str) -> DomainR
         return Err(crate::features::media::audio::error::AudioQueueErrorCode::BulkQueryRequired.into());
     }
     transaction(db, |c, _| {
-        let mut count = 0;
-        for row in io::playlist_items(c, playlist_id)? {
-            if explicit_all || matches_fields(&AudioTrack::from(&row), &fields) {
-                count += c.execute(
-                    "DELETE FROM audio_playlist_items WHERE playlist_id=?1 AND file_id=?2",
-                    plain_libs::rusqlite::params![playlist_id, row.file_id],
-                )?;
-            }
-        }
+        let ids: Vec<_> = io::playlist_items(c,playlist_id)?.into_iter()
+            .filter(|row| explicit_all || matches_fields(&AudioTrack::from(row),&fields)).map(|row|row.file_id).collect();
+        let count = c.execute("DELETE FROM audio_playlist_items WHERE playlist_id=?1 AND file_id IN (SELECT value FROM json_each(?2))",
+            plain_libs::rusqlite::params![playlist_id,json_param(&ids)?])?;
         if count > 0 {
             c.execute(
                 "UPDATE audio_playlists SET updated_at=?1 WHERE id=?2",
@@ -733,9 +642,9 @@ pub fn sorted_playlist_item_records_page(
 
 pub fn remove_playlist_items(db: &Db, playlist_id: &str, paths: &[String]) -> DomainResult<()> {
     transaction(db, |c, _| {
-        for path in paths {
-            io::remove_playlist_item(c, playlist_id, path)?;
-        }
+        let ids = io::audio_ids_for_paths(c,paths)?;
+        c.execute("DELETE FROM audio_playlist_items WHERE playlist_id=?1 AND file_id IN (SELECT value FROM json_each(?2))",
+            plain_libs::rusqlite::params![playlist_id,json_param(&ids)?])?;
         if let Some(mut pl) = io::playlist_by_id(c, playlist_id)? {
             pl.updated_at = now_iso_millis();
             io::update_playlist(c, &pl)?;

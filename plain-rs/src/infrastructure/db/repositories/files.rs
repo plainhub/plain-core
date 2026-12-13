@@ -1,4 +1,4 @@
-use crate::infrastructure::db::Db;
+use crate::infrastructure::db::{Db,json_param};
 use crate::infrastructure::db::FileKind;
 use crate::infrastructure::db::FileRow;
 use crate::infrastructure::db::VolumeRow;
@@ -109,28 +109,51 @@ pub(crate) fn available_location(path: &Path) -> plain_libs::rusqlite::Result<Op
     }
 }
 
-fn root_is_current(conn: &Connection, id: &str, old: &Volume) -> plain_libs::rusqlite::Result<bool> {
-    let Some(current) = available_location(&old.path)? else {
-        return Ok(false);
-    };
-    if current.volume == *old {
-        return Ok(true);
+fn current_roots(conn: &Connection, volumes: &[(&str,&Volume)]) -> plain_libs::rusqlite::Result<HashMap<String,bool>> {
+    let mut facts = HashMap::new();
+    let mut check = HashMap::new();
+    for &(id, old) in volumes {
+        let current = available_location(&old.path)?;
+        let same = current.as_ref().is_some_and(|location| location.volume == *old);
+        facts.insert(id.to_owned(),same);
+        if !same && current.is_some() { check.insert(id,old); }
     }
-    let mut paths = conn.prepare("SELECT path FROM files WHERE volume_id=?1 ORDER BY id")?;
-    for path in paths.query_map([id], |row| row.get::<_, String>(0))? {
-        if available_location(&old.path.join(path?))?
-            .is_some_and(|location| location.volume == *old)
-        {
-            return Ok(true);
+    if !check.is_empty() {
+        let mut stmt = conn.prepare("SELECT volume_id,path FROM files WHERE volume_id IN (SELECT value FROM json_each(?)) ORDER BY volume_id,id")?;
+        for row in stmt.query_map([json_param(&check.keys().collect::<Vec<_>>())?], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
+            let (id,path) = row?;
+            if let Some(old) = check.get(id.as_str()) && available_location(&old.path.join(path))?.is_some_and(|l| l.volume == **old) {
+                check.remove(id.as_str());
+                facts.insert(id,true);
+                if check.is_empty() { break; }
+            }
         }
     }
-    Ok(false)
+    Ok(facts)
 }
 
-pub(crate) fn bind_volume(
-    conn: &Connection,
-    location: &Location,
-) -> plain_libs::rusqlite::Result<(String, String)> {
+#[derive(Default)]
+pub(crate) struct VolumeBindings(HashMap<(String,std::path::PathBuf),(String,std::path::PathBuf)>);
+
+impl VolumeBindings {
+    pub fn bind(&mut self, conn: &Connection, location: &Location) -> plain_libs::rusqlite::Result<(String,String)> {
+        let key = (location.volume.identity.clone(),location.volume.path.clone());
+        if let Some((id,root)) = self.0.get(&key) && let Ok(path) = location.path.strip_prefix(root) {
+            return Ok((id.clone(),relative_path(path)?));
+        }
+        let (id,root) = bind_root(conn,location)?;
+        let relative = relative_path(location.path.strip_prefix(&root).map_err(sql_error)?)?;
+        self.0.insert(key,(id.clone(),root));
+        Ok((id,relative))
+    }
+}
+
+pub(crate) fn bind_volume(conn: &Connection, location: &Location) -> plain_libs::rusqlite::Result<(String,String)> {
+    let (id,root) = bind_root(conn,location)?;
+    Ok((id,relative_path(location.path.strip_prefix(root).map_err(sql_error)?)?))
+}
+
+fn bind_root(conn: &Connection, location: &Location) -> plain_libs::rusqlite::Result<(String,std::path::PathBuf)> {
     let existing: Option<(String, String)> = conn
         .query_row(
             "SELECT id,path FROM volumes WHERE identity=?1",
@@ -144,11 +167,10 @@ pub(crate) fn bind_volume(
             identity: location.volume.identity.clone(),
             path: path.into(),
         };
-        let root = if old.path == *candidate {
+        let current = old.path == *candidate || current_roots(conn, &[(&id,&old)])?[&id];
+        let root = if current && location.path.starts_with(&old.path) {
             old.path
-        } else if root_is_current(conn, &id, &old)? && location.path.starts_with(&old.path) {
-            old.path
-        } else if old.path.starts_with(candidate) && root_is_current(conn, &id, &old)? {
+        } else if old.path.starts_with(candidate) && current {
             let prefix = relative_path(old.path.strip_prefix(candidate).map_err(sql_error)?)?;
             let (included, excluded): (String, String) = conn.query_row(
                 "SELECT included_dirs,excluded_dirs FROM volumes WHERE id=?1",
@@ -196,104 +218,108 @@ pub(crate) fn bind_volume(
         )?;
         (id, candidate.clone())
     };
-    Ok((
-        id,
-        relative_path(location.path.strip_prefix(root).map_err(sql_error)?)?,
-    ))
+    Ok((id,root))
 }
 
-pub(crate) fn upsert(
-    conn: &Connection,
-    location: &Location,
-    kind: Option<FileKind>,
-    identity: Option<&str>,
-    size: Option<i64>,
-    created: Option<&str>,
-    updated: &str,
-    scan_id: Option<&str>,
-) -> plain_libs::rusqlite::Result<String> {
-    let (volume_id, path) = bind_volume(conn, location)?;
-    let existing: Option<(String, Option<String>)> = conn
-        .query_row(
-            "SELECT id,file_identity FROM files WHERE volume_id=?1 AND path=?2 AND missing=0",
-            params![volume_id, path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let mut id = None;
-    if let Some((existing_id, old_identity)) = existing {
-        if let (Some(old), Some(new)) = (old_identity.as_deref(), identity) {
-            if old != new {
-                conn.execute("UPDATE files SET missing=1 WHERE id=?1", [existing_id])?;
-            } else {
-                id = Some(existing_id);
-            }
-        } else {
-            id = Some(existing_id);
-        }
+pub(super) struct FileInput {
+    pub location: Location,
+    pub kind: Option<FileKind>,
+    pub identity: Option<String>,
+    pub size: Option<i64>,
+    pub created: Option<String>,
+    pub updated: String,
+}
+
+pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], scan: Option<&str>) -> plain_libs::rusqlite::Result<Vec<String>> {
+    let mut volumes = VolumeBindings::default();
+    let mut keys = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let (volume,path) = volumes.bind(conn,&input.location)?;
+        keys.push((volume,path,&input.identity));
     }
-    if id.is_none() {
-        if let Some(identity) = identity {
-            let candidates = conn.prepare("SELECT id,path FROM files WHERE volume_id=?1 AND file_identity=?2 AND trashed_at IS NULL")?
-                .query_map(params![volume_id,identity], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
-                .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-            if let [(candidate_id, candidate_path)] = candidates.as_slice() {
-                let root: String = conn.query_row(
-                    "SELECT path FROM volumes WHERE id=?1",
-                    [&volume_id],
-                    |row| row.get(0),
-                )?;
-                if candidate_path == &path {
-                    id = Some(candidate_id.clone());
-                } else {
-                    match std::fs::symlink_metadata(Path::new(&root).join(candidate_path)) {
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            id = Some(candidate_id.clone())
-                        }
-                        Err(error) => return Err(sql_error(error)),
-                        Ok(_) => {}
+    let encoded = json_param(&keys)?;
+    let mut active = HashMap::new();
+    let mut candidates = HashMap::new();
+    let mut stmt = conn.prepare("SELECT j.key,f.id,f.file_identity,f.kind FROM json_each(?) j CROSS JOIN files f
+        ON f.volume_id=j.value->>0 AND f.path=j.value->>1 AND f.missing=0")?;
+    for row in stmt.query_map([&encoded],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,FileKind>(3)?)))? {
+        let (i,id,identity,kind) = row?;
+        active.insert(i,(id,identity,kind));
+    }
+    let mut stmt = conn.prepare("SELECT j.key,f.id,f.path,v.path,f.kind FROM json_each(?) j CROSS JOIN files f
+        ON f.volume_id=j.value->>0 AND f.file_identity=j.value->>2 JOIN volumes v ON v.id=f.volume_id WHERE f.trashed_at IS NULL")?;
+    for row in stmt.query_map([encoded],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,FileKind>(4)?)))? {
+        let (i,id,path,root,kind) = row?;
+        candidates.entry(i).and_modify(|entry| *entry=None).or_insert(Some((id,path,root,kind)));
+    }
+    let mut replaced = Vec::new();
+    let mut moved = Vec::new();
+    let mut rows = Vec::with_capacity(inputs.len());
+    let mut assigned = HashMap::new();
+    let mut used = std::collections::HashSet::new();
+    for (i,(input,(volume,path,identity))) in inputs.iter().zip(&keys).enumerate() {
+        let mut kind = input.kind;
+        let mut id = assigned.get(&(volume,path)).cloned().map(|(id,previous)| { kind=kind.or(previous); id });
+        if id.is_none() && let Some((existing,old,previous)) = active.remove(&i) {
+            if old.is_some() && identity.is_some() && &old!=*identity { replaced.push(existing); }
+            else { id=Some(existing); kind.get_or_insert(previous); }
+        }
+        if id.is_none() && let Some(Some((candidate,old,root,previous))) = candidates.remove(&i) && !used.contains(&candidate) {
+            if old==*path { id=Some(candidate); }
+            else {
+                let source = Path::new(&root).join(old);
+                match std::fs::symlink_metadata(&source) {
+                    Err(e) if e.kind()==std::io::ErrorKind::NotFound => {
+                        moved.push((candidate.clone(),path_text(&source)?,path_text(&input.location.path)?));
+                        id=Some(candidate);
                     }
+                    Err(e) => return Err(sql_error(e)),
+                    Ok(_) => (),
                 }
             }
+            if id.is_some() { kind.get_or_insert(previous); }
         }
+        let id = id.unwrap_or_else(crate::features::record_id::generate);
+        assigned.insert((volume,path),(id.clone(),kind));
+        used.insert(id.clone());
+        let name = input.location.path.file_name().and_then(|n|n.to_str()).unwrap_or("");
+        let mime = match (input.kind,plain_libs::utils::mime::mime_from_ext(name)) {
+            (Some(FileKind::Directory),_) => None,
+            (Some(FileKind::File),"video/mp2t") => Some("application/octet-stream"),
+            (Some(FileKind::Audio),"video/mp4") => Some("audio/mp4"),
+            (_,mime) => Some(mime),
+        };
+        rows.push((id,volume,path,name,kind,identity,input.size,&input.created,&input.updated,mime));
     }
-    let name = location
-        .path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    let mime = (kind != Some(FileKind::Directory)).then(|| {
-        match (kind, plain_libs::utils::mime::mime_from_ext(name)) {
-            (Some(FileKind::File), "video/mp2t") => "application/octet-stream",
-            (Some(FileKind::Audio), "video/mp4") => "audio/mp4",
-            (_, mime) => mime,
-        }
-    });
-    if let Some(id) = id {
-        let source: String = conn.query_row(
-            "SELECT path FROM file_catalog WHERE file_id=?1",
-            [&id],
-            |row| row.get(0),
-        )?;
-        let destination = path_text(&location.path)?;
-        super::tag::move_file_path(conn, &source, &destination)?;
-        if source != destination {
-            conn.execute(
-                "UPDATE image_embeddings SET path=?1 WHERE file_id=?2",
-                params![destination, id],
-            )?;
-        }
-        conn.execute("UPDATE files SET path=?1,file_name=?2,kind=COALESCE(?3,kind),file_identity=COALESCE(?4,file_identity),size_bytes=COALESCE(?5,size_bytes),created_at=COALESCE(created_at,?6),updated_at=?7,missing=0,indexed=1,mime_type=?8,last_seen_scan_id=COALESCE(?10,last_seen_scan_id),
-thumb_hash=CASE WHEN updated_at IS NOT ?7 OR size_bytes IS NOT COALESCE(?5,size_bytes)
-OR kind IS NOT COALESCE(?3,kind) OR path IS NOT ?1 OR file_identity IS NOT COALESCE(?4,file_identity) THEN NULL ELSE thumb_hash END WHERE id=?9",
-            params![path,name,kind,identity,size,created,updated,mime,id,scan_id])?;
-        Ok(id)
-    } else {
-        let id = crate::features::record_id::generate();
-        conn.execute("INSERT INTO files(id,volume_id,path,file_name,kind,file_identity,size_bytes,created_at,updated_at,mime_type,last_seen_scan_id) VALUES(?1,?2,?3,?4,COALESCE(?5,'FILE'),?6,?7,?8,?9,?10,?11)",
-            params![id,volume_id,path,name,kind,identity,size,created,updated,mime,scan_id])?;
-        Ok(id)
+    if !replaced.is_empty() {
+        conn.execute("UPDATE files SET missing=1 WHERE id IN (SELECT value FROM json_each(?))",[json_param(&replaced)?])?;
     }
+    let path_update = if moved.is_empty() { "" } else {
+        move_references(conn,&moved)?;
+        "path=excluded.path,"
+    };
+    conn.execute(&format!("INSERT INTO files(id,volume_id,path,file_name,kind,file_identity,size_bytes,created_at,updated_at,mime_type,last_seen_scan_id)
+        SELECT value->>0,value->>1,value->>2,value->>3,coalesce(value->>4,'FILE'),value->>5,value->>6,value->>7,value->>8,value->>9,?2 FROM json_each(?1) WHERE true
+        ON CONFLICT(id) DO UPDATE SET {path_update}file_name=excluded.file_name,kind=excluded.kind,
+        file_identity=coalesce(excluded.file_identity,files.file_identity),size_bytes=coalesce(excluded.size_bytes,files.size_bytes),
+        created_at=coalesce(files.created_at,excluded.created_at),updated_at=excluded.updated_at,missing=0,indexed=1,
+        mime_type=excluded.mime_type,last_seen_scan_id=coalesce(excluded.last_seen_scan_id,files.last_seen_scan_id),
+        thumb_hash=CASE WHEN files.updated_at IS NOT excluded.updated_at OR files.size_bytes IS NOT coalesce(excluded.size_bytes,files.size_bytes)
+        OR files.kind IS NOT excluded.kind OR files.path IS NOT excluded.path OR files.file_identity IS NOT coalesce(excluded.file_identity,files.file_identity)
+        THEN NULL ELSE files.thumb_hash END"),params![json_param(&rows)?,scan])?;
+    Ok(rows.into_iter().map(|r|r.0).collect())
+}
+
+fn move_references(conn:&Connection, moved:&[(String,String,String)]) -> plain_libs::rusqlite::Result<()> {
+    let json = json_param(moved)?;
+    conn.execute("INSERT INTO tag_relations(tag_id,target_key,created_at)
+        SELECT r.tag_id,j.value->>2,r.created_at FROM json_each(?) j JOIN tag_relations r ON r.target_key=j.value->>1
+        JOIN tags t ON t.id=r.tag_id WHERE t.type='FILE' AND j.value->>1!=j.value->>2
+        ON CONFLICT(tag_id,target_key) DO UPDATE SET created_at=min(tag_relations.created_at,excluded.created_at)",[&json])?;
+    conn.execute("DELETE FROM tag_relations WHERE target_key IN (SELECT value->>1 FROM json_each(?) WHERE value->>1!=value->>2)
+        AND tag_id IN (SELECT id FROM tags WHERE type='FILE')",[&json])?;
+    conn.execute("UPDATE image_embeddings SET path=j.value->>2 FROM json_each(?) j WHERE file_id=j.value->>0",[json])?;
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -379,6 +405,9 @@ fn change_paths(
     let mut rows = catalog_under_path(conn, &source_key)?;
     rows.sort_unstable_by(|left, right| left.id.cmp(&right.id));
     let now = plain_libs::utils::dbtime::now_iso_millis();
+    let mut volumes = VolumeBindings::default();
+    let mut moved = Vec::new();
+    let mut updates = Vec::new();
     for row in rows.iter().filter(|row| !row.missing) {
         let id = &row.id;
         let absolute = &row.path;
@@ -391,7 +420,7 @@ fn change_paths(
             Path::new(destination).join(suffix)
         };
         let location = locate(target.to_str().ok_or(plain_libs::rusqlite::Error::InvalidQuery)?)?;
-        let (volume_id, path) = bind_volume(conn, &location)?;
+        let (volume_id, path) = volumes.bind(conn, &location)?;
         let identity = if std::fs::symlink_metadata(&target)
             .map_err(sql_error)?
             .file_type()
@@ -405,17 +434,19 @@ fn change_paths(
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(plain_libs::rusqlite::Error::InvalidQuery)?;
-        super::tag::move_file_path(conn, absolute, &path_text(&location.path)?)?;
-        conn.execute(
-            "UPDATE files SET missing=1 WHERE volume_id=?1 AND path=?2 AND id<>?3 AND missing=0",
-            params![volume_id, path, id],
-        )?;
-        conn.execute("UPDATE files SET original_path=CASE WHEN ?1='TRASH' THEN path WHEN ?1='RESTORE' THEN NULL ELSE original_path END,trashed_at=CASE WHEN ?1='TRASH' THEN ?2 WHEN ?1='RESTORE' THEN NULL ELSE trashed_at END,volume_id=?3,path=?4,file_name=CASE WHEN ?1='TRASH' THEN file_name ELSE ?5 END,file_identity=?6,missing=0 WHERE id=?7",
-            params![match change { PathChange::Move=>"MOVE",PathChange::Trash=>"TRASH",PathChange::Restore=>"RESTORE" },now,volume_id,path,name,identity,id])?;
-        conn.execute(
-            "UPDATE image_embeddings SET path=?1 WHERE file_id=?2",
-            params![path_text(&location.path)?, id],
-        )?;
+        moved.push((id.clone(),absolute.clone(),path_text(&location.path)?));
+        updates.push((id,volume_id,path,name.to_owned(),identity));
+    }
+    if !updates.is_empty() {
+        move_references(conn,&moved)?;
+        let values = json_param(&updates)?;
+        conn.execute("UPDATE files SET missing=1 WHERE id IN (SELECT f.id FROM json_each(?) j
+            CROSS JOIN files f ON f.volume_id=j.value->>1 AND f.path=j.value->>2 WHERE f.id!=j.value->>0 AND f.missing=0)",[&values])?;
+        conn.execute("UPDATE files SET original_path=CASE ?1 WHEN 'TRASH' THEN files.path WHEN 'RESTORE' THEN NULL ELSE original_path END,
+            trashed_at=CASE ?1 WHEN 'TRASH' THEN ?2 WHEN 'RESTORE' THEN NULL ELSE trashed_at END,
+            volume_id=j.value->>1,path=j.value->>2,file_name=CASE WHEN ?1='TRASH' THEN file_name ELSE j.value->>3 END,
+            file_identity=j.value->>4,missing=0 FROM json_each(?3) j WHERE files.id=j.value->>0",
+            params![match change { PathChange::Move=>"MOVE",PathChange::Trash=>"TRASH",PathChange::Restore=>"RESTORE" },now,values])?;
     }
     Ok(PathUpdate::Individual(rows))
 }
@@ -430,10 +461,8 @@ impl Db {
             if rows.iter().any(|row| state.current_file_id.as_deref() == Some(row.id.as_str())) {
                 state.select("")?;
             }
-            let mut update = tx.prepare_cached("UPDATE files SET missing=1 WHERE id=?1")?;
-            for row in rows {
-                update.execute([row.id])?;
-            }
+            tx.execute("UPDATE files SET missing=1 WHERE id IN (SELECT value FROM json_each(?))",
+                [json_param(&rows.into_iter().map(|r|r.id).collect::<Vec<_>>())?])?;
             Ok(())
         })
     }
@@ -452,38 +481,36 @@ impl Db {
                 let volumes = connection.prepare("SELECT id,path FROM volumes WHERE instr(path,'://')=0")?
                     .query_map([], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?
                     .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-                let fields = "id,COALESCE(original_path,path),indexed,kind";
-                let mut subtree = connection.prepare(&format!("SELECT {fields} FROM files WHERE volume_id=?1 AND path=?2 UNION ALL SELECT {fields} FROM files WHERE volume_id=?1 AND path>=?3 AND path<?4"))?;
-                let mut volume_rows = connection.prepare(&format!("SELECT {fields} FROM files WHERE volume_id=?1"))?;
-                let mut changes = std::collections::BTreeMap::new();
+                let mut roots = Vec::new();
                 for path in paths {
                     let path = plain_libs::utils::file_path::index_text(path);
-                    for (volume_id, volume_path) in &volumes {
-                        let root = volume_path.trim_end_matches('/');
-                        let prefix = format!("{root}/");
-                        let relative = if path == root { Some("") } else { path.strip_prefix(&prefix) };
-                        let rows = if relative == Some("") || root.strip_prefix(&path).is_some_and(|suffix| suffix.starts_with('/')) || (path == "/" && root.starts_with('/')) {
-                            volume_rows.query_map([volume_id], read_row)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?
-                        } else if let Some(relative) = relative {
-                            subtree.query_map(params![volume_id,relative,format!("{relative}/"),format!("{relative}0")], read_row)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?
-                        } else { continue; };
-                        for (id, relative, indexed, kind) in rows {
-                            let absolute = if relative.is_empty() { volume_path.clone() } else { format!("{root}/{relative}") };
-                            changes.insert(id, (absolute,indexed,kind));
+                    for (id, volume) in &volumes {
+                        let root = volume.trim_end_matches('/');
+                        if path == root || root.starts_with(&format!("{}/",path.trim_end_matches('/'))) {
+                            roots.push((id,None));
+                        } else if let Some(relative) = path.strip_prefix(&format!("{root}/")) {
+                            roots.push((id,Some(relative.to_owned())));
                         }
                     }
                 }
-                changes.into_iter().map(|(id,(path,indexed,kind))|(id,path,indexed,kind)).collect::<Vec<_>>()
+                let rows = "SELECT c.file_id,COALESCE(c.original_path,c.path),c.indexed,c.kind FROM json_each(?1) j
+                    CROSS JOIN file_catalog c ON c.volume_id=j.value->>0";
+                connection.prepare(&format!("{rows} WHERE j.value->>1 IS NULL
+                    UNION {rows} WHERE c.relative_path=j.value->>1
+                    UNION {rows} WHERE c.relative_path>=(j.value->>1)||'/' AND c.relative_path<(j.value->>1)||'0'"))?
+                    .query_map([json_param(&roots)?],read_row)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?
             } else {
                 connection.prepare("SELECT file_id,COALESCE(original_path,path),indexed,kind FROM file_catalog WHERE instr(path,'://')=0")?
                     .query_map([],read_row)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?
             };
-            let tx = connection.unchecked_transaction()?;
-            for (id, path, indexed, kind) in changes {
-                let visible = scope.contains_entry(Path::new(&path), kind == FileKind::Directory);
-                if visible != indexed { tx.execute("UPDATE files SET indexed=?1 WHERE id=?2", params![visible,id])?; }
+            let changed: Vec<_> = changes.into_iter().filter_map(|(id,path,indexed,kind)| {
+                (scope.contains_entry(Path::new(&path), kind == FileKind::Directory) != indexed).then_some(id)
+            }).collect();
+            if !changed.is_empty() {
+                connection.execute("UPDATE files SET indexed=NOT indexed WHERE id IN (SELECT value FROM json_each(?))",
+                    [crate::infrastructure::db::json_param(&changed)?])?;
             }
-            tx.commit()
+            Ok(())
         })
     }
 
@@ -501,18 +528,10 @@ impl Db {
                     ))
                 })?
                 .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-            let facts = volumes
-                .iter()
-                .map(|(id, volume)| Ok((id, root_is_current(conn, id, volume)?)))
-                .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-            let tx = conn.unchecked_transaction()?;
-            for (id, available) in facts {
-                tx.execute(
-                    "UPDATE volumes SET is_available=?1 WHERE id=?2 AND is_available<>?1",
-                    params![available, id],
-                )?;
-            }
-            tx.commit()
+            let facts = current_roots(conn,&volumes.iter().map(|(id,v)|(id.as_str(),v)).collect::<Vec<_>>())?;
+            conn.execute("UPDATE volumes SET is_available=j.value FROM json_each(?) j
+                WHERE volumes.id=j.key AND is_available<>j.value",[json_param(&facts)?])?;
+            Ok(())
         })
     }
     pub fn prepare_file_path_change(
@@ -684,13 +703,8 @@ impl Db {
         self.record_file_path_inputs(
             paths.iter().map(|path| (path.as_str(), file_kind)),
             None,
-            |conn, id| {
-                conn.query_row(
-                    &format!("SELECT {COLUMNS} FROM files WHERE id=?1"),
-                    [id],
-                    from_row,
-                )
-            },
+            |conn, ids| conn.prepare(&format!("SELECT {} FROM json_each(?) j CROSS JOIN files f ON f.id=j.value ORDER BY j.key",COLUMNS.split(',').map(|c|format!("f.{c}")).collect::<Vec<_>>().join(",")))?
+                .query_map([json_param(ids)?],from_row)?.collect(),
         )
     }
 
@@ -713,8 +727,8 @@ impl Db {
         &self,
         paths: impl Iterator<Item = (&'a str, Option<FileKind>)>,
         scan_id: Option<&str>,
-        read: impl Fn(&Connection, String) -> plain_libs::rusqlite::Result<T>,
-    ) -> plain_libs::rusqlite::Result<Vec<T>> {
+        read: impl Fn(&Connection, &[String]) -> plain_libs::rusqlite::Result<T>,
+    ) -> plain_libs::rusqlite::Result<T> {
         let facts = paths
             .map(|(path, file_kind)| {
                 let location = locate(path)?;
@@ -738,31 +752,13 @@ impl Db {
                     plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(metadata.modified().map_err(sql_error)?)
                         .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true);
                 let size = i64::try_from(metadata.len()).map_err(sql_error)?;
-                Ok((location, kind, identity, size, created, updated))
+                Ok(FileInput{location,kind,identity,size:(kind!=Some(FileKind::Directory)).then_some(size),created,updated})
             })
             .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            let rows = facts
-                .iter()
-                .map(|(location, kind, identity, size, created, updated)| {
-                    let id = upsert(
-                        &tx,
-                        location,
-                        *kind,
-                        identity.as_deref(),
-                        if *kind == Some(FileKind::Directory) {
-                            None
-                        } else {
-                            Some(*size)
-                        },
-                        created.as_deref(),
-                        updated,
-                        scan_id,
-                    )?;
-                    read(&tx, id)
-                })
-                .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+            let ids = upsert(&tx,&facts,scan_id)?;
+            let rows = read(&tx,&ids)?;
             tx.commit()?;
             Ok(rows)
         })

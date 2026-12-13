@@ -79,30 +79,17 @@ pub fn get_bookmarks_by_group_id(db: &Db, group_id: &str) -> Vec<DBookmark> {
 }
 
 pub fn insert_bookmark(db: &Db, bookmark: &DBookmark) -> plain_libs::rusqlite::Result<usize> {
-    db.with_conn(|conn| insert_bookmark_with_conn(conn, bookmark))
+    db.with_conn(|conn| insert_bookmarks(conn, std::slice::from_ref(bookmark)))
 }
 
-pub(crate) fn insert_bookmark_with_conn(
-    conn: &plain_libs::rusqlite::Connection,
-    bookmark: &DBookmark,
-) -> plain_libs::rusqlite::Result<usize> {
-    conn.execute(
-            "INSERT INTO bookmarks (id,url,title,favicon_path,group_id,pinned,click_count,last_clicked_at,sort_order,created_at,updated_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-            params![
-                bookmark.id,
-                bookmark.url,
-                bookmark.title,
-                bookmark.favicon_path,
-                bookmark.group_id,
-                bookmark.pinned as i32,
-                bookmark.click_count,
-                bookmark.last_clicked_at.as_deref().map(plain_libs::utils::dbtime::normalize).transpose()?,
-                bookmark.sort_order,
-                plain_libs::utils::dbtime::normalize(&bookmark.created_at)?,
-                plain_libs::utils::dbtime::normalize(&bookmark.updated_at)?
-            ],
-        )
+pub(crate) fn insert_bookmarks(conn: &plain_libs::rusqlite::Connection, rows: &[DBookmark]) -> plain_libs::rusqlite::Result<usize> {
+    use plain_libs::utils::dbtime::normalize;
+    let values = rows.iter().map(|b| Ok((&b.id,&b.url,&b.title,&b.favicon_path,&b.group_id,b.pinned,b.click_count,
+        b.last_clicked_at.as_deref().map(normalize).transpose()?,b.sort_order,normalize(&b.created_at)?,normalize(&b.updated_at)?)))
+        .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+    conn.execute("INSERT INTO bookmarks(id,url,title,favicon_path,group_id,pinned,click_count,last_clicked_at,sort_order,created_at,updated_at)
+        SELECT value->>0,value->>1,value->>2,value->>3,value->>4,value->>5,value->>6,value->>7,value->>8,value->>9,value->>10 FROM json_each(?)",
+        [crate::infrastructure::db::json_param(&values)?])
 }
 
 pub fn update_bookmark(db: &Db, bookmark: &DBookmark) -> plain_libs::rusqlite::Result<usize> {
@@ -198,24 +185,13 @@ pub fn get_bookmark_group_by_id(db: &Db, id: &str) -> Option<DBookmarkGroup> {
 }
 
 pub fn insert_bookmark_group(db: &Db, group: &DBookmarkGroup) -> plain_libs::rusqlite::Result<usize> {
-    db.with_conn(|conn| insert_bookmark_group_with_conn(conn, group))
+    db.with_conn(|conn| insert_groups(conn, std::slice::from_ref(group)))
 }
 
-pub(crate) fn insert_bookmark_group_with_conn(
-    conn: &plain_libs::rusqlite::Connection,
-    group: &DBookmarkGroup,
-) -> plain_libs::rusqlite::Result<usize> {
-    conn.execute(
-            "INSERT INTO bookmark_groups (id,name,collapsed,sort_order,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6)",
-            params![
-                group.id,
-                group.name,
-                group.collapsed as i32,
-                group.sort_order,
-                group.created_at,
-                group.updated_at
-            ],
-        )
+pub(crate) fn insert_groups(conn: &plain_libs::rusqlite::Connection, groups: &[DBookmarkGroup]) -> plain_libs::rusqlite::Result<usize> {
+    conn.execute("INSERT INTO bookmark_groups(id,name,collapsed,sort_order,created_at,updated_at)
+        SELECT value->>'id',value->>'name',value->>'collapsed',value->>'sort_order',value->>'created_at',value->>'updated_at' FROM json_each(?)",
+        [crate::infrastructure::db::json_param(groups)?])
 }
 
 pub fn update_bookmark_group(db: &Db, group: &DBookmarkGroup) -> plain_libs::rusqlite::Result<usize> {

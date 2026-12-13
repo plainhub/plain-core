@@ -3,7 +3,8 @@ use crate::features::media::audio::queue as audio_queue;
 use crate::infrastructure::db::Db;
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
-use plain_libs::rusqlite::{OptionalExtension, Transaction, params};
+use plain_libs::rusqlite::{Transaction, params, Error::InvalidQuery};
+use crate::infrastructure::db::{files, json_param};
 use std::collections::HashSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "graphql", derive(plain_graphql::Enum))]
@@ -92,7 +93,7 @@ pub fn cleanup(
                 tx.execute(&format!("DELETE FROM {table} WHERE file_id IN (SELECT value FROM json_each(?1))"),[&ids])?;
             }
         }
-        for item in successful { update_catalog(&tx, kind, action, item)?; }
+        update_catalog(tx,kind,action,successful,&ids)?;
         if action==Action::Delete {
             tx.execute("DELETE FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1) AND target_key IN (SELECT value FROM json_each(?2))",params![kind,ids])?;
             if matches!(kind,DataType::Audio|DataType::Video) {
@@ -114,90 +115,55 @@ pub fn cleanup(
         Ok(successful.len())
     })
 }
-fn update_catalog(
-    tx: &Transaction<'_>,
-    kind: DataType,
-    action: Action,
-    item: &Item,
-) -> plain_libs::rusqlite::Result<()> {
-    let row: Option<(String,String,Option<String>,bool)> = tx.query_row(
-        "SELECT file_id,path,original_path,trashed FROM file_catalog WHERE id=?1 AND data_type=?2",
-        params![item.id,kind.kind()],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
-    ).optional()?;
-    let Some((id, path, original, trashed)) = row else {
-        return Ok(());
-    };
-    if path != item.path {
-        if path == item.destination_path
-            && matches!(
-                (action, trashed),
-                (Action::Trash, true) | (Action::Restore, false)
-            )
-        {
-            return Ok(());
+fn update_catalog(tx: &Transaction<'_>, kind: DataType, action: Action, items: &[Item], ids: &str) -> plain_libs::rusqlite::Result<()> {
+    let mut volumes = files::VolumeBindings::default();
+    let mut removed = Vec::new();
+    let mut photos = Vec::new();
+    let mut moves = Vec::new();
+    let mut statement = tx.prepare("SELECT j.key,c.path,c.original_path,c.trashed,c.volume_id
+        FROM json_each(?1) j CROSS JOIN file_catalog c ON c.id=j.value WHERE c.data_type=?2")?;
+    let mut rows = statement.query(params![ids,kind.kind()])?;
+    while let Some(row) = rows.next()? {
+        let item = &items[row.get::<_,i64>(0)? as usize];
+        let path: String = row.get(1)?;
+        let trashed: bool = row.get(3)?;
+        if path != item.path {
+            if path == item.destination_path && matches!((action,trashed),(Action::Trash,true)|(Action::Restore,false)) { continue; }
+            return Err(InvalidQuery);
         }
-        return Err(plain_libs::rusqlite::Error::InvalidQuery);
-    }
-    if action == Action::Delete {
-        tx.execute("DELETE FROM files WHERE id=?1", [&id])?;
-        return Ok(());
-    }
-    if path.starts_with("ph://") {
-        return match action {
-            Action::Trash if !trashed => tx.execute(
-                "UPDATE files SET trashed_at=?2,original_path=path WHERE id=?1",
-                params![id, plain_libs::utils::dbtime::now_iso_millis()],
-            ).map(|_| ()),
-            Action::Restore if trashed => tx.execute(
-                "UPDATE files SET trashed_at=NULL,original_path=NULL WHERE id=?1", [&id],
-            ).map(|_| ()),
-            _ => Err(plain_libs::rusqlite::Error::InvalidQuery),
-        };
-    }
-    let destination = match action {
-        Action::Trash if !trashed => {
-            if item.destination_path.is_empty() {
-                path.clone()
-            } else {
-                item.destination_path.clone()
-            }
+        if action == Action::Delete {
+            removed.push(&item.id);
+            continue;
         }
-        Action::Restore if trashed => {
-            if item.destination_path.is_empty() {
-                original.ok_or(plain_libs::rusqlite::Error::InvalidQuery)?
-            } else {
-                item.destination_path.clone()
-            }
+        let photo = path.starts_with("ph://");
+        match action {
+            Action::Trash if !trashed => (),
+            Action::Restore if trashed => (),
+            Action::Move if !photo && !trashed && !item.destination_path.is_empty() => (),
+            _ => return Err(InvalidQuery),
         }
-        Action::Move if !trashed && !item.destination_path.is_empty() => {
-            item.destination_path.clone()
-        }
-        _ => return Err(plain_libs::rusqlite::Error::InvalidQuery),
-    };
-    let location = crate::infrastructure::db::files::locate(&destination)?;
-    let (volume_id, relative) = crate::infrastructure::db::files::bind_volume(tx, &location)?;
-    let previous: (String, String) = tx.query_row(
-        "SELECT volume_id,path FROM files WHERE id=?1",
-        [&id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if action == Action::Trash && volume_id != previous.0 {
-        return Err(plain_libs::rusqlite::Error::InvalidQuery);
+        if photo { photos.push(&item.id); continue; }
+        let destination = if !item.destination_path.is_empty() { item.destination_path.clone() }
+            else if action == Action::Trash { path } else { row.get::<_,Option<String>>(2)?.ok_or(InvalidQuery)? };
+        let location = files::locate(&destination)?;
+        let (volume,relative) = volumes.bind(tx,&location)?;
+        if action == Action::Trash && volume != row.get::<_,String>(4)? { return Err(InvalidQuery); }
+        let name = location.path.file_name().and_then(|name|name.to_str()).ok_or(InvalidQuery)?.to_owned();
+        moves.push((&item.id,volume,relative,name));
     }
-    let name = location
-        .path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or(plain_libs::rusqlite::Error::InvalidQuery)?;
-    let (time, original) = if action == Action::Trash {
-        (
-            Some(plain_libs::utils::dbtime::now_iso_millis()),
-            Some(previous.1),
-        )
-    } else {
-        (None, None)
-    };
-    tx.execute("UPDATE files SET volume_id=?1,path=?2,file_name=?3,trashed_at=?4,original_path=?5,missing=0 WHERE id=?6",params![volume_id,relative,name,time,original,id])?;
+    let time = (action==Action::Trash).then(plain_libs::utils::dbtime::now_iso_millis);
+    if !removed.is_empty() {
+        tx.execute("DELETE FROM files WHERE id IN (SELECT value FROM json_each(?))",[json_param(&removed)?])?;
+    }
+    if !photos.is_empty() {
+        tx.execute("UPDATE files SET trashed_at=?2,original_path=CASE WHEN ?2 IS NOT NULL THEN path END
+            WHERE id IN (SELECT value FROM json_each(?1))",params![json_param(&photos)?,time])?;
+    }
+    if !moves.is_empty() {
+        tx.execute("UPDATE files SET volume_id=j.value->>1,path=j.value->>2,file_name=j.value->>3,trashed_at=?2,
+            original_path=CASE WHEN ?2 IS NOT NULL THEN files.path END,missing=0 FROM json_each(?1) j WHERE files.id=j.value->>0",
+            params![json_param(&moves)?,time])?;
+    }
     Ok(())
 }
 

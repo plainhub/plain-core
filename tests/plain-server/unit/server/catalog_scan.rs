@@ -718,7 +718,7 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
     check("move", 1);
     let moved = dst.join("renamed");
     state.files.trash_paths(vec![moved.display().to_string()]).await.unwrap();
-    check("trash", 2);
+    check("trash", 1);
     let payload = || trash.load_item(&rows[0].id).unwrap().unwrap().path.display().to_string();
     let mut done = Vec::new();
     let item = payload();
@@ -734,8 +734,9 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
     assert!(!indexed());
     state.file_platform.scan(&[other.to_str().unwrap().to_owned()]).await.unwrap();
     assert!(indexed());
+    assert!(statements.try_iter().next().is_none(), "scan must not rewrite paths");
     state.files.trash_paths(vec![moved.display().to_string()]).await.unwrap();
-    check("trash", 2);
+    check("trash", 1);
     state.files.delete_many(vec![payload()]).await.unwrap();
     check("purge", 1);
     assert!(state.db.file(&rows[1].id).unwrap().is_none());

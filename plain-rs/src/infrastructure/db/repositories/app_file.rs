@@ -20,6 +20,12 @@ fn row_to_app_file(row: &plain_libs::rusqlite::Row<'_>) -> plain_libs::rusqlite:
 }
 
 impl Db {
+    pub(crate) fn app_files_by_ids(&self, ids:&[&str]) -> plain_libs::rusqlite::Result<Vec<DAppFile>> {
+        self.with_conn(|c| c.prepare("SELECT f.id,f.size_bytes,f.mime_type,f.real_path,f.ref_count,f.weak_hash,f.created_at,f.updated_at
+            FROM json_each(?) j CROSS JOIN app_files f ON f.id=j.value ORDER BY j.key")?
+            .query_map([crate::infrastructure::db::json_param(ids)?],row_to_app_file)?.collect())
+    }
+
     pub fn app_file_get(&self, id: &str) -> plain_libs::rusqlite::Result<Option<DAppFile>> {
         self.with_conn(|conn| {
             conn.query_row(

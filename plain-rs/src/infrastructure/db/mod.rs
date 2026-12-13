@@ -51,6 +51,11 @@ pub use models::{DAppFile, DChannel, DChat, DNearbyDeviceCache, DPeer};
 #[cfg(feature = "chat")]
 pub use repositories::db_time::{iso_from_unix_millis, now_iso, now_millis};
 
+pub(crate) fn json_param(value: &(impl serde::Serialize + ?Sized)) -> plain_libs::rusqlite::Result<String> {
+    plain_libs::serde_json::to_string(value)
+        .map_err(|e| plain_libs::rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+}
+
 #[derive(Clone)]
 pub struct Db(
     Arc<Mutex<Connection>>,

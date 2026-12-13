@@ -171,3 +171,14 @@ fn an_unreadable_archive_leaves_no_staged_files_behind() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn attachment_archive_batches_ids_and_keeps_requested_order() {
+    let db = crate::infrastructure::db::Db::open(Path::new(":memory:")).unwrap();
+    db.with_conn(|c|c.execute_batch("INSERT INTO app_files VALUES ('a',1,'text/plain','a.txt',1,'h','t','t'),('b',1,'text/plain','b.txt',1,'h','t','t')")).unwrap();
+    let run = |selection| db.count_sql(|| app_file_entries(&db,Path::new("/fixture"),selection).unwrap());
+    let (_,one)=run("ids:a.txt");
+    let (files,many)=run("ids:b.txt,missing,a.txt,b.txt");
+    assert_eq!(files.iter().map(|(path,_)|path.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>(),["b.txt","a.txt","b.txt"]);
+    assert_eq!(one,many);
+}

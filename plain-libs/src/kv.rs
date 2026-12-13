@@ -141,14 +141,16 @@ impl Db {
         }
         if previous != values {
             self.before_write()?;
+            let mut changes = std::collections::BTreeMap::new();
             for key in previous.keys().filter(|key| !values.contains_key(*key)) {
-                set_in_connection(&transaction, key, None)?;
+                changes.insert(key,None);
             }
-            for (key, value) in &values {
-                if previous.get(key) != Some(value) {
-                    set_in_connection(&transaction, key, Some(&crate::serde_json::to_string(value)?))?;
+            for (key,value) in &values {
+                if previous.get(key)!=Some(value) {
+                    changes.insert(key,Some(crate::serde_json::to_string(value)?));
                 }
             }
+            write_changes(&transaction,changes)?;
         }
         transaction.commit()?;
         Ok(result)
@@ -169,9 +171,7 @@ impl Db {
         let transaction =
             crate::rusqlite::Transaction::new_unchecked(&connection, TransactionBehavior::Immediate)?;
         self.before_write()?;
-        for (key, value) in batch.changes {
-            set_in_connection(&transaction, &key, value.as_deref())?;
-        }
+        write_changes(&transaction,batch.changes.into_iter().collect::<std::collections::BTreeMap<_,_>>())?;
         transaction.commit()?;
         Ok(())
     }
@@ -214,6 +214,14 @@ fn get(connection: &Connection, key: &str) -> crate::rusqlite::Result<Option<Str
             row.get(0)
         })
         .optional()
+}
+
+fn write_changes(connection:&Connection, changes:impl serde::Serialize) -> Result<()> {
+    let json = crate::serde_json::to_string(&changes)?;
+    connection.execute("DELETE FROM key_values WHERE key IN (SELECT key FROM json_each(?) WHERE value IS NULL)",[&json])?;
+    connection.execute("INSERT INTO key_values(key,value) SELECT key,value FROM json_each(?) WHERE value IS NOT NULL
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value",[json])?;
+    Ok(())
 }
 
 pub fn set_in_connection(
