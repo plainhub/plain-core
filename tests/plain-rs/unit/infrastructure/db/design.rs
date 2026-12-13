@@ -388,3 +388,80 @@ impl Db {
         (result,count)
     }
 }
+
+#[cfg(feature = "runtime")]
+#[test]
+fn selected_operations_do_not_scan_unrelated_rows() {
+    use crate::features::{files::{deletes, moves}, media::{actions, audio::playlist_covers}, notes};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let measure = |unrelated| {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.with_conn(|c| {
+            c.execute_batch("INSERT INTO volumes(id,identity,path,is_available) VALUES('v','v','/',1);
+                INSERT INTO files(id,volume_id,path,file_name,kind,updated_at) VALUES
+                    ('a','v','selected/a','a','AUDIO','t'),('b','v','b','b','AUDIO','t');
+                INSERT INTO audio_playlist_items VALUES('a','p','a',0,'t'),('b','q','b',0,'t');
+                INSERT INTO notes VALUES('n','selected','body',NULL,'t','t');
+                INSERT INTO tags VALUES('label','mine','NOTE','t','t');
+                INSERT INTO tag_relations VALUES('label','n','t');")?;
+            if unrelated {
+                c.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
+                    INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+                    SELECT 'x'||i,'v','other/'||i,'x','AUDIO','t' FROM n;
+                    INSERT INTO audio_playlist_items SELECT id,'other',id,rowid,'t' FROM files WHERE id LIKE 'x%';
+                    INSERT INTO media_play_history SELECT id,'AUDIO',0,1,'t' FROM files WHERE id LIKE 'x%';
+                    INSERT INTO chat_receipts SELECT id,id FROM files WHERE id LIKE 'x%';
+                    INSERT INTO image_embeddings SELECT id,path,x'01' FROM files WHERE id LIKE 'x%';
+                    INSERT INTO tags SELECT id,id,'NOTE','t','t' FROM files WHERE id LIKE 'x%';
+                    INSERT INTO tag_relations SELECT id,id,'t' FROM files WHERE id LIKE 'x%';")?;
+            }
+            Ok::<_,plain_libs::rusqlite::Error>(())
+        }).unwrap();
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        db.with_conn(|c| c.progress_handler(1, Some(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            false
+        }))).unwrap();
+        let mut work = std::collections::BTreeMap::new();
+        let mut record = |name| { work.insert(name, steps.swap(0, Ordering::Relaxed)); };
+        assert_eq!(playlist_covers::playlist_cover_candidates(&db, &["p".into()]).unwrap(), [vec!["/selected/a"]]);
+        record("playlist");
+        crate::infrastructure::db::chat_store::peers::delete(&db, &["gone".into()]).unwrap();
+        record("peer");
+        assert!(notes::export(&db, "ids:n").unwrap().contains("mine"));
+        record("export");
+        assert_eq!(notes::trash(&db, "ids:n").unwrap(), 1);
+        record("trash note");
+        moves::rebind(&db, &[], "/old", "/new").unwrap();
+        record("move");
+        moves::rebind(&db, &[moves::Binding {
+            media_type: DataType::Video.kind(), source_id: "previous".into(), destination_id: "next".into(),
+            source_path: "/old/a".into(), destination_path: "/new/a".into()
+        }], "/old", "/new").unwrap();
+        record("move IDs");
+        let item = actions::Item { id:"b".into(), path:"/b".into(), destination_path:String::new() };
+        actions::cleanup(&db, DataType::Audio, actions::Action::Delete, &[item]).unwrap();
+        record("delete audio");
+        deletes::cleanup(&db, &[], &[], &["/selected".into()]).unwrap();
+        record("purge");
+        db.with_conn(|c| c.progress_handler(0, None::<fn() -> bool>)).unwrap();
+        assert!(db.file("a").unwrap().is_none() && db.file("b").unwrap().is_none());
+        db.with_conn(|c| {
+            for table in ["files", "audio_playlist_items", "media_play_history", "image_embeddings", "tag_relations", "chat_receipts"] {
+                let remaining = c.query_row(&format!("SELECT count(*) FROM {table}"), [], |row|row.get::<_,i64>(0)).unwrap();
+                assert_eq!(remaining, if unrelated {4096} else {0}, "{table}");
+            }
+            assert_eq!(c.execute("INSERT INTO chat_receipts VALUES('target','gone'),('neighbor','keep')", []).unwrap(), 2);
+        });
+        crate::infrastructure::db::chat_store::peers::delete(&db, &["gone".into()]).unwrap();
+        assert_eq!(db.with_conn(|c| c.query_row("SELECT group_concat(receipt_id) FROM chat_receipts WHERE peer_id IN ('gone','keep')", [], |r|r.get::<_,String>(0))).unwrap(), "neighbor");
+        work
+    };
+    let small = measure(false);
+    let large = measure(true);
+    eprintln!("VM steps: {small:?} vs {large:?}");
+    for (name, steps) in large {
+        assert!(steps <= small[name] + 128 && steps < 1000, "{name}: {} -> {steps}", small[name]);
+    }
+}

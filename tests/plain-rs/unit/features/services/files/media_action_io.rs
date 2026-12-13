@@ -250,6 +250,15 @@ fn wrong_media_type_and_corrupt_catalog_rows_never_delete_source_files() {
     let path = directory.path().join("note.txt");
     std::fs::write(&path, b"document").unwrap();
     let id = seed(&db, &path);
+    db.with_conn(|c| c.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
+        INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+        SELECT 'x'||i,volumes.id,'other/'||i,'x','AUDIO','t' FROM n CROSS JOIN volumes")).unwrap();
+    let steps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = steps.clone();
+    db.with_conn(|c| c.progress_handler(1, Some(move || {
+        observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        false
+    }))).unwrap();
     let outcome = files(
         &db,
         DataType::Audio,
@@ -260,6 +269,10 @@ fn wrong_media_type_and_corrupt_catalog_rows_never_delete_source_files() {
         None,
     )
     .unwrap();
+    db.with_conn(|c| c.progress_handler(0, None::<fn() -> bool>)).unwrap();
+    let steps = steps.load(std::sync::atomic::Ordering::Relaxed);
+    eprintln!("Media VM steps: {steps}");
+    assert!(steps < 1000, "VM steps: {steps}");
     assert_eq!(outcome.failed_ids, vec![id.clone()]);
     assert!(path.exists());
     db.with_conn(|connection| -> plain_libs::rusqlite::Result<()> {

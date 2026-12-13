@@ -62,11 +62,13 @@ pub fn save_feed_entries(db: &Db, query: &str) -> DomainResult<Vec<String>> {
 
 pub fn export(db: &Db, query: &str) -> DomainResult<String> {
     let notes = db.notes_list(query, i64::MAX, 0)?;
-    let labels: std::collections::HashMap<_,_> = tags::tags_by_type(db, DataType::Note)?.into_iter()
+    let keys: Vec<_> = notes.iter().map(|n| n.id.clone()).collect();
+    let relations = tags::relations_for_keys_of_kind(db,&keys,DataType::Note)?;
+    let ids = relations.iter().map(|r| &r.tag_id).collect::<std::collections::HashSet<_>>();
+    let labels: std::collections::HashMap<_,_> = crate::infrastructure::db::tag::tags_by_ids(db,&ids)?.into_iter()
         .map(|tag| (tag.id.clone(), plain_libs::serde_json::json!({"id":tag.id,"name":tag.name,"count":tag.count}))).collect();
     let mut by_note = std::collections::HashMap::<_,Vec<_>>::new();
-    let keys: Vec<_> = notes.iter().map(|n| n.id.clone()).collect();
-    for relation in tags::relations_for_keys_of_kind(db,&keys,DataType::Note)? {
+    for relation in relations {
         if let Some(tag) = labels.get(&relation.tag_id) {
             by_note.entry(relation.target_key).or_default().push(tag);
         }

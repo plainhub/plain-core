@@ -305,7 +305,7 @@ impl Db {
             let ids = tx.prepare(&format!("{sql} RETURNING id"))?
                 .query_map(params_from_iter(values), |r| r.get::<_,String>(0))?
                 .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-            tx.execute("DELETE FROM tag_relations WHERE target_key IN (SELECT value FROM json_each(?1)) AND tag_id IN (SELECT id FROM tags WHERE type=?2)",
+            tx.execute("DELETE FROM tag_relations WHERE target_key IN (SELECT value FROM json_each(?1)) AND EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?2)",
                 params![crate::infrastructure::db::json_param(&ids)?,kind])?;
             tx.commit()?;
             Ok(ids.len())
@@ -396,7 +396,7 @@ impl Db {
     pub fn feed_delete(&self, id: &str) -> plain_libs::rusqlite::Result<bool> {
         self.with_conn(|c| {
             let tx = c.unchecked_transaction()?;
-            tx.execute("DELETE FROM tag_relations WHERE target_key IN (SELECT id FROM feed_entries WHERE feed_id=?1) AND tag_id IN (SELECT id FROM tags WHERE type=?2)", params![id, DataType::FeedEntry])?;
+            tx.execute("DELETE FROM tag_relations WHERE target_key IN (SELECT id FROM feed_entries WHERE feed_id=?1) AND EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?2)", params![id, DataType::FeedEntry])?;
             tx.execute("DELETE FROM feed_entries WHERE feed_id=?", [id])?;
             let count = tx.execute("DELETE FROM feeds WHERE id=?", [id])?;
             tx.commit()?;

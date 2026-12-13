@@ -49,13 +49,13 @@ pub fn cleanup(db: &Db, items: &[Item], paths: &[String], roots: &[String]) -> D
                 bindings.push(plain_libs::serde_json::to_string(&rows.iter().map(|row| &row.id).collect::<Vec<_>>())
                     .map_err(sql_error)?);
             }
-            audio_queue::remove_paths_conn(tx, &paths, state)?;
+            audio_queue::remove_paths_conn(tx, &paths, state, [])?;
             tx.execute("DELETE FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1) AND target_key IN (SELECT value FROM json_each(?2))",params![DataType::File,encoded])?;
             tx.execute("DELETE FROM image_embeddings WHERE path IN (SELECT value FROM json_each(?1))",[encoded])?;
         }
         for root in roots {
             let prefix = directory_prefix(root);
-            audio_queue::remove_root_paths_except_conn(tx, root, state, &[])?;
+            audio_queue::remove_root_paths_except_conn(tx, root, state, None)?;
             let (parent, separator) = prefix.split_at(prefix.len() - 1);
             let upper = format!("{parent}{}", char::from(separator.as_bytes()[0] + 1));
             tx.execute(DELETE_ROOT_TAGS, params![DataType::File,root,prefix,upper])?;
@@ -165,7 +165,7 @@ pub(crate) fn reconcile_scan_batch(
         removed_paths.retain(|path| !remaining_paths.contains(path));
         let removed_paths = plain_libs::serde_json::to_string(&removed_paths)
             .map_err(|error| DomainError::Other(error.to_string()))?;
-        tx.execute("DELETE FROM tag_relations WHERE tag_id IN (SELECT id FROM tags WHERE type=?2) AND target_key IN (SELECT value FROM json_each(?1))", params![removed_paths, DataType::File])?;
+        tx.execute("DELETE FROM tag_relations WHERE EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?2) AND target_key IN (SELECT value FROM json_each(?1))", params![removed_paths, DataType::File])?;
         Ok(rows)
     })
 }
@@ -184,8 +184,7 @@ fn remove_identities(tx: &plain_libs::rusqlite::Connection, ids: &[(String, Data
     if ids.is_empty() {
         return Ok(());
     }
-    let typed_ids = plain_libs::serde_json::to_string(ids)
-        .map_err(|error| DomainError::Other(error.to_string()))?;
+    let typed_ids = crate::infrastructure::db::json_param(ids)?;
     tx.execute(
         "DELETE FROM tag_relations WHERE (target_key,tag_id) IN (SELECT r.target_key,r.tag_id FROM json_each(?1) j JOIN tag_relations r ON r.target_key=j.value->>0 JOIN tags t ON t.id=r.tag_id AND t.type=j.value->>1)",
         [&typed_ids],
@@ -193,7 +192,7 @@ fn remove_identities(tx: &plain_libs::rusqlite::Connection, ids: &[(String, Data
     for table in ["audio_queue_items", "audio_playlist_items"] {
         tx.execute(&format!("DELETE FROM {table} WHERE file_id IN (SELECT value->>0 FROM json_each(?1) WHERE value->>1='AUDIO')"), [&typed_ids])?;
     }
-    tx.execute("DELETE FROM media_play_history WHERE (file_id,media_type) IN (SELECT value->>0,value->>1 FROM json_each(?1))", [&typed_ids])?;
+    tx.execute("DELETE FROM media_play_history WHERE rowid IN (SELECT h.rowid FROM json_each(?1) j CROSS JOIN media_play_history h ON h.file_id=j.value->>0 AND h.media_type=j.value->>1)", [&typed_ids])?;
     tx.execute("DELETE FROM image_embeddings WHERE file_id IN (SELECT value->>0 FROM json_each(?1) WHERE value->>1='IMAGE')", [&typed_ids])?;
     Ok(())
 }

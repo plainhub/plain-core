@@ -119,7 +119,7 @@ fn current_roots(conn: &Connection, volumes: &[(&str,&Volume)]) -> plain_libs::r
         if !same && current.is_some() { check.insert(id,old); }
     }
     if !check.is_empty() {
-        let mut stmt = conn.prepare("SELECT volume_id,path FROM files WHERE volume_id IN (SELECT value FROM json_each(?)) ORDER BY volume_id,id")?;
+        let mut stmt = conn.prepare("SELECT volume_id,path FROM files WHERE volume_id IN (SELECT value FROM json_each(?))")?;
         for row in stmt.query_map([json_param(&check.keys().collect::<Vec<_>>())?], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
             let (id,path) = row?;
             if let Some(old) = check.get(id.as_str()) && available_location(&old.path.join(path))?.is_some_and(|l| l.volume == **old) {
@@ -317,7 +317,7 @@ fn move_references(conn:&Connection, moved:&[(String,String,String)]) -> plain_l
         JOIN tags t ON t.id=r.tag_id WHERE t.type='FILE' AND j.value->>1!=j.value->>2
         ON CONFLICT(tag_id,target_key) DO UPDATE SET created_at=min(tag_relations.created_at,excluded.created_at)",[&json])?;
     conn.execute("DELETE FROM tag_relations WHERE target_key IN (SELECT value->>1 FROM json_each(?) WHERE value->>1!=value->>2)
-        AND tag_id IN (SELECT id FROM tags WHERE type='FILE')",[&json])?;
+        AND EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type='FILE')",[&json])?;
     conn.execute("UPDATE image_embeddings SET path=j.value->>2 FROM json_each(?) j WHERE file_id=j.value->>0",[json])?;
     Ok(())
 }

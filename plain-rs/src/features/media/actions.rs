@@ -83,27 +83,20 @@ pub fn cleanup(
     }
     let ids = plain_libs::serde_json::to_string(&successful.iter().map(|item| &item.id).collect::<Vec<_>>())
         .map_err(|e| invalid(&e.to_string()))?;
-    let paths = successful
-        .iter()
-        .map(|item| item.path.clone())
-        .collect::<Vec<_>>();
     db.audio_transaction(|tx, state| {
-        if kind==DataType::Audio && action==Action::Delete {
-            for table in ["audio_queue_items","audio_playlist_items"] {
-                tx.execute(&format!("DELETE FROM {table} WHERE file_id IN (SELECT value FROM json_each(?1))"),[&ids])?;
-            }
-        }
         update_catalog(tx,kind,action,successful,&ids)?;
         if action==Action::Delete {
             tx.execute("DELETE FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1) AND target_key IN (SELECT value FROM json_each(?2))",params![kind,ids])?;
-            if matches!(kind,DataType::Audio|DataType::Video) {
-                tx.execute("DELETE FROM media_play_history WHERE media_type=?2 AND file_id IN (SELECT value FROM json_each(?1))",params![ids,kind])?;
+            if kind==DataType::Audio {
+                let paths = successful.iter().map(|item| item.path.clone()).collect::<Vec<_>>();
+                audio_queue::remove_paths_conn(tx,&paths,state,successful.iter().map(|item|item.id.clone()))?;
+            } else if kind==DataType::Video {
+                tx.execute("DELETE FROM media_play_history WHERE rowid IN (SELECT h.rowid FROM json_each(?) j CROSS JOIN media_play_history h ON h.file_id=j.value WHERE h.media_type='VIDEO')",[&ids])?;
             }
         }
         if kind==DataType::Image && matches!(action,Action::Delete|Action::Move) {
             tx.execute("DELETE FROM image_embeddings WHERE file_id IN (SELECT value FROM json_each(?1))",[&ids])?;
         }
-        if kind==DataType::Audio && action==Action::Delete { audio_queue::remove_paths_conn(&tx,&paths, state)?; }
         if kind==DataType::Audio && action==Action::Trash && successful.iter().any(|item|state.current_file_id.as_deref()==Some(&item.id)) { state.select("")?; }
         if kind==DataType::Audio && action==Action::Move {
             if let Some(item)=successful.iter().find(|item|item.path==state.playback.path) {
