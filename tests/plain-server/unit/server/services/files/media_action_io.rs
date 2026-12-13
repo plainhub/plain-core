@@ -676,7 +676,7 @@ async fn desktop_image_trash_preserves_name_collisions_and_partial_batch_success
     )).variables(Variables::from_json(json!({"query":selection})));
     let native = core.native_graphql().unwrap();
     let (release, gate) = tokio::sync::oneshot::channel();
-    state.files.enqueue("busy", plain_rs::features::files::tasks::FileTaskType::CreateZip, async {
+    state.files.enqueue("busy", plain_rs::features::files::tasks::FileTaskType::CreateZip, vec![], async {
         let _ = gate.await;
         (vec![], Ok(()))
     }).unwrap();

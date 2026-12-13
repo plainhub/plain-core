@@ -20,26 +20,27 @@ async fn file_task_returns_at_admission_and_subscription_restores_its_state() {
     std::fs::write(&source, b"fixture").unwrap();
     std::fs::create_dir(&destination).unwrap();
     let (release, gate) = tokio::sync::oneshot::channel();
-    let foreign = state.files.enqueue("another-client", plain_rs::features::files::tasks::FileTaskType::CreateZip, async { (vec![], Ok(())) }).unwrap();
-    state.files.enqueue(executor.client_id(), plain_rs::features::files::tasks::FileTaskType::CreateZip, async {
+    let foreign = state.files.enqueue("another-client", plain_rs::features::files::tasks::FileTaskType::CreateZip, vec![], async { (vec![], Ok(())) }).unwrap();
+    state.files.enqueue(executor.client_id(), plain_rs::features::files::tasks::FileTaskType::CreateZip, vec![], async {
         gate.await.unwrap();
         (vec![], Ok(()))
     }).unwrap();
     let response = tokio::time::timeout(std::time::Duration::from_secs(2), executor.execute(
-        plain_graphql::Request::new("mutation($source:[String!]!,$destination:String!){copyFiles(src:$source,dst:$destination){id status completedPaths}}")
+        plain_graphql::Request::new("mutation($source:[String!]!,$destination:String!){copyFiles(src:$source,dst:$destination){id status sourcePaths completedPaths}}")
             .variables(plain_graphql::Variables::from_json(json!({"source":[source], "destination":destination}))),
     )).await.expect("copy must return while the worker is busy");
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let data = response.data.into_json().unwrap();
     let task = &data["copyFiles"];
     assert_eq!(task["status"], "QUEUED");
+    assert_eq!(task["sourcePaths"], json!([source]));
     assert_eq!(task["completedPaths"], json!([]));
     assert!(!destination.join("source.txt").exists());
 
     let handle = executor.open_subscriptions(Default::default()).unwrap();
     let session = executor.subscription_session(handle).unwrap();
     let subscribe = |id: &str| session.send(&json!({"type":"subscribe","id":id,"payload":{
-        "query":"subscription { fileTasksChanged { id status completedPaths } }"
+        "query":"subscription { fileTasksChanged { id status sourcePaths completedPaths } }"
     }}).to_string()).unwrap();
     let foreign_id = foreign.id.as_str();
     let next = |id: &'static str, status: &'static str| {
@@ -62,14 +63,14 @@ async fn file_task_returns_at_admission_and_subscription_restores_its_state() {
         }
     };
     subscribe("in-progress");
-    assert_eq!(next("in-progress", "QUEUED").await["id"], task["id"]);
+    assert_eq!(next("in-progress", "QUEUED").await["sourcePaths"], json!([source]));
     release.send(()).unwrap();
     assert_eq!(next("in-progress", "DONE").await["completedPaths"], json!([source]));
     assert_eq!(std::fs::read(destination.join("source.txt")).unwrap(), b"fixture");
     session.send(r#"{"type":"complete","id":"in-progress"}"#).unwrap();
     subscribe("reattached");
-    assert_eq!(next("reattached", "DONE").await["id"], task["id"]);
-    let other = state.files.enqueue("another-client", plain_rs::features::files::tasks::FileTaskType::Trash, async { (vec![], Ok(())) }).unwrap();
+    assert_eq!(next("reattached", "DONE").await["sourcePaths"], json!([]));
+    let other = state.files.enqueue("another-client", plain_rs::features::files::tasks::FileTaskType::Trash, vec![], async { (vec![], Ok(())) }).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let message: Value = plain_libs::serde_json::from_str(&session.read().await.unwrap()).unwrap();

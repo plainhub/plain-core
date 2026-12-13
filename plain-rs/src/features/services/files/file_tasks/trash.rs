@@ -29,12 +29,20 @@ impl FileTasks {
             Action::Delete => FileTaskType::Delete,
             Action::Move => unreachable!(),
         };
+        let platform = &self.hooks.platform;
+        let host = &platform.host;
+        let filesystem = host.uses_system_media_catalog() && !host.startup().system_media_trash;
+        let paths = if host.uses_system_media_catalog() && !(filesystem && from_trash) {
+            super::super::media_provider::source_paths(host, kind, action, &ids)
+                .await.map_err(plain_libs::anyhow::Error::msg)?
+        } else {
+            ids.iter().map(|id| platform.db.media_resource_location(id).map(|row| row.0)).collect::<Result<Vec<_>>>()?
+        };
         let files = self.clone();
-        let task = self.service()?.run_media(client, task_type, async move {
+        let task = self.service()?.run_media(client, task_type, paths.clone(), async move {
             let mut done = Vec::new();
-            let host = &files.hooks.platform.host;
-            let result = if host.uses_system_media_catalog() && !host.startup().system_media_trash {
-                files.run_filesystem_media(kind, action, ids, &mut done).await
+            let result = if filesystem {
+                files.run_filesystem_media(kind, action, paths, &mut done).await
             } else {
                 files.media_actions.run_batches(kind, action, ids, from_trash, String::new(), Some(&mut done)).await.map(|_| ())
             };
@@ -50,41 +58,19 @@ impl FileTasks {
         &self,
         kind: DataType,
         action: Action,
-        ids: Vec<String>,
+        paths: Vec<String>,
         done: &mut Vec<String>,
     ) -> Result<()> {
-        let platform = &self.hooks.platform;
-        let host = &platform.host;
         let count = if action == Action::Trash {
-            let paths = crate::features::services::files::media_provider::trash_source_paths(
-                host, kind, &ids,
-            )
-            .await
-            .map_err(plain_libs::anyhow::Error::msg)?;
             let count = self
                 .trash_paths_with_media_type(paths.clone(), Some(kind), done)
                 .await?;
-            platform.scan(&paths).await?;
+            self.hooks.platform.scan(&paths).await?;
             count
+        } else if action == Action::Restore {
+            self.restore_paths(paths, done).await?
         } else {
-            let store = Trash::new(platform.db.clone());
-            let paths = ids
-                .iter()
-                .map(|id| {
-                    let item = store
-                        .load_item(id)?
-                        .ok_or_else(|| anyhow!("Media trash item not found"))?;
-                    item.path
-                        .into_os_string()
-                        .into_string()
-                        .map_err(|_| anyhow!("Invalid trash path encoding"))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            if action == Action::Restore {
-                self.restore_paths(paths, done).await?
-            } else {
-                self.purge_media_paths(paths, done).await?
-            }
+            self.purge_media_paths(paths, done).await?
         };
         if count != 0 {
             crate::features::services::files::catalog_events::publish(&self.hooks.events, [kind.kind()]);

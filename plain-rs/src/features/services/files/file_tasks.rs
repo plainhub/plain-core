@@ -229,9 +229,10 @@ impl FileTasks {
         &self,
         client_id: &str,
         kind: FileTaskType,
+        paths: Vec<String>,
         job: impl std::future::Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
     ) -> Result<FileTask> {
-        Ok(self.service()?.enqueue(client_id, kind, job)?.task)
+        Ok(self.service()?.enqueue(client_id, kind, paths, job)?.task)
     }
     pub fn delete_finished(&self, client_id: &str, query: &str) -> Result<bool> {
         let deleted = self.service()?.delete_finished(client_id, query)?;

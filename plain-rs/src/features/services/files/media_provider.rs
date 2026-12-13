@@ -125,18 +125,19 @@ async fn rows(
     .map_err(|error| error.to_string())
 }
 
-pub(super) async fn trash_source_paths(
+pub(super) async fn source_paths(
     host: &Host,
     kind: DataType,
+    action: Action,
     ids: &[String],
 ) -> Result<Vec<String>, String> {
     let mut paths = Vec::with_capacity(ids.len());
     for batch in ids.chunks(500) {
         let (planned, failed) = plan(
             kind,
-            Action::Trash,
+            action,
             batch,
-            false,
+            action != Action::Trash,
             None,
             rows(host, kind, batch, false).await?,
         )?;

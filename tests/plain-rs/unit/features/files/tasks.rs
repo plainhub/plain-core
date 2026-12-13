@@ -418,15 +418,15 @@ async fn deleting_finished_rows_preserves_other_tasks_and_the_completion_receipt
 
     let service = Service::new(Arc::new(Recorder::default()));
     let done = service
-        .enqueue("owner", FileTaskType::Restore, async { (vec![], Ok(())) })
+        .enqueue("owner", FileTaskType::Restore, vec![], async { (vec![], Ok(())) })
         .unwrap();
     let failed = service
-        .enqueue("owner", FileTaskType::Restore, async {
+        .enqueue("owner", FileTaskType::Restore, vec![], async {
             (vec![], Err(anyhow!("failed fixture")))
         })
         .unwrap();
     let foreign = service
-        .enqueue("other", FileTaskType::Restore, async { (vec![], Ok(())) })
+        .enqueue("other", FileTaskType::Restore, vec![], async { (vec![], Ok(())) })
         .unwrap()
         .wait()
         .await
@@ -435,7 +435,7 @@ async fn deleting_finished_rows_preserves_other_tasks_and_the_completion_receipt
     let (entered, started) = oneshot::channel();
     let (release, gate) = oneshot::channel();
     let running = service
-        .enqueue("owner", FileTaskType::Restore, async {
+        .enqueue("owner", FileTaskType::Restore, vec![], async {
             entered.send(()).unwrap();
             gate.await.unwrap();
             (vec![], Ok(()))
@@ -443,7 +443,7 @@ async fn deleting_finished_rows_preserves_other_tasks_and_the_completion_receipt
         .unwrap();
     started.await.unwrap();
     let queued = service
-        .enqueue("owner", FileTaskType::Restore, async { (vec![], Ok(())) })
+        .enqueue("owner", FileTaskType::Restore, vec![], async { (vec![], Ok(())) })
         .unwrap();
 
     assert!(!service.delete_finished("owner", &format!("ids:{}", foreign.id)).unwrap());

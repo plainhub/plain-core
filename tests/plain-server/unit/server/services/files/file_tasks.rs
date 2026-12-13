@@ -514,7 +514,15 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
             let mut data = response.data.into_json().unwrap();
             if let Some(fields) = data.as_object_mut() {
                 for receipt in fields.values_mut().filter(|value| value["status"] == "QUEUED") {
-                    *receipt = completed_file_task(&state.files, &state.events, native.client_id(), receipt).await;
+                    let result = completed_file_task(&state.files, &state.events, native.client_id(), receipt).await;
+                    if let Some(paths) = receipt.get("sourcePaths") {
+                        assert!(!paths.as_array().unwrap().is_empty());
+                        assert_eq!(receipt["completedPaths"], json!([]));
+                        for path in result["completedPaths"].as_array().unwrap() {
+                            assert!(paths.as_array().unwrap().contains(path));
+                        }
+                    }
+                    *receipt = result;
                 }
             }
             data
@@ -524,7 +532,7 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
     std::fs::write(&source, b"synthetic").unwrap();
     let zip = temp.path().join("files.zip");
     let unpacked = temp.path().join("extracted");
-    let selection = "id type status error completedPaths";
+    let selection = "id type status error sourcePaths completedPaths";
     let packed = execute(format!("mutation {{ createZip(paths:[{source:?}],target:{zip:?}){{{selection}}} }}")).await;
     assert_eq!(packed["createZip"]["status"], "DONE", "{packed}");
     assert_eq!(packed["createZip"]["completedPaths"], json!([source]));
@@ -565,6 +573,7 @@ async fn selection_and_zip_tasks_return_receipts_for_real_files() {
             host.reply(generation, json!({"id":request["id"],"result":{"granted":{"FILES":true}}})).unwrap();
         }
     });
+    let selection = "id type status error completedPaths";
     let tasks = execute(format!("{{fileTasks(query:\"\",offset:0,limit:20){{{selection}}}}}")).await;
     assert!(tasks["fileTasks"].as_array().unwrap().contains(&deleted["deleteFiles"]));
     assert!(tasks["fileTasks"].as_array().unwrap().len() > 1);

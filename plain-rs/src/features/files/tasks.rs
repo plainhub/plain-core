@@ -93,10 +93,11 @@ pub struct FileTask {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub completed_ops: Vec<CompletedOp>,
+    pub source_paths: Vec<String>,
     pub completed_paths: Vec<String>,
 }
 impl FileTask {
-    fn new(client_id: &str, kind: FileTaskType) -> Result<Self> {
+    fn new(client_id: &str, kind: FileTaskType, source_paths: Vec<String>) -> Result<Self> {
         if client_id.is_empty() {
             bail!(AccessErrorCode::Unauthorized);
         }
@@ -114,6 +115,7 @@ impl FileTask {
             created_at: now,
             updated_at: now,
             completed_ops: Vec::new(),
+            source_paths,
             completed_paths: Vec::new(),
         })
     }
@@ -211,46 +213,41 @@ impl Service {
         if ops.is_empty() || !matches!(kind, FileTaskType::Copy | FileTaskType::Move) {
             bail!("invalid transfer task");
         }
-        self.admit(client_id, kind, Work::Transfer { ops, rename: false })
+        self.transfer(client_id, kind, ops, false)
     }
     pub fn rename(&self, client_id: &str, src: String, dst: String) -> Result<TaskRun> {
-        self.admit(
-            client_id,
-            FileTaskType::Move,
-            Work::Transfer {
-                ops: vec![FileTaskOp {
-                    src,
-                    dst,
-                    overwrite: false,
-                }],
-                rename: true,
-            },
-        )
+        let op = FileTaskOp { src, dst, overwrite: false };
+        self.transfer(client_id, FileTaskType::Move, vec![op], true)
+    }
+    fn transfer(&self, client_id: &str, kind: FileTaskType, ops: Vec<FileTaskOp>, rename: bool) -> Result<TaskRun> {
+        let paths = ops.iter().map(|op| op.src.clone()).collect();
+        self.admit(FileTask::new(client_id, kind, paths)?, Work::Transfer { ops, rename })
     }
     pub fn enqueue(
         &self,
         client_id: &str,
         kind: FileTaskType,
+        paths: Vec<String>,
         job: impl Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
     ) -> Result<TaskRun> {
-        self.admit(client_id, kind, Work::Job(Box::pin(job)))
+        self.admit(FileTask::new(client_id, kind, paths)?, Work::Job(Box::pin(job)))
     }
 
     pub(crate) async fn run_media(
         self: &Arc<Self>,
         client_id: &str,
         kind: FileTaskType,
+        paths: Vec<String>,
         job: impl Future<Output = (Vec<String>, Result<()>)> + Send + 'static,
     ) -> Result<FileTask> {
-        let task = FileTask::new(client_id, kind)?;
+        let task = FileTask::new(client_id, kind, paths)?;
         let service = self.clone();
         tokio::spawn(async move {
             run_job(task, job, &service.tasks, &service.events).await
         }).await?
     }
 
-    fn admit(&self, client_id: &str, kind: FileTaskType, work: Work) -> Result<TaskRun> {
-        let task = FileTask::new(client_id, kind)?;
+    fn admit(&self, task: FileTask, work: Work) -> Result<TaskRun> {
         let permit = self
             .queue
             .try_reserve()
@@ -337,7 +334,7 @@ async fn execute(
     };
     let result = async {
         hooks.authorize(task.kind, &ops).await?;
-        let paths = ops.iter().map(|op| op.src.clone()).collect::<Vec<_>>();
+        let paths = task.source_paths.clone();
         let (bytes, items) = tokio::task::spawn_blocking(move || -> Result<(i64, i64)> {
             let mut bytes = 0_i64;
             let mut items = 0_i64;
@@ -449,6 +446,7 @@ async fn execute(
 
 fn finish(mut task: FileTask, result: Result<()>, tasks: &Tasks, events: &Arc<dyn Events>) -> Result<FileTask> {
     task.updated_at = Utc::now();
+    task.source_paths = Vec::new();
     match result {
         Ok(()) => {
             task.status = FileTaskStatus::Done;

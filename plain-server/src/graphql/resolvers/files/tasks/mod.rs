@@ -12,6 +12,7 @@ pub(crate) struct FileTaskResult {
     r#type: FileTaskType,
     status: FileTaskStatus,
     error: String,
+    source_paths: Vec<String>,
     completed_paths: Vec<String>,
 }
 
@@ -22,6 +23,7 @@ impl From<FileTask> for FileTaskResult {
             r#type: t.kind,
             status: t.status,
             error: t.error,
+            source_paths: t.source_paths,
             completed_paths: t
                 .completed_paths
                 .into_iter()

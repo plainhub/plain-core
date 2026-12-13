@@ -61,6 +61,7 @@ type FileTask {
 	type: FileTaskType!
 	status: FileTaskStatus!
 	error: String!
+	sourcePaths: [String!]!
 	completedPaths: [String!]!
 }
 

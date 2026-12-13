@@ -56,7 +56,7 @@ impl FileTaskMutation {
         let (client, tasks) = context(ctx)?;
         let state = ctx.data::<plain_rs::runtime::Runtime>()?.clone();
         Ok(tasks
-            .enqueue(&client, FileTaskType::CreateZip, async move {
+            .enqueue(&client, FileTaskType::CreateZip, paths.clone(), async move {
                 let result = archive_operations::pack(
                     &state.file_platform,
                     paths.clone(),
@@ -80,7 +80,7 @@ impl FileTaskMutation {
         let (client, tasks) = context(ctx)?;
         let state = ctx.data::<plain_rs::runtime::Runtime>()?.clone();
         Ok(tasks
-            .enqueue(&client, FileTaskType::ExtractZip, async move {
+            .enqueue(&client, FileTaskType::ExtractZip, vec![path.clone()], async move {
                 let result = archive_operations::unpack(
                     &state.file_platform,
                     path.clone(),
@@ -90,14 +90,7 @@ impl FileTaskMutation {
                 .await
                 .map(|_| ())
                 .map_err(plain_libs::anyhow::Error::msg);
-                (
-                    if result.is_ok() {
-                        vec![path]
-                    } else {
-                        Vec::new()
-                    },
-                    result,
-                )
+                (if result.is_ok() { vec![path] } else { Vec::new() }, result)
             })?
             .into())
     }
@@ -147,7 +140,7 @@ async fn selection(
 ) -> Result<FileTaskResult> {
     let (client, tasks) = context(ctx)?;
     Ok(tasks
-        .enqueue(&client, kind, {
+        .enqueue(&client, kind, paths.clone(), {
             let tasks = tasks.clone();
             async move {
                 let mut done = Vec::new();
