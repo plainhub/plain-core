@@ -50,29 +50,26 @@ static CHANGED_LOCATIONS: std::sync::LazyLock<String> = std::sync::LazyLock::new
 
 impl MediaPaths {
     pub(super) fn new(conn: &Connection) -> Result<Self> {
+        // REPLACE must fire the delete trigger for displaced media, including path conflicts.
         conn.execute_batch(
-            "CREATE TEMP TABLE media_path_changes(id TEXT PRIMARY KEY NOT NULL);
+            "PRAGMA recursive_triggers=ON;
+            PRAGMA main.cache_size=-65536;
+            CREATE TEMP TABLE media_path_changes(id TEXT PRIMARY KEY NOT NULL);
             CREATE TEMP TRIGGER media_path_delete AFTER DELETE ON main.files
             WHEN OLD.kind IN ('IMAGE','VIDEO','AUDIO','DOC')
-            BEGIN INSERT OR IGNORE INTO media_path_changes VALUES(OLD.id); END;",
+            BEGIN INSERT OR IGNORE INTO media_path_changes VALUES(OLD.id); END;
+            CREATE TEMP TRIGGER media_path_insert AFTER INSERT ON main.files
+            WHEN NEW.kind IN ('IMAGE','VIDEO','AUDIO','DOC')
+            BEGIN INSERT OR IGNORE INTO media_path_changes VALUES(NEW.id); END;
+            CREATE TEMP TRIGGER media_path_update AFTER UPDATE ON main.files
+            WHEN (OLD.kind IN ('IMAGE','VIDEO','AUDIO','DOC') OR NEW.kind IN ('IMAGE','VIDEO','AUDIO','DOC'))
+            AND ((OLD.id,OLD.volume_id,OLD.path,OLD.kind,OLD.missing) IS NOT (NEW.id,NEW.volume_id,NEW.path,NEW.kind,NEW.missing)
+                OR (NEW.volume_id='photos' AND OLD.file_name IS NOT NEW.file_name))
+            BEGIN
+                INSERT OR IGNORE INTO media_path_changes VALUES(OLD.id);
+                INSERT OR IGNORE INTO media_path_changes VALUES(NEW.id);
+            END;",
         )?;
-        for (event, changed, old) in [
-            ("INSERT", "", ""),
-            (
-                "UPDATE",
-                "WHEN (OLD.id,OLD.rowid,OLD.volume_id,OLD.path,OLD.kind,OLD.missing) IS NOT (NEW.id,NEW.rowid,NEW.volume_id,NEW.path,NEW.kind,NEW.missing) OR (NEW.volume_id='photos' AND OLD.file_name IS NOT NEW.file_name)",
-                "INSERT OR IGNORE INTO media_path_changes SELECT OLD.id WHERE OLD.kind IN ('IMAGE','VIDEO','AUDIO','DOC');",
-            ),
-        ] {
-            // REPLACE may remove a conflicting row without firing its delete hook.
-            conn.execute_batch(&format!("CREATE TEMP TRIGGER media_path_{event} BEFORE {event} ON main.files {changed} BEGIN
-                {old}
-                INSERT OR IGNORE INTO media_path_changes SELECT NEW.id WHERE NEW.kind IN ('IMAGE','VIDEO','AUDIO','DOC');
-                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE rowid=NEW.rowid AND {RESOLVABLE};
-                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE id=NEW.id AND {RESOLVABLE};
-                INSERT OR IGNORE INTO media_path_changes SELECT id FROM files WHERE NEW.missing=0 AND volume_id=NEW.volume_id AND path=NEW.path AND missing=0 AND {RESOLVABLE};
-                END;"))?;
-        }
         let files = conn
             .prepare(&format!(
                 "SELECT id,volume_id,path,CASE WHEN volume_id='photos' THEN file_name END FROM files WHERE {RESOLVABLE}"

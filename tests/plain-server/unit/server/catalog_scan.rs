@@ -667,13 +667,12 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
     let server = catalog_test_core(&temp.path().join("core"));
     let state = server.runtime_state().core;
     let root = temp.path().join("tree");
-    std::fs::create_dir(&root).unwrap();
+    let tree = root.join("source");
+    std::fs::create_dir_all(&tree).unwrap();
     plain_rs::features::services::files::indexing::set_directories(
         &state.db, &[root.to_str().unwrap().to_owned()],
     ).unwrap();
     server.native_media_catalog().unwrap().configure_scan_directories(None).unwrap();
-    let tree = root.join("source");
-    std::fs::create_dir(&tree).unwrap();
     let mut paths = vec![tree.display().to_string()];
     for i in 0..256 {
         let file = tree.join(format!("{i}.bin"));
@@ -687,9 +686,13 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
     let (writes, observed) = std::sync::mpsc::channel();
     let (paths_sql, statements) = std::sync::mpsc::channel();
     state.db.with_conn(|conn| {
+        assert_eq!(conn.pragma_query_value(None, "cache_size", |row| row.get::<_, i32>(0)).unwrap(), -65536);
         conn.authorizer(Some(move |ctx: AuthContext<'_>| {
-            if let AuthAction::Update { table_name: "files", column_name: "path" } = ctx.action {
-                paths_sql.send(()).unwrap();
+            match ctx.action {
+                AuthAction::Update { table_name: "files", column_name: "path" } => paths_sql.send("path update").unwrap(),
+                AuthAction::Select if ctx.accessor.is_some_and(|name| name.starts_with("media_path_")) =>
+                    paths_sql.send("per-row media lookup").unwrap(),
+                _ => {}
             }
             Authorization::Allow
         })).unwrap();
@@ -698,7 +701,7 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
         })).unwrap();
     });
     let check = |operation, expected| {
-        assert_eq!(statements.try_iter().count(), expected, "{operation} path updates");
+        assert_eq!(statements.try_iter().collect::<Vec<_>>(), vec!["path update"; expected], "{operation}");
         let threads = observed.try_iter().collect::<Vec<_>>();
         assert!(threads.len() >= rows.len(), "{operation} missed descendants");
         assert!(!threads.contains(&service), "{operation} blocked service thread");
@@ -713,8 +716,7 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
     assert_eq!(task.status, FileTaskStatus::Done, "{}", task.error);
     check("move", 1);
     let moved = dst.join("renamed");
-    let source = moved.display().to_string();
-    state.files.trash_paths(vec![source.clone()]).await.unwrap();
+    state.files.trash_paths(vec![moved.display().to_string()]).await.unwrap();
     check("trash", 2);
     let payload = || trash.load_item(&rows[0].id).unwrap().unwrap().path.display().to_string();
     let mut done = Vec::new();
@@ -731,7 +733,7 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
     assert!(!indexed());
     state.file_platform.scan(&[other.to_str().unwrap().to_owned()]).await.unwrap();
     assert!(indexed());
-    state.files.trash_paths(vec![source]).await.unwrap();
+    state.files.trash_paths(vec![moved.display().to_string()]).await.unwrap();
     check("trash", 2);
     state.files.delete_many(vec![payload()]).await.unwrap();
     check("purge", 0);
