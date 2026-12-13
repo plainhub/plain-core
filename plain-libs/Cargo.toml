@@ -60,7 +60,7 @@ description = "Reusable cryptography, media, file, format and native components"
 prost = { version = "=0.14.6", default-features = false, features = ["derive", "std"], optional = true }
 ndarray = { version = "=0.17.2", default-features = false, features = ["std"], optional = true }
 serde_core = { version = "=1.0.229", default-features = false, features = ["std"] }
-form_urlencoded = { version = "=1.2.2", optional = true }
+form_urlencoded = { version = "=1.2.3", optional = true }
 futures-sink = { version = "=0.3.34", optional = true }
 futures-util = { version = "=0.3.34", default-features = false, features = ["std", "sink"], optional = true }
 libsqlite3-sys = { version = "=0.39.1", default-features = false, features = ["bundled", "min_sqlite_version_3_45_3"], optional = true }
@@ -104,7 +104,7 @@ zeroize = { version = "1.9", optional = true }
 "hmac" = { "version" = "0.13", "optional" = true }
 "sha2_mac" = { "package" = "sha2", "version" = "0.11", "optional" = true }
 "rustls" = { workspace = true, optional = true }
-"url" = { version = "=2.5.8", optional = true }
+"url" = { version = "=2.5.9", optional = true }
 "percent-encoding" = { version = "=2.3.2", optional = true }
 "webpki-roots" = { version = "=1.0.10", optional = true }
 
