@@ -282,46 +282,7 @@ pub fn count_dir_entries(dir: &Path, show_hidden: bool) -> std::io::Result<usize
 /// index here — callers that need it call `media_scan::delete_by_path` +
 /// `media_scan::scan` themselves, the same way the Go handlers do.
 pub async fn rename(src: &Path, dst: &Path) -> std::io::Result<()> {
-    rename_with_progress(src, dst, None).await
-}
-pub async fn rename_with_progress(
-    src: &Path,
-    dst: &Path,
-    progress: Option<&TransferProgress>,
-) -> std::io::Result<()> {
-    let from = src.to_path_buf();
-    let to = dst.to_path_buf();
-    match tokio::fs::symlink_metadata(&to).await {
-        Ok(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "rename destination exists",
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    let result = tokio::task::spawn_blocking(move || rename::no_replace(&from, &to))
-        .await
-        .map_err(std::io::Error::other)?;
-    match result {
-        Ok(()) => {
-            if let Some(callback) = progress {
-                let target = dst.to_owned();
-                let (bytes, items) = tokio::task::spawn_blocking(move || measure(&target))
-                    .await
-                    .map_err(std::io::Error::other)??;
-                callback(bytes, items)?;
-            }
-            Ok(())
-        }
-        Err(error) if rename::copy_required(&error, false) => {
-            copy_to(src, dst, false, progress).await?;
-            remove(src).await?;
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
+    transfer_move(src, dst, false, true, None).await.map(|_| ())
 }
 
 /// Mirrors Go `copyFileOp` (`internal/graph/files_copy_move_api.go`).
@@ -350,17 +311,27 @@ pub async fn copy_path_with_progress(
 }
 
 pub async fn move_path(src: &Path, dst: &Path, overwrite: bool) -> std::io::Result<PathBuf> {
-    move_path_with_progress(src, dst, overwrite, None).await
+    transfer_move(src, dst, overwrite, false, None).await.map(|(path, _)| path)
 }
-pub async fn move_path_with_progress(
+pub async fn transfer_move(
     src: &Path,
     dst: &Path,
     overwrite: bool,
+    rename_only: bool,
     progress: Option<&TransferProgress>,
-) -> std::io::Result<PathBuf> {
+) -> std::io::Result<(PathBuf, bool)> {
     let src = clean(src);
     let info = tokio::fs::symlink_metadata(&src).await?;
-    let resolved = resolve_destination(&src, dst, overwrite).await?;
+    let resolved = if rename_only {
+        match tokio::fs::symlink_metadata(dst).await {
+            Ok(_) => return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "rename destination exists")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        dst.to_owned()
+    } else {
+        resolve_destination(&src, dst, overwrite).await?
+    };
     require_separate_paths(&src, &resolved, info.is_dir()).await?;
     let totals = if progress.is_some() {
         let path = src.clone();
@@ -386,12 +357,12 @@ pub async fn move_path_with_progress(
             if let (Some(callback), Some((bytes, items))) = (progress, totals) {
                 callback(bytes, items)?;
             }
-            Ok(resolved)
+            Ok((resolved, true))
         }
         Err(error) if rename::copy_required(&error, overwrite) => {
             copy_to(&src, &resolved, overwrite, progress).await?;
             remove(&src).await?;
-            Ok(resolved)
+            Ok((resolved, false))
         }
         Err(error) => Err(error),
     }

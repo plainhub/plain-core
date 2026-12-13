@@ -87,7 +87,7 @@ impl FileTasks {
             }
         };
         if count != 0 {
-            crate::features::services::files::catalog_events::publish(&self.events, [kind.kind()]);
+            crate::features::services::files::catalog_events::publish(&self.hooks.events, [kind.kind()]);
         }
         Ok(())
     }
@@ -190,7 +190,7 @@ impl FileTasks {
                 .map_err(|error| anyhow!(error.to_string()))?;
         }
         if count > 0 {
-            let _ = self.events.send(WsEvent::volume_changed());
+            let _ = self.hooks.events.send(WsEvent::volume_changed());
         }
         Ok(count)
     }
@@ -247,7 +247,7 @@ impl FileTasks {
             {
                 self.hooks.platform.invalidate_mount_size(Path::new(&restored.path));
                 crate::features::services::files::catalog_events::publish(
-                    &self.events, kinds.into_iter().map(|kind| kind.data_type().kind()),
+                    &self.hooks.events, kinds.into_iter().map(|kind| kind.data_type().kind()),
                 );
                 count += 1;
                 continue;
@@ -277,7 +277,7 @@ impl FileTasks {
             }
         }
         if count > 0 {
-            let _ = self.events.send(WsEvent::volume_changed());
+            let _ = self.hooks.events.send(WsEvent::volume_changed());
         }
         Ok(count)
     }

@@ -1,14 +1,9 @@
+use crate::features::files::tasks::{
+    CompletedOp, Events, FileTask, FileTaskOp, FileTaskStatus, FileTaskType, HookResult, Hooks,
+    Identity, MoveSnapshot, PrepareResult, Service, TaskRun,
+};
+use super::file_task_media;
 use crate::features::access_error::AccessErrorCode;
-use crate::features::files::tasks::CompletedOp;
-use crate::features::files::tasks::Events;
-use crate::features::files::tasks::FileTask;
-use crate::features::files::tasks::FileTaskOp;
-use crate::features::files::tasks::FileTaskStatus;
-use crate::features::files::tasks::FileTaskType;
-use crate::features::files::tasks::HookResult;
-use crate::features::files::tasks::Hooks;
-use crate::features::files::tasks::PrepareResult;
-use crate::features::files::tasks::{Service, TaskRun};
 use crate::features::services::files::platform::FilePlatform;
 use crate::infrastructure::db::Db;
 use crate::infrastructure::events::WsEvent;
@@ -21,7 +16,6 @@ use tokio::sync::broadcast;
 pub struct FileTasks {
     media_actions: Arc<super::media_actions::MediaActions>,
     deletion_lock: tokio::sync::Mutex<()>,
-    events: broadcast::Sender<WsEvent>,
     service: Mutex<Option<Arc<Service>>>,
     hooks: Arc<NativeHooks>,
 }
@@ -39,13 +33,13 @@ impl FileTasks {
             media_actions,
             hooks: Arc::new(NativeHooks {
                 platform,
+                events,
                 audio,
                 index,
                 prefs,
                 duration_cache,
             }),
             deletion_lock: tokio::sync::Mutex::new(()),
-            events,
             service: Mutex::new(None),
         }
     }
@@ -53,8 +47,8 @@ impl FileTasks {
         &self,
         source: &Path,
         destination: &Path,
-        items: Vec<crate::features::services::files::file_task_media::Identity>,
-    ) -> Result<()> {
+        items: Option<Vec<Identity>>,
+    ) -> Result<bool> {
         let _lock = self.deletion_lock.lock().await;
         self.hooks
             .platform
@@ -79,47 +73,38 @@ impl FileTasks {
         let destination = destination
             .to_str()
             .ok_or_else(|| anyhow!("invalid external destination encoding"))?;
-        let paths = items
-            .iter()
-            .map(|item| {
-                let relative = Path::new(&item.path).strip_prefix(source)?;
-                let path = if relative.as_os_str().is_empty() {
-                    PathBuf::from(destination)
-                } else {
-                    Path::new(destination).join(relative)
-                };
-                Ok((item.path.clone(), path.to_string_lossy().into_owned()))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let snapshot = plain_libs::serde_json::json!({"root":source,"items":items});
+        let paired_rename = items.is_none();
+        let mut snapshot = MoveSnapshot { root: source.to_owned(), items: items.unwrap_or_default() };
         let op = CompletedOp {
             src: source.to_owned(),
             dst: destination.to_owned(),
         };
-        self.hooks.prepare_move(&op, &snapshot).await?;
-        for batch in paths.chunks(64) {
-            let paths = batch
-                .iter()
-                .flat_map(|(source, destination)| [source.clone(), destination.clone()])
-                .collect::<Vec<_>>();
+        for item in &snapshot.items {
+            Path::new(&item.path).strip_prefix(source)?;
+        }
+        if self.hooks.prepare_move(&op, &mut snapshot, paired_rename).await? {
+            return Ok(true);
+        }
+        for batch in snapshot.items.chunks(64) {
+            let mut paths = Vec::with_capacity(batch.len() * 2);
+            for item in batch {
+                paths.push(item.path.clone());
+                paths.push(file_task_media::moved_path(&item.path, source, destination)?);
+            }
             self.hooks.platform.scan(&paths).await?;
         }
         self.hooks.rebind_move(&op, &snapshot).await?;
         crate::features::services::files::catalog_events::publish(
-            &self.events,
-            snapshot["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|item| item["mediaType"].as_i64().map(|kind| kind as i32)),
+            &self.hooks.events,
+            snapshot.items.iter().map(|item| item.media_type),
         );
-        Ok(())
+        Ok(false)
     }
 
     pub async fn external_replace(
         &self,
-        previous: crate::features::services::files::file_task_media::Identity,
-        current: &crate::features::services::files::file_task_media::Identity,
+        previous: Identity,
+        current: &Identity,
     ) -> Result<()> {
         if previous.path != current.path || current.file_id.is_empty() {
             bail!("invalid replacement media receipt");
@@ -133,9 +118,8 @@ impl FileTasks {
             src: previous.path.clone(),
             dst: current.path.clone(),
         };
-        let snapshot =
-            plain_libs::serde_json::json!({"root":previous.path,"items":[previous.clone()]});
-        self.hooks.prepare_move(&op, &snapshot).await?;
+        let mut snapshot = MoveSnapshot { root: previous.path.clone(), items: vec![previous.clone()] };
+        self.hooks.prepare_move(&op, &mut snapshot, false).await?;
         if previous.media_type == current.media_type {
             self.hooks.rebind_move(&op, &snapshot).await?;
         } else {
@@ -167,7 +151,7 @@ impl FileTasks {
     pub async fn external_remove(
         &self,
         root: &Path,
-        items: Vec<crate::features::services::files::file_task_media::Identity>,
+        items: Vec<Identity>,
     ) -> Result<()> {
         let _lock = self.deletion_lock.lock().await;
         let root = root
@@ -180,21 +164,17 @@ impl FileTasks {
         paths.push(root.to_owned());
         paths.sort();
         paths.dedup();
-        let snapshot = plain_libs::serde_json::json!({"root":root,"items":items});
+        let types = items.iter().map(|item| item.media_type).collect::<Vec<_>>();
         let outcome = plain_libs::filesystem::deletion::Outcome {
             removed: true,
             paths,
             failures: Vec::new(),
         };
-        self.finish_deletion(root, root, &snapshot, &outcome)
+        self.finish_deletion(root, root, items, &outcome)
             .await?;
         crate::features::services::files::catalog_events::publish(
-            &self.events,
-            snapshot["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|item| item["mediaType"].as_i64().map(|kind| kind as i32)),
+            &self.hooks.events,
+            types,
         );
         Ok(())
     }
@@ -210,7 +190,7 @@ impl FileTasks {
         tokio::runtime::Handle::try_current()?;
         let next = Arc::new(Service::with_hooks(
             Arc::new(Changes {
-                events: self.events.clone(),
+                events: self.hooks.events.clone(),
             }),
             self.hooks.clone(),
         ));
@@ -256,7 +236,7 @@ impl FileTasks {
     pub fn delete_finished(&self, client_id: &str, query: &str) -> Result<bool> {
         let deleted = self.service()?.delete_finished(client_id, query)?;
         if deleted {
-            file_tasks_changed(&self.events);
+            file_tasks_changed(&self.hooks.events);
         }
         Ok(deleted)
     }
@@ -339,6 +319,7 @@ impl Events for Changes {
     }
 }
 struct NativeHooks {
+    events: broadcast::Sender<WsEvent>,
     duration_cache: Arc<crate::features::media::duration_cache::DurationCache>,
     platform: Arc<FilePlatform>,
     audio: Arc<crate::features::services::audio::host::Audio>,
@@ -349,54 +330,85 @@ impl Hooks for NativeHooks {
     fn prepare<'a>(&'a self, kind: FileTaskType, op: &'a FileTaskOp) -> PrepareResult<'a> {
         Box::pin(async move {
             if kind == FileTaskType::Move {
-                crate::features::services::files::file_task_media::prepare(&self.platform, &op.src)
-                    .await
+                file_task_media::prepare(&self.platform, op).await
             } else {
-                Ok(plain_libs::serde_json::Value::Null)
+                Ok(MoveSnapshot::default())
             }
         })
     }
-    fn completed_with_snapshot<'a>(
+    fn completed<'a>(
         &'a self,
         kind: FileTaskType,
         op: &'a CompletedOp,
-        snapshot: &'a plain_libs::serde_json::Value,
+        mut snapshot: MoveSnapshot,
+        renamed: bool,
     ) -> HookResult<'a> {
-        self.apply_completed(kind, op, snapshot)
+        Box::pin(async move {
+            if kind == FileTaskType::Move && self.prepare_move(op, &mut snapshot, renamed).await? {
+                return Ok(());
+            }
+            self.scan_completed(kind, op).await?;
+            if kind == FileTaskType::Move {
+                self.rebind_move(op, &snapshot).await?;
+            }
+            Ok(())
+        })
     }
     fn authorize<'a>(&'a self, kind: FileTaskType, ops: &'a [FileTaskOp]) -> HookResult<'a> {
         Box::pin(async move { self.platform.authorize_task(kind, ops).await })
     }
-    fn completed<'a>(&'a self, kind: FileTaskType, op: &'a CompletedOp) -> HookResult<'a> {
-        self.scan_completed(kind, op)
-    }
 }
 impl NativeHooks {
-    async fn prepare_move(
-        &self,
-        op: &CompletedOp,
-        snapshot: &plain_libs::serde_json::Value,
-    ) -> Result<()> {
-        let source = crate::features::services::files::file_task_media::source_root(snapshot)?;
-        let destination = crate::features::services::files::file_task_media::normalized(
-            std::path::Path::new(&op.dst),
-        )
-        .await?;
-        if !self.platform.host.uses_system_media_catalog() {
-            self.platform.db.clone().change_file_paths(
-                &source,
-                &destination,
-                crate::infrastructure::db::files::PathChange::Move,
-            )?;
-        }
-        self.duration_cache
-            .invalidate_paths(&[], &[op.src.clone(), op.dst.clone(), source, destination])?;
-        Ok(())
+    async fn prepare_move(&self, op: &CompletedOp, snapshot: &mut MoveSnapshot, renamed: bool) -> Result<bool> {
+        use crate::infrastructure::db::files::{PathChange, PathUpdate};
+        let destination = file_task_media::normalized(Path::new(&op.dst)).await?;
+        let source = snapshot.root.clone();
+        let db = self.platform.db.clone();
+        let native = !self.platform.host.uses_system_media_catalog();
+        let cache = self.duration_cache.clone();
+        let paths = [op.src.clone(), op.dst.clone(), source, destination];
+        let (update, paths) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let [_, _, source, destination] = &paths;
+            let update = if native {
+                Some(db.finish_file_path_change(source, destination, PathChange::Move, renamed, None)?)
+            } else { None };
+            cache.invalidate_paths(&[], &paths)?;
+            Ok((update, paths))
+        }).await??;
+        let kinds = match update {
+            Some(PathUpdate::Directory(kinds)) => kinds,
+            Some(PathUpdate::Individual(rows)) => {
+                if snapshot.items.is_empty() {
+                    snapshot.items = file_task_media::catalog_identities(rows);
+                }
+                return Ok(false);
+            }
+            None => return Ok(false),
+        };
+        self.platform.invalidate_mount_size(Path::new(&op.src));
+        self.platform.invalidate_mount_size(Path::new(&op.dst));
+        super::catalog_events::publish(&self.events, kinds.into_iter().map(|kind| kind.data_type().kind()));
+        let prefs = self.prefs.clone();
+        let index = self.index.clone();
+        self.audio.run(move |db, engine| {
+            index.update_cache(|_| Ok(()))?;
+            let before = crate::features::media::audio::playback::snapshot(db)?;
+            for pair in paths.chunks_exact(2) {
+                if let Ok(relative) = Path::new(&before.path).strip_prefix(&pair[0]) {
+                    let path = Path::new(&pair[1]).join(relative);
+                    db.audio().update(|state| state.select(&path.to_string_lossy()))?;
+                    crate::features::media::audio::commands::clear_engine(db, &prefs, engine)?;
+                    break;
+                }
+            }
+            Ok(())
+        }).await?;
+        Ok(true)
     }
     async fn rebind_move(
         &self,
         op: &CompletedOp,
-        snapshot: &plain_libs::serde_json::Value,
+        snapshot: &MoveSnapshot,
     ) -> Result<()> {
         let change = crate::features::services::files::file_task_media::resolve(
             &self.platform,
@@ -447,71 +459,33 @@ impl NativeHooks {
         self.platform.forget_removed(removed_sources).await?;
         Ok(())
     }
-    fn apply_completed<'a>(
-        &'a self,
-        kind: FileTaskType,
-        op: &'a CompletedOp,
-        snapshot: &'a plain_libs::serde_json::Value,
-    ) -> HookResult<'a> {
-        Box::pin(async move {
+    async fn scan_completed(&self, kind: FileTaskType, op: &CompletedOp) -> Result<()> {
+        let root = PathBuf::from(&op.dst);
+        self.platform.invalidate_mount_size(&root);
+        if kind == FileTaskType::Move {
+            self.platform.invalidate_mount_size(Path::new(&op.src));
+        }
+        let mut walker = if self.platform.host.uses_system_media_catalog() {
+            crate::features::services::files::file_task_walk::FileWalker::new(&root)
+        } else {
+            crate::features::services::files::file_task_walk::FileWalker::entries(&root)
+        };
+        let mut batch = Vec::new();
+        while let Some(path) = walker.next().await? {
+            let path = path.to_str().ok_or_else(|| anyhow!("invalid path encoding"))?;
+            batch.push(path.to_owned());
             if kind == FileTaskType::Move {
-                self.prepare_move(op, snapshot).await?;
+                batch.push(file_task_media::moved_path(path, &op.dst, &op.src)?);
             }
-            self.completed(kind, op).await?;
-            if kind == FileTaskType::Move {
-                self.rebind_move(op, snapshot).await?;
-            }
-            Ok(())
-        })
-    }
-    fn scan_completed<'a>(&'a self, kind: FileTaskType, op: &'a CompletedOp) -> HookResult<'a> {
-        Box::pin(async move {
-            let root = PathBuf::from(&op.dst);
-            self.platform.invalidate_mount_size(&root);
-            if kind == FileTaskType::Move {
-                self.platform.invalidate_mount_size(Path::new(&op.src));
-            }
-            let mut walker = if self.platform.host.uses_system_media_catalog() {
-                crate::features::services::files::file_task_walk::FileWalker::new(&root)
-            } else {
-                crate::features::services::files::file_task_walk::FileWalker::entries(&root)
-            };
-            let mut batch = Vec::new();
-            while let Some(path) = walker.next().await? {
-                let info = tokio::fs::symlink_metadata(&path).await?;
-                if info.is_file()
-                    || (info.is_dir() && !self.platform.host.uses_system_media_catalog())
-                {
-                    batch.push(
-                        path.to_str()
-                            .ok_or_else(|| anyhow!("invalid path encoding"))?
-                            .to_owned(),
-                    );
-                    if kind == FileTaskType::Move {
-                        let relative = path.strip_prefix(&root)?;
-                        let source = if relative.as_os_str().is_empty() {
-                            PathBuf::from(&op.src)
-                        } else {
-                            PathBuf::from(&op.src).join(relative)
-                        };
-                        batch.push(
-                            source
-                                .to_str()
-                                .ok_or_else(|| anyhow!("invalid path encoding"))?
-                                .to_owned(),
-                        );
-                    }
-                    if batch.len() >= 128 {
-                        self.platform.scan(&batch).await?;
-                        batch.clear();
-                    }
-                }
-            }
-            if !batch.is_empty() {
+            if batch.len() >= 128 {
                 self.platform.scan(&batch).await?;
+                batch.clear();
             }
-            Ok(())
-        })
+        }
+        if !batch.is_empty() {
+            self.platform.scan(&batch).await?;
+        }
+        Ok(())
     }
 }
 

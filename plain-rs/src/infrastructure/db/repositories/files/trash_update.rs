@@ -1,5 +1,5 @@
 use super::{
-    FileKind, locate, path_ranges, path_text, relative_path, sql_error, volume_paths, volume_prefix,
+    FileKind, PathChange, locate, path_ranges, path_text, relative_path, sql_error, volume_paths, volume_prefix,
 };
 use crate::features::enums::DataType;
 use plain_libs::rusqlite::{Connection, OptionalExtension, Result, params, params_from_iter};
@@ -17,13 +17,13 @@ pub(super) fn update_directory(
     conn: &Connection,
     source: &str,
     destination: &str,
-    restoring: bool,
+    change: PathChange,
 ) -> Result<Option<Vec<FileKind>>> {
     let target = locate(destination)?;
-    if !std::fs::symlink_metadata(&target.path)
-        .map_err(sql_error)?
-        .is_dir()
-    {
+    if !std::fs::symlink_metadata(&target.path).map_err(sql_error)?.is_dir() {
+        return Ok(None);
+    }
+    if matches!(change, PathChange::Move) && locate(source)?.volume != target.volume {
         return Ok(None);
     }
     let root = &target.volume.path;
@@ -56,11 +56,7 @@ pub(super) fn update_directory(
         if other_id == id {
             continue;
         }
-        for (range, arguments) in path_ranges(
-            &other_root,
-            source,
-            "path",
-        ) {
+        for (range, arguments) in path_ranges(&other_root, source, "path") {
             let live: bool = conn.query_row(
                 &format!(
                     "SELECT EXISTS(SELECT 1 FROM files WHERE volume_id=? AND missing=0{range})"
@@ -133,10 +129,11 @@ pub(super) fn update_directory(
         SELECT rowid FROM files WHERE volume_id=?1 AND path>=?4 AND path<?5 AND missing=0
     )";
     let mut kinds = Vec::new();
-    if restoring {
+    if !matches!(change, PathChange::Trash) {
         let name = new.rsplit('/').next().unwrap();
+        let clear = if matches!(change, PathChange::Restore) { "original_path=NULL,trashed_at=NULL," } else { "" };
         let mut update = conn.prepare(&format!(
-            "UPDATE files SET original_path=NULL,trashed_at=NULL,
+            "UPDATE files SET {clear}
                 file_name=CASE WHEN path=?2 THEN ?6 ELSE file_name END,
                 path=?3||substr(path,length(?2)+1) {SUBTREE} RETURNING kind"
         ))?;

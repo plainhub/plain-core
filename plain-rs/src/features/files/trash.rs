@@ -163,7 +163,7 @@ impl Trash {
                 return Err(error.into());
             }
             self.db
-                .finish_file_path_change(&id, source_text, target, PathChange::Trash)?;
+                .finish_file_path_change(source_text, target, PathChange::Trash, true, Some(&id))?;
             result.push(target.into());
         }
         Ok(result)
@@ -203,11 +203,14 @@ impl Trash {
             self.db.key_values().remove(format!("file_path_change:{}", item.id))?;
             return Err(error.into());
         }
-        let kinds = self.db.finish_file_path_change(&item.id, source, target, PathChange::Restore)?;
+        let update = self.db.finish_file_path_change(source, target, PathChange::Restore, true, Some(&item.id))?;
         info::remove(&item.disk, &item.id)?;
         Ok(RestoredItem {
             path: target.to_owned(),
-            indexed_directory: kinds.filter(|_| !rebuild),
+            indexed_directory: match update {
+                crate::infrastructure::db::files::PathUpdate::Directory(kinds) if !rebuild => Some(kinds),
+                _ => None,
+            },
         })
     }
 
@@ -230,16 +233,12 @@ impl Trash {
             .context("Trash item not found")?;
         let physical = Self::physical_path(&item);
         self.remove_trashed_payload(&item).await?;
-        let path = physical
-            .to_str()
-            .context("Invalid trash path encoding")?
-            .to_owned();
-        crate::features::files::deletes::cleanup(
-            &self.db,
-            &[],
-            std::slice::from_ref(&path),
-            std::slice::from_ref(&path),
-        )?;
+        let path = physical.into_os_string().into_string().map_err(|_| anyhow!("Invalid trash path encoding"))?;
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let root = std::slice::from_ref(&path);
+            crate::features::files::deletes::cleanup(&db, &[], root, root)
+        }).await??;
         Ok(())
     }
 

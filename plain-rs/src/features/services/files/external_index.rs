@@ -493,7 +493,7 @@ impl Catalog {
         if !moving.is_empty() {
             state
                 .files
-                .external_move(source, destination, moving)
+                .external_move(source, destination, Some(moving))
                 .await?;
         }
         let mut updates = Vec::new();

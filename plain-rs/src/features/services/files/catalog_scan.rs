@@ -398,12 +398,10 @@ impl NativeMediaCatalog {
                     .as_ref()
                     .is_none_or(|scope| scope.contains(destination))
             {
-                let items = self.path_identities(source)?;
-                self.state
-                    .files
-                    .external_move(source, destination, items)
-                    .await
-                    .map_err(|error| error.to_string())?;
+                if self.state.files.external_move(source, destination, None)
+                    .await.map_err(|error| error.to_string())? {
+                    return Ok(());
+                }
                 if destination.is_dir() {
                     if !self.state.media_scans.wait_idle().await? {
                         return Ok(());
@@ -457,7 +455,7 @@ impl NativeMediaCatalog {
                 }
                 Effect::Forget => {
                     if !path.try_exists().map_err(|error| error.to_string())? {
-                        let items = self.path_identities(&path)?;
+                        let items = self.path_identities(&path).await?;
                         self.state
                             .files
                             .external_remove(&path, items)
@@ -490,22 +488,14 @@ impl NativeMediaCatalog {
     }
 
     #[cfg(feature = "runtime-media")]
-    fn path_identities(
-        &self,
-        root: &std::path::Path,
-    ) -> Result<Vec<crate::features::services::files::file_task_media::Identity>, String> {
+    async fn path_identities(&self, root: &std::path::Path) -> Result<Vec<super::file_task_media::Identity>, String> {
         let root = root.to_str().ok_or("Invalid media path encoding")?;
-        self.state.db.with_conn(|connection| {
-            crate::infrastructure::db::files::catalog_under_path(connection, root)
-                .map(|rows| rows.into_iter()
-                    .filter(|row| row.available && !row.missing && !row.trashed)
-                    .map(|row| crate::features::services::files::file_task_media::Identity {
-                        media_type: row.data_type,
-                        file_id: row.id,
-                        path: row.path,
-                    })
-                    .collect())
-        }).map_err(|error| error.to_string())
+        let root = root.to_owned();
+        let db = self.state.db.clone();
+        tokio::task::spawn_blocking(move || db.with_conn(|conn| {
+            crate::infrastructure::db::files::catalog_under_path(conn, &root)
+                .map(super::file_task_media::catalog_identities)
+        })).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
     }
 
     #[cfg(feature = "runtime-media")]

@@ -127,7 +127,7 @@ impl FileTasks {
             }
         }
         if purged {
-            let _ = self.events.send(WsEvent::volume_changed());
+            let _ = self.hooks.events.send(WsEvent::volume_changed());
         }
         Ok(done.len())
     }
@@ -152,15 +152,14 @@ impl FileTasks {
         let plan =
             tokio::task::spawn_blocking(move || Plan::inspect(std::path::Path::new(&checked)))
                 .await??;
-        let snapshot = crate::features::services::files::file_task_media::deletion_snapshot(
+        let snapshot = crate::features::services::files::file_task_media::identities(
             &self.hooks.platform,
-            root.clone(),
             &plan.files,
         )
         .await?;
         self.hooks.platform.authorize(&root, true).await?;
         let outcome = tokio::task::spawn_blocking(move || plan.execute()).await?;
-        self.finish_deletion(&path, &root, &snapshot, &outcome)
+        self.finish_deletion(&path, &root, snapshot, &outcome)
             .await?;
         Ok(outcome)
     }
@@ -168,45 +167,34 @@ impl FileTasks {
         &self,
         path: &str,
         root: &str,
-        snapshot: &plain_libs::serde_json::Value,
+        snapshot: Vec<Identity>,
         outcome: &Outcome,
     ) -> Result<()> {
-        let root = root.to_owned();
-        let path = path.to_owned();
-        let snapshot = snapshot.clone();
-        for path in &outcome.paths {
-            require_absent(path)?;
-        }
         if !outcome.paths.is_empty() {
-            self.hooks.platform.invalidate_mount_size(Path::new(&path));
-            let _ = self.events.send(WsEvent::volume_changed());
-            let items = crate::features::services::files::file_task_media::deleted_items(
-                &snapshot,
-                &outcome.paths,
-            )?;
-            let mut removed_paths = outcome.paths.clone();
-            for removed in &outcome.paths {
-                let relative = std::path::Path::new(removed).strip_prefix(&root)?;
-                let alias = if relative.as_os_str().is_empty() {
-                    path.clone()
-                } else {
-                    std::path::Path::new(&path)
-                        .join(relative)
-                        .to_string_lossy()
-                        .into_owned()
-                };
-                if !removed_paths.contains(&alias) {
-                    removed_paths.push(alias);
+            let root = root.to_owned();
+            let alias = path.to_owned();
+            let mut removed = outcome.paths.clone();
+            let complete = outcome.removed;
+            let cache = self.hooks.duration_cache.clone();
+            let (items, removed_paths, roots) = tokio::task::spawn_blocking(move || -> Result<_> {
+                for path in &removed {
+                    Path::new(path).strip_prefix(&root)?;
+                    require_absent(path)?;
                 }
-            }
-            let roots = if outcome.removed {
-                vec![root.clone(), path.clone()]
-            } else {
-                Vec::new()
-            };
-            self.hooks
-                .duration_cache
-                .invalidate_paths(&removed_paths, &roots)?;
+                let items = file_task_media::deleted_items(snapshot, &removed);
+                if alias != root {
+                    for i in 0..removed.len() {
+                        removed.push(file_task_media::moved_path(&removed[i], &root, &alias)?);
+                    }
+                    removed.sort_unstable();
+                    removed.dedup();
+                }
+                let roots = if complete { vec![root, alias] } else { Vec::new() };
+                cache.invalidate_paths(&removed, &roots)?;
+                Ok((items, removed, roots))
+            }).await??;
+            self.hooks.platform.invalidate_mount_size(Path::new(path));
+            let _ = self.hooks.events.send(WsEvent::volume_changed());
             let prefs = self.hooks.prefs.clone();
             let index = self.hooks.index.clone();
             let changed_types = self
@@ -250,7 +238,7 @@ impl FileTasks {
                 })
                 .await
                 .map_err(|e| anyhow!(e.to_string()))?;
-            crate::features::services::files::catalog_events::publish(&self.events, changed_types);
+            crate::features::services::files::catalog_events::publish(&self.hooks.events, changed_types);
             for paths in outcome.paths.chunks(128) {
                 self.hooks.platform.scan(paths).await?;
             }

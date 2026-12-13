@@ -342,7 +342,7 @@ pub(crate) fn recover_path_changes(conn: &Connection) -> plain_libs::rusqlite::R
                             return Err(plain_libs::rusqlite::Error::InvalidQuery);
                         }
                         let tx = conn.unchecked_transaction()?;
-                        change_paths(&tx, &pending.source, &pending.destination, pending.change)?;
+                        change_paths(&tx, &pending.source, &pending.destination, pending.change, true)?;
                         tx.execute("DELETE FROM key_values WHERE key=?1", [key])?;
                         tx.commit()?;
                     }
@@ -358,27 +358,31 @@ pub(crate) fn recover_path_changes(conn: &Connection) -> plain_libs::rusqlite::R
     Ok(())
 }
 
-pub(crate) fn change_paths(
+pub(crate) enum PathUpdate {
+    Directory(Vec<FileKind>),
+    Individual(Vec<CatalogPath>),
+}
+
+fn change_paths(
     conn: &Connection,
     source: &str,
     destination: &str,
     change: PathChange,
-) -> plain_libs::rusqlite::Result<Option<Vec<FileKind>>> {
-    if !matches!(change, PathChange::Move)
-        && let Some(kinds) = trash_update::update_directory(
-            conn, source, destination, matches!(change, PathChange::Restore),
-        )?
+    renamed: bool,
+) -> plain_libs::rusqlite::Result<PathUpdate> {
+    if renamed
+        && let Some(kinds) = trash_update::update_directory(conn, source, destination, change)?
     {
-        return Ok(Some(kinds));
+        return Ok(PathUpdate::Directory(kinds));
     }
     let source_key = plain_libs::utils::file_path::index_text(source);
     let mut rows = catalog_under_path(conn, &source_key)?;
     rows.sort_unstable_by(|left, right| left.id.cmp(&right.id));
     let now = plain_libs::utils::dbtime::now_iso_millis();
-    for row in rows.into_iter().filter(|row| !row.missing) {
-        let id = row.id;
-        let absolute = row.path;
-        let suffix = Path::new(&absolute)
+    for row in rows.iter().filter(|row| !row.missing) {
+        let id = &row.id;
+        let absolute = &row.path;
+        let suffix = Path::new(absolute)
             .strip_prefix(&source_key)
             .map_err(sql_error)?;
         let target = if suffix.as_os_str().is_empty() {
@@ -401,7 +405,7 @@ pub(crate) fn change_paths(
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(plain_libs::rusqlite::Error::InvalidQuery)?;
-        super::tag::move_file_path(conn, &absolute, &path_text(&location.path)?)?;
+        super::tag::move_file_path(conn, absolute, &path_text(&location.path)?)?;
         conn.execute(
             "UPDATE files SET missing=1 WHERE volume_id=?1 AND path=?2 AND id<>?3 AND missing=0",
             params![volume_id, path, id],
@@ -413,7 +417,7 @@ pub(crate) fn change_paths(
             params![path_text(&location.path)?, id],
         )?;
     }
-    Ok(None)
+    Ok(PathUpdate::Individual(rows))
 }
 
 impl Db {
@@ -541,34 +545,22 @@ impl Db {
         })
     }
 
-    pub fn finish_file_path_change(
+    pub(crate) fn finish_file_path_change(
         &self,
-        id: &str,
         source: &str,
         destination: &str,
         change: PathChange,
-    ) -> plain_libs::rusqlite::Result<Option<Vec<FileKind>>> {
+        renamed: bool,
+        pending: Option<&str>,
+    ) -> plain_libs::rusqlite::Result<PathUpdate> {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            let kinds = change_paths(&tx, source, destination, change)?;
-            tx.execute(
-                "DELETE FROM key_values WHERE key=?1",
-                [format!("file_path_change:{id}")],
-            )?;
+            let update = change_paths(&tx, source, destination, change, renamed)?;
+            if let Some(id) = pending {
+                tx.execute("DELETE FROM key_values WHERE key=?1", [format!("file_path_change:{id}")])?;
+            }
             tx.commit()?;
-            Ok(kinds)
-        })
-    }
-    pub fn change_file_paths(
-        &self,
-        source: &str,
-        destination: &str,
-        change: PathChange,
-    ) -> plain_libs::rusqlite::Result<()> {
-        self.with_conn(|conn| {
-            let tx = conn.unchecked_transaction()?;
-            change_paths(&tx, source, destination, change)?;
-            tx.commit()
+            Ok(update)
         })
     }
     pub fn register_volume(&self, path: &Path) -> plain_libs::rusqlite::Result<Option<String>> {

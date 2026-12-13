@@ -154,7 +154,7 @@ impl Hooks for ScanFailure {
     fn authorize<'a>(&'a self, _: FileTaskType, _: &'a [FileTaskOp]) -> HookResult<'a> {
         Box::pin(async { Ok(()) })
     }
-    fn completed<'a>(&'a self, _: FileTaskType, _: &'a CompletedOp) -> HookResult<'a> {
+    fn completed<'a>(&'a self, _: FileTaskType, _: &'a CompletedOp, _: MoveSnapshot, _: bool) -> HookResult<'a> {
         Box::pin(async { bail!("synthetic scan failure") })
     }
 }
@@ -202,9 +202,6 @@ impl Hooks for RevokedBeforeOperation {
             }
             Ok(())
         })
-    }
-    fn completed<'a>(&'a self, _: FileTaskType, _: &'a CompletedOp) -> HookResult<'a> {
-        Box::pin(async { Ok(()) })
     }
 }
 #[tokio::test]
@@ -369,7 +366,7 @@ impl Hooks for FailSecondCompletion {
     fn authorize<'a>(&'a self, _: FileTaskType, _: &'a [FileTaskOp]) -> HookResult<'a> {
         Box::pin(async { Ok(()) })
     }
-    fn completed<'a>(&'a self, _: FileTaskType, _: &'a CompletedOp) -> HookResult<'a> {
+    fn completed<'a>(&'a self, _: FileTaskType, _: &'a CompletedOp, _: MoveSnapshot, _: bool) -> HookResult<'a> {
         Box::pin(async move {
             if self.0.fetch_add(1, Ordering::SeqCst) == 1 {
                 bail!("synthetic second completion failure");

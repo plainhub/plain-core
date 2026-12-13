@@ -122,29 +122,33 @@ pub trait Events: Send + Sync + 'static {
     fn changed(&self, task: &FileTask);
 }
 pub type HookResult<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub media_type: i32,
+    #[serde(rename = "mediaId")]
+    pub file_id: String,
+    pub path: String,
+}
+#[derive(Default)]
+pub struct MoveSnapshot {
+    pub root: String,
+    pub items: Vec<Identity>,
+}
 pub type PrepareResult<'a> =
-    Pin<Box<dyn Future<Output = Result<plain_libs::serde_json::Value>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = Result<MoveSnapshot>> + Send + 'a>>;
 pub trait Hooks: Send + Sync + 'static {
     fn prepare<'a>(&'a self, _: FileTaskType, _: &'a FileTaskOp) -> PrepareResult<'a> {
-        Box::pin(async { Ok(plain_libs::serde_json::Value::Null) })
+        Box::pin(async { Ok(MoveSnapshot::default()) })
     }
-    fn completed_with_snapshot<'a>(
-        &'a self,
-        kind: FileTaskType,
-        op: &'a CompletedOp,
-        _: &'a plain_libs::serde_json::Value,
-    ) -> HookResult<'a> {
-        self.completed(kind, op)
+    fn completed<'a>(&'a self, _: FileTaskType, _: &'a CompletedOp, _: MoveSnapshot, _: bool) -> HookResult<'a> {
+        Box::pin(async { Ok(()) })
     }
     fn authorize<'a>(&'a self, kind: FileTaskType, ops: &'a [FileTaskOp]) -> HookResult<'a>;
-    fn completed<'a>(&'a self, kind: FileTaskType, op: &'a CompletedOp) -> HookResult<'a>;
 }
 struct NoHooks;
 impl Hooks for NoHooks {
     fn authorize<'a>(&'a self, _: FileTaskType, _: &'a [FileTaskOp]) -> HookResult<'a> {
-        Box::pin(async { Ok(()) })
-    }
-    fn completed<'a>(&'a self, _: FileTaskType, _: &'a CompletedOp) -> HookResult<'a> {
         Box::pin(async { Ok(()) })
     }
 }
@@ -393,36 +397,17 @@ async fn execute(
                 }
                 Ok(())
             };
-            let destination = if rename {
-                plain_libs::filesystem::rename_with_progress(
-                    Path::new(&op.src),
-                    Path::new(&op.dst),
-                    Some(&progress),
-                )
-                .await?;
-                Path::new(&op.dst).to_owned()
-            } else {
-                match task.kind {
-                    FileTaskType::Copy => {
-                        plain_libs::filesystem::copy_path_with_progress(
-                            Path::new(&op.src),
-                            Path::new(&op.dst),
-                            op.overwrite,
-                            Some(&progress),
-                        )
-                        .await?
-                    }
-                    FileTaskType::Move => {
-                        plain_libs::filesystem::move_path_with_progress(
-                            Path::new(&op.src),
-                            Path::new(&op.dst),
-                            op.overwrite,
-                            Some(&progress),
-                        )
-                        .await?
-                    }
-                    _ => bail!("invalid transfer task"),
-                }
+            let src = Path::new(&op.src);
+            let dst = Path::new(&op.dst);
+            let (destination, renamed) = match task.kind {
+                FileTaskType::Copy => (
+                    plain_libs::filesystem::copy_path_with_progress(src, dst, op.overwrite, Some(&progress)).await?,
+                    false,
+                ),
+                FileTaskType::Move => plain_libs::filesystem::transfer_move(
+                    src, dst, op.overwrite, rename, Some(&progress),
+                ).await?,
+                _ => bail!("invalid transfer task"),
             };
             let completed = CompletedOp {
                 src: op.src,
@@ -442,7 +427,7 @@ async fn execute(
                     .push(completed.clone());
             }
             hooks
-                .completed_with_snapshot(task.kind, &completed, &prepared)
+                .completed(task.kind, &completed, prepared, renamed && !op.overwrite)
                 .await?;
         }
         Ok::<_, plain_libs::anyhow::Error>(())

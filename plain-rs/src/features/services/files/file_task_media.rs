@@ -2,23 +2,10 @@ use crate::features::files::moves::Binding;
 use crate::features::services::files::file_task_walk::FileWalker;
 use crate::features::services::files::platform::FilePlatform;
 use plain_libs::anyhow::{Result, anyhow, bail};
-use serde::{Deserialize, Serialize};
-use plain_libs::serde_json::Value;
 use std::{collections::HashSet, path::Path};
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Identity {
-    pub media_type: i32,
-    #[serde(rename = "mediaId")]
-    pub file_id: String,
-    pub path: String,
-}
-#[derive(Serialize, Deserialize)]
-struct Snapshot {
-    root: String,
-    items: Vec<Identity>,
-}
+pub use crate::features::files::tasks::Identity;
+use crate::features::files::tasks::{FileTaskOp, MoveSnapshot};
 pub(super) async fn lookup(platform: &FilePlatform, paths: &[String]) -> Result<Vec<Identity>> {
     let rows = platform.identities(paths).await?;
     validate(&rows, paths)?;
@@ -54,63 +41,52 @@ pub async fn normalized(path: &Path) -> Result<String> {
         .ok_or_else(|| anyhow!("invalid path encoding"))?
         .to_owned())
 }
-pub async fn prepare(platform: &FilePlatform, source: &str) -> Result<Value> {
-    let root = normalized(Path::new(source)).await?;
-    let mut walker = if platform.host.uses_system_media_catalog() {
-        FileWalker::new(Path::new(&root))
-    } else {
-        FileWalker::entries(Path::new(&root))
-    };
-    let mut batch = Vec::new();
+pub(super) fn catalog_identities(rows: Vec<crate::infrastructure::db::files::CatalogPath>) -> Vec<Identity> {
+    rows.into_iter()
+        .filter(|row| row.available && !row.missing && !row.trashed)
+        .map(|row| Identity { media_type: row.data_type, file_id: row.id, path: row.path })
+        .collect()
+}
+pub async fn prepare(platform: &FilePlatform, op: &FileTaskOp) -> Result<MoveSnapshot> {
+    let root = normalized(Path::new(&op.src)).await?;
+    let provider = platform.host.uses_system_media_catalog();
+    if !provider && !op.overwrite {
+        return Ok(MoveSnapshot { root, items: Vec::new() });
+    }
+    let mut walker = if provider { FileWalker::new(Path::new(&root)) } else { FileWalker::entries(Path::new(&root)) };
+    let mut paths = Vec::new();
     let mut items = Vec::new();
     while let Some(path) = walker.next().await? {
-        batch.push(
-            path.to_str()
-                .ok_or_else(|| anyhow!("invalid source encoding"))?
-                .to_owned(),
-        );
-        if batch.len() == 128 {
-            items.extend(lookup(platform, &batch).await?);
-            batch.clear();
+        paths.push(path.into_os_string().into_string().map_err(|_| anyhow!("invalid source encoding"))?);
+        if paths.len() == 128 {
+            items.extend(lookup(platform, &paths).await?);
+            paths.clear();
         }
     }
-    if !batch.is_empty() {
-        items.extend(lookup(platform, &batch).await?);
+    if !paths.is_empty() {
+        items.extend(lookup(platform, &paths).await?);
     }
-    Ok(plain_libs::serde_json::to_value(Snapshot { root, items })?)
+    Ok(MoveSnapshot { root, items })
+}
+pub(super) fn moved_path(path: &str, source: &str, destination: &str) -> Result<String> {
+    let relative = Path::new(path).strip_prefix(source)?;
+    if relative.as_os_str().is_empty() {
+        return Ok(destination.to_owned());
+    }
+    Ok(Path::new(destination).join(relative).to_string_lossy().into_owned())
 }
 pub struct MediaMoveBindings {
     pub bindings: Vec<Binding>,
     pub source_root: String,
     pub destination_root: String,
 }
-pub fn source_root(snapshot: &Value) -> Result<String> {
-    Ok(plain_libs::serde_json::from_value::<Snapshot>(snapshot.clone())?.root)
-}
-
-pub async fn resolve(
-    platform: &FilePlatform,
-    destination: &str,
-    snapshot: &Value,
-) -> Result<MediaMoveBindings> {
-    let snapshot: Snapshot = plain_libs::serde_json::from_value(snapshot.clone())?;
+pub async fn resolve(platform: &FilePlatform, destination: &str, snapshot: &MoveSnapshot) -> Result<MediaMoveBindings> {
     let destination = normalized(Path::new(destination)).await?;
     let mut bindings = Vec::new();
     for batch in snapshot.items.chunks(128) {
         let paths = batch
             .iter()
-            .map(|row| -> Result<String> {
-                let relative = Path::new(&row.path).strip_prefix(&snapshot.root)?;
-                let path = if relative.as_os_str().is_empty() {
-                    Path::new(&destination).to_owned()
-                } else {
-                    Path::new(&destination).join(relative)
-                };
-                Ok(path
-                    .to_str()
-                    .ok_or_else(|| anyhow!("invalid destination encoding"))?
-                    .to_owned())
-            })
+            .map(|row| moved_path(&row.path, &snapshot.root, &destination))
             .collect::<Result<Vec<_>>>()?;
         let rows = lookup(platform, &paths).await?;
         for (source, path) in batch.iter().zip(paths) {
@@ -129,37 +105,27 @@ pub async fn resolve(
     }
     Ok(MediaMoveBindings {
         bindings,
-        source_root: snapshot.root,
+        source_root: snapshot.root.clone(),
         destination_root: destination,
     })
 }
 
-pub async fn deletion_snapshot(
-    platform: &FilePlatform,
-    root: String,
-    paths: &[String],
-) -> Result<Value> {
+pub async fn identities(platform: &FilePlatform, paths: &[String]) -> Result<Vec<Identity>> {
     let mut items = Vec::new();
     for batch in paths.chunks(128) {
         items.extend(lookup(platform, batch).await?);
     }
-    Ok(plain_libs::serde_json::to_value(Snapshot { root, items })?)
+    Ok(items)
 }
-pub fn deleted_items(
-    snapshot: &Value,
-    paths: &[String],
-) -> Result<Vec<crate::features::files::deletes::Item>> {
-    let snapshot: Snapshot = plain_libs::serde_json::from_value(snapshot.clone())?;
-    Ok(snapshot
-        .items
-        .into_iter()
-        .filter(|item| paths.contains(&item.path))
+pub fn deleted_items(items: Vec<Identity>, paths: &[String]) -> Vec<crate::features::files::deletes::Item> {
+    let paths = paths.iter().collect::<HashSet<_>>();
+    items.into_iter().filter(|item| paths.contains(&item.path))
         .map(|item| crate::features::files::deletes::Item {
             media_type: item.media_type,
             id: item.file_id,
             path: item.path,
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]

@@ -660,7 +660,9 @@ async fn nomedia_reclassification_preserves_file_identity_and_user_state() {
 
 #[cfg(feature = "media")]
 #[tokio::test]
-async fn directory_restore_reuses_the_catalog_without_scanning_unindexed_children() {
+async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread() {
+    use plain_libs::rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use plain_rs::features::files::tasks::{FileTaskOp, FileTaskStatus, FileTaskType};
     let temp = directory_scan_fixture();
     let server = catalog_test_core(&temp.path().join("core"));
     let state = server.runtime_state().core;
@@ -670,39 +672,69 @@ async fn directory_restore_reuses_the_catalog_without_scanning_unindexed_childre
         &state.db, &[root.to_str().unwrap().to_owned()],
     ).unwrap();
     server.native_media_catalog().unwrap().configure_scan_directories(None).unwrap();
-    let child = root.join("indexed.txt");
-    let other = root.join("unindexed.txt");
-    std::fs::write(&child, b"indexed").unwrap();
-    std::fs::write(&other, b"unindexed").unwrap();
-    let paths = [&root, &child].map(|path| path.to_str().unwrap().to_owned());
+    let tree = root.join("source");
+    std::fs::create_dir(&tree).unwrap();
+    let mut paths = vec![tree.display().to_string()];
+    for i in 0..256 {
+        let file = tree.join(format!("{i}.bin"));
+        std::fs::write(&file, b"indexed").unwrap();
+        paths.push(file.display().to_string());
+    }
     let rows = state.db.record_file_paths(&paths, None).unwrap();
+    std::fs::write(tree.join("unindexed.txt"), b"unindexed").unwrap();
     let trash = plain_rs::features::files::trash::Trash::new(state.db.clone());
     let service = std::thread::current().id();
     let (writes, observed) = std::sync::mpsc::channel();
-    state.db.with_conn(|conn| conn.update_hook(Some(move |_, _: &str, table: &str, _| {
-        if table == "files" {
-            writes.send(std::thread::current().id()).unwrap();
-        }
-    }))).unwrap();
-    state.files.trash_paths(vec![paths[0].clone()]).await.unwrap();
-    let moved = trash.load_item(&rows[0].id).unwrap().unwrap().path.to_str().unwrap().to_owned();
-    let trash_threads = observed.try_iter().collect::<Vec<_>>();
+    let (paths_sql, statements) = std::sync::mpsc::channel();
+    state.db.with_conn(|conn| {
+        conn.authorizer(Some(move |ctx: AuthContext<'_>| {
+            if let AuthAction::Update { table_name: "files", column_name: "path" } = ctx.action {
+                paths_sql.send(()).unwrap();
+            }
+            Authorization::Allow
+        })).unwrap();
+        conn.update_hook(Some(move |_, _: &str, table: &str, _| {
+            if table == "files" { writes.send(std::thread::current().id()).unwrap(); }
+        })).unwrap();
+    });
+    let check = |operation, expected| {
+        assert_eq!(statements.try_iter().count(), expected, "{operation} path updates");
+        let threads = observed.try_iter().collect::<Vec<_>>();
+        assert!(threads.len() >= rows.len(), "{operation} missed descendants");
+        assert!(!threads.contains(&service), "{operation} blocked service thread");
+    };
+    let client = state.native_client_id().unwrap();
+    let renamed = state.files.rename(&client, paths[0].clone(), "renamed".into()).await.unwrap().unwrap();
+    check("rename", 1);
+    let dst = root.join("destination");
+    std::fs::create_dir(&dst).unwrap();
+    let op = FileTaskOp { src: renamed, dst: dst.display().to_string(), overwrite: false };
+    let task = state.files.execute(&client, FileTaskType::Move, vec![op]).await.unwrap();
+    assert_eq!(task.status, FileTaskStatus::Done, "{}", task.error);
+    check("move", 1);
+    let moved = dst.join("renamed");
+    let source = moved.display().to_string();
+    state.files.trash_paths(vec![source.clone()]).await.unwrap();
+    check("trash", 2);
+    let payload = || trash.load_item(&rows[0].id).unwrap().unwrap().path.display().to_string();
     let mut done = Vec::new();
-    state.files.restore_paths(vec![moved.clone()], &mut done).await.unwrap();
-    assert_eq!(done, [moved]);
+    let item = payload();
+    state.files.restore_paths(vec![item.clone()], &mut done).await.unwrap();
+    check("restore", 1);
+    assert_eq!(done, [item]);
+    assert!(state.db.file(&rows[1].id).unwrap().unwrap().path.ends_with("destination/renamed/0.bin"));
+    let other = moved.join("unindexed.txt");
     assert_eq!(std::fs::read(&other).unwrap(), b"unindexed");
-    assert_eq!(state.db.file(&rows[1].id).unwrap().unwrap().path, rows[1].path);
-    let restore_threads = observed.try_iter().collect::<Vec<_>>();
-    assert_eq!(restore_threads.len(), rows.len());
-    for threads in [trash_threads, restore_threads] {
-        assert!(!threads.is_empty());
-        assert!(!threads.contains(&service), "catalog writes on service thread");
-    }
     let indexed = || state.db.with_conn(|conn| conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM files WHERE file_name='unindexed.txt')", [], |row| row.get::<_, bool>(0),
     )).unwrap();
     assert!(!indexed());
     state.file_platform.scan(&[other.to_str().unwrap().to_owned()]).await.unwrap();
     assert!(indexed());
+    state.files.trash_paths(vec![source]).await.unwrap();
+    check("trash", 2);
+    state.files.delete_many(vec![payload()]).await.unwrap();
+    check("purge", 0);
+    assert!(state.db.file(&rows[1].id).unwrap().is_none());
     server.shutdown().await;
 }

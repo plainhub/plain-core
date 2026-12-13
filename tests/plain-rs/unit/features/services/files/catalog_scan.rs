@@ -26,7 +26,7 @@ async fn watcher_recovery_and_paired_directory_rename_preserve_rebuild_progress(
         .await
         .unwrap();
     let file_id = catalog
-        .path_identities(&old)
+        .path_identities(&old).await
         .unwrap()
         .pop()
         .unwrap()
@@ -39,6 +39,7 @@ async fn watcher_recovery_and_paired_directory_rename_preserve_rebuild_progress(
         )
         .await
         .unwrap();
+    std::fs::write(old.join("pending.txt"), b"pending").unwrap();
     std::fs::rename(&old, &new).unwrap();
     catalog
         .apply_watch_event(
@@ -50,16 +51,10 @@ async fn watcher_recovery_and_paired_directory_rename_preserve_rebuild_progress(
         )
         .await
         .unwrap();
-    assert_eq!(
-        catalog
-            .path_identities(&new)
-            .unwrap()
-            .pop()
-            .unwrap()
-            .file_id,
-        file_id
-    );
-    assert!(catalog.path_identities(&old).unwrap().is_empty());
+    let moved = catalog.path_identities(&new).await.unwrap();
+    assert_eq!(moved.last().unwrap().file_id, file_id);
+    assert!(!moved.iter().any(|row| row.path.ends_with("/pending.txt")));
+    assert!(catalog.path_identities(&old).await.unwrap().is_empty());
     assert_eq!(
         plain_libs::serde_json::to_value(state.media_scans.snapshot().unwrap()).unwrap(),
         plain_libs::serde_json::to_value(Some(before)).unwrap()
@@ -270,7 +265,7 @@ async fn watcher_file_removal_does_not_rescan_its_parent() {
             .unwrap();
         let scan_id = state.media_scans.snapshot().unwrap().unwrap().id;
         let sibling_id = catalog
-            .path_identities(&sibling)
+            .path_identities(&sibling).await
             .unwrap()
             .pop()
             .unwrap()
@@ -295,10 +290,10 @@ async fn watcher_file_removal_does_not_rescan_its_parent() {
                 .unwrap(),
             1
         );
-        assert!(catalog.path_identities(&removed).unwrap().is_empty());
+        assert!(catalog.path_identities(&removed).await.unwrap().is_empty());
         assert_eq!(
             catalog
-                .path_identities(&sibling)
+                .path_identities(&sibling).await
                 .unwrap()
                 .pop()
                 .unwrap()
@@ -1085,12 +1080,12 @@ async fn automatic_scan_leaves_library_packages_untouched_until_an_explicit_scan
         .await
         .unwrap();
     assert!(!state.db.file(&id).unwrap().unwrap().missing);
-    assert!(catalog.path_identities(&new).unwrap().is_empty());
-    assert_eq!(catalog.path_identities(&public).unwrap().len(), 1);
+    assert!(catalog.path_identities(&new).await.unwrap().is_empty());
+    assert_eq!(catalog.path_identities(&public).await.unwrap().len(), 1);
 
     catalog.scan_directory(reference).await.unwrap();
-    assert_eq!(catalog.path_identities(&new).unwrap().len(), 1);
-    assert!(catalog.path_identities(&old).unwrap().is_empty());
+    assert_eq!(catalog.path_identities(&new).await.unwrap().len(), 1);
+    assert!(catalog.path_identities(&old).await.unwrap().is_empty());
     core.stop_core().await;
 }
 
