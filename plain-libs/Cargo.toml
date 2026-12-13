@@ -88,7 +88,7 @@ zeroize = { version = "1.9", optional = true }
 "sha2" = "0.10"
 "pbkdf2" = { version = "=0.13.0", default-features = false, features = ["sha2"], optional = true }
 "tokio" = { "version" = "1", "default-features" = false, "features" = ["io-util", "sync"] }
-"chacha20poly1305" = { "version" = "0.10", "optional" = true }
+"chacha20poly1305" = { "version" = "0.10", "default-features" = false, "features" = ["alloc"], "optional" = true }
 "p256" = { "version" = "0.14", "default-features" = false, "features" = ["ecdh", "pkcs8", "std"], "optional" = true }
 "ed25519-dalek" = { "version" = "=3.0.0", "optional" = true }
 "aws-lc-rs" = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys"], optional = true }
