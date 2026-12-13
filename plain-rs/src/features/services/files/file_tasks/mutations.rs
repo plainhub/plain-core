@@ -189,7 +189,8 @@ impl FileTasks {
                     removed.sort_unstable();
                     removed.dedup();
                 }
-                let roots = if complete { vec![root, alias] } else { Vec::new() };
+                let mut roots = if complete { vec![root, alias] } else { Vec::new() };
+                roots.dedup();
                 cache.invalidate_paths(&removed, &roots)?;
                 Ok((items, removed, roots))
             }).await??;

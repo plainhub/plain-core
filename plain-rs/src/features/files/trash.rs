@@ -227,18 +227,11 @@ impl Trash {
         Ok(restored)
     }
 
-    pub async fn delete_trash_by_path(&self, reference: &str) -> Result<()> {
-        let item = self
-            .resolve_item(reference)?
-            .context("Trash item not found")?;
-        let physical = Self::physical_path(&item);
-        self.remove_trashed_payload(&item).await?;
-        let path = physical.into_os_string().into_string().map_err(|_| anyhow!("Invalid trash path encoding"))?;
+    pub(crate) async fn delete_item(&self, item: &TrashItem) -> Result<()> {
+        self.remove_trashed_payload(item).await?;
+        let root = item.path.to_str().context("Invalid trash path encoding")?.to_owned();
         let db = self.db.clone();
-        tokio::task::spawn_blocking(move || {
-            let root = std::slice::from_ref(&path);
-            crate::features::files::deletes::cleanup(&db, &[], root, root)
-        }).await??;
+        tokio::task::spawn_blocking(move || crate::features::files::deletes::cleanup(&db, &[], &[], &[root])).await??;
         Ok(())
     }
 
@@ -257,15 +250,11 @@ impl Trash {
         if Path::new(reference).is_absolute()
             && item
                 .as_ref()
-                .is_some_and(|item| Self::physical_path(item) != Path::new(reference).clean_path())
+                .is_some_and(|item| item.path != Path::new(reference).clean_path())
         {
             bail!("Trash path does not match file identity");
         }
         Ok(item)
-    }
-
-    pub fn physical_path(item: &TrashItem) -> PathBuf {
-        item.path.clone()
     }
 
     fn catalog_trash_rows(&self) -> plain_libs::rusqlite::Result<Vec<CatalogTrashRow>> {

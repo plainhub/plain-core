@@ -688,7 +688,7 @@ fn file_cleanup_clears_a_selected_uri_alias_even_when_it_is_not_queued() {
     remove_paths(&db, &["/music/one.mp3".into()]).unwrap();
     assert_eq!(get_audio_current(&db).unwrap(), "");
     save_audio_current(&db, uri).unwrap();
-    db.audio_transaction(|tx, state| remove_root_paths_conn(tx, "/music", state))
+    db.audio_transaction(|tx, state| remove_root_paths_except_conn(tx, "/music", state, &[]))
         .unwrap();
     assert_eq!(get_audio_current(&db).unwrap(), "");
     assert_eq!(db.audio_current_file_id(), None);

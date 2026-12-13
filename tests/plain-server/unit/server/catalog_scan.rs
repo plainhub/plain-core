@@ -689,6 +689,7 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
         assert_eq!(conn.pragma_query_value(None, "cache_size", |row| row.get::<_, i32>(0)).unwrap(), -65536);
         conn.authorizer(Some(move |ctx: AuthContext<'_>| {
             match ctx.action {
+                AuthAction::Delete { table_name: "files" } => paths_sql.send("catalog delete").unwrap(),
                 AuthAction::Update { table_name: "files", column_name: "path" } => paths_sql.send("path update").unwrap(),
                 AuthAction::Select if ctx.accessor.is_some_and(|name| name.starts_with("media_path_")) =>
                     paths_sql.send("per-row media lookup").unwrap(),
@@ -701,7 +702,7 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
         })).unwrap();
     });
     let check = |operation, expected| {
-        assert_eq!(statements.try_iter().collect::<Vec<_>>(), vec!["path update"; expected], "{operation}");
+        assert_eq!(statements.try_iter().collect::<Vec<_>>(), vec![if operation == "purge" { "catalog delete" } else { "path update" }; expected], "{operation}");
         let threads = observed.try_iter().collect::<Vec<_>>();
         assert!(threads.len() >= rows.len(), "{operation} missed descendants");
         assert!(!threads.contains(&service), "{operation} blocked service thread");
@@ -736,7 +737,7 @@ async fn same_volume_directory_tasks_batch_catalog_writes_off_the_service_thread
     state.files.trash_paths(vec![moved.display().to_string()]).await.unwrap();
     check("trash", 2);
     state.files.delete_many(vec![payload()]).await.unwrap();
-    check("purge", 0);
+    check("purge", 1);
     assert!(state.db.file(&rows[1].id).unwrap().is_none());
     server.shutdown().await;
 }

@@ -101,7 +101,7 @@ async fn trash_and_restore_preserve_file_identity_favorite_and_text_store() {
         Path::new(&row.original_path).file_name().unwrap(),
         "report.txt"
     );
-    assert_eq!(Trash::physical_path(&row), Path::new(&moved));
+    assert_eq!(row.path, Path::new(&moved));
     assert!(trash.db.file(&first.id).unwrap().unwrap().favorited);
     std::fs::write(&path, b"existing").unwrap();
     let restored = trash
@@ -143,12 +143,12 @@ async fn permanent_deletion_waits_for_filesystem_success() {
     let saved = parent.with_extension("saved");
     std::fs::rename(parent, &saved).unwrap();
     std::fs::write(parent, b"blocked").unwrap();
-    assert!(trash.delete_trash_by_path(&row.id).await.is_err());
+    assert!(trash.delete_item(&row).await.is_err());
     assert!(trash.db.file(id).unwrap().unwrap().trashed_at.is_some());
     assert!(info.is_file());
     std::fs::remove_file(parent).unwrap();
     std::fs::rename(&saved, parent).unwrap();
-    trash.delete_trash_by_path(&row.id).await.unwrap();
+    trash.delete_item(&row).await.unwrap();
     assert!(!Path::new(&moved).exists());
     assert!(!info.exists());
     assert!(trash.db.file(id).unwrap().is_none());

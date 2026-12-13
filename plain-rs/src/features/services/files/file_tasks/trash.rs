@@ -219,9 +219,7 @@ impl FileTasks {
                 .platform
                 .authorize(&prepared.item.original_path, true)
                 .await?;
-            let physical = Trash::physical_path(&prepared.item)
-                .to_string_lossy()
-                .into_owned();
+            let physical = prepared.item.path.to_string_lossy().into_owned();
             if !absolute {
                 self.hooks.platform.authorize(&physical, false).await?;
             }
@@ -287,7 +285,7 @@ impl FileTasks {
             .platform
             .authorize(&item.path.to_string_lossy(), true)
             .await?;
-        trash.delete_trash_by_path(&item.id).await?;
+        trash.delete_item(&item).await?;
         Ok(true)
     }
 

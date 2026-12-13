@@ -525,22 +525,22 @@ fn root_tag_cleanup_seeks_both_the_directory_and_its_descendants() {
 }
 
 #[test]
-fn directory_cleanup_does_not_requery_an_empty_file_catalog() {
+fn directory_cleanup_uses_one_range_delete_without_loading_descendants() {
     use plain_libs::rusqlite::ffi;
     use std::ffi::{CStr, c_void};
 
-    unsafe extern "C" fn count_catalog_accesses(
-        _: u32,
-        context: *mut c_void,
-        statement: *mut c_void,
-        _: *mut c_void,
-    ) -> i32 {
+    unsafe extern "C" fn record(event: u32, context: *mut c_void, stmt: *mut c_void, _: *mut c_void) -> i32 {
         unsafe {
-            let sql = ffi::sqlite3_sql(statement.cast());
-            if !sql.is_null() && CStr::from_ptr(sql).to_bytes().windows(b"FROM file_catalog".len())
-                .any(|part| part == b"FROM file_catalog")
-            {
-                *context.cast::<usize>() += 1;
+            let sql = ffi::sqlite3_sql(stmt.cast());
+            if sql.is_null() { return 0; }
+            let sql = CStr::from_ptr(sql).to_string_lossy();
+            let counts = &mut *context.cast::<[usize; 4]>();
+            if sql.starts_with("SELECT") && (sql.contains("file_catalog") || sql.contains("FROM files ")) {
+                counts[0] += usize::from(event == ffi::SQLITE_TRACE_ROW as u32);
+                counts[3] += usize::from(sql.contains("file_catalog"));
+            } else if event == ffi::SQLITE_TRACE_PROFILE as u32 && sql.starts_with("DELETE FROM files ") {
+                counts[1] += 1;
+                counts[2] += usize::from(sql.contains("path>=?") && sql.contains("path<?") && !sql.contains("json_each"));
             }
         }
         0
@@ -551,23 +551,30 @@ fn directory_cleanup_does_not_requery_an_empty_file_catalog() {
         "INSERT INTO tags VALUES('file','file','FILE','t','t');
          INSERT INTO tag_relations VALUES('file','/directory/a','t');"
     )).unwrap();
-    let mut catalog_accesses = 0usize;
-    db.with_conn(|conn| unsafe {
-        assert_eq!(ffi::sqlite3_trace_v2(
-            conn.handle(), ffi::SQLITE_TRACE_STMT as u32, Some(count_catalog_accesses),
-            (&raw mut catalog_accesses).cast(),
-        ), ffi::SQLITE_OK);
-    });
-
-    let result = cleanup(&db, &[], &[], &["/directory".into()]);
-    db.with_conn(|conn| unsafe {
-        assert_eq!(ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut()), ffi::SQLITE_OK);
-    });
-    result.unwrap();
-    assert_eq!(catalog_accesses, 0);
+    let check = |expected| {
+        let mut counts = [0usize; 4];
+        db.with_conn(|conn| unsafe {
+            assert_eq!(ffi::sqlite3_trace_v2(conn.handle(), (ffi::SQLITE_TRACE_PROFILE | ffi::SQLITE_TRACE_ROW) as u32,
+                Some(record), (&raw mut counts).cast()), ffi::SQLITE_OK);
+        });
+        let result = cleanup(&db, &[], &[], &["/directory".into()]);
+        db.with_conn(|conn| unsafe {
+            assert_eq!(ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut()), ffi::SQLITE_OK);
+        });
+        result.unwrap();
+        assert_eq!(counts, expected);
+    };
+    check([0, 0, 0, 0]);
     db.with_conn(|conn| {
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM tag_relations", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        conn.execute_batch("INSERT INTO volumes(id,identity,path,is_available) VALUES('v','v','/',1);
+            INSERT INTO files(id,volume_id,path,file_name,kind,updated_at) VALUES('root','v','directory','directory','DIRECTORY','t');
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1024)
+            INSERT INTO files(id,volume_id,path,file_name,kind,updated_at)
+            SELECT 'id'||i,'v','directory/sub/'||i,'item'||i,'FILE','t' FROM n;").unwrap();
     });
+    check([0, 1, 1, 0]);
+    assert!(db.file("id1024").unwrap().is_none());
 }
 
 #[test]

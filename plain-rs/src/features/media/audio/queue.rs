@@ -260,14 +260,6 @@ pub fn remove_paths(db: &Db, paths: &[String]) -> DomainResult<()> {
     transaction(db, |c, state| remove_paths_conn(c, paths, state))
 }
 
-pub(crate) fn remove_root_paths_conn(
-    c: &plain_libs::rusqlite::Connection,
-    root: &str,
-    state: &mut super::state::State,
-) -> DomainResult<()> {
-    remove_root_paths_except_conn(c, root, state, &[])
-}
-
 pub(crate) fn remove_root_paths_except_conn(
     c: &plain_libs::rusqlite::Connection,
     root: &str,
@@ -277,21 +269,15 @@ pub(crate) fn remove_root_paths_except_conn(
     let prefix = format!("{}/", root.trim_end_matches('/'));
     let retained: HashSet<_> = retained_ids.iter().map(String::as_str).collect();
     let mut references = c.prepare(
-        "SELECT file_id FROM audio_queue_items UNION SELECT file_id FROM audio_playlist_items
-         UNION SELECT file_id FROM media_play_history WHERE media_type='AUDIO'",
+        "SELECT file_id,path FROM audio_media WHERE file_id IN (
+            SELECT file_id FROM audio_queue_items UNION ALL SELECT file_id FROM audio_playlist_items
+            UNION ALL SELECT file_id FROM media_play_history WHERE media_type='AUDIO')",
     )?;
-    let mut by_id = c.prepare_cached("SELECT path FROM audio_media WHERE file_id=?1")?;
     let mut paths = Vec::new();
-    for id in references.query_map([], |row| row.get::<_, String>(0))? {
-        let id = id?;
-        if retained.contains(id.as_str()) {
-            continue;
-        }
-        for path in by_id.query_map([id], |row| row.get::<_, String>(0))? {
-            let path = path?;
-            if path == root || path.starts_with(&prefix) {
-                paths.push(path);
-            }
+    for row in references.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
+        let (id, path) = row?;
+        if !retained.contains(id.as_str()) && (path == root || path.starts_with(&prefix)) {
+            paths.push(path);
         }
     }
     let current = current_catalog_path(c, state)?;

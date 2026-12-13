@@ -1,9 +1,9 @@
 use crate::features::enums::DataType;
 use crate::features::files::index_scope::{normalized, under};
 use crate::features::media::audio::queue as audio_queue;
-use crate::infrastructure::db::Db;
+use crate::infrastructure::db::{Db, FileKind};
 use crate::infrastructure::db::files::{
-    CatalogPath, catalog_at_paths, catalog_under_path, path_ranges,
+    catalog_at_paths, path_ranges, sql_error, volume_paths,
 };
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
@@ -15,57 +15,70 @@ pub struct Item {
     pub path: String,
 }
 pub fn cleanup(db: &Db, items: &[Item], paths: &[String], roots: &[String]) -> DomainResult<()> {
+    let selected: std::collections::HashSet<_> = paths.iter().collect();
     if items.iter().any(|item| {
         !matches!(item.media_type, 1 | 2 | 3 | 22 | 24)
             || item.id.is_empty()
-            || !paths.contains(&item.path)
+            || !selected.contains(&item.path)
     }) {
         return Err(DomainError::Other("invalid deleted media receipt".into()));
     }
     db.audio_transaction(|tx, state| {
-        let encoded = (!paths.is_empty()).then(|| plain_libs::serde_json::to_string(paths))
-            .transpose().map_err(|e|DomainError::Other(e.to_string()))?;
-        let catalog_paths = catalog_at_paths(tx, paths)?;
-        let catalog_roots = roots.iter()
-            .map(|root| catalog_under_path(tx, root))
-            .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-        let mut media = items.to_vec();
-        media.extend(catalog_paths.iter().chain(catalog_roots.iter().flatten()).map(|row| Item {
-            media_type: row.data_type,
-            id: row.id.clone(),
-            path: row.path.clone(),
-        }));
-        let mut seen=std::collections::HashSet::new();
-        media.retain(|item| seen.insert((item.media_type, item.id.clone())));
-        remove_identities(tx, &media)?;
-        if let Some(encoded) = &encoded {
-            audio_queue::remove_paths_conn(&tx,paths, state)?;
-            delete_catalog_rows(tx, &catalog_paths)?;
+        let mut media = typed_ids(items)?;
+        let mut scopes = Vec::new();
+        let mut bindings = Vec::new();
+        if !roots.is_empty() {
+            for (id, volume) in volume_paths(tx)? {
+                for root in roots {
+                    for (range, args) in path_ranges(&volume, root, "path") {
+                        scopes.push(format!("(volume_id=?{range})"));
+                        bindings.push(id.clone());
+                        bindings.extend(args);
+                    }
+                }
+            }
+        }
+        let paths: Vec<_> = paths.iter()
+            .filter(|path| !roots.iter().any(|root| std::path::Path::new(path).starts_with(root)))
+            .cloned().collect();
+        if !paths.is_empty() {
+            let encoded = plain_libs::serde_json::to_string(&paths).map_err(sql_error)?;
+            let rows = catalog_at_paths(tx, &paths)?;
+            if !rows.is_empty() {
+                scopes.push("id IN (SELECT value FROM json_each(?))".into());
+                bindings.push(plain_libs::serde_json::to_string(&rows.iter().map(|row| &row.id).collect::<Vec<_>>())
+                    .map_err(sql_error)?);
+            }
+            audio_queue::remove_paths_conn(tx, &paths, state)?;
             tx.execute("DELETE FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1) AND target_key IN (SELECT value FROM json_each(?2))",params![DataType::File,encoded])?;
             tx.execute("DELETE FROM image_embeddings WHERE path IN (SELECT value FROM json_each(?1))",[encoded])?;
         }
-        for (root, rows) in roots.iter().zip(catalog_roots) {
-            let prefix=directory_prefix(root);
-            audio_queue::remove_root_paths_conn(&tx,root, state)?;
-            delete_catalog_rows(tx, &rows)?;
-            // Both directory separators are single ASCII bytes under SQLite's binary collation.
+        for root in roots {
+            let prefix = directory_prefix(root);
+            audio_queue::remove_root_paths_except_conn(tx, root, state, &[])?;
             let (parent, separator) = prefix.split_at(prefix.len() - 1);
             let upper = format!("{parent}{}", char::from(separator.as_bytes()[0] + 1));
             tx.execute(DELETE_ROOT_TAGS, params![DataType::File,root,prefix,upper])?;
-            tx.execute("DELETE FROM image_embeddings WHERE path=?1 OR substr(path,1,length(?2))=?2",params![root,prefix])?;
+            tx.execute("DELETE FROM image_embeddings WHERE path=?1 OR (path>=?2 AND path<?3)",params![root,prefix,upper])?;
         }
-        Ok(())
+        if !scopes.is_empty() {
+            let scope = scopes.join(" OR ");
+            let sql = format!("SELECT id,kind FROM files WHERE ({scope}) AND (
+                id IN (SELECT target_key FROM tag_relations)
+                OR (kind='IMAGE' AND id IN (SELECT file_id FROM image_embeddings))
+                OR (kind IN ('AUDIO','VIDEO') AND id IN (SELECT file_id FROM media_play_history))
+                OR (kind='AUDIO' AND (id IN (SELECT file_id FROM audio_queue_items)
+                    OR id IN (SELECT file_id FROM audio_playlist_items))))");
+            let mut statement = tx.prepare(&sql)?;
+            for row in statement.query_map(params_from_iter(&bindings), |row| {
+                Ok((row.get(0)?, row.get::<_, FileKind>(1)?.data_type()))
+            })? {
+                media.push(row?);
+            }
+            tx.execute(&format!("DELETE FROM files WHERE {scope}"), params_from_iter(&bindings))?;
+        }
+        remove_identities(tx, &media)
     })
-}
-
-fn delete_catalog_rows(tx: &plain_libs::rusqlite::Connection, rows: &[CatalogPath]) -> DomainResult<()> {
-    if !rows.is_empty() {
-        let ids: Vec<_> = rows.iter().map(|row| &row.id).collect();
-        let ids = plain_libs::serde_json::to_string(&ids)
-            .map_err(|error| DomainError::Other(error.to_string()))?;
-        tx.execute("DELETE FROM files WHERE id IN (SELECT value FROM json_each(?1))", [&ids])?;
-    }
-    Ok(())
 }
 pub fn retire_identity(db: &Db, item: &Item) -> DomainResult<()> {
     if !matches!(item.media_type, 1 | 2 | 3 | 22 | 24) || item.id.is_empty() || item.path.is_empty()
@@ -78,7 +91,7 @@ pub fn retire_identity(db: &Db, item: &Item) -> DomainResult<()> {
         {
             state.select("")?;
         }
-        remove_identities(tx, std::slice::from_ref(item))?;
+        remove_identities(tx, &typed_ids(std::slice::from_ref(item))?)?;
         tx.execute(
             "DELETE FROM files WHERE id IN (SELECT file_id FROM file_catalog WHERE data_type=?1 AND id=?2 AND path=?3)",
             params![item.media_type, item.id, item.path],
@@ -143,7 +156,7 @@ pub(crate) fn reconcile_scan_batch(
         if rows.iter().any(|item| state.current_file_id.as_deref() == Some(item.id.as_str())) {
             state.select("")?;
         }
-        remove_identities(tx, &rows)?;
+        remove_identities(tx, &typed_ids(&rows)?)?;
         let encoded = plain_libs::serde_json::to_string(&rows).map_err(|error| DomainError::Other(error.to_string()))?;
         tx.execute("DELETE FROM files WHERE id IN (SELECT value->>'id' FROM json_each(?1))", [&encoded])?;
         let mut removed_paths: Vec<_> = rows.iter().map(|row| row.path.clone()).collect();
@@ -157,31 +170,31 @@ pub(crate) fn reconcile_scan_batch(
     })
 }
 
-fn remove_identities(tx: &plain_libs::rusqlite::Connection, items: &[Item]) -> DomainResult<()> {
-    if items.is_empty() {
-        return Ok(());
-    }
-    let encoded = plain_libs::serde_json::to_string(items)
-        .map_err(|error| DomainError::Other(error.to_string()))?;
-    let typed_ids = items
+fn typed_ids(items: &[Item]) -> DomainResult<Vec<(String, DataType)>> {
+    items
         .iter()
         .map(|item| {
             let kind = DataType::from_kind(item.media_type)
                 .ok_or_else(|| DomainError::Other("invalid media type in catalog".into()))?;
-            Ok((&item.id, kind))
+            Ok((item.id.clone(), kind))
         })
-        .collect::<DomainResult<Vec<_>>>()?;
-    let typed_ids = plain_libs::serde_json::to_string(&typed_ids)
+        .collect()
+}
+fn remove_identities(tx: &plain_libs::rusqlite::Connection, ids: &[(String, DataType)]) -> DomainResult<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let typed_ids = plain_libs::serde_json::to_string(ids)
         .map_err(|error| DomainError::Other(error.to_string()))?;
     tx.execute(
         "DELETE FROM tag_relations WHERE (target_key,tag_id) IN (SELECT r.target_key,r.tag_id FROM json_each(?1) j JOIN tag_relations r ON r.target_key=j.value->>0 JOIN tags t ON t.id=r.tag_id AND t.type=j.value->>1)",
         [&typed_ids],
     )?;
     for table in ["audio_queue_items", "audio_playlist_items"] {
-        tx.execute(&format!("DELETE FROM {table} WHERE file_id IN (SELECT value->>'id' FROM json_each(?1) WHERE value->>'media_type'=1)"), [&encoded])?;
+        tx.execute(&format!("DELETE FROM {table} WHERE file_id IN (SELECT value->>0 FROM json_each(?1) WHERE value->>1='AUDIO')"), [&typed_ids])?;
     }
     tx.execute("DELETE FROM media_play_history WHERE (file_id,media_type) IN (SELECT value->>0,value->>1 FROM json_each(?1))", [&typed_ids])?;
-    tx.execute("DELETE FROM image_embeddings WHERE file_id IN (SELECT value->>'id' FROM json_each(?1) WHERE value->>'media_type'=3)", [&encoded])?;
+    tx.execute("DELETE FROM image_embeddings WHERE file_id IN (SELECT value->>0 FROM json_each(?1) WHERE value->>1='IMAGE')", [&typed_ids])?;
     Ok(())
 }
 
