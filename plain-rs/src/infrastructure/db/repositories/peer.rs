@@ -42,13 +42,7 @@ impl Db {
     }
 
     pub fn get_peer_by_id(&self, id: &str) -> Option<DPeer> {
-        let conn = self.connection();
-        conn.query_row(
-            &format!("SELECT {PEER_COLS} FROM peers WHERE id=?"),
-            params![id],
-            row_to_peer,
-        )
-        .ok()
+        super::chat_store::peers::get(self, id).ok().flatten()
     }
 
     pub fn upsert_peer(&self, peer: &DPeer) {

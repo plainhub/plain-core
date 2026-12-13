@@ -842,7 +842,8 @@ async fn catalog_waiter_keeps_http_available_during_a_write() {
     let prefs = plain_rs::features::prefs::Prefs::load(&temp.path().join("prefs.json")).unwrap();
     let token = plain_libs::utils::base64::base64_encode(&[19; 32]);
     let server = ContentServer::start(&temp.path().join("core"), &token, Arc::new(prefs)).unwrap();
-    let db = server.runtime_state().core.db.clone();
+    let state = server.runtime_state();
+    let db = state.core.db.clone();
     let writer = db.clone();
     let (locked, ready) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
@@ -860,6 +861,7 @@ async fn catalog_waiter_keeps_http_available_during_a_write() {
         plain_rs::features::files::trash::Trash::new(db).trash_count("").unwrap()
     });
     started.await.unwrap();
+    assert!(!state.peer_status.connections.hint(&state.db, "unknown").unwrap());
     let client = http_client::builder().build().unwrap();
     for path in ["/health", "/"] {
         let response = client.get(format!("http://127.0.0.1:{}{path}", server.port))

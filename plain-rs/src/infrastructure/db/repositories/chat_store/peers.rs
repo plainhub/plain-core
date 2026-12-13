@@ -19,7 +19,7 @@ pub fn update_name(
 }
 
 pub fn get(db: &Db, id: &str) -> Result<Option<DPeer>> {
-    Ok(db.with_conn(|c| {
+    Ok(db.with_reader(|c| {
         c.query_row(
             &format!("SELECT {PEER_COLS} FROM peers WHERE id=?1"),
             [id],
@@ -29,7 +29,7 @@ pub fn get(db: &Db, id: &str) -> Result<Option<DPeer>> {
     })?)
 }
 pub fn all(db: &Db) -> Result<Vec<DPeer>> {
-    Ok(db.with_conn(|c| {
+    Ok(db.with_reader(|c| {
         let mut s = c.prepare(&format!(
             "SELECT {PEER_COLS} FROM peers ORDER BY created_at,id"
         ))?;

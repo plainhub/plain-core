@@ -151,7 +151,7 @@ fn selected_rows(
         "{} ORDER BY {order} LIMIT ? OFFSET ?",
         sql.replace("{columns}", crate::infrastructure::db::media_file::COLUMNS)
     );
-    Ok(db.with_media_reader(|conn| {
+    Ok(db.with_reader(|conn| {
         let mut statement = conn.prepare(&sql)?;
         statement
             .query_map(
@@ -164,7 +164,7 @@ fn selected_rows(
 
 pub fn count(db: &Db, prefs: &Prefs, data_type: DataType, query: &str) -> Result<i64> {
     let (sql, args) = selection(db, prefs, data_type, query)?;
-    Ok(db.with_media_reader(|conn| {
+    Ok(db.with_reader(|conn| {
         conn.query_row(
             &sql.replace("{columns}", "COUNT(*)"),
             params_from_iter(args.iter()),

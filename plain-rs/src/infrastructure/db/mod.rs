@@ -215,6 +215,15 @@ impl Db {
         self.0.lock().unwrap()
     }
 
+    #[cfg(any(feature = "chat", feature = "library"))]
+    pub(crate) fn with_reader<T>(&self, read: impl FnOnce(&Connection) -> T) -> T {
+        #[cfg(feature = "library")]
+        if let Some(reader) = &self.1.reader {
+            return read(&reader.lock().unwrap());
+        }
+        read(&self.connection())
+    }
+
     pub fn with_conn<F, T>(&self, f: F) -> T
     where
         F: FnOnce(&mut Connection) -> T,
