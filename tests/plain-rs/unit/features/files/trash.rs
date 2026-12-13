@@ -182,7 +182,22 @@ async fn trash_lists_only_the_directory_root_and_restores_descendant_ids() {
     let trashed = trash.db.file(&original[1].id).unwrap().unwrap();
     assert!(trashed.trashed_at.is_some());
     assert!(trashed.path.ends_with("child.txt"));
+    use plain_libs::rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    let (writes, observed) = std::sync::mpsc::channel();
+    trash.db.with_conn(|conn| {
+        conn.authorizer(Some(move |context: AuthContext<'_>| {
+            match context.action {
+                AuthAction::Update { table_name: "files", column_name: "path" | "missing" }
+                | AuthAction::Update { table_name: "image_embeddings", column_name: "path" }
+                | AuthAction::Insert { table_name: "tag_relations" }
+                | AuthAction::Delete { table_name: "tag_relations" } => writes.send(()).unwrap(),
+                _ => {}
+            }
+            Authorization::Allow
+        }))
+    }).unwrap();
     trash.restore_paths(vec![moved]).await.unwrap();
+    assert_eq!(observed.try_iter().count(), 1);
     assert_eq!(std::fs::read(child).unwrap(), b"child");
     assert_eq!(
         trash.db.file(&original[1].id).unwrap().unwrap().path,
@@ -402,7 +417,7 @@ async fn directory_trash_rewrites_catalog_paths_without_resampling_file_identity
         conn.execute("INSERT INTO tag_relations VALUES('tag',?1,'2026')", [&old_child])?;
         conn.execute("INSERT INTO image_embeddings VALUES(?1,?2,X'01')", [&photo.id, &old_child])?;
         conn.execute_batch("CREATE TRIGGER no_identity_resampling BEFORE UPDATE OF file_identity ON files
-            WHEN NEW.trashed_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'must preserve same-volume identity'); END;")
+            WHEN NEW.trashed_at IS NOT NULL OR OLD.trashed_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'must preserve same-volume identity'); END;")
     }).unwrap();
 
     let moved = trash.trash_paths(vec![paths[0].clone()]).await.unwrap().remove(0);
@@ -425,6 +440,36 @@ async fn directory_trash_rewrites_catalog_paths_without_resampling_file_identity
         Ok::<_, plain_libs::rusqlite::Error>(())
     }).unwrap();
     assert_eq!(trash.trash_count("").unwrap(), 1);
+    std::fs::create_dir(&source).unwrap();
+    let restored = trash.restore_paths(vec![moved]).await.unwrap().remove(0);
+    let restored = Path::new(&restored);
+    assert_eq!(restored.file_name().unwrap(), "Album Ω (1)");
+    let restored_child = restored.join("nested/cover.jpg");
+    assert!(restored_child.is_file());
+    let relative = Path::new(&rows[0].path).with_file_name(restored.file_name().unwrap());
+    for (row, path) in rows.iter().zip([
+        relative.clone(),
+        relative.join("nested"),
+        relative.join("nested/cover.jpg"),
+        PathBuf::from(&rows[3].path),
+    ]) {
+        let after = trash.db.file(&row.id).unwrap().unwrap();
+        assert_eq!(Path::new(&after.path), path);
+        assert_eq!(after.file_name, path.file_name().unwrap().to_str().unwrap());
+        assert_eq!(after.file_identity, row.file_identity);
+        assert!(after.original_path.is_none());
+        assert!(after.trashed_at.is_none());
+        assert!(!after.missing);
+    }
+    assert_eq!(trash.trash_count("").unwrap(), 0);
+    assert!(trash.db.file(&photo.id).unwrap().unwrap().favorited);
+    trash.db.with_conn(|conn| {
+        let tag: String = conn.query_row("SELECT target_key FROM tag_relations WHERE tag_id='tag'", [], |row| row.get(0))?;
+        let embedded: String = conn.query_row("SELECT path FROM image_embeddings WHERE file_id=?1", [&photo.id], |row| row.get(0))?;
+        assert_eq!(Path::new(&tag), restored_child);
+        assert_eq!(Path::new(&embedded), restored_child);
+        Ok::<_, plain_libs::rusqlite::Error>(())
+    }).unwrap();
 }
 
 #[tokio::test]

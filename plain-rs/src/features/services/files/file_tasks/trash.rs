@@ -224,7 +224,11 @@ impl FileTasks {
             if absolute {
                 self.hooks.platform.authorize(&reference, false).await?;
             }
-            let prepared = trash.prepare_restore(&reference)?;
+            let store = trash.clone();
+            let (reference, prepared) = tokio::task::spawn_blocking(move || {
+                let prepared = store.prepare_restore(&reference)?;
+                Ok::<_, plain_libs::anyhow::Error>((reference, prepared))
+            }).await??;
             self.hooks
                 .platform
                 .authorize(&prepared.item.original_path, true)
@@ -235,14 +239,25 @@ impl FileTasks {
             if !absolute {
                 self.hooks.platform.authorize(&physical, false).await?;
             }
-            let restored = trash.restore_item(prepared).await?;
+            let store = trash.clone();
+            let restored = tokio::task::spawn_blocking(move || store.restore_blocking(prepared)).await??;
             done.push(reference);
+            if let Some(kinds) = restored.indexed_directory
+                && !self.hooks.platform.host.uses_system_media_catalog()
+            {
+                self.hooks.platform.invalidate_mount_size(Path::new(&restored.path));
+                crate::features::services::files::catalog_events::publish(
+                    &self.events, kinds.into_iter().map(|kind| kind.data_type().kind()),
+                );
+                count += 1;
+                continue;
+            }
             self.hooks
                 .scan_completed(
                     FileTaskType::Copy,
                     &CompletedOp {
                         src: physical,
-                        dst: restored,
+                        dst: restored.path,
                     },
                 )
                 .await?;

@@ -28,8 +28,14 @@ impl TrashItem {
     }
 }
 
+#[derive(Clone)]
 pub struct Trash {
     db: Arc<Db>,
+}
+
+pub(crate) struct RestoredItem {
+    pub path: String,
+    pub indexed_directory: Option<Vec<crate::infrastructure::db::FileKind>>,
 }
 
 pub(crate) struct PreparedRestore {
@@ -85,6 +91,15 @@ impl Trash {
         paths: Vec<String>,
         media_type: Option<crate::features::enums::DataType>,
     ) -> Result<Vec<String>> {
+        let trash = self.clone();
+        tokio::task::spawn_blocking(move || trash.trash_blocking(paths, media_type)).await?
+    }
+
+    pub(crate) fn trash_blocking(
+        &self,
+        paths: Vec<String>,
+        media_type: Option<crate::features::enums::DataType>,
+    ) -> Result<Vec<String>> {
         let mut result = Vec::with_capacity(paths.len());
         for raw in paths {
             let location = crate::infrastructure::db::files::locate(&raw)?;
@@ -131,7 +146,7 @@ impl Trash {
                 .to_str()
                 .context("Invalid trash path encoding")?;
             let lock = lock_for_disk(&disk);
-            let _guard = lock.lock().await;
+            let _guard = lock.blocking_lock();
             self.db
                 .prepare_file_path_change(&id, source_text, target, PathChange::Trash)?;
             if let Err(error) = info.write(&disk, &id) {
@@ -171,10 +186,10 @@ impl Trash {
         Ok(PreparedRestore { item, target, info, rebuild })
     }
 
-    pub(crate) async fn restore_item(&self, prepared: PreparedRestore) -> Result<String> {
+    pub(crate) fn restore_blocking(&self, prepared: PreparedRestore) -> Result<RestoredItem> {
         let PreparedRestore { item, target, info, rebuild } = prepared;
         let lock = lock_for_disk(&item.disk);
-        let _guard = lock.lock().await;
+        let _guard = lock.blocking_lock();
         ensure!(info.target(&item)? == target, "Restore location changed");
         if rebuild {
             info.rebuild_index(&self.db, &item, &target)?;
@@ -188,16 +203,23 @@ impl Trash {
             self.db.key_values().remove(format!("file_path_change:{}", item.id))?;
             return Err(error.into());
         }
-        self.db.finish_file_path_change(&item.id, source, target, PathChange::Restore)?;
+        let kinds = self.db.finish_file_path_change(&item.id, source, target, PathChange::Restore)?;
         info::remove(&item.disk, &item.id)?;
-        Ok(target.to_owned())
+        Ok(RestoredItem {
+            path: target.to_owned(),
+            indexed_directory: kinds.filter(|_| !rebuild),
+        })
     }
 
     #[cfg(test)]
     async fn restore_paths(&self, paths: Vec<String>) -> Result<Vec<String>> {
         let mut restored = Vec::with_capacity(paths.len());
         for reference in paths {
-            restored.push(self.restore_item(self.prepare_restore(&reference)?).await?);
+            let trash = self.clone();
+            let item = tokio::task::spawn_blocking(move || {
+                trash.restore_blocking(trash.prepare_restore(&reference)?)
+            }).await??;
+            restored.push(item.path);
         }
         Ok(restored)
     }

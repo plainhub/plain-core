@@ -247,8 +247,7 @@ fn files(
                         return Err("Media is already in trash".into());
                     }
                     let store = trash.ok_or("Unsupported filesystem media operation")?;
-                    tokio::runtime::Handle::current()
-                        .block_on(store.trash_paths(vec![path.clone()]))
+                    store.trash_blocking(vec![path.clone()], None)
                         .map_err(|error| error.to_string())?
                         .pop()
                         .ok_or("Missing trash destination")?
@@ -262,9 +261,7 @@ fn files(
                     crate::features::services::files::platform::authorize_native(
                         Path::new(&prepared.item.original_path), true,
                     ).map_err(|error| error.to_string())?;
-                    tokio::runtime::Handle::current()
-                        .block_on(store.restore_item(prepared))
-                        .map_err(|error| error.to_string())?
+                    store.restore_blocking(prepared).map_err(|error| error.to_string())?.path
                 }
             };
             Ok(Item {

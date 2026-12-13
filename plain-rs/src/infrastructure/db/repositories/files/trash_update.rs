@@ -1,5 +1,5 @@
 use super::{
-    locate, path_ranges, path_text, relative_path, sql_error, volume_paths, volume_prefix,
+    FileKind, locate, path_ranges, path_text, relative_path, sql_error, volume_paths, volume_prefix,
 };
 use crate::features::enums::DataType;
 use plain_libs::rusqlite::{Connection, OptionalExtension, Result, params, params_from_iter};
@@ -13,13 +13,18 @@ const MOVED: &str = "WITH moved AS MATERIALIZED (
     WHERE volume_id=?1 AND path>=?4 AND path<?5 AND missing=0
 )";
 
-pub(super) fn trash_directory(conn: &Connection, source: &str, destination: &str) -> Result<bool> {
+pub(super) fn update_directory(
+    conn: &Connection,
+    source: &str,
+    destination: &str,
+    restoring: bool,
+) -> Result<Option<Vec<FileKind>>> {
     let target = locate(destination)?;
     if !std::fs::symlink_metadata(&target.path)
         .map_err(sql_error)?
         .is_dir()
     {
-        return Ok(false);
+        return Ok(None);
     }
     let root = &target.volume.path;
     let volume = path_text(root)?;
@@ -31,13 +36,13 @@ pub(super) fn trash_directory(conn: &Connection, source: &str, destination: &str
         )
         .optional()?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Ok(source_relative) = Path::new(source).strip_prefix(root) else {
-        return Ok(false);
+        return Ok(None);
     };
     if source_relative.as_os_str().is_empty() || target.path.starts_with(source) {
-        return Ok(false);
+        return Ok(None);
     }
     #[cfg(target_os = "linux")]
     if plain_libs::platform::volumes::linux::mounts()
@@ -45,7 +50,7 @@ pub(super) fn trash_directory(conn: &Connection, source: &str, destination: &str
         .iter()
         .any(|mount| mount.path.starts_with(source) || mount.path.starts_with(&target.path))
     {
-        return Ok(false);
+        return Ok(None);
     }
     for (other_id, other_root) in volume_paths(conn)? {
         if other_id == id {
@@ -64,7 +69,7 @@ pub(super) fn trash_directory(conn: &Connection, source: &str, destination: &str
                 |row| row.get(0),
             )?;
             if live {
-                return Ok(false);
+                return Ok(None);
             }
         }
     }
@@ -74,46 +79,81 @@ pub(super) fn trash_directory(conn: &Connection, source: &str, destination: &str
     let lower = format!("{old}/");
     let upper = format!("{old}0");
     let base = volume_prefix(&volume);
-    let now = plain_libs::utils::dbtime::now_iso_millis();
+    let (conflicts, tags, embeddings): (bool, bool, bool) = conn.query_row(
+        "SELECT
+            EXISTS(SELECT 1 FROM files WHERE volume_id=?1 AND missing=0 AND path=?2
+                UNION ALL SELECT 1 FROM files WHERE volume_id=?1 AND missing=0 AND path>=?2||'/' AND path<?2||'0'),
+            EXISTS(SELECT 1 FROM tag_relations WHERE target_key=?3 OR (target_key>=?3||'/' AND target_key<?3||'0')),
+            EXISTS(SELECT 1 FROM files f JOIN image_embeddings e ON e.file_id=f.id
+                WHERE f.volume_id=?1 AND f.missing=0 AND f.path>=?4 AND f.path<?5)",
+        params![id, new, format!("{base}{old}"), lower, upper],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if conflicts {
+        conn.execute(
+            &format!(
+                "{MOVED}
+            UPDATE files SET missing=1 WHERE volume_id=?1 AND missing=0
+            AND path IN (SELECT new_path FROM moved)"
+            ),
+            params![id, old, new, lower, upper],
+        )?;
+    }
+    if tags {
+        conn.execute(&format!("{MOVED}
+            INSERT INTO tag_relations(tag_id,target_key,created_at)
+            SELECT r.tag_id,?6||m.new_path,r.created_at
+            FROM moved m JOIN tag_relations r ON r.target_key=?6||m.old_path
+            JOIN tags t ON t.id=r.tag_id WHERE t.type=?7
+            ON CONFLICT(tag_id,target_key) DO UPDATE SET created_at=min(tag_relations.created_at,excluded.created_at)"),
+            params![id, old, new, lower, upper, base, DataType::File])?;
+        conn.execute(
+            &format!(
+                "{MOVED}
+            DELETE FROM tag_relations
+            WHERE target_key IN (SELECT ?6||old_path FROM moved)
+            AND tag_id IN (SELECT id FROM tags WHERE type=?7)"
+            ),
+            params![id, old, new, lower, upper, base, DataType::File],
+        )?;
+    }
+    if embeddings {
+        conn.execute(
+            &format!(
+                "{MOVED}
+            UPDATE image_embeddings AS e SET path=?6||m.new_path FROM moved m WHERE e.file_id=m.id"
+            ),
+            params![id, old, new, lower, upper, base],
+        )?;
+    }
 
-    conn.execute(
-        &format!(
-            "{MOVED}
-        UPDATE files SET missing=1 WHERE volume_id=?1 AND missing=0
-        AND path IN (SELECT new_path FROM moved)"
-        ),
-        params![id, old, new, lower, upper],
-    )?;
-    conn.execute(&format!("{MOVED}
-        INSERT INTO tag_relations(tag_id,target_key,created_at)
-        SELECT r.tag_id,?6||m.new_path,r.created_at
-        FROM moved m JOIN tag_relations r ON r.target_key=?6||m.old_path
-        JOIN tags t ON t.id=r.tag_id WHERE t.type=?7
-        ON CONFLICT(tag_id,target_key) DO UPDATE SET created_at=min(tag_relations.created_at,excluded.created_at)"),
-        params![id, old, new, lower, upper, base, DataType::File])?;
-    conn.execute(
-        &format!(
-            "{MOVED}
-        DELETE FROM tag_relations
-        WHERE target_key IN (SELECT ?6||old_path FROM moved)
-        AND tag_id IN (SELECT id FROM tags WHERE type=?7)"
-        ),
-        params![id, old, new, lower, upper, base, DataType::File],
-    )?;
-    conn.execute(
-        &format!(
-            "{MOVED}
-        UPDATE image_embeddings AS e SET path=?6||m.new_path FROM moved m WHERE e.file_id=m.id"
-        ),
-        params![id, old, new, lower, upper, base],
-    )?;
-    conn.execute(
-        &format!(
-            "{MOVED}
-        UPDATE files AS f SET original_path=m.old_path,trashed_at=?6,path=m.new_path
-        FROM moved m WHERE f.id=m.id"
-        ),
-        params![id, old, new, lower, upper, now],
-    )?;
-    Ok(true)
+    const SUBTREE: &str = "WHERE rowid IN (
+        SELECT rowid FROM files WHERE volume_id=?1 AND path=?2 AND missing=0
+        UNION ALL
+        SELECT rowid FROM files WHERE volume_id=?1 AND path>=?4 AND path<?5 AND missing=0
+    )";
+    let mut kinds = Vec::new();
+    if restoring {
+        let name = new.rsplit('/').next().unwrap();
+        let mut update = conn.prepare(&format!(
+            "UPDATE files SET original_path=NULL,trashed_at=NULL,
+                file_name=CASE WHEN path=?2 THEN ?6 ELSE file_name END,
+                path=?3||substr(path,length(?2)+1) {SUBTREE} RETURNING kind"
+        ))?;
+        let mut rows = update.query(params![id, old, new, lower, upper, name])?;
+        while let Some(row) = rows.next()? {
+            let kind = row.get(0)?;
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+    } else {
+        let now = plain_libs::utils::dbtime::now_iso_millis();
+        conn.execute(
+            &format!("UPDATE files SET original_path=path,trashed_at=?6,
+                path=?3||substr(path,length(?2)+1) {SUBTREE}"),
+            params![id, old, new, lower, upper, now],
+        )?;
+    }
+    Ok(Some(kinds))
 }

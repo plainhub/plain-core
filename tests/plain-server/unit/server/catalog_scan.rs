@@ -657,3 +657,52 @@ async fn nomedia_reclassification_preserves_file_identity_and_user_state() {
     );
     core.stop_core().await;
 }
+
+#[cfg(feature = "media")]
+#[tokio::test]
+async fn directory_restore_reuses_the_catalog_without_scanning_unindexed_children() {
+    let temp = directory_scan_fixture();
+    let server = catalog_test_core(&temp.path().join("core"));
+    let state = server.runtime_state().core;
+    let root = temp.path().join("tree");
+    std::fs::create_dir(&root).unwrap();
+    plain_rs::features::services::files::indexing::set_directories(
+        &state.db, &[root.to_str().unwrap().to_owned()],
+    ).unwrap();
+    server.native_media_catalog().unwrap().configure_scan_directories(None).unwrap();
+    let child = root.join("indexed.txt");
+    let other = root.join("unindexed.txt");
+    std::fs::write(&child, b"indexed").unwrap();
+    std::fs::write(&other, b"unindexed").unwrap();
+    let paths = [&root, &child].map(|path| path.to_str().unwrap().to_owned());
+    let rows = state.db.record_file_paths(&paths, None).unwrap();
+    let trash = plain_rs::features::files::trash::Trash::new(state.db.clone());
+    let service = std::thread::current().id();
+    let (writes, observed) = std::sync::mpsc::channel();
+    state.db.with_conn(|conn| conn.update_hook(Some(move |_, _: &str, table: &str, _| {
+        if table == "files" {
+            writes.send(std::thread::current().id()).unwrap();
+        }
+    }))).unwrap();
+    state.files.trash_paths(vec![paths[0].clone()]).await.unwrap();
+    let moved = trash.load_item(&rows[0].id).unwrap().unwrap().path.to_str().unwrap().to_owned();
+    let trash_threads = observed.try_iter().collect::<Vec<_>>();
+    let mut done = Vec::new();
+    state.files.restore_paths(vec![moved.clone()], &mut done).await.unwrap();
+    assert_eq!(done, [moved]);
+    assert_eq!(std::fs::read(&other).unwrap(), b"unindexed");
+    assert_eq!(state.db.file(&rows[1].id).unwrap().unwrap().path, rows[1].path);
+    let restore_threads = observed.try_iter().collect::<Vec<_>>();
+    assert_eq!(restore_threads.len(), rows.len());
+    for threads in [trash_threads, restore_threads] {
+        assert!(!threads.is_empty());
+        assert!(!threads.contains(&service), "catalog writes on service thread");
+    }
+    let indexed = || state.db.with_conn(|conn| conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM files WHERE file_name='unindexed.txt')", [], |row| row.get::<_, bool>(0),
+    )).unwrap();
+    assert!(!indexed());
+    state.file_platform.scan(&[other.to_str().unwrap().to_owned()]).await.unwrap();
+    assert!(indexed());
+    server.shutdown().await;
+}

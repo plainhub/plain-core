@@ -363,9 +363,13 @@ pub(crate) fn change_paths(
     source: &str,
     destination: &str,
     change: PathChange,
-) -> plain_libs::rusqlite::Result<()> {
-    if matches!(change, PathChange::Trash) && trash_update::trash_directory(conn, source, destination)? {
-        return Ok(());
+) -> plain_libs::rusqlite::Result<Option<Vec<FileKind>>> {
+    if !matches!(change, PathChange::Move)
+        && let Some(kinds) = trash_update::update_directory(
+            conn, source, destination, matches!(change, PathChange::Restore),
+        )?
+    {
+        return Ok(Some(kinds));
     }
     let source_key = plain_libs::utils::file_path::index_text(source);
     let mut rows = catalog_under_path(conn, &source_key)?;
@@ -409,7 +413,7 @@ pub(crate) fn change_paths(
             params![path_text(&location.path)?, id],
         )?;
     }
-    Ok(())
+    Ok(None)
 }
 
 impl Db {
@@ -543,15 +547,16 @@ impl Db {
         source: &str,
         destination: &str,
         change: PathChange,
-    ) -> plain_libs::rusqlite::Result<()> {
+    ) -> plain_libs::rusqlite::Result<Option<Vec<FileKind>>> {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            change_paths(&tx, source, destination, change)?;
+            let kinds = change_paths(&tx, source, destination, change)?;
             tx.execute(
                 "DELETE FROM key_values WHERE key=?1",
                 [format!("file_path_change:{id}")],
             )?;
-            tx.commit()
+            tx.commit()?;
+            Ok(kinds)
         })
     }
     pub fn change_file_paths(

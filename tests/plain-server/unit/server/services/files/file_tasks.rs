@@ -763,3 +763,75 @@ async fn trashed_files_skips_missing_paths_before_pagination() {
     }
     server.shutdown().await;
 }
+
+#[tokio::test]
+#[ignore = "local synthetic directory restore benchmark"]
+async fn benchmark_directory_restore_http() {
+    let temp = plain_libs::temporary::tempdir().unwrap();
+    let prefs = plain_rs::features::prefs::Prefs::load(&temp.path().join("prefs.json")).unwrap();
+    let token = plain_libs::utils::base64::base64_encode(&[19; 32]);
+    let server = ContentServer::start(&temp.path().join("core"), &token, Arc::new(prefs)).unwrap();
+    let state = server.runtime_state().core;
+    let native = server.native_graphql().unwrap();
+    let root = temp.path().join("tree");
+    let mut paths = vec![root.to_str().unwrap().to_owned()];
+    for i in 0..240 {
+        let dir = root.join(i.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        paths.push(dir.to_str().unwrap().to_owned());
+        for j in 0..100 {
+            let path = dir.join(format!("{j}.txt"));
+            std::fs::write(&path, []).unwrap();
+            paths.push(path.to_str().unwrap().to_owned());
+        }
+    }
+    let rows = state.db.record_file_paths(&paths, None).unwrap();
+    let run = |field: &'static str, path: String| {
+        let native = &native;
+        let state = &state;
+        async move {
+            let query = format!("mutation {{ {field}(paths:[{path:?}]) {{ id status }} }}");
+            let response = native.execute(plain_graphql::Request::new(query)).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            let data = response.data.into_json().unwrap();
+            let id = data[field]["id"].as_str().unwrap();
+            let mut events = state.events.subscribe();
+            loop {
+                let task = state.files.list(native.client_id().into(), format!("ids:{id}")).await.unwrap().remove(0);
+                assert_ne!(task.status, FileTaskStatus::Error, "{}", task.error);
+                if task.status == FileTaskStatus::Done {
+                    break;
+                }
+                events.recv().await.unwrap();
+            }
+        }
+    };
+    let start = std::time::Instant::now();
+    run("trashFiles", paths[0].clone()).await;
+    eprintln!("trash {:?} entries={}", start.elapsed(), paths.len());
+    let trash = plain_rs::features::files::trash::Trash::new(state.db.clone());
+    let item = trash.load_item(&rows[0].id).unwrap().unwrap();
+    let info = PathBuf::from(&item.disk).join(".plain-trash/info").join(format!("{}.json", item.id));
+    let client = http_client::builder().build().unwrap();
+    let start = std::time::Instant::now();
+    let probe = async {
+        while !root.exists() {
+            tokio::task::yield_now().await;
+        }
+        for (path, text) in [("/health", "OK"), ("/", "<title>PlainApp</title>")] {
+            let url = format!("http://127.0.0.1:{}{path}", server.port);
+            let response = client.get(url).bearer_auth(&token).send().await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert!(response.text().await.unwrap().contains(text));
+            eprintln!("{path} {:?} pending={}", start.elapsed(), info.exists());
+        }
+        info.exists()
+    };
+    let (_, pending) = tokio::join!(run("restoreFiles", item.path.to_str().unwrap().into()), probe);
+    eprintln!("restore {:?}", start.elapsed());
+    assert!(!info.exists());
+    assert_eq!(trash.trash_count("").unwrap(), 0);
+    assert_eq!(state.db.file(&rows.last().unwrap().id).unwrap().unwrap().path, rows.last().unwrap().path);
+    server.shutdown().await;
+    assert!(pending, "HTTP requests must complete during the index update");
+}
