@@ -12,6 +12,7 @@ use tokio::{
 pub struct Runtime {
     pub ble_advertising: Arc<crate::features::services::discovery::ble_advertising::Runtime>,
     _data_directory: Arc<crate::infrastructure::data_paths::directory::DataDirectory>,
+    pub hardware_sharing: Arc<crate::features::services::hardware_sharing_runtime::HardwareSharing>,
     pub cache: crate::infrastructure::cache_paths::CachePaths,
     pub cache_changes: Arc<tokio::sync::RwLock<()>>,
     pub remote_cache: Arc<crate::features::services::files::remote_cache::RemoteCache>,
@@ -362,6 +363,7 @@ impl Runtime {
         let thumbnails = Thumbnails::new();
         let audit_events = crate::features::services::audit_events::AuditEvents::start(db.clone())?;
         let state = Self {
+            hardware_sharing: Arc::new(crate::features::services::hardware_sharing_runtime::HardwareSharing::new(prefs.clone())),
             ble_advertising: Arc::new(
                 crate::features::services::discovery::ble_advertising::Runtime::default(),
             ),

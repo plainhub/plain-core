@@ -1,0 +1,37 @@
+enum HardwareKind {
+	SPEAKER
+}
+
+type HardwareSession {
+	id: ID!
+	peerId: ID!
+	type: HardwareKind!
+	status: HardwareSessionStatus!
+	closeReason: HardwareSessionCloseReason
+}
+
+enum HardwareSessionCloseReason {
+	TIMEOUT
+	STOPPED
+	DISCONNECTED
+	REVOKED
+}
+
+enum HardwareSessionStatus {
+	READY
+	ACTIVE
+	CLOSED
+}
+
+extend type Mutation {
+	startHardwareSession(type: HardwareKind!): HardwareSession!
+	stopHardwareSession(id: ID!): Boolean!
+}
+
+extend type Query {
+	hardwareSessions: [HardwareSession!]!
+}
+
+extend type Subscription {
+	hardwareSessionChanged: HardwareSession!
+}

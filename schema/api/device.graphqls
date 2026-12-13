@@ -13,6 +13,7 @@ enum AccessFeature {
 	NOTIFICATIONS
 	CLIPBOARD
 	ADB
+	HARDWARE_SPEAKER
 }
 
 type AndroidExtras {
@@ -72,6 +73,7 @@ enum Capability {
 	CLIPBOARD
 	DISK_MANAGER
 	HTTP_SERVER
+	HARDWARE_SPEAKER
 }
 
 type CreatedApiToken {

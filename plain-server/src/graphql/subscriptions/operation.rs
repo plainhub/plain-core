@@ -27,7 +27,11 @@ pub(crate) fn spec(request: &Request) -> Result<&'static EventSpec, String> {
     }
     EVENTS
         .iter()
-        .chain([&super::files::SPEC, &super::terminal::SPEC])
+        .chain([
+            &super::files::SPEC,
+            &super::hardware_sharing::SPEC,
+            &super::terminal::SPEC,
+        ])
         .find(|spec| names.iter().any(|(_, name)| *name == spec.field))
         .ok_or_else(|| "Unknown subscription field".into())
 }

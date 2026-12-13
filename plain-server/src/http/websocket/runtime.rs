@@ -46,7 +46,7 @@ impl Default for Runtime {
     }
 }
 
-struct UnauthenticatedConnection {
+pub(super) struct UnauthenticatedConnection {
     runtime: Arc<Runtime>,
     ip: IpAddr,
 }
@@ -83,7 +83,7 @@ struct Connection {
     closing: tokio::sync::watch::Sender<Option<(u16, &'static str)>>,
 }
 impl Runtime {
-    fn reserve_unauthenticated(self: &Arc<Self>, ip: IpAddr) -> Option<UnauthenticatedConnection> {
+    pub(super) fn reserve_unauthenticated(self: &Arc<Self>, ip: IpAddr) -> Option<UnauthenticatedConnection> {
         let mut active = self.unauthenticated.lock().unwrap();
         if active.get(&ip).copied().unwrap_or(0) >= MAX_UNAUTHENTICATED_CONNECTIONS_PER_IP
             || active.values().sum::<usize>() >= MAX_UNAUTHENTICATED_CONNECTIONS

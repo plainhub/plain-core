@@ -13,6 +13,7 @@ pub struct Query(
     resolvers::discovery::query::DiscoveryHostQuery,
     resolvers::chat::host::query::ChatHostQuery,
     resolvers::files::tasks::query::FileTaskQuery,
+    crate::graphql::subscriptions::hardware_sharing::HardwareSharingQuery,
     resolvers::media::play_history::query::MediaPlayHistoryQuery,
     resolvers::shares::query::ShareHostQuery,
     resolvers::device::sessions::query::SessionsQuery,

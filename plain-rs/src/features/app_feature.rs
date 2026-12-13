@@ -21,6 +21,7 @@ pub enum AppFeatureType {
     ScreenMirror,
     CallPhone,
     Cmd,
+    HardwareSharing,
 }
 
 #[cfg(test)]

@@ -76,6 +76,16 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
         "terminal",
         crate::graphql::subscriptions::terminal::TerminalMutation
     );
+    group!(
+        "Query",
+        "hardware_sharing",
+        crate::graphql::subscriptions::hardware_sharing::HardwareSharingQuery
+    );
+    group!(
+        "Mutation",
+        "hardware_sharing",
+        crate::graphql::subscriptions::hardware_sharing::HardwareSharingMutation
+    );
     group!("Query", "settings", resolvers::settings::query::PrefsQuery);
     group!(
         "Query",
@@ -357,6 +367,7 @@ pub(super) fn files(sdl: &str) -> BTreeMap<String, String> {
                 let group = match field {
                     "channelsChanged" => "chat_channel",
                     "terminal" => "terminal",
+                    "hardwareSessionChanged" => "hardware_sharing",
                     _ => {
                         common.push(line);
                         continue;

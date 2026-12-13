@@ -9,6 +9,7 @@ pub struct Mutation(
     resolvers::casting::mutation::DlnaSenderMutation,
     resolvers::chat::host::mutation::ChatHostMutation,
     resolvers::files::tasks::mutation::FileTaskMutation,
+    crate::graphql::subscriptions::hardware_sharing::HardwareSharingMutation,
     resolvers::media::play_history::mutation::MediaPlayHistoryMutation,
     resolvers::shares::mutation::ShareHostMutation,
     resolvers::files::app_files::mutation::AppFilesMutation,

@@ -4,6 +4,7 @@ mod chat;
 mod device;
 pub(crate) mod events;
 mod files;
+pub(crate) mod hardware_sharing;
 mod library;
 mod mirror;
 pub(crate) mod models;
@@ -24,6 +25,7 @@ pub struct Subscription(
     chat::ChatSubscriptions,
     library::LibrarySubscriptions,
     files::FileSubscriptions,
+    hardware_sharing::HardwareSharingSubscriptions,
     sms::SmsSubscriptions,
     terminal::TerminalSubscriptions,
 );

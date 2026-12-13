@@ -18,3 +18,6 @@ pub mod audio;
 
 #[cfg(feature = "core")]
 pub mod sockets;
+
+#[cfg(feature = "core")]
+pub mod speaker;

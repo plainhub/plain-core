@@ -18,6 +18,7 @@ pub enum Capability {
     Clipboard,
     DiskManager,
     HttpServer,
+    HardwareSpeaker,
 }
 
 impl Capability {
@@ -38,6 +39,7 @@ impl Capability {
         Self::Clipboard,
         Self::DiskManager,
         Self::HttpServer,
+        Self::HardwareSpeaker,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -58,6 +60,7 @@ impl Capability {
             Self::Clipboard => "CLIPBOARD",
             Self::DiskManager => "DISK_MANAGER",
             Self::HttpServer => "HTTP_SERVER",
+            Self::HardwareSpeaker => "HARDWARE_SPEAKER",
         }
     }
 

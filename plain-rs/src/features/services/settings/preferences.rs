@@ -190,6 +190,7 @@ impl<'a> Preferences<'a> {
                     .map_err(plain_libs::anyhow::Error::msg)?;
             }
             if before.remote_access && !after.remote_access {
+                state.hardware_sharing.sync_access();
                 state.clients.close(None);
             }
             #[cfg(not(target_os = "android"))]

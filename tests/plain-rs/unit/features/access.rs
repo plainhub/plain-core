@@ -17,7 +17,9 @@ fn access_features_have_exact_wire_names() {
         "NOTIFICATIONS",
         "CLIPBOARD",
         "ADB",
+        "HARDWARE_SPEAKER",
     ];
+    assert_eq!(AccessFeature::ALL.len(), expected.len());
     for (feature, name) in AccessFeature::ALL.into_iter().zip(expected) {
         assert_eq!(feature.as_str(), name);
         assert_eq!(AccessFeature::parse(name), Some(feature));

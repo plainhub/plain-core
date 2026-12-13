@@ -41,6 +41,8 @@ pub mod clipboard;
 
 pub mod capabilities;
 pub mod confirmation_channel;
+pub mod hardware_sharing;
+pub mod hardware_sharing_runtime;
 pub mod contacts;
 
 pub mod http_status;

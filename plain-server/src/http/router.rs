@@ -44,6 +44,7 @@ pub(crate) fn build_router(state: ServerState, receiver: watch::Receiver<bool>) 
                 .layer(DefaultBodyLimit::max(15 * 60 * 1000 * 1000)),
         )
         .route("/auth", get(crate::http::websocket::auth::upgrade))
+        .route("/hardware", get(crate::http::websocket::hardware::upgrade))
         .route("/screen", get(crate::http::websocket::screen::upgrade))
         .route(
             "/image_editor",

@@ -67,7 +67,9 @@ pub fn delete(state: &CoreRuntime, client_id: &str) -> plain_libs::anyhow::Resul
         .clients
         .revoke(client_id)
         .map_err(plain_libs::anyhow::Error::msg)?;
-    Ok(state.db.session_delete(client_id)? > 0)
+    let removed = state.db.session_delete(client_id)? > 0;
+    state.hardware_sharing.revoke(client_id);
+    Ok(removed)
 }
 
 pub fn revoke(

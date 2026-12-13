@@ -311,45 +311,14 @@ async fn peer(
 ) -> Result<()> {
     let (route, mut socket, mut stream) = tokio::time::timeout(Duration::from_secs(10), async {
         let route = state.managed_resources.route(state, peer_id).await?;
-        let mut url = route.base.join(session.kind.path())?;
-        url.set_scheme("wss")
-            .map_err(|_| anyhow!("Invalid managed address"))?;
-        url.query_pairs_mut().append_pair("cid", &route.client_id);
-        let (mut socket, _) = plain_libs::tokio_tungstenite::connect_async_tls_with_config(
-            url.as_str(),
-            Some(
-                WebSocketConfig::default()
-                    .max_message_size(Some(MAX_SOCKET_FRAME_BYTES + 128))
-                    .max_frame_size(Some(MAX_SOCKET_FRAME_BYTES + 128)),
-            ),
-            false,
-            Some(plain_libs::tokio_tungstenite::Connector::Rustls(Arc::new(
-                plain_libs::protocols::http_client::pinned_tls_config(route.pin)?,
-            ))),
+        let (socket, stream) = connect_peer(
+            state,
+            &route,
+            session.kind.path(),
+            MAX_SOCKET_FRAME_BYTES + 128,
+            &[],
         )
         .await?;
-        route.check_current(state)?;
-        let path = session.kind.path();
-        let registration = websocket::registration(&route.key, &route.client_id, path)
-            .ok_or_else(|| anyhow!("Socket registration failed"))?;
-        socket
-            .send(Message::Binary(registration.clone().into()))
-            .await?;
-        let Message::Binary(ack) = socket
-            .next()
-            .await
-            .ok_or_else(|| anyhow!("Socket handshake closed"))??
-        else {
-            return Err(anyhow!("Encrypted socket acknowledgement required"));
-        };
-        let mut stream =
-            websocket::acknowledge(&route.key, &route.client_id, path, &registration, &ack)
-                .ok_or_else(|| anyhow!("Invalid socket acknowledgement"))?;
-        let confirmation = stream
-            .encode(&[], &route.key)
-            .ok_or_else(|| anyhow!("Socket confirmation failed"))?;
-        socket.send(Message::Binary(confirmation.into())).await?;
-        route.check_current(state)?;
         Ok::<_, plain_libs::anyhow::Error>((route, socket, stream))
     })
     .await??;
@@ -386,11 +355,61 @@ async fn peer(
     result
 }
 
-async fn send_peer(
+pub(super) type PeerSocket = plain_libs::tokio_tungstenite::WebSocketStream<
+    plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+>;
+
+pub(super) async fn connect_peer(
+    state: &ServerState,
     route: &PeerRoute,
-    socket: &mut plain_libs::tokio_tungstenite::WebSocketStream<
-        plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    path: &str,
+    max_bytes: usize,
+    proof: &[u8],
+) -> Result<(PeerSocket, Stream)> {
+    let mut url = route.base.join(path)?;
+    url.set_scheme("wss")
+        .map_err(|_| anyhow!("Invalid managed address"))?;
+    url.query_pairs_mut().append_pair("cid", &route.client_id);
+    let (mut socket, _) = plain_libs::tokio_tungstenite::connect_async_tls_with_config(
+        url.as_str(),
+        Some(
+            WebSocketConfig::default()
+                .max_message_size(Some(max_bytes))
+                .max_frame_size(Some(max_bytes)),
+        ),
+        false,
+        Some(plain_libs::tokio_tungstenite::Connector::Rustls(Arc::new(
+            plain_libs::protocols::http_client::pinned_tls_config(route.pin)?,
+        ))),
+    )
+    .await?;
+    route.check_current(state)?;
+    let registration = websocket::registration(&route.key, &route.client_id, path)
+        .ok_or_else(|| anyhow!("Socket registration failed"))?;
+    socket
+        .send(Message::Binary(registration.clone().into()))
+        .await?;
+    let Message::Binary(ack) = socket
+        .next()
+        .await
+        .ok_or_else(|| anyhow!("Socket handshake closed"))??
+    else {
+        return Err(anyhow!("Encrypted socket acknowledgement required"));
+    };
+    let mut stream =
+        websocket::acknowledge(&route.key, &route.client_id, path, &registration, &ack)
+            .ok_or_else(|| anyhow!("Invalid socket acknowledgement"))?;
+    let confirmation = stream
+        .encode(proof, &route.key)
+        .ok_or_else(|| anyhow!("Socket confirmation failed"))?;
+    socket.send(Message::Binary(confirmation.into())).await?;
+    route.check_current(state)?;
+    Ok((socket, stream))
+}
+
+pub(super) async fn send_peer(
+    route: &PeerRoute,
+    socket: &mut PeerSocket,
     stream: &mut Stream,
     payload: &[u8],
 ) -> Result<()> {

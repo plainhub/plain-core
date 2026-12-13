@@ -71,6 +71,9 @@ impl SecurityPreferences<'_> {
     }
 
     fn notify_access_changed(&self) {
+        if let Some(state) = self.server {
+            state.hardware_sharing.sync_access();
+        }
         if let Some(events) = self.events {
             let _ = events.send(WsEvent::broadcast("ACCESS_UPDATED", "true".into()));
         }

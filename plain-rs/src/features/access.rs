@@ -19,6 +19,7 @@ pub enum AccessFeature {
     Notifications,
     Clipboard,
     Adb,
+    HardwareSpeaker,
 }
 impl AccessFeature {
     pub const FILE_FEATURES: [Self; 5] = [
@@ -28,7 +29,7 @@ impl AccessFeature {
         Self::Docs,
         Self::Files,
     ];
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Images,
         Self::Videos,
         Self::Audio,
@@ -43,6 +44,7 @@ impl AccessFeature {
         Self::Notifications,
         Self::Clipboard,
         Self::Adb,
+        Self::HardwareSpeaker,
     ];
     pub fn as_str(self) -> &'static str {
         match self {
@@ -60,6 +62,7 @@ impl AccessFeature {
             Self::Notifications => "NOTIFICATIONS",
             Self::Clipboard => "CLIPBOARD",
             Self::Adb => "ADB",
+            Self::HardwareSpeaker => "HARDWARE_SPEAKER",
         }
     }
     pub fn capability(self) -> Option<Capability> {
@@ -71,6 +74,7 @@ impl AccessFeature {
             Self::Notifications => Capability::Notifications,
             Self::Clipboard => Capability::Clipboard,
             Self::Adb => Capability::Adb,
+            Self::HardwareSpeaker => Capability::HardwareSpeaker,
             Self::Images | Self::Videos | Self::Audio | Self::Docs | Self::Files => return None,
         })
     }
