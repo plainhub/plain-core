@@ -1,0 +1,1 @@
+import{Mc as e,Ml as t,jl as n,rc as r,sc as i}from"./chunk-full-app-ChThMm14.js";function a(a,o,s=n()){return s?r(i(e()),o,``,{mode:`c`,id:t()}):r(a,o)}export{a as t};

@@ -1,1 +1,0 @@
-import{ia as e,sr as t}from"./chunk-full-app-C2leumjI.js";import{$ as n,A as r,Et as i,R as a}from"./chunk-framework-Cou9Porl.js";import{v as o}from"./chunk-media-DpwzdNkL.js";var s=a({__name:`AudiosSidebar`,setup(a){return(a,s)=>{let c=o;return n(),r(c,{type:i(e).AUDIO,gql:i(t)},null,8,[`type`,`gql`])}}});export{s as default};
