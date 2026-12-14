@@ -12,9 +12,10 @@ use tokio::sync::watch;
 #[cfg(feature = "core")]
 pub(crate) fn build_router(state: ServerState, receiver: watch::Receiver<bool>) -> Router {
     let transfer_routes = transfer_routes(state.clone());
-    let status_router = Router::new()
+    let public_ws_router = Router::new()
         .route("/status", get(crate::http::websocket::status::public))
-        .with_state(crate::http::websocket::status::PublicState {
+        .route("/hardware", get(crate::http::websocket::hardware::upgrade))
+        .with_state(crate::http::websocket::PublicState {
             state: state.clone(),
             stop: receiver.clone(),
         });
@@ -44,7 +45,6 @@ pub(crate) fn build_router(state: ServerState, receiver: watch::Receiver<bool>) 
                 .layer(DefaultBodyLimit::max(15 * 60 * 1000 * 1000)),
         )
         .route("/auth", get(crate::http::websocket::auth::upgrade))
-        .route("/hardware", get(crate::http::websocket::hardware::upgrade))
         .route("/screen", get(crate::http::websocket::screen::upgrade))
         .route(
             "/image_editor",
@@ -62,7 +62,7 @@ pub(crate) fn build_router(state: ServerState, receiver: watch::Receiver<bool>) 
         .fallback(crate::http::static_files::fallback)
         .with_state(state.clone())
         .merge(transfer_routes)
-        .merge(status_router)
+        .merge(public_ws_router)
         .merge(nearby_router)
         .merge(main_graphql_router)
         .merge(dlna_routes(state.clone()))

@@ -18,3 +18,10 @@ pub(crate) mod graphql;
 
 #[cfg(feature = "core")]
 pub(crate) mod hardware;
+
+#[cfg(feature = "core")]
+#[derive(Clone)]
+pub(crate) struct PublicState {
+    pub(crate) state: crate::server::ServerState,
+    pub(crate) stop: tokio::sync::watch::Receiver<bool>,
+}

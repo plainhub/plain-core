@@ -1,3 +1,4 @@
+use super::PublicState;
 use crate::server::ServerState;
 use futures_util::{SinkExt, StreamExt};
 use plain_libs::axum::{
@@ -11,11 +12,6 @@ use plain_rs::infrastructure::protocols::websocket::{self as crypto, Role};
 use serde::Deserialize;
 use std::time::Duration;
 
-#[derive(Clone)]
-pub(crate) struct PublicState {
-    pub(crate) state: ServerState,
-    pub(crate) stop: tokio::sync::watch::Receiver<bool>,
-}
 #[derive(Deserialize)]
 pub(crate) struct Parameters {
     cid: Option<String>,

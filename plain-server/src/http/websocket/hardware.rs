@@ -1,4 +1,4 @@
-use crate::server::ServerState;
+use super::PublicState;
 use plain_libs::{
     axum::{
         extract::{ConnectInfo, Query, State},
@@ -65,7 +65,7 @@ pub(crate) struct Params {
 }
 
 pub(crate) async fn upgrade(
-    State(state): State<ServerState>,
+    State(public): State<PublicState>,
     Query(params): Query<Params>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
     ws: WebSocketUpgrade,
@@ -73,13 +73,13 @@ pub(crate) async fn upgrade(
     if !plain_rs::features::client_identity::is_valid(&params.cid) {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let Some(permit) = state.main_ws.reserve_unauthenticated(remote.ip()) else {
+    let Some(permit) = public.state.main_ws.reserve_unauthenticated(remote.ip()) else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     ws.max_message_size(MAX_AUDIO_BYTES + 48)
         .max_frame_size(MAX_AUDIO_BYTES + 48)
         .on_upgrade(move |socket| async move {
-            if let Err(error) = run(socket, state, params.cid, permit).await {
+            if let Err(error) = run(socket, public, params.cid, permit).await {
                 log::debug!("Hardware stream ended: {error}");
             }
         })
@@ -98,15 +98,26 @@ use std::time::Duration;
 
 async fn run(
     mut socket: WebSocket,
-    state: ServerState,
+    public: PublicState,
     client: String,
     permit: super::runtime::UnauthenticatedConnection,
 ) -> Result<()> {
-    let mut stop = state.stop.clone();
+    let PublicState {
+        state,
+        stop: mut public_stop,
+    } = public;
+    let mut core_stop = state.stop.clone();
+    let stopped = async {
+        tokio::select! {
+            _ = core_stop.wait_for(|stop| *stop) => (),
+            _ = public_stop.wait_for(|stop| *stop) => (),
+        }
+    };
+    tokio::pin!(stopped);
     let mut changes = state.hardware_sharing.subscribe();
     let (owner, mut stream, id, kind, mut output) = tokio::select! {
         biased;
-        _ = stop.wait_for(|stop| *stop) => return Ok(()),
+        _ = &mut stopped => return Ok(()),
         result = tokio::time::timeout(Duration::from_secs(8), async {
             let owner = Owner::from_client(&state, client).ok_or_else(|| anyhow!("Hardware access denied"))?;
             let (init, ack) = super::graphql::acknowledge(&mut socket, &owner.id, &owner.key, PATH)
@@ -134,7 +145,7 @@ async fn run(
         }) => result??,
     };
     drop(permit);
-    let result = async {
+    let transfer = async {
         let accepted = stream.encode(format(kind), &owner.key).ok_or_else(|| anyhow!("Hardware acceptance failed"))?;
         tokio::time::timeout(Duration::from_secs(1), socket.send(Message::Binary(accepted.into()))).await??;
         let Some(output) = output.as_mut() else {
@@ -143,7 +154,6 @@ async fn run(
                 let mut events = changes;
                 return tokio::select! {
                     biased;
-                    _ = stop.wait_for(|stop| *stop) => Ok(()),
                     _ = async {
                         while let Ok(event) = events.recv().await {
                             if event.id == id && matches!(event.status,Status::Closed(_)) { break; }
@@ -158,7 +168,6 @@ async fn run(
         loop {
             tokio::select! {
                 biased;
-                _ = stop.wait_for(|stop| *stop) => break,
                 event = changes.recv() => {
                     match event {
                         Ok(event) if event.id == id && matches!(event.status, Status::Closed(_)) => break,
@@ -180,7 +189,12 @@ async fn run(
             }
         }
         Ok(())
-    }.await;
+    };
+    let result = tokio::select! {
+        biased;
+        _ = stopped => Ok(()),
+        result = transfer => result,
+    };
     drop(output);
     state.hardware_sharing.disconnected(&id, &owner.id);
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
@@ -195,6 +209,9 @@ mod playback {
     pub(super) struct Output;
     impl Output {
         pub(super) fn open() -> plain_libs::anyhow::Result<Self> {
+            #[cfg(test)]
+            return Ok(Self);
+            #[cfg(not(test))]
             plain_libs::anyhow::bail!("Speaker playback unavailable")
         }
         pub(super) fn enqueue(&mut self, _: &[u8]) {}
