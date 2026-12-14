@@ -56,6 +56,7 @@ pref_keys! {
     LocalOnly {
         DESKTOP_DOWNLOAD_DIRS = "desktop_download_dirs",
         CLIPBOARD_DIRECTIONS = "clipboard_directions",
+        HARDWARE_SHARING_DEVICES = "hardware_sharing_devices",
         HTTP_PORT = "http_port",
         HTTPS_PORT = "https_port",
         REMOTE_ACCESS = "remote_access",

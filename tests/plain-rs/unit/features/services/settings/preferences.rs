@@ -158,3 +158,44 @@ async fn media_exclusions_validate_paths_and_refresh_media_without_scanning() {
     );
     assert!(receiver.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn hardware_sharing_devices_persist_only_selected_ids() {
+    use plain_libs::serde_json::json;
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let path = dir.path().join("prefs.json");
+    let prefs = Prefs::load(&path).unwrap();
+    let settings = Preferences {
+        prefs: &prefs,
+        events: None,
+        server: None,
+        client_id: None,
+    };
+    let selected = json!({"speaker":"one","camera":"two"});
+    assert!(
+        settings
+            .set(HARDWARE_SHARING_DEVICES, selected.clone())
+            .await
+            .unwrap()
+    );
+    for invalid in [
+        json!([]),
+        json!({"speaker":""}),
+        json!({"camera":true}),
+        json!({"session":"one"}),
+    ] {
+        assert!(
+            settings
+                .set(HARDWARE_SHARING_DEVICES, invalid)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(
+        Prefs::load(&path)
+            .unwrap()
+            .get::<Value>(HARDWARE_SHARING_DEVICES)
+            .unwrap(),
+        Some(selected)
+    );
+}

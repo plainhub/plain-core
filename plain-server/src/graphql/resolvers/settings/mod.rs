@@ -7,7 +7,7 @@ pub mod query;
 
 use plain_graphql::Context;
 use plain_rs::features::prefs::Prefs;
-use plain_rs::features::prefs::pref_keys::{PrefAccess, access};
+use plain_rs::features::prefs::pref_keys::{DESKTOP_DOWNLOAD_DIRS, HARDWARE_SHARING_DEVICES, PrefAccess, access};
 use std::sync::Arc;
 
 fn prefs<'a>(ctx: &'a Context<'_>) -> &'a Arc<Prefs> {
@@ -17,6 +17,10 @@ fn prefs<'a>(ctx: &'a Context<'_>) -> &'a Arc<Prefs> {
 #[cfg(test)]
 #[path = "../../../../../tests/plain-server/unit/graphql/resolvers/settings/mod.rs"]
 mod tests;
+
+fn local_only_in_developer_mode(key: &str) -> bool {
+    matches!(key, DESKTOP_DOWNLOAD_DIRS | HARDWARE_SHARING_DEVICES)
+}
 
 fn is_local(ctx: &Context<'_>) -> bool {
     ctx.data_opt::<crate::graphql::executor::RequestOrigin>()

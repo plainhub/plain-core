@@ -6,7 +6,7 @@ use super::{files_preference_allowed, is_local, preference_capabilities, prefs};
 use plain_graphql::Object;
 use plain_libs::serde_json::Value;
 use plain_rs::features::prefs::pref_keys::{
-    self, APP_HOME_FEATURES, AUDIO_PLAYLIST_SORT_BY, DESKTOP_DOWNLOAD_DIRS, PrefAccess, RECENT_SELECTED_DIRS, access,
+    self, APP_HOME_FEATURES, AUDIO_PLAYLIST_SORT_BY, PrefAccess, RECENT_SELECTED_DIRS, access,
 };
 
 #[derive(Default)]
@@ -27,7 +27,7 @@ impl PrefsQuery {
                 prefs
                     .entries()
                     .into_iter()
-                    .filter(|(key, _)| key != DESKTOP_DOWNLOAD_DIRS || is_local(ctx))
+                    .filter(|(key, _)| !super::local_only_in_developer_mode(key) || is_local(ctx))
                     .filter(|(key, _)| key != RECENT_SELECTED_DIRS || can_read_recent_dirs)
                     .map(|(key, value)| {
                         let value = match key.as_str() {

@@ -514,3 +514,35 @@ async fn desktop_download_folders_are_local_even_in_developer_mode() {
     assert!(all["data"]["prefs"].is_object());
     assert!(all["data"]["prefs"].get("desktop_download_dirs").is_none());
 }
+
+#[tokio::test]
+async fn hardware_sharing_devices_are_local_even_in_developer_mode() {
+    let (_directory, device, headers) = device(false);
+    let state = device.runtime_state();
+    state.prefs.set("developer_mode", true).unwrap();
+    let local = device.native_graphql().unwrap();
+    let write = r#"mutation{setPref(key:"hardware_sharing_devices",value:{speaker:"phone",camera:"tablet"})}"#;
+    let result = local.execute(plain_graphql::Request::new(write)).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let read = r#"{prefs(keys:["hardware_sharing_devices"])}"#;
+    let result = local.execute(plain_graphql::Request::new(read)).await;
+    assert_eq!(
+        result.data.into_json().unwrap()["prefs"]["hardware_sharing_devices"],
+        json!({"speaker":"phone", "camera":"tablet"})
+    );
+    for operation in [
+        read,
+        write,
+        r#"mutation{removePref(key:"hardware_sharing_devices")}"#,
+    ] {
+        let (_, response) = call(state.clone(), &headers, operation).await;
+        assert!(response.get("errors").is_some(), "{response}");
+    }
+    let (_, all) = call(state, &headers, "{prefs}").await;
+    assert!(all["data"]["prefs"].is_object());
+    assert!(
+        all["data"]["prefs"]
+            .get("hardware_sharing_devices")
+            .is_none()
+    );
+}

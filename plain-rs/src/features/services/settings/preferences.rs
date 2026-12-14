@@ -2,7 +2,8 @@ use crate::features::prefs::error::PreferenceErrorCode;
 use crate::features::enums::DataType;
 use crate::features::prefs::Prefs;
 use crate::features::prefs::pref_keys::{
-    AI_IMAGE_SEARCH_MODEL, DESKTOP_DOWNLOAD_DIRS, MEDIA_EXCLUDED_DIRS, RECENT_SELECTED_DIRS,
+    AI_IMAGE_SEARCH_MODEL, DESKTOP_DOWNLOAD_DIRS, HARDWARE_SHARING_DEVICES, MEDIA_EXCLUDED_DIRS,
+    RECENT_SELECTED_DIRS,
 };
 use crate::infrastructure::events::WsEvent;
 use plain_libs::serde_json::Value;
@@ -42,6 +43,15 @@ impl<'a> Preferences<'a> {
             "Preference is not accessible"
         );
         plain_libs::anyhow::ensure!(value.to_string().len() <= 65536, PreferenceErrorCode::InvalidPrefValue);
+        if key == HARDWARE_SHARING_DEVICES {
+            plain_libs::anyhow::ensure!(
+                value.as_object().is_some_and(|devices| devices.iter().all(|(key, id)| {
+                    matches!(key.as_str(), "speaker" | "microphone" | "camera")
+                        && id.as_str().is_some_and(|id| !id.trim().is_empty())
+                })),
+                PreferenceErrorCode::InvalidPrefValue
+            );
+        }
         if key == MEDIA_EXCLUDED_DIRS {
             crate::features::media::visibility::validate(&value)?;
         }
