@@ -12,7 +12,7 @@ fn stereo_packets_require_whole_frames_and_respect_the_limit() {
 
 #[test]
 fn hardware_inputs_validate_kind_size_and_framing() {
-    use HardwareKind::*;
+    use HardwareType::*;
     assert!(valid_capture(Microphone, &[0; 1920]));
     assert!(!valid_capture(Microphone, &[]));
     assert!(!valid_capture(Microphone, &[0; 3]));

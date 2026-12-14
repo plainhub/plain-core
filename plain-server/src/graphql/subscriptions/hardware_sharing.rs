@@ -13,7 +13,7 @@ use plain_rs::{
         access_error::AccessErrorCode::NoPermission,
         peers::pairing::security::login_chat_key,
         services::hardware_sharing::{
-            self, CameraFacing, CloseReason, HardwareKind, Session, Status,
+            self, CameraFacing, CloseReason, HardwareType, Session, Status,
         },
         sessions::{SessionType, token_key},
     },
@@ -53,7 +53,7 @@ enum HardwareSessionCloseReason {
 struct HardwareSession {
     id: ID,
     peer_id: ID,
-    r#type: HardwareKind,
+    r#type: HardwareType,
     status: HardwareSessionStatus,
     close_reason: Option<HardwareSessionCloseReason>,
     camera_facing: Option<CameraFacing>,
@@ -181,7 +181,7 @@ impl HardwareSharingMutation {
     async fn start_hardware_session(
         &self,
         ctx: &Context<'_>,
-        r#type: HardwareKind,
+        r#type: HardwareType,
     ) -> Result<HardwareSession> {
         let state = ctx.data::<ServerState>()?;
 

@@ -17,27 +17,27 @@ pub(crate) const SPEAKER_FORMAT: &[u8] = b"pcm-s16le-48000-stereo";
 #[path = "hardware_capture.rs"]
 mod capture;
 
-pub(crate) fn format(kind: HardwareKind) -> &'static [u8] {
+pub(crate) fn format(kind: HardwareType) -> &'static [u8] {
     match kind {
-        HardwareKind::Speaker => SPEAKER_FORMAT,
-        HardwareKind::Microphone => b"pcm-s16le-48000-mono",
-        HardwareKind::Camera => b"jpeg-640x480",
+        HardwareType::Speaker => SPEAKER_FORMAT,
+        HardwareType::Microphone => b"pcm-s16le-48000-mono",
+        HardwareType::Camera => b"jpeg-640x480",
     }
 }
-pub(crate) fn frame_limit(kind: HardwareKind) -> usize {
-    if kind == HardwareKind::Camera {
+pub(crate) fn frame_limit(kind: HardwareType) -> usize {
+    if kind == HardwareType::Camera {
         1024 * 1024
     } else {
         MAX_AUDIO_BYTES
     }
 }
-pub(crate) fn valid_capture(kind: HardwareKind, frame: &[u8]) -> bool {
+pub(crate) fn valid_capture(kind: HardwareType, frame: &[u8]) -> bool {
     !frame.is_empty()
         && frame.len() <= frame_limit(kind)
         && match kind {
-            HardwareKind::Speaker => false,
-            HardwareKind::Microphone => frame.len().is_multiple_of(2),
-            HardwareKind::Camera => frame.starts_with(&[255, 216]) && frame.ends_with(&[255, 217]),
+            HardwareType::Speaker => false,
+            HardwareType::Microphone => frame.len().is_multiple_of(2),
+            HardwareType::Camera => frame.starts_with(&[255, 216]) && frame.ends_with(&[255, 217]),
         }
 }
 const PCM_CHANNELS: usize = 2;
@@ -80,7 +80,7 @@ use futures_util::{SinkExt, StreamExt};
 use plain_libs::anyhow::{Result, anyhow, ensure};
 use plain_libs::protocols::websocket::{Message, WebSocket};
 use plain_rs::{
-    features::services::hardware_sharing::{HardwareKind, Status},
+    features::services::hardware_sharing::{HardwareType, Status},
     infrastructure::protocols::websocket::{Role, Stream},
 };
 use std::time::Duration;
@@ -115,7 +115,7 @@ async fn run(
                 let grant = state.hardware_sharing.snapshot(Some(&owner.id)).into_iter()
                     .find(|grant| grant.id == id && grant.status == Status::Ready)
                     .ok_or_else(|| anyhow!("Hardware session unavailable"))?;
-                let output = (grant.kind == HardwareKind::Speaker).then(playback::Output::open).transpose()?;
+                let output = (grant.kind == HardwareType::Speaker).then(playback::Output::open).transpose()?;
                 state.hardware_sharing.claim(&grant.id, &owner.id).map_err(|_| anyhow!("Hardware session unavailable"))?;
                 (grant.kind,output)
             };

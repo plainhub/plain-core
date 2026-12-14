@@ -18,7 +18,7 @@ pub(super) async fn capture(
     state: &ServerState,
     owner: &Owner,
     id: &str,
-    kind: HardwareKind,
+    kind: HardwareType,
 ) -> Result<()> {
     let path = state.cache.root().join(id);
     let listener = tokio::net::UnixListener::bind(&path)?;
@@ -46,7 +46,7 @@ pub(super) async fn capture(
     drop(listener);
     drop(cleanup);
     let mut input = input??;
-    let mut camera = if kind == HardwareKind::Camera {
+    let mut camera = if kind == HardwareType::Camera {
         let mask = tokio::time::timeout(Duration::from_secs(4), input.read_u8()).await??;
         let facings: Vec<_> = [CameraFacing::Back, CameraFacing::Front]
             .into_iter()
@@ -70,7 +70,7 @@ pub(super) async fn capture(
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
         let read = async {
-            let facing = if kind == HardwareKind::Camera {
+            let facing = if kind == HardwareType::Camera {
                 input.read_u8().await?
             } else {
                 0

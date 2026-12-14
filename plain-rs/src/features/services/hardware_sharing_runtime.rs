@@ -1,5 +1,5 @@
 use super::hardware_sharing::{
-    CameraFacing, CameraRequest, Error, HardwareKind, Session, Sessions,
+    CameraFacing, CameraRequest, Error, HardwareType, Session, Sessions,
 };
 use crate::features::{access::AccessFeature, prefs::Prefs};
 use parking_lot::Mutex;
@@ -18,9 +18,9 @@ impl HardwareSharing {
             prefs,
             sessions: Mutex::new(
                 [
-                    HardwareKind::Speaker,
-                    HardwareKind::Microphone,
-                    HardwareKind::Camera,
+                    HardwareType::Speaker,
+                    HardwareType::Microphone,
+                    HardwareType::Camera,
                 ]
                 .map(Sessions::new),
             ),
@@ -32,7 +32,7 @@ impl HardwareSharing {
         self.with_sessions(|_| ());
     }
 
-    pub fn start(self: &Arc<Self>, peer_id: String, kind: HardwareKind) -> Result<Session, Error> {
+    pub fn start(self: &Arc<Self>, peer_id: String, kind: HardwareType) -> Result<Session, Error> {
         let session = self.with_sessions(|sessions| {
             let session = sessions
                 .iter_mut()
@@ -84,7 +84,7 @@ impl HardwareSharing {
         self.with_sessions(|slots| {
             run(slots
                 .iter_mut()
-                .find(|s| s.kind == HardwareKind::Camera)
+                .find(|s| s.kind == HardwareType::Camera)
                 .ok_or(Error::Unavailable)?)
         })
     }

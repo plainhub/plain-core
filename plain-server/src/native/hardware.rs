@@ -8,7 +8,7 @@ use plain_libs::{
     anyhow::{Result, anyhow, ensure},
     tokio_tungstenite::tungstenite::Message,
 };
-use plain_rs::features::services::hardware_sharing::HardwareKind;
+use plain_rs::features::services::hardware_sharing::HardwareType;
 use plain_rs::features::services::peers::managed_resources::PeerRoute;
 use plain_rs::infrastructure::protocols::websocket::Stream;
 use std::time::Duration;
@@ -27,7 +27,7 @@ impl NativeHardware {
         &self,
         peer: &str,
         session: &str,
-        kind: HardwareKind,
+        kind: HardwareType,
     ) -> Result<(std::sync::Arc<PeerRoute>, PeerSocket, Stream)> {
         ensure!(session.len() == 36, "Invalid hardware session");
         let mut stop = self.state.stop.clone();
@@ -57,7 +57,7 @@ impl NativeHardware {
         let mut stop = self.state.stop.clone();
         let mut changed = self.state.db.peer_changes();
         let (route, mut socket, mut stream) =
-            self.connect(peer, session, HardwareKind::Speaker).await?;
+            self.connect(peer, session, HardwareType::Speaker).await?;
         connected.send(()).map_err(|_| anyhow!("Speaker stopped"))?;
         let mut keepalive = tokio::time::interval(Duration::from_secs(5));
         loop {
@@ -88,11 +88,11 @@ impl NativeHardware {
         self,
         peer: &str,
         session: &str,
-        kind: HardwareKind,
+        kind: HardwareType,
         mut write: impl FnMut(&[u8]) -> Result<(), String>,
         connected: oneshot::Sender<()>,
     ) -> Result<()> {
-        ensure!(kind != HardwareKind::Speaker, "Invalid capture session");
+        ensure!(kind != HardwareType::Speaker, "Invalid capture session");
         let mut stop = self.state.stop.clone();
         let mut changed = self.state.db.peer_changes();
         let (route, mut socket, mut stream) = self.connect(peer, session, kind).await?;

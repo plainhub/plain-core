@@ -19,7 +19,7 @@ pub enum Status {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Session {
-    pub kind: HardwareKind,
+    pub kind: HardwareType,
     pub id: String,
     pub peer_id: String,
     pub status: Status,
@@ -56,13 +56,13 @@ struct Entry {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[cfg_attr(feature = "graphql", derive(plain_graphql::Enum))]
-pub enum HardwareKind {
+pub enum HardwareType {
     Speaker,
     Microphone,
     Camera,
 }
 
-impl HardwareKind {
+impl HardwareType {
     pub fn access(self) -> crate::features::access::AccessFeature {
         use crate::features::access::AccessFeature::*;
         match self {
@@ -74,14 +74,14 @@ impl HardwareKind {
 }
 
 pub struct Sessions {
-    pub kind: HardwareKind,
+    pub kind: HardwareType,
 
     current: Option<Entry>,
     enabled: bool,
 }
 
 impl Sessions {
-    pub fn new(kind: HardwareKind) -> Self {
+    pub fn new(kind: HardwareType) -> Self {
         Self {
             kind,
             current: None,
@@ -157,7 +157,7 @@ impl Sessions {
             .as_mut()
             .filter(|entry| {
                 let session = &entry.session;
-                session.kind == HardwareKind::Camera
+                session.kind == HardwareType::Camera
                     && session.status == Status::Active
                     && session.id == id
                     && session.peer_id == peer

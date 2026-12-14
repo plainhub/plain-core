@@ -3,16 +3,10 @@ enum CameraFacing {
 	BACK
 }
 
-enum HardwareKind {
-	SPEAKER
-	MICROPHONE
-	CAMERA
-}
-
 type HardwareSession {
 	id: ID!
 	peerId: ID!
-	type: HardwareKind!
+	type: HardwareType!
 	status: HardwareSessionStatus!
 	closeReason: HardwareSessionCloseReason
 	cameraFacing: CameraFacing
@@ -32,9 +26,15 @@ enum HardwareSessionStatus {
 	CLOSED
 }
 
+enum HardwareType {
+	SPEAKER
+	MICROPHONE
+	CAMERA
+}
+
 extend type Mutation {
 	setCameraFacing(id: ID!, facing: CameraFacing!): HardwareSession!
-	startHardwareSession(type: HardwareKind!): HardwareSession!
+	startHardwareSession(type: HardwareType!): HardwareSession!
 	stopHardwareSession(id: ID!): Boolean!
 }
 
