@@ -158,3 +158,37 @@ fn numeric_arrays_preserve_values_types_and_float_bits_at_each_growth_boundary()
         );
     }
 }
+
+#[test]
+fn boolean_map_keys_preserve_valid_values_and_report_the_whole_invalid_key() {
+    type BoolMap = std::collections::BTreeMap<bool, u8>;
+    let map = from_str::<BoolMap>(r#"{"true":1,"false":2}"#).unwrap();
+    assert_eq!(map[&true], 1);
+    assert_eq!(map[&false], 2);
+    let input = r#"{"unknown":1}"#;
+    for err in [
+        from_str::<BoolMap>(input).unwrap_err(),
+        from_slice::<BoolMap>(input.as_bytes()).unwrap_err(),
+        from_reader::<_, BoolMap>(std::io::Cursor::new(input)).unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("unknown"), "{err}");
+    }
+}
+
+#[test]
+fn raw_json_keeps_one_complete_value_and_round_trips_nested_objects() {
+    use serde::de::{DeserializeSeed, value::{BorrowedStrDeserializer, Error, StringDeserializer}};
+
+    for text in ["{} []", " true", "[1,]"] {
+        assert!(raw::ReferenceFromString.deserialize(BorrowedStrDeserializer::<Error>::new(text)).is_err());
+        assert!(raw::BoxedFromString.deserialize(StringDeserializer::<Error>::new(text.to_owned())).is_err());
+    }
+
+    let value = json!({"hello": {"world": [true, {"name": "张三"}]}, "other": [null, {}]});
+    let raw = value::to_raw_value(&value).unwrap();
+    assert_eq!(to_value(&raw).unwrap(), value);
+
+    let decoded = from_value::<Box<value::RawValue>>(value.clone()).unwrap();
+    assert_eq!(from_str::<Value>(decoded.get()).unwrap(), value);
+    assert!(value::RawValue::from_string("{} []".into()).is_err());
+}

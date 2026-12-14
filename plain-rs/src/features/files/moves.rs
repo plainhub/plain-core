@@ -62,25 +62,28 @@ pub fn rebind_with_aliases(
         let current_path = state.playback.path.clone();
         let changes: Vec<_> = bindings.iter().filter(|b|b.source_id!=b.destination_id)
             .map(|b| Ok((&b.source_id,&b.destination_id,kind(b.media_type)?))).collect::<DomainResult<_>>()?;
-        let moves = json_param(&changes)?;
-        let tags = tx.prepare("SELECT r.tag_id,j.value->>1,r.created_at FROM json_each(?) j
-            JOIN tag_relations r ON r.target_key=j.value->>0 JOIN tags t ON t.id=r.tag_id AND t.type=j.value->>2")?
-            .query_map([&moves],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?
-            .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-        if !tags.is_empty() {
-            tx.execute("DELETE FROM tag_relations WHERE (target_key,tag_id) IN
-                (SELECT r.target_key,r.tag_id FROM json_each(?) j JOIN tag_relations r ON r.target_key=j.value->>0 JOIN tags t ON t.id=r.tag_id AND t.type=j.value->>2)",[&moves])?;
-            insert_tags(tx,&json_param(&tags)?)?;
-        }
-        let history = tx.prepare("SELECT j.value->>1,h.position_ms,h.played_at,h.play_count,h.media_type
-            FROM json_each(?) j JOIN media_play_history h ON h.file_id=j.value->>0 AND h.media_type=j.value->>2")?
-            .query_map([&moves],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?)))?
-            .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-        tx.execute("DELETE FROM media_play_history WHERE (file_id,media_type) IN
-            (SELECT value->>0,value->>2 FROM json_each(?1) UNION ALL SELECT value->>1,value->>2 FROM json_each(?1))",[&moves])?;
-        if !history.is_empty() {
-            tx.execute("INSERT INTO media_play_history(file_id,position_ms,played_at,play_count,media_type)
-                SELECT value->>0,value->>1,value->>2,value->>3,value->>4 FROM json_each(?)",[json_param(&history)?])?;
+        if !changes.is_empty() {
+            let moves = json_param(&changes)?;
+            let tags = tx.prepare("SELECT r.tag_id,j.value->>1,r.created_at,r.target_key FROM json_each(?) j
+                JOIN tag_relations r ON r.target_key=j.value->>0 JOIN tags t ON t.id=r.tag_id AND t.type=j.value->>2")?
+                .query_map([&moves],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?
+                .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+            if !tags.is_empty() {
+                let json = json_param(&tags)?;
+                tx.execute(DELETE_TAGS,[&json])?;
+                insert_tags(tx,&json)?;
+            }
+            let history = tx.prepare("SELECT j.value->>1,h.position_ms,h.played_at,h.play_count,h.media_type
+                FROM json_each(?) j JOIN media_play_history h ON h.file_id=j.value->>0 AND h.media_type=j.value->>2")?
+                .query_map([&moves],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?)))?
+                .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+            tx.execute("DELETE FROM media_play_history WHERE rowid IN
+                (SELECT h.rowid FROM json_each(?1) j CROSS JOIN media_play_history h
+                 ON h.file_id IN (j.value->>0,j.value->>1) AND h.media_type=j.value->>2)",[&moves])?;
+            if !history.is_empty() {
+                tx.execute("INSERT INTO media_play_history(file_id,position_ms,played_at,play_count,media_type)
+                    SELECT value->>0,value->>1,value->>2,value->>3,value->>4 FROM json_each(?)",[json_param(&history)?])?;
+            }
         }
         let images: Vec<_> = bindings.iter().filter(|b|b.media_type==DataType::Image.kind())
             .flat_map(|b|[&b.source_id,&b.destination_id]).collect();
@@ -102,38 +105,35 @@ pub fn rebind_with_aliases(
         for (source_root,destination_root) in aliases.iter().map(|(a,b)|(a.as_str(),b.as_str())).chain(std::iter::once((source_root,destination_root))) {
             if source_root.is_empty()||destination_root.is_empty() { return Err(invalid("file move roots required")); }
             if !roots.insert(source_root) { continue; }
-        audio_queue::remove_root_paths_except_conn(tx,source_root,state,&retained)?;
+            audio_queue::remove_root_paths_except_conn(tx,source_root,state,Some(&retained))?;
 
-        let source_base = source_root.trim_end_matches('/');
-        let source_prefix = format!("{source_base}/");
-        let source_upper = format!("{source_base}0");
-        let mut statement = tx.prepare(SELECT_ROOT_TAGS)?;
-        let relations = statement.query_map(params![DataType::File,source_root,source_prefix,source_upper],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
-        drop(statement);
-        if !relations.is_empty() && source_root!=destination_root {
-            let mut moved = Vec::new();
-            for (tag,key,created) in relations {
-                let destination = if key==source_root { destination_root.to_owned() }
-                    else { format!("{}/{}",destination_root.trim_end_matches('/'),&key[source_prefix.len()..]) };
-                if destination!=key { moved.push((tag,destination,created,key)); }
+            let source_base = source_root.trim_end_matches('/');
+            let source_prefix = format!("{source_base}/");
+            let source_upper = format!("{source_base}0");
+            let mut statement = tx.prepare(SELECT_ROOT_TAGS)?;
+            let relations = statement.query_map(params![DataType::File,source_root,source_prefix,source_upper],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
+            drop(statement);
+            if !relations.is_empty() && source_root!=destination_root {
+                let mut moved = Vec::new();
+                for (tag,key,created) in relations {
+                    let destination = if key==source_root { destination_root.to_owned() }
+                        else { format!("{}/{}",destination_root.trim_end_matches('/'),&key[source_prefix.len()..]) };
+                    if destination!=key { moved.push((tag,destination,created,key)); }
+                }
+                let json = json_param(&moved)?;
+                insert_tags(tx,&json)?;
+                tx.execute(DELETE_TAGS,[&json])?;
             }
-            let json = json_param(&moved)?;
-            insert_tags(tx,&json)?;
-            tx.execute("DELETE FROM tag_relations WHERE (tag_id,target_key) IN (SELECT value->>0,value->>3 FROM json_each(?))",[&json])?;
-        }
-        tx.execute("DELETE FROM image_embeddings WHERE path=?1 OR (path>=?2 AND path<?3)",params![source_root,source_prefix,source_upper])?;
+            tx.execute("DELETE FROM image_embeddings WHERE path=?1 OR (path>=?2 AND path<?3)",params![source_root,source_prefix,source_upper])?;
         }
 
         Ok(bindings.len())
     })
 }
+const DELETE_TAGS: &str = "DELETE FROM tag_relations WHERE (tag_id,target_key) IN (SELECT value->>0,value->>3 FROM json_each(?))";
 const SELECT_ROOT_TAGS: &str = "SELECT tag_id,target_key,created_at FROM tag_relations
-    WHERE target_key=?2 AND EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1)
-    UNION ALL
-    SELECT tag_id,target_key,created_at FROM tag_relations
-    WHERE target_key>=?3 AND target_key<?4 AND target_key<>?2
-      AND EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1)
-    ORDER BY target_key";
+    WHERE (target_key=?2 OR (target_key>=?3 AND target_key<?4))
+      AND EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1)";
 
 fn insert_tags(tx: &plain_libs::rusqlite::Connection, tags: &str) -> plain_libs::rusqlite::Result<()> {
     tx.execute("INSERT INTO tag_relations(tag_id,target_key,created_at)

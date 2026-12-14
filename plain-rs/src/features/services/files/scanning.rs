@@ -88,7 +88,7 @@ pub async fn execute(state: &CoreRuntime, command: Command) -> Result<()> {
                 .is_none_or(|scope| !scope.matches_volumes(&volumes))
             {
                 catalog
-                    .configure_policy((*policy).clone())
+                    .configure_volumes((*policy).clone(), volumes)
                     .map_err(plain_libs::anyhow::Error::msg)?;
                 catalog
                     .watch_source_directories()

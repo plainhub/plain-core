@@ -65,8 +65,10 @@ pub(crate) fn derive_key(seed: &[u8], info: &[u8]) -> Result<NonZeroScalar, Prot
 }
 
 pub(crate) fn random_scalar(rng: &mut (impl RngCore + CryptoRng)) -> NonZeroScalar {
+    let mut uniform = Zeroizing::new([0u8; 64]);
     loop {
-        let scalar = Zeroizing::new(Scalar::random(rng));
+        rng.fill_bytes(&mut uniform[..]);
+        let scalar = Zeroizing::new(Scalar::from_bytes_mod_order_wide(&uniform));
         if !bool::from(scalar.ct_eq(&Scalar::ZERO)) {
             return NonZeroScalar(scalar);
         }

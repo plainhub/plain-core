@@ -9,7 +9,7 @@ pub use rules::{Defaults, defaults};
 #[cfg(target_os = "macos")]
 pub(crate) use platform::{macos_cloud_documents_ancestor, macos_cloud_documents_root};
 
-use crate::infrastructure::db::{Db, FileIndexMode, VolumeRow};
+use crate::infrastructure::db::{FileIndexMode, VolumeRow};
 use std::path::Path;
 
 #[derive(Clone)]
@@ -34,23 +34,22 @@ impl Scope {
             })
     }
 
-    pub fn load(
-        db: &Db,
+    pub fn new(
+        volumes: Vec<VolumeRow>,
         data: &Path,
         cache: &Path,
         extra: &[String],
         defaults: Defaults,
-    ) -> Result<Self, String> {
-        let volumes = db.volumes().map_err(|error| error.to_string())?;
+    ) -> Self {
         let directories = source_directories(&volumes);
         let mut exclusions = extra.to_vec();
         exclusions.extend([normalized(data), normalized(cache)]);
-        Ok(Self {
+        Self {
             directories,
             exclusions,
             defaults,
             volumes,
-        })
+        }
     }
 
     pub fn for_volume(&self, id: &str) -> Result<Self, String> {

@@ -35,10 +35,13 @@ impl EcdhSession {
         }
     }
 
+    #[cfg(any(test, feature = "test-seams"))]
     pub fn private_key_bytes(&self) -> Vec<u8> {
         self.secret.to_bytes().to_vec()
     }
-    pub fn from_private_key(bytes: &[u8]) -> Option<Self> {
+
+    #[cfg(test)]
+    pub(super) fn from_private_key(bytes: &[u8]) -> Option<Self> {
         if bytes.len() != 32 {
             return None;
         }

@@ -1,4 +1,4 @@
-use crate::serde_json::error::Error;
+use crate::serde_json::error::{Error, ErrorCode};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -16,10 +16,24 @@ pub struct RawValue {
     json: str,
 }
 impl RawValue {
-    const fn from_borrowed(json: &str) -> &Self {
+    fn from_borrowed(json: &str) -> Result<&Self, Error> {
+        const WHITESPACE: [char; 4] = [' ', '\n', '\t', '\r'];
+        if json.starts_with(WHITESPACE) || json.ends_with(WHITESPACE) {
+            return Err(Error::syntax(ErrorCode::RawValueWhitespace, 0, 0));
+        }
+        crate::serde_json::Deserializer::from_str(json).validate_raw_value()?;
+        Ok(Self::from_validated_borrowed(json))
+    }
+
+    fn from_owned(json: Box<str>) -> Result<Box<Self>, Error> {
+        Self::from_borrowed(&json)?;
+        Ok(Self::from_validated_owned(json))
+    }
+
+    const fn from_validated_borrowed(json: &str) -> &Self {
         unsafe { mem::transmute::<&str, &RawValue>(json) }
     }
-    fn from_owned(json: Box<str>) -> Box<Self> {
+    fn from_validated_owned(json: Box<str>) -> Box<Self> {
         unsafe { mem::transmute::<Box<str>, Box<RawValue>>(json) }
     }
     fn into_owned(raw_value: Box<Self>) -> Box<str> {
@@ -34,7 +48,7 @@ impl Clone for Box<RawValue> {
 impl ToOwned for RawValue {
     type Owned = Box<RawValue>;
     fn to_owned(&self) -> Self::Owned {
-        RawValue::from_owned(self.json.to_owned().into_boxed_str())
+        RawValue::from_validated_owned(self.json.to_owned().into_boxed_str())
     }
 }
 impl Default for Box<RawValue> {
@@ -56,15 +70,15 @@ impl Display for RawValue {
     }
 }
 impl RawValue {
-    pub const NULL: &'static RawValue = RawValue::from_borrowed("null");
-    pub const TRUE: &'static RawValue = RawValue::from_borrowed("true");
-    pub const FALSE: &'static RawValue = RawValue::from_borrowed("false");
+    pub const NULL: &'static RawValue = RawValue::from_validated_borrowed("null");
+    pub const TRUE: &'static RawValue = RawValue::from_validated_borrowed("true");
+    pub const FALSE: &'static RawValue = RawValue::from_validated_borrowed("false");
     pub fn from_string(json: String) -> Result<Box<Self>, Error> {
         let borrowed = tri!(crate::serde_json::from_str::<&Self>(&json));
         if borrowed.json.len() < json.len() {
             return Ok(borrowed.to_owned());
         }
-        Ok(Self::from_owned(json.into_boxed_str()))
+        Ok(Self::from_validated_owned(json.into_boxed_str()))
     }
 
     pub fn get(&self) -> &str {
@@ -81,7 +95,7 @@ where
     T: ?Sized + Serialize,
 {
     let json_string = tri!(crate::serde_json::to_string(value));
-    Ok(RawValue::from_owned(json_string.into_boxed_str()))
+    RawValue::from_owned(json_string.into_boxed_str())
 }
 pub const TOKEN: &str = "$crate::serde_json::private::RawValue";
 impl Serialize for RawValue {
@@ -190,7 +204,7 @@ impl<'de> Visitor<'de> for ReferenceFromString {
     where
         E: de::Error,
     {
-        Ok(RawValue::from_borrowed(s))
+        RawValue::from_borrowed(s).map_err(de::Error::custom)
     }
 }
 pub struct BoxedFromString;
@@ -212,13 +226,13 @@ impl<'de> Visitor<'de> for BoxedFromString {
     where
         E: de::Error,
     {
-        Ok(RawValue::from_owned(s.to_owned().into_boxed_str()))
+        RawValue::from_owned(s.to_owned().into_boxed_str()).map_err(de::Error::custom)
     }
     fn visit_string<E>(self, s: String) -> Result<Self::Value, E>
     where
         E: de::Error,
     {
-        Ok(RawValue::from_owned(s.into_boxed_str()))
+        RawValue::from_owned(s.into_boxed_str()).map_err(de::Error::custom)
     }
 }
 struct RawKeyDeserializer;

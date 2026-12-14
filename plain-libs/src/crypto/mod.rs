@@ -21,8 +21,7 @@ pub use ed25519::{
     ed25519_valid_public_key, ed25519_verify,
 };
 pub use symmetric::{
-    chacha20_decrypt, chacha20_encrypt, xchacha_decrypt, xchacha_decrypt_raw,
-    xchacha_decrypt_raw_with_aad, xchacha_encrypt, xchacha_encrypt_raw,
+    xchacha_decrypt_raw, xchacha_decrypt_raw_with_aad, xchacha_encrypt_raw,
     xchacha_encrypt_raw_with_aad,
 };
 

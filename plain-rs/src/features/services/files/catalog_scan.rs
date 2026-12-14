@@ -39,9 +39,8 @@ async fn configure_sources(
     }
     #[cfg(feature = "runtime-media")]
     {
-        let volumes = crate::features::services::files::indexing::discover(&state)
-            .await?
-            .volumes;
+        let discovered = super::indexing::discover(&state).await?;
+        let volumes = discovered.volumes;
         let policy = state.media_scans.policy()?;
         if policy
             .scope
@@ -51,17 +50,38 @@ async fn configure_sources(
             return Ok(());
         }
         let catalog = NativeMediaCatalog::new(state);
-        catalog.configure_policy((*policy).clone())?;
+        let previous = policy
+            .scope
+            .as_ref()
+            .map_or(&[][..], |scope| scope.directories.as_slice());
+        let directories = crate::features::files::index_scope::source_directories(&volumes);
+        let changed = policy.scope.is_some() && previous != directories;
+        if changed {
+            catalog.state.media_scans.cancel(None)?;
+            catalog.state.media_scans.wait_idle().await?;
+        }
+        catalog.configure_volumes((*policy).clone(), volumes)?;
+        if changed {
+            catalog
+                .state
+                .media_watch
+                .lock()
+                .map_err(|_| "Media watcher unavailable")?
+                .clear();
+            super::indexing::publish_changes(&catalog.state);
+        }
         catalog.watch_source_directories()?;
-        if scan_new_sources && let Some(previous) = &policy.scope {
-            let references = catalog
-                .source_directories()?
-                .into_iter()
-                .filter(|path| !previous.directories.contains(path))
-                .collect::<Vec<_>>();
-            if !references.is_empty() {
-                catalog.start_scan(references, catalog.state.media_scans.policy()?, true)?;
-            }
+        let sources = if scan_new_sources {
+            directories
+        } else {
+            discovered.bookmarked
+        };
+        let references = sources
+            .into_iter()
+            .filter(|path| !previous.contains(path))
+            .collect::<Vec<_>>();
+        if !references.is_empty() {
+            catalog.start_scan(references, catalog.state.media_scans.policy()?, true)?;
         }
         Ok(())
     }
@@ -244,15 +264,27 @@ impl NativeMediaCatalog {
     #[cfg(feature = "runtime-media")]
     pub fn configure_policy(
         &self,
-        mut policy: crate::features::services::files::media_scan_policy::Policy,
+        policy: crate::features::services::files::media_scan_policy::Policy,
     ) -> Result<(), String> {
-        let scope = crate::features::files::index_scope::Scope::load(
-            &self.state.db,
+        self.configure_volumes(
+            policy,
+            self.state.db.volumes().map_err(|error| error.to_string())?,
+        )
+    }
+
+    #[cfg(feature = "runtime-media")]
+    pub(super) fn configure_volumes(
+        &self,
+        mut policy: super::media_scan_policy::Policy,
+        volumes: Vec<crate::infrastructure::db::VolumeRow>,
+    ) -> Result<(), String> {
+        let scope = crate::features::files::index_scope::Scope::new(
+            volumes,
             &self.state.directory,
             self.state.cache.root(),
             &policy.excluded_roots,
             self.state.media_scans.defaults()?,
-        )?;
+        );
         policy.scope = Some(scope.clone());
         self.state.media_scans.configure(policy)?;
         self.state
@@ -338,39 +370,53 @@ impl NativeMediaCatalog {
 
     #[cfg(feature = "runtime-media")]
     async fn apply_watch_event(&self, event: plain_libs::file_events::Event) -> Result<(), String> {
-        self.state
-            .db
-            .refresh_volume_availability()
-            .map_err(|error| error.to_string())?;
         use crate::features::services::files::media_watch::Effect;
         use crate::features::services::files::media_watch::effect_for;
         use plain_libs::file_events::event::{EventKind, ModifyKind, RenameMode};
-        let volumes = if matches!(event.kind, EventKind::Other)
-            || event.paths.iter().any(|path| path.is_dir())
-        {
-            crate::features::services::files::indexing::discover(&self.state)
-                .await?
-                .volumes
-        } else {
-            self.state.db.volumes().map_err(|error| error.to_string())?
-        };
-        let policy = self.state.media_scans.policy()?;
-        if policy
-            .scope
-            .as_ref()
-            .is_some_and(|scope| !scope.matches_volumes(&volumes))
-        {
-            self.configure_policy((*policy).clone())?;
+        let uses_sdk = self.state.file_platform.uses_sdk();
+        let discover_volumes = !uses_sdk
+            && (matches!(event.kind, EventKind::Other)
+                || event.paths.iter().any(|path| path.is_dir()));
+        if !discover_volumes {
+            self.state
+                .db
+                .refresh_volume_availability()
+                .map_err(|error| error.to_string())?;
+        }
+        if !uses_sdk {
+            let volumes = if discover_volumes {
+                crate::features::services::files::indexing::discover(&self.state)
+                    .await?
+                    .volumes
+            } else {
+                self.state.db.volumes().map_err(|error| error.to_string())?
+            };
+            let policy = self.state.media_scans.policy()?;
+            if policy
+                .scope
+                .as_ref()
+                .is_some_and(|scope| !scope.matches_volumes(&volumes))
+            {
+                self.configure_volumes((*policy).clone(), volumes)?;
+            }
         }
         if matches!(event.kind, EventKind::Other) {
             if !self.state.media_scans.wait_idle().await? {
                 return Ok(());
             }
             // A watcher reports only its roots. Ignore roots removed from the current scope.
-            let sources = self
-                .source_directories()?
-                .into_iter()
-                .filter(|source| event.paths.iter().any(|root| root == std::path::Path::new(source)))
+            let policy = self.state.media_scans.policy()?;
+            let sources = policy
+                .scope
+                .iter()
+                .flat_map(|scope| &scope.directories)
+                .filter(|source| {
+                    event
+                        .paths
+                        .iter()
+                        .any(|root| root == std::path::Path::new(source))
+                })
+                .cloned()
                 .collect::<Vec<_>>();
             if !sources.is_empty() {
                 self.scan_directories(sources, Purpose::Reconcile).await?;

@@ -108,7 +108,7 @@ pub(super) fn update_directory(
                 "{MOVED}
             DELETE FROM tag_relations
             WHERE target_key IN (SELECT ?6||old_path FROM moved)
-            AND tag_id IN (SELECT id FROM tags WHERE type=?7)"
+            AND EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?7)"
             ),
             params![id, old, new, lower, upper, base, DataType::File],
         )?;

@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS audio_playlist_items (
     added_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_audio_playlist_items_file_id ON audio_playlist_items(file_id);
+
 CREATE UNIQUE INDEX IF NOT EXISTS uidx_audio_playlist_items_playlist_id_file_id ON audio_playlist_items(playlist_id, file_id);
 
 CREATE INDEX IF NOT EXISTS idx_audio_playlist_items_playlist_id_sort_order ON audio_playlist_items(playlist_id, sort_order);
@@ -115,6 +117,8 @@ CREATE TABLE IF NOT EXISTS chat_receipts (
     receipt_id TEXT NOT NULL PRIMARY KEY CHECK(length(receipt_id)>0),
     peer_id TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_chat_receipts_peer_id ON chat_receipts(peer_id);
 
 CREATE TABLE IF NOT EXISTS chat_channels (
     id TEXT NOT NULL CHECK(length(id)>0),
@@ -307,6 +311,8 @@ CREATE TABLE IF NOT EXISTS image_embeddings (
     path TEXT NOT NULL,
     embedding BLOB NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_image_embeddings_path ON image_embeddings(path);
 
 CREATE TABLE IF NOT EXISTS key_values (key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL) STRICT, WITHOUT ROWID;
 

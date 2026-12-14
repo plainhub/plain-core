@@ -1665,3 +1665,74 @@ async fn committed_media_paths_advance_index_progress_before_metadata_enrichment
     assert_eq!(result.processed_files, 512, "metadata enrichment must not count files twice");
     core.stop_core().await;
 }
+
+#[tokio::test]
+async fn bookmarked_sources_follow_access_without_a_manual_volume_index() {
+    use plain_libs::serde_json::json;
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("Granted");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(directory.path().join("outside.txt"), b"outside").unwrap();
+    std::fs::write(root.join("document.txt"), b"document").unwrap();
+    std::fs::write(
+        root.join("track.mp3"),
+        include_bytes!("../../../../../../plain-rs/testdata/audio-untagged.mp3"),
+    )
+    .unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("private")).unwrap();
+    let state = core.runtime_state();
+    state.file_platform.use_sdk_for_test();
+    let catalog = NativeMediaCatalog::new(state.clone());
+    let (generation, mut requests) = state.host.connect();
+    let host = state.host.clone();
+    let (access, grants) = tokio::sync::watch::channel(json!([]));
+    let replies = tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            let result = match request["method"].as_str().unwrap() {
+                "systemCapabilities" => json!(["MEDIA_SCAN"]),
+                "systemMountFacts" => grants.borrow().clone(),
+                "systemAccessFacts" => json!({"granted":{"FILES":true}}),
+                method => panic!("Unexpected host request: {method}"),
+            };
+            host.reply(generation, json!({"id":request["id"],"result":result}))
+                .unwrap();
+        }
+    });
+    host_connected(state.clone(), generation).await.unwrap();
+    let bookmark = state
+        .db
+        .save_volume_bookmark(None, root.to_str().unwrap(), b"grant")
+        .unwrap();
+    let facts = json!([{"path":root,"driveType":"INTERNAL_STORAGE","bookmarkId":bookmark.id}]);
+    access.send_replace(facts.clone());
+    access_changed(state.clone(), generation).await.unwrap();
+    state.media_scans.wait_background().await.unwrap();
+    for kind in [DataType::Audio, DataType::Doc] {
+        assert_eq!(catalog.count(kind).unwrap(), 1, "{kind:?}");
+    }
+    let scan = state.media_scans.snapshot().unwrap().unwrap().id;
+    access_changed(state.clone(), generation).await.unwrap();
+    assert_eq!(state.media_scans.snapshot().unwrap().unwrap().id, scan);
+    access.send_replace(json!([]));
+    access_changed(state.clone(), generation).await.unwrap();
+    for kind in [DataType::Audio, DataType::Doc] {
+        assert_eq!(catalog.count(kind).unwrap(), 0, "{kind:?}");
+    }
+    access.send_replace(facts);
+    host_connected(state.clone(), generation).await.unwrap();
+    state.media_scans.wait_background().await.unwrap();
+    assert_eq!(catalog.count(DataType::Doc).unwrap(), 1);
+    let volume = state.db.volumes().unwrap().remove(0);
+    use crate::infrastructure::db::FileIndexMode;
+    assert_eq!(volume.index_mode, FileIndexMode::Unconfigured);
+    state
+        .db
+        .set_volume_index(&volume.id, FileIndexMode::Disabled, &[], &[])
+        .unwrap();
+    access_changed(state.clone(), generation).await.unwrap();
+    assert_eq!(catalog.count(DataType::Doc).unwrap(), 0);
+    assert!(state.media_watch.lock().unwrap().is_empty());
+    state.host.disconnect(generation);
+    replies.await.unwrap();
+    core.stop_core().await;
+}

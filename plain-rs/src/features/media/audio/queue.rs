@@ -196,51 +196,57 @@ pub fn remove_paths(db: &Db, paths: &[String]) -> DomainResult<()> {
     if paths.is_empty() {
         return Ok(());
     }
-    transaction(db, |c, state| remove_paths_conn(c, paths, state))
+    transaction(db, |c, state| remove_paths_conn(c, paths, state, []))
 }
 
 pub(crate) fn remove_root_paths_except_conn(
     c: &plain_libs::rusqlite::Connection,
     root: &str,
     state: &mut super::state::State,
-    retained_ids: &[String],
+    retained_ids: Option<&[String]>,
 ) -> DomainResult<()> {
-    let prefix = format!("{}/", root.trim_end_matches('/'));
-    let retained: HashSet<_> = retained_ids.iter().map(String::as_str).collect();
-    let mut references = c.prepare(
-        "SELECT file_id,path FROM audio_media WHERE file_id IN (
-            SELECT file_id FROM audio_queue_items UNION ALL SELECT file_id FROM audio_playlist_items
-            UNION ALL SELECT file_id FROM media_play_history WHERE media_type='AUDIO')",
-    )?;
-    let mut paths = Vec::new();
-    for row in references.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
-        let (id, path) = row?;
-        if !retained.contains(id.as_str()) && (path == root || path.starts_with(&prefix)) {
-            paths.push(path);
+    use crate::infrastructure::db::files::{path_ranges, volume_paths};
+    let base = root.trim_end_matches('/');
+    let prefix = format!("{base}/");
+    let mut ids = c.prepare("SELECT file_id FROM platform_audio_media WHERE path=?1 OR (path>=?2 AND path<?3)")?
+        .query_map(plain_libs::rusqlite::params![root,prefix,format!("{base}0")],|r|r.get(0))?
+        .collect::<plain_libs::rusqlite::Result<std::collections::BTreeSet<String>>>()?;
+    if retained_ids.is_some() && !io::uses_platform_catalog(c)? {
+        for (id, volume) in volume_paths(c)? {
+            for (range, args) in path_ranges(&volume, root, "f.path") {
+                ids.extend(c.prepare(&format!("SELECT f.id FROM files f INDEXED BY idx_files_volume_id_path
+                    JOIN volumes v ON v.id=f.volume_id WHERE f.volume_id=?{range} AND v.is_available=1
+                    AND f.kind='AUDIO' AND f.trashed_at IS NULL AND f.missing=0 AND f.indexed=1"))?
+                    .query_map(plain_libs::rusqlite::params_from_iter(std::iter::once(&id).chain(&args)), |r|r.get::<_,String>(0))?
+                    .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?);
+            }
         }
     }
+    let retained = retained_ids.unwrap_or_default();
+    for id in retained { ids.remove(id); }
     let current = current_catalog_path(c, state)?;
     if (current == root || current.starts_with(&prefix))
-        && !state
-            .current_file_id
-            .as_ref()
-            .is_some_and(|id| retained_ids.contains(id))
+        && !state.current_file_id.as_ref().is_some_and(|id| retained.contains(id))
     {
-        paths.push(current.clone());
+        state.select("")?;
     }
-    remove_paths_with_current_path(c, &paths, state, &current)
+    Ok(io::remove_audio_ids(c, &ids)?)
 }
 
 pub(crate) fn remove_paths_conn(
     c: &plain_libs::rusqlite::Connection,
     paths: &[String],
     state: &mut super::state::State,
+    deleted: impl IntoIterator<Item=String>,
 ) -> DomainResult<()> {
-    if paths.is_empty() {
-        return Ok(());
-    }
     let current = current_catalog_path(c, state)?;
-    remove_paths_with_current_path(c, paths, state, &current)
+    let mut ids = io::audio_ids_at_paths(c, paths)?;
+    ids.extend(deleted);
+    io::remove_audio_ids(c, &ids)?;
+    if paths.iter().any(|path| *path == current || *path == state.playback.path) {
+        state.select("")?;
+    }
+    Ok(())
 }
 
 fn current_catalog_path(
@@ -250,22 +256,6 @@ fn current_catalog_path(
     let path = &state.playback.path;
     let track = if path.is_empty() { None } else { io::audio_by_path(c, path)? };
     Ok(track.map(|track| track.path).unwrap_or_else(|| path.clone()))
-}
-
-fn remove_paths_with_current_path(
-    c: &plain_libs::rusqlite::Connection,
-    paths: &[String],
-    state: &mut super::state::State,
-    current: &str,
-) -> DomainResult<()> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    io::remove_audio_paths(c, paths)?;
-    if paths.iter().any(|path| path == current || *path == state.playback.path) {
-        state.select("")?;
-    }
-    Ok(())
 }
 
 pub fn replace_queue(

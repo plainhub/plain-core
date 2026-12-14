@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS audio_playlist_items (
     sort_order INTEGER NOT NULL CHECK(sort_order>=0),
     added_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_audio_playlist_items_file_id ON audio_playlist_items(file_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uidx_audio_playlist_items_playlist_id_file_id ON audio_playlist_items(playlist_id, file_id);
 CREATE INDEX IF NOT EXISTS idx_audio_playlist_items_playlist_id_sort_order ON audio_playlist_items(playlist_id, sort_order);",
     )

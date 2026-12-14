@@ -595,8 +595,18 @@ impl<'de, R: Read<'de>> Deserializer<R> {
         }
     }
     fn ignore_value(&mut self) -> Result<()> {
+        self.scan_value::<false>()
+    }
+
+    pub(super) fn validate_raw_value(&mut self) -> Result<()> {
+        self.scan_value::<true>()?;
+        self.end()
+    }
+
+    fn scan_value<const VALIDATE_RAW: bool>(&mut self) -> Result<()> {
         self.scratch.clear();
         let mut enclosing = None;
+        let mut key_scratch = Vec::new();
         loop {
             let peek = match tri!(self.parse_whitespace()) {
                 Some(b) => b,
@@ -658,12 +668,12 @@ impl<'de, R: Read<'de>> Deserializer<R> {
                         break;
                     }
                     Some(b']') if frame == b'[' => {}
-                    Some(b'}') if frame == b'{' => {}
+                    Some(b'}') if matches!(frame, b'{' | b':') => {}
                     Some(_) => {
                         if accept_comma {
                             return Err(self.peek_error(match frame {
                                 b'[' => ErrorCode::ExpectedListCommaOrEnd,
-                                b'{' => ErrorCode::ExpectedObjectCommaOrEnd,
+                                b'{' | b':' => ErrorCode::ExpectedObjectCommaOrEnd,
                                 _ => unreachable!(),
                             }));
                         } else {
@@ -673,7 +683,7 @@ impl<'de, R: Read<'de>> Deserializer<R> {
                     None => {
                         return Err(self.peek_error(match frame {
                             b'[' => ErrorCode::EofWhileParsingList,
-                            b'{' => ErrorCode::EofWhileParsingObject,
+                            b'{' | b':' => ErrorCode::EofWhileParsingObject,
                             _ => unreachable!(),
                         }));
                     }
@@ -685,13 +695,23 @@ impl<'de, R: Read<'de>> Deserializer<R> {
                 };
                 accept_comma = true;
             }
-            if frame == b'{' {
+            if matches!(frame, b'{' | b':') {
                 match tri!(self.parse_whitespace()) {
                     Some(b'"') => self.eat_char(),
                     Some(_) => return Err(self.peek_error(ErrorCode::KeyMustBeAString)),
                     None => return Err(self.peek_error(ErrorCode::EofWhileParsingObject)),
                 }
-                tri!(self.read.ignore_str());
+                if VALIDATE_RAW && frame == b'{' {
+                    // The first object key can otherwise request a nested RawValue parse.
+                    key_scratch.clear();
+                    let key = tri!(self.read.parse_str(&mut key_scratch));
+                    if *key == *crate::serde_json::raw::TOKEN {
+                        return Err(self.error(ErrorCode::NestedRawValue));
+                    }
+                    frame = b':';
+                } else {
+                    tri!(self.read.ignore_str());
+                }
                 match tri!(self.parse_whitespace()) {
                     Some(b':') => self.eat_char(),
                     Some(_) => return Err(self.peek_error(ErrorCode::ExpectedColon)),
@@ -1471,7 +1491,7 @@ where
         V: de::Visitor<'de>,
     {
         self.de.eat_char();
-        let peek = match tri!(self.de.next_char()) {
+        let peek = match tri!(self.de.peek()) {
             Some(b) => b,
             None => {
                 return Err(self.de.peek_error(ErrorCode::EofWhileParsingValue));
@@ -1479,10 +1499,12 @@ where
         };
         let value = match peek {
             b't' => {
+                self.de.eat_char();
                 tri!(self.de.parse_ident(b"rue\""));
                 visitor.visit_bool(true)
             }
             b'f' => {
+                self.de.eat_char();
                 tri!(self.de.parse_ident(b"alse\""));
                 visitor.visit_bool(false)
             }

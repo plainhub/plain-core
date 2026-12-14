@@ -198,21 +198,24 @@ async fn peer_snapshot_waits_for_the_database_without_blocking_the_async_thread(
     let (release, released) = std::sync::mpsc::channel();
     let db = state.db.clone();
     let holder = std::thread::spawn(move || {
-        db.with_conn(|_| {
+        // Hold the same connection that the peer snapshot reads from.
+        db.with_reader(|_| {
             locked.send(()).unwrap();
-            let _ = released.recv_timeout(Duration::from_secs(3));
-        });
+            released.recv_timeout(Duration::from_secs(10))
+        })
     });
     ready.await.unwrap();
     let mut pending = Box::pin(desired(&state, "706c6169-5847-8f52-9073-afe9de5f9211"));
-    std::future::poll_fn(|context| {
-        assert!(std::future::Future::poll(pending.as_mut(), context).is_pending());
-        std::task::Poll::Ready(())
+    let yielded = std::future::poll_fn(|context| {
+        std::task::Poll::Ready(std::future::Future::poll(pending.as_mut(), context).is_pending())
     })
     .await;
-    release.send(()).unwrap();
+    release
+        .send(())
+        .expect("snapshot did not yield while the reader was held");
+    holder.join().unwrap().unwrap();
+    assert!(yielded, "snapshot completed while the reader was held");
     assert!(pending.await.unwrap().1.is_empty());
-    holder.join().unwrap();
     core.stop_core().await;
 }
 

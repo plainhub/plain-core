@@ -13,20 +13,18 @@ pub(crate) mod io {
     use std::collections::{BTreeSet,HashMap};
     use crate::infrastructure::db::json_param;
 
-    fn uses_platform_catalog(c: &Connection) -> plain_libs::rusqlite::Result<bool> {
-        Ok(c.query_row("SELECT 1 FROM platform_audio_catalog LIMIT 1", [], |_| Ok(()))
-            .optional()?.is_some())
+    pub(crate) fn uses_platform_catalog(c: &Connection) -> plain_libs::rusqlite::Result<bool> {
+        c.query_row("SELECT EXISTS(SELECT 1 FROM platform_audio_catalog)", [], |r|r.get(0))
     }
 
-    fn audio_ids_at_paths(c: &Connection, paths: &[String]) -> plain_libs::rusqlite::Result<BTreeSet<String>> {
+    pub(crate) fn audio_ids_at_paths(c: &Connection, paths: &[String]) -> plain_libs::rusqlite::Result<BTreeSet<String>> {
         if paths.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let paths_json = plain_libs::serde_json::to_string(paths).map_err(sql_error)?;
         let mut ids = c.prepare_cached(
             "SELECT m.file_id FROM json_each(?1) AS requested
              CROSS JOIN platform_audio_media AS m ON m.path=requested.value",
-        )?.query_map([paths_json], |row| row.get(0))?
+        )?.query_map([json_param(paths)?], |row| row.get(0))?
             .collect::<plain_libs::rusqlite::Result<BTreeSet<_>>>()?;
         if !uses_platform_catalog(c)? {
             ids.extend(catalog_at_paths(c, paths)?.into_iter()
@@ -128,10 +126,8 @@ pub(crate) mod io {
              WHERE {membership}
              UNION ALL
              SELECT {columns} FROM {table} AS member
-             CROSS JOIN files AS f INDEXED BY idx_files_kind_id
-                 ON f.id=member.{key} AND f.kind='AUDIO' AND f.trashed_at IS NULL AND f.missing=0
-             CROSS JOIN file_catalog AS m ON m.file_id=f.id
-             WHERE {membership} AND m.is_available=1 AND m.indexed=1
+             CROSS JOIN file_catalog AS m ON m.file_id=member.{key}
+             WHERE {membership} AND m.kind='AUDIO' AND m.trashed_at IS NULL AND m.missing=0 AND m.is_available=1 AND m.indexed=1
                AND NOT EXISTS (SELECT 1 FROM platform_audio_catalog)"
         )
     }
@@ -265,11 +261,14 @@ pub(crate) mod io {
             .query_map(params![id,limit,offset],item_row)?.collect()
     }
     pub fn playlist_cover_paths(c: &Connection, ids: &[String]) -> plain_libs::rusqlite::Result<Vec<Vec<String>>> {
-        let source = if uses_platform_catalog(c)? { "platform_audio_media" } else { "audio_media" };
-        let mut stmt = c.prepare(&format!("SELECT member.playlist_id,m.path FROM audio_playlist_items member
-            CROSS JOIN {source} m ON m.file_id=member.file_id
-            WHERE member.playlist_id IN (SELECT value FROM json_each(?))
-            ORDER BY member.playlist_id,member.sort_order,member.id"))?;
+        let filter = "member.playlist_id IN (SELECT value FROM json_each(?1))";
+        let columns = "member.playlist_id AS list_id,m.path,member.sort_order AS position,member.id AS item_id";
+        let rows = if uses_platform_catalog(c)? {
+            format!("SELECT {columns} FROM audio_playlist_items member CROSS JOIN platform_audio_media m ON m.file_id=member.file_id WHERE {filter}")
+        } else {
+            member_audio_rows("audio_playlist_items","file_id",columns,filter)
+        };
+        let mut stmt = c.prepare(&format!("{rows} ORDER BY list_id,position,item_id"))?;
         let mut paths=HashMap::<String,Vec<String>>::new();
         for pair in stmt.query_map([json_param(ids)?],|r|Ok((r.get(0)?,r.get(1)?)))? {
             let (id,path)=pair?;
@@ -309,7 +308,7 @@ pub(crate) mod io {
             .collect()
     }
     const REMOVE_PLAYLIST_ITEMS: &str = "DELETE FROM audio_playlist_items WHERE file_id IN (SELECT value FROM json_each(?1))";
-    const REMOVE_HISTORY: &str = "DELETE FROM media_play_history WHERE media_type='AUDIO' AND file_id IN (SELECT value FROM json_each(?1))";
+    const REMOVE_HISTORY: &str = "DELETE FROM media_play_history WHERE rowid IN (SELECT h.rowid FROM json_each(?) j CROSS JOIN media_play_history h ON h.file_id=j.value WHERE h.media_type='AUDIO')";
     const REMOVE_QUEUE_ITEMS: &str = "DELETE FROM audio_queue_items WHERE file_id IN (SELECT value FROM json_each(?1))";
 
     pub fn remove_playlist_items_by_paths(
@@ -328,8 +327,9 @@ pub(crate) mod io {
         Ok(())
     }
 
-    pub fn remove_audio_paths(c: &Connection, paths: &[String]) -> plain_libs::rusqlite::Result<()> {
-        let ids = audio_ids_json(c, paths)?;
+    pub fn remove_audio_ids(c: &Connection, ids: &BTreeSet<String>) -> plain_libs::rusqlite::Result<()> {
+        if ids.is_empty() { return Ok(()); }
+        let ids = json_param(ids)?;
         for sql in [REMOVE_QUEUE_ITEMS, REMOVE_HISTORY, REMOVE_PLAYLIST_ITEMS] {
             c.execute(sql, [&ids])?;
         }

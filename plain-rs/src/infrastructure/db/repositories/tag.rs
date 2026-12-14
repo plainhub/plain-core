@@ -59,6 +59,11 @@ pub(crate) mod io {
         Ok(())
     }
 }
+pub(crate) fn tags_by_ids(db: &Db, ids: &std::collections::HashSet<&String>) -> plain_libs::rusqlite::Result<Vec<TagRow>> {
+    db.with_conn(|c| c.prepare(&format!("SELECT {TAG_COLUMNS} FROM tags WHERE id IN (SELECT value FROM json_each(?))"))?
+        .query_map([crate::infrastructure::db::json_param(ids)?], row_to_tag)?.collect())
+}
+
 pub fn tags_by_type(db: &Db, kind: DataType) -> plain_libs::rusqlite::Result<Vec<TagRow>> {
     db.with_conn(|c| {
         c.prepare(&format!(

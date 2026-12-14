@@ -161,13 +161,15 @@ fn files(
     } else {
         None
     };
-    let rows = db.with_conn(|connection| {
-        connection.prepare("SELECT c.path,c.trashed FROM json_each(?1) j
-            LEFT JOIN file_catalog c ON c.id=j.value AND c.data_type=?2 ORDER BY j.key")?
-            .query_map(plain_libs::rusqlite::params![crate::infrastructure::db::json_param(ids)?,kind.kind()],|row|{
-                let path: Option<String> = row.get(0)?;
-                path.map(|path| Ok((path,row.get::<_,bool>(1)?))).transpose()
-            })?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()
+    let mut rows = vec![None; ids.len()];
+    db.with_conn(|connection| {
+        let mut stmt = connection.prepare("SELECT j.key,c.path,c.trashed FROM json_each(?1) j
+            CROSS JOIN file_catalog c ON c.id=j.value WHERE c.data_type=?2")?;
+        let mut matches = stmt.query(plain_libs::rusqlite::params![crate::infrastructure::db::json_param(ids)?,kind.kind()])?;
+        while let Some(row) = matches.next()? {
+            rows[row.get::<_,i64>(0)? as usize] = Some((row.get::<_,String>(1)?,row.get::<_,bool>(2)?));
+        }
+        Ok::<_,plain_libs::rusqlite::Error>(())
     })?;
     let mut outcome = Outcome {
         successful: Vec::new(),

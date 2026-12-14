@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS chat_receipts (
     receipt_id TEXT NOT NULL PRIMARY KEY CHECK(length(receipt_id)>0),
     peer_id TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_chat_receipts_peer_id ON chat_receipts(peer_id);
 CREATE TABLE IF NOT EXISTS chat_channels (
     id TEXT NOT NULL CHECK(length(id)>0),
     name TEXT NOT NULL,
