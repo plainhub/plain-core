@@ -1,7 +1,7 @@
 use super::*;
 
-fn ready(now: Instant) -> SpeakerSessions {
-    let mut sessions = SpeakerSessions::default();
+fn ready(now: Instant) -> Sessions {
+    let mut sessions = Sessions::new(HardwareKind::Speaker);
     assert_eq!(sessions.set_enabled(true), None);
     assert_eq!(
         sessions
@@ -16,7 +16,7 @@ fn ready(now: Instant) -> SpeakerSessions {
 #[test]
 fn access_setting_is_off_by_default_and_disabling_revokes_playback() {
     let now = Instant::now();
-    let mut sessions = SpeakerSessions::default();
+    let mut sessions = Sessions::new(HardwareKind::Speaker);
     assert_eq!(
         sessions.start("first".into(), "paired".into(), now),
         Err(Error::PermissionDisabled)

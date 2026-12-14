@@ -1,0 +1,121 @@
+use super::sockets::PeerSocket;
+use crate::{
+    http::websocket::hardware::{PATH, format, frame_limit, valid_capture, valid_pcm_packet},
+    server::ServerState,
+};
+use futures_util::StreamExt;
+use plain_libs::{
+    anyhow::{Result, anyhow, ensure},
+    tokio_tungstenite::tungstenite::Message,
+};
+use plain_rs::features::services::hardware_sharing::HardwareKind;
+use plain_rs::features::services::peers::managed_resources::PeerRoute;
+use plain_rs::infrastructure::protocols::websocket::Stream;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+pub struct NativeHardware {
+    state: ServerState,
+}
+
+impl NativeHardware {
+    pub(crate) fn new(state: ServerState) -> Self {
+        Self { state }
+    }
+
+    async fn connect(
+        &self,
+        peer: &str,
+        session: &str,
+        kind: HardwareKind,
+    ) -> Result<(std::sync::Arc<PeerRoute>, PeerSocket, Stream)> {
+        ensure!(session.len() == 36, "Invalid hardware session");
+        let mut stop = self.state.stop.clone();
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|stop| *stop) => Err(anyhow!("Server stopped")),
+            result = tokio::time::timeout(Duration::from_secs(8), async {
+                let route = self.state.managed_resources.route(&self.state, peer).await?;
+                let (mut socket, mut stream) = super::sockets::connect_peer(&self.state, &route, PATH, frame_limit(kind) + 48, session.as_bytes()).await?;
+                let Some(Ok(Message::Binary(accepted))) = socket.next().await else {
+                    return Err(anyhow!("Device rejected the hardware session"));
+                };
+                ensure!(stream.decode(&accepted, &route.key).is_some_and(|bytes| bytes == format(kind)), "Hardware format mismatch");
+                route.check_current(&self.state)?;
+                Ok((route, socket, stream))
+            }) => result?,
+        }
+    }
+
+    pub async fn stream(
+        self,
+        peer: &str,
+        session: &str,
+        mut pcm: mpsc::Receiver<Vec<u8>>,
+        connected: oneshot::Sender<()>,
+    ) -> Result<()> {
+        let mut stop = self.state.stop.clone();
+        let mut changed = self.state.db.peer_changes();
+        let (route, mut socket, mut stream) =
+            self.connect(peer, session, HardwareKind::Speaker).await?;
+        connected.send(()).map_err(|_| anyhow!("Speaker stopped"))?;
+        let mut keepalive = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            let bytes = tokio::select! {
+                biased;
+                _ = async { let _ = stop.wait_for(|stop| *stop).await; } => break,
+                _ = changed.changed() => {
+                    route.check_current(&self.state)?;
+                    continue;
+                }
+                incoming = socket.next() => {
+                    if matches!(incoming, Some(Ok(Message::Close(_))) | None) { break; }
+                    return Err(anyhow!("Unexpected speaker data"));
+                }
+                frame = pcm.recv() => {
+                    let Some(frame) = frame else { break; };
+                    ensure!(valid_pcm_packet(&frame), "Invalid speaker frame size");
+                    frame
+                }
+                _ = keepalive.tick() => Vec::new(),
+            };
+            super::sockets::send_peer(&route, &mut socket, &mut stream, &bytes).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn receive(
+        self,
+        peer: &str,
+        session: &str,
+        kind: HardwareKind,
+        mut write: impl FnMut(&[u8]) -> Result<(), String>,
+        connected: oneshot::Sender<()>,
+    ) -> Result<()> {
+        ensure!(kind != HardwareKind::Speaker, "Invalid capture session");
+        let mut stop = self.state.stop.clone();
+        let mut changed = self.state.db.peer_changes();
+        let (route, mut socket, mut stream) = self.connect(peer, session, kind).await?;
+        let mut connected = Some(connected);
+        let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
+        let mut deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            tokio::select! {
+                biased;
+                _ = async { let _ = stop.wait_for(|stop| *stop).await; } => break,
+                _ = changed.changed() => route.check_current(&self.state)?,
+                _ = tokio::time::sleep_until(deadline) => return Err(anyhow!("Capture timed out")),
+                _ = heartbeat.tick() => super::sockets::send_peer(&route,&mut socket,&mut stream,&[]).await?,
+                incoming = socket.next() => {
+                    let Some(Ok(Message::Binary(packet))) = incoming else { return Err(anyhow!("Device stopped capture")) };
+                    let frame = stream.decode(&packet,&route.key).ok_or_else(||anyhow!("Invalid capture packet"))?;
+                    ensure!(valid_capture(kind,&frame),"Invalid capture frame");
+                    write(&frame).map_err(plain_libs::anyhow::Error::msg)?;
+                    if let Some(reply) = connected.take() {reply.send(()).map_err(|_|anyhow!("Capture canceled"))?;}
+                    deadline = tokio::time::Instant::now()+Duration::from_secs(10);
+                }
+            }
+        }
+        Ok(())
+    }
+}

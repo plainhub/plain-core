@@ -1,9 +1,3 @@
-//! In-memory authorization for an incoming speaker stream.
-//!
-//! The host must supply a paired identity verified by the transport, not one
-//! obtained from request arguments. The speaker setting grants access, not the
-//! login session by itself.
-
 use std::time::{Duration, Instant};
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -24,7 +18,8 @@ pub enum Status {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpeakerSession {
+pub struct Session {
+    pub kind: HardwareKind,
     pub id: String,
     pub peer_id: String,
     pub status: Status,
@@ -39,22 +34,49 @@ pub enum Error {
 }
 
 struct Entry {
-    session: SpeakerSession,
+    session: Session,
     deadline: Instant,
 }
 
-/// One physical speaker, at most one approved incoming stream. A new request
-/// cannot replace a live session or an unclaimed grant.
-#[derive(Default)]
-pub struct SpeakerSessions {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[cfg_attr(feature = "graphql", derive(plain_graphql::Enum))]
+pub enum HardwareKind {
+    Speaker,
+    Microphone,
+    Camera,
+}
+
+impl HardwareKind {
+    pub fn access(self) -> crate::features::access::AccessFeature {
+        use crate::features::access::AccessFeature::*;
+        match self {
+            Self::Speaker => HardwareSpeaker,
+            Self::Microphone => HardwareMicrophone,
+            Self::Camera => HardwareCamera,
+        }
+    }
+}
+
+pub struct Sessions {
+    pub kind: HardwareKind,
+
     current: Option<Entry>,
     enabled: bool,
 }
 
-impl SpeakerSessions {
+impl Sessions {
+    pub fn new(kind: HardwareKind) -> Self {
+        Self {
+            kind,
+            current: None,
+            enabled: false,
+        }
+    }
+
     /// Only the local device's Access Settings may change this gate.
     /// Turning it off returns the revoked session for immediate stream teardown.
-    pub fn set_enabled(&mut self, enabled: bool) -> Option<SpeakerSession> {
+    pub fn set_enabled(&mut self, enabled: bool) -> Option<Session> {
         self.enabled = enabled;
         if enabled {
             None
@@ -68,7 +90,7 @@ impl SpeakerSessions {
         id: String,
         verified_peer_id: String,
         now: Instant,
-    ) -> Result<SpeakerSession, Error> {
+    ) -> Result<Session, Error> {
         if !self.enabled {
             return Err(Error::PermissionDisabled);
         }
@@ -78,7 +100,8 @@ impl SpeakerSessions {
         if self.current.is_some() {
             return Err(Error::Busy);
         }
-        let session = SpeakerSession {
+        let session = Session {
+            kind: self.kind,
             id,
             peer_id: verified_peer_id,
             status: Status::Ready,
@@ -96,7 +119,7 @@ impl SpeakerSessions {
         id: &str,
         verified_peer_id: &str,
         now: Instant,
-    ) -> Result<SpeakerSession, Error> {
+    ) -> Result<Session, Error> {
         let entry = self
             .current
             .as_mut()
@@ -111,7 +134,7 @@ impl SpeakerSessions {
         Ok(entry.session.clone())
     }
 
-    pub fn snapshot(&self, verified_peer_id: Option<&str>) -> Option<SpeakerSession> {
+    pub fn snapshot(&self, verified_peer_id: Option<&str>) -> Option<Session> {
         self.current
             .as_ref()
             .filter(|entry| verified_peer_id.is_none_or(|peer| peer == entry.session.peer_id))
@@ -119,44 +142,39 @@ impl SpeakerSessions {
     }
 
     /// Here None denotes the local device, not an unauthenticated remote.
-    pub fn stop(&mut self, id: &str, verified_peer_id: Option<&str>) -> Option<SpeakerSession> {
+    pub fn stop(&mut self, id: &str, verified_peer_id: Option<&str>) -> Option<Session> {
         self.finish(id, verified_peer_id, CloseReason::Stopped)
     }
 
-    pub fn disconnected(&mut self, id: &str, verified_peer_id: &str) -> Option<SpeakerSession> {
+    pub fn disconnected(&mut self, id: &str, verified_peer_id: &str) -> Option<Session> {
         self.current
             .as_ref()
             .filter(|entry| entry.session.status == Status::Active)?;
         self.finish(id, Some(verified_peer_id), CloseReason::Disconnected)
     }
 
-    pub fn revoke(&mut self, verified_peer_id: &str) -> Option<SpeakerSession> {
+    pub fn revoke(&mut self, verified_peer_id: &str) -> Option<Session> {
         self.current
             .as_ref()
             .filter(|entry| entry.session.peer_id == verified_peer_id)?;
         self.close(CloseReason::Revoked)
     }
 
-    pub fn expire(&mut self, now: Instant) -> Option<SpeakerSession> {
+    pub fn expire(&mut self, now: Instant) -> Option<Session> {
         self.current
             .as_ref()
             .filter(|entry| entry.session.status != Status::Active && now >= entry.deadline)?;
         self.close(CloseReason::Timeout)
     }
 
-    fn finish(
-        &mut self,
-        id: &str,
-        peer: Option<&str>,
-        reason: CloseReason,
-    ) -> Option<SpeakerSession> {
+    fn finish(&mut self, id: &str, peer: Option<&str>, reason: CloseReason) -> Option<Session> {
         self.current.as_ref().filter(|entry| {
             entry.session.id == id && peer.is_none_or(|peer| peer == entry.session.peer_id)
         })?;
         self.close(reason)
     }
 
-    fn close(&mut self, reason: CloseReason) -> Option<SpeakerSession> {
+    fn close(&mut self, reason: CloseReason) -> Option<Session> {
         let mut session = self.current.take()?.session;
         session.status = Status::Closed(reason);
         Some(session)

@@ -122,9 +122,9 @@ impl ContentServer {
         ))
     }
 
-    pub fn native_speaker(&self) -> Result<crate::native::speaker::NativeSpeaker, String> {
+    pub fn native_hardware(&self) -> Result<crate::native::hardware::NativeHardware, String> {
         self.state.native_client_id()?;
-        Ok(crate::native::speaker::NativeSpeaker::new(self.state.clone()))
+        Ok(crate::native::hardware::NativeHardware::new(self.state.clone()))
     }
 
     pub fn graphql_executor(&self) -> crate::graphql::executor::GraphqlExecutor {

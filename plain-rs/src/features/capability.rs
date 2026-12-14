@@ -19,6 +19,8 @@ pub enum Capability {
     DiskManager,
     HttpServer,
     HardwareSpeaker,
+    HardwareMicrophone,
+    HardwareCamera,
 }
 
 impl Capability {
@@ -40,6 +42,8 @@ impl Capability {
         Self::DiskManager,
         Self::HttpServer,
         Self::HardwareSpeaker,
+        Self::HardwareMicrophone,
+        Self::HardwareCamera,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -61,6 +65,8 @@ impl Capability {
             Self::DiskManager => "DISK_MANAGER",
             Self::HttpServer => "HTTP_SERVER",
             Self::HardwareSpeaker => "HARDWARE_SPEAKER",
+            Self::HardwareMicrophone => "HARDWARE_MICROPHONE",
+            Self::HardwareCamera => "HARDWARE_CAMERA",
         }
     }
 

@@ -1,5 +1,7 @@
 enum HardwareKind {
 	SPEAKER
+	MICROPHONE
+	CAMERA
 }
 
 type HardwareSession {

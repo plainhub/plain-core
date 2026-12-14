@@ -20,4 +20,4 @@ pub mod audio;
 pub mod sockets;
 
 #[cfg(feature = "core")]
-pub mod speaker;
+pub mod hardware;

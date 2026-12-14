@@ -11,9 +11,8 @@ use plain_graphql::{Context, Enum, Error, ID, Object, Result, SimpleObject, Subs
 use plain_rs::{
     features::{
         access_error::AccessErrorCode::NoPermission,
-        capability::Capability,
         peers::pairing::security::login_chat_key,
-        services::hardware_sharing::{self, CloseReason, SpeakerSession, Status},
+        services::hardware_sharing::{self, CloseReason, HardwareKind, Session, Status},
         sessions::{SessionType, token_key},
     },
     infrastructure::db::chat_store::peers,
@@ -32,11 +31,6 @@ pub(super) const SPEC: plain_rs::infrastructure::protocols::graphql::events::Eve
         access: &[],
         capability: None,
     };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Enum)]
-enum HardwareKind {
-    Speaker,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Enum)]
 enum HardwareSessionStatus {
@@ -62,8 +56,8 @@ struct HardwareSession {
     close_reason: Option<HardwareSessionCloseReason>,
 }
 
-impl From<SpeakerSession> for HardwareSession {
-    fn from(value: SpeakerSession) -> Self {
+impl From<Session> for HardwareSession {
+    fn from(value: Session) -> Self {
         let (status, close_reason) = match value.status {
             Status::Ready => (HardwareSessionStatus::Ready, None),
             Status::Active => (HardwareSessionStatus::Active, None),
@@ -80,7 +74,7 @@ impl From<SpeakerSession> for HardwareSession {
         Self {
             id: ID(value.id),
             peer_id: ID(value.peer_id),
-            r#type: HardwareKind::Speaker,
+            r#type: value.kind,
             status,
             close_reason,
         }
@@ -167,8 +161,8 @@ impl HardwareSharingQuery {
         Ok(state
             .hardware_sharing
             .snapshot(owner.as_ref().map(|owner| owner.id.as_str()))
-            .map(Into::into)
             .into_iter()
+            .map(Into::into)
             .collect())
     }
 }
@@ -184,11 +178,11 @@ impl HardwareSharingMutation {
         r#type: HardwareKind,
     ) -> Result<HardwareSession> {
         let state = ctx.data::<ServerState>()?;
-        let HardwareKind::Speaker = r#type;
+
         let owner = Owner::from_request(ctx, state)?;
         plain_rs::features::services::capabilities::require(
             &state.host,
-            Capability::HardwareSpeaker,
+            r#type.access().capability().unwrap(),
         )
         .await
         .map_err(Error::from)?;
@@ -203,13 +197,13 @@ impl HardwareSharingMutation {
         }
         state
             .hardware_sharing
-            .start(owner.id)
+            .start(owner.id, r#type)
             .map(Into::into)
             .map_err(|error| match error {
                 hardware_sharing::Error::PermissionDisabled
                 | hardware_sharing::Error::InvalidIdentity => NoPermission.into(),
-                hardware_sharing::Error::Busy => Error::new("Speaker is already in use"),
-                hardware_sharing::Error::Unavailable => Error::new("Speaker is unavailable"),
+                hardware_sharing::Error::Busy => Error::new("Hardware is already in use"),
+                hardware_sharing::Error::Unavailable => Error::new("Hardware is unavailable"),
             })
     }
 

@@ -21,7 +21,9 @@ async fn main_api_requires_paired_login_and_local_speaker_permission() {
     let fixture = tokio::spawn(async move {
         while let Some(request) = requests.recv().await {
             let result = match request["method"].as_str() {
-                Some("systemCapabilities") => json!(["HARDWARE_SPEAKER"]),
+                Some("systemCapabilities") => {
+                    json!(["HARDWARE_SPEAKER", "HARDWARE_MICROPHONE", "HARDWARE_CAMERA"])
+                }
                 _ => json!(null),
             };
             let _ = host.reply(generation, json!({"id":request["id"],"result":result}));
@@ -144,6 +146,41 @@ async fn main_api_requires_paired_login_and_local_speaker_permission() {
         Status::Active
     );
     assert!(state.hardware_sharing.claim(session_id, &id).is_err());
+    for kind in ["MICROPHONE", "CAMERA"] {
+        let request = start.replace("SPEAKER", kind);
+        assert!(!run(&request, desktop.clone()).await.errors.is_empty());
+        let grant = enable.replace("SPEAKER", kind);
+        assert!(!run(&grant, desktop.clone()).await.errors.is_empty());
+        assert!(run(&grant, local.clone()).await.errors.is_empty());
+        let result = run(&request, desktop.clone())
+            .await
+            .data
+            .into_json()
+            .unwrap();
+        assert_eq!(result["startHardwareSession"]["type"], kind);
+        let input = result["startHardwareSession"]["id"].as_str().unwrap();
+        state.hardware_sharing.claim(input, &id).unwrap();
+        assert!(!run(&request, desktop.clone()).await.errors.is_empty());
+    }
+    assert_eq!(state.hardware_sharing.snapshot(Some(&id)).len(), 3);
+    for kind in ["MICROPHONE", "CAMERA"] {
+        let mut changes = state.hardware_sharing.subscribe();
+        assert!(
+            run(&disable.replace("SPEAKER", kind), local.clone())
+                .await
+                .errors
+                .is_empty()
+        );
+        let closed = changes.try_recv().unwrap();
+        assert_eq!(closed.status, Status::Closed(CloseReason::Revoked));
+        let active = state.hardware_sharing.snapshot(Some(&id));
+        assert_eq!(active.len(), if kind == "MICROPHONE" { 2 } else { 1 });
+        assert!(
+            active
+                .iter()
+                .any(|s| s.id == session_id && s.status == Status::Active)
+        );
+    }
     let mut changes = state.hardware_sharing.subscribe();
     assert!(run(disable, local.clone()).await.errors.is_empty());
     assert_eq!(

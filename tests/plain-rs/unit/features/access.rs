@@ -18,6 +18,8 @@ fn access_features_have_exact_wire_names() {
         "CLIPBOARD",
         "ADB",
         "HARDWARE_SPEAKER",
+        "HARDWARE_MICROPHONE",
+        "HARDWARE_CAMERA",
     ];
     assert_eq!(AccessFeature::ALL.len(), expected.len());
     for (feature, name) in AccessFeature::ALL.into_iter().zip(expected) {
