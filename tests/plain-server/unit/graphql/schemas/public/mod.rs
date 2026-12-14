@@ -1013,7 +1013,10 @@ fn access_feature_contract_has_exact_values_and_wrappers() {
             "APPS",
             "NOTIFICATIONS",
             "CLIPBOARD",
-            "ADB"
+            "ADB",
+            "HARDWARE_SPEAKER",
+            "HARDWARE_MICROPHONE",
+            "HARDWARE_CAMERA",
         ]
     );
     assert!(sdl.contains("access: [AccessFeature!]!"));

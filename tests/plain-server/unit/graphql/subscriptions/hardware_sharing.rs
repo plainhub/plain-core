@@ -66,7 +66,7 @@ async fn main_api_requires_paired_login_and_local_speaker_permission() {
     let run = |document: &str, context: RequestContext| {
         execute_graphql(&state.public, Request::new(document), context)
     };
-    let start = "mutation { startHardwareSession(type: SPEAKER) { id peerId type status } }";
+    let start = "mutation { startHardwareSession(type: SPEAKER) { id peerId type status cameraFacing availableCameraFacings } }";
     let local = RequestContext::local(state.clone());
     let enable = r#"mutation { setPref(key:"api_permissions",value:{HARDWARE_SPEAKER:true}) }"#;
     let disable = r#"mutation { setPref(key:"api_permissions",value:{HARDWARE_SPEAKER:false}) }"#;
@@ -132,7 +132,7 @@ async fn main_api_requires_paired_login_and_local_speaker_permission() {
         result["startHardwareSession"]["id"]
     );
     assert_eq!(
-        run(&stop, other).await.data.into_json().unwrap()["stopHardwareSession"],
+        run(&stop, other.clone()).await.data.into_json().unwrap()["stopHardwareSession"],
         false
     );
     let session_id = result["startHardwareSession"]["id"].as_str().unwrap();
@@ -159,7 +159,47 @@ async fn main_api_requires_paired_login_and_local_speaker_permission() {
             .unwrap();
         assert_eq!(result["startHardwareSession"]["type"], kind);
         let input = result["startHardwareSession"]["id"].as_str().unwrap();
+        assert!(result["startHardwareSession"]["cameraFacing"].is_null());
+        assert_eq!(
+            result["startHardwareSession"]["availableCameraFacings"],
+            json!([])
+        );
+        let flip = format!(
+            r#"mutation {{ setCameraFacing(id: "{input}", facing: FRONT) {{ id status cameraFacing availableCameraFacings }} }}"#
+        );
+        assert!(!run(&flip, desktop.clone()).await.errors.is_empty());
         state.hardware_sharing.claim(input, &id).unwrap();
+        assert!(!run(&flip, desktop.clone()).await.errors.is_empty());
+        if kind == "CAMERA" {
+            use CameraFacing::{Back, Front};
+            let sharing = &state.hardware_sharing;
+            let mut commands = sharing
+                .attach_camera(input, &id, vec![Back, Front])
+                .unwrap();
+            sharing.camera_frame(input, &id, Back).unwrap();
+            for denied in [&other, &local, &token_context] {
+                assert!(!run(&flip, denied.clone()).await.errors.is_empty());
+            }
+            assert!(commands.try_recv().is_err());
+            let mut events = sharing.subscribe();
+            let mut change = Box::pin(run(&flip, desktop.clone()));
+            let command = tokio::select! {
+                reply = &mut change => panic!("premature reply: {:?}", reply.errors),
+                command = commands.recv() => command.unwrap(),
+            };
+            assert_eq!(command.facing, Front);
+            assert!(events.try_recv().is_err());
+            let confirmed = sharing.camera_frame(input, &id, Front).unwrap();
+            command.reply.send(confirmed.clone()).unwrap();
+            assert_eq!(events.try_recv().unwrap(), confirmed);
+            let response = change.await.data.into_json().unwrap();
+            assert_eq!(
+                response["setCameraFacing"],
+                json!({
+                    "id":input,"status":"ACTIVE","cameraFacing":"FRONT","availableCameraFacings":["BACK","FRONT"]
+                })
+            );
+        }
         assert!(!run(&request, desktop.clone()).await.errors.is_empty());
     }
     assert_eq!(state.hardware_sharing.snapshot(Some(&id)).len(), 3);

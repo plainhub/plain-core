@@ -521,7 +521,7 @@ async fn retired_permission_contract_is_not_public() {
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let data = response.data.into_json().unwrap();
     assert!(data["old"].is_null());
-    assert_eq!(data["feature"]["enumValues"].as_array().unwrap().len(), 14);
+    assert_eq!(data["feature"]["enumValues"].as_array().unwrap().len(), 17);
 }
 
 #[tokio::test]

@@ -12,7 +12,9 @@ use plain_rs::{
     features::{
         access_error::AccessErrorCode::NoPermission,
         peers::pairing::security::login_chat_key,
-        services::hardware_sharing::{self, CloseReason, HardwareKind, Session, Status},
+        services::hardware_sharing::{
+            self, CameraFacing, CloseReason, HardwareKind, Session, Status,
+        },
         sessions::{SessionType, token_key},
     },
     infrastructure::db::chat_store::peers,
@@ -54,6 +56,8 @@ struct HardwareSession {
     r#type: HardwareKind,
     status: HardwareSessionStatus,
     close_reason: Option<HardwareSessionCloseReason>,
+    camera_facing: Option<CameraFacing>,
+    available_camera_facings: Vec<CameraFacing>,
 }
 
 impl From<Session> for HardwareSession {
@@ -77,6 +81,8 @@ impl From<Session> for HardwareSession {
             r#type: value.kind,
             status,
             close_reason,
+            camera_facing: value.camera_facing,
+            available_camera_facings: value.available_camera_facings,
         }
     }
 }
@@ -205,6 +211,22 @@ impl HardwareSharingMutation {
                 hardware_sharing::Error::Busy => Error::new("Hardware is already in use"),
                 hardware_sharing::Error::Unavailable => Error::new("Hardware is unavailable"),
             })
+    }
+
+    async fn set_camera_facing(
+        &self,
+        ctx: &Context<'_>,
+        id: ID,
+        facing: CameraFacing,
+    ) -> Result<HardwareSession> {
+        let state = ctx.data::<ServerState>()?;
+        let owner = Owner::from_request(ctx, state)?;
+        state
+            .hardware_sharing
+            .set_camera_facing(id.as_str(), &owner.id, facing)
+            .await
+            .map(Into::into)
+            .map_err(|_| Error::new("Camera is unavailable"))
     }
 
     async fn stop_hardware_session(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {

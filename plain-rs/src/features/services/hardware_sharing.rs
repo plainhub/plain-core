@@ -23,6 +23,8 @@ pub struct Session {
     pub id: String,
     pub peer_id: String,
     pub status: Status,
+    pub camera_facing: Option<CameraFacing>,
+    pub available_camera_facings: Vec<CameraFacing>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,7 +35,20 @@ pub enum Error {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "graphql", derive(plain_graphql::Enum))]
+pub enum CameraFacing {
+    Front,
+    Back,
+}
+
+pub struct CameraRequest {
+    pub facing: CameraFacing,
+    pub reply: tokio::sync::oneshot::Sender<Session>,
+}
+
 struct Entry {
+    camera: Option<tokio::sync::mpsc::Sender<CameraRequest>>,
     session: Session,
     deadline: Instant,
 }
@@ -105,9 +120,12 @@ impl Sessions {
             id,
             peer_id: verified_peer_id,
             status: Status::Ready,
+            camera_facing: None,
+            available_camera_facings: Vec::new(),
         };
         self.current = Some(Entry {
             session: session.clone(),
+            camera: None,
             deadline: now + CONNECT_TIMEOUT,
         });
         Ok(session)
@@ -132,6 +150,69 @@ impl Sessions {
             .ok_or(Error::Unavailable)?;
         entry.session.status = Status::Active;
         Ok(entry.session.clone())
+    }
+
+    fn active_camera(&mut self, id: &str, peer: &str) -> Result<&mut Entry, Error> {
+        self.current
+            .as_mut()
+            .filter(|entry| {
+                let session = &entry.session;
+                session.kind == HardwareKind::Camera
+                    && session.status == Status::Active
+                    && session.id == id
+                    && session.peer_id == peer
+            })
+            .ok_or(Error::Unavailable)
+    }
+
+    pub(super) fn attach_camera(
+        &mut self,
+        id: &str,
+        peer: &str,
+        facings: Vec<CameraFacing>,
+        commands: tokio::sync::mpsc::Sender<CameraRequest>,
+    ) -> Result<(), Error> {
+        let entry = self.active_camera(id, peer)?;
+        entry.session.available_camera_facings = facings;
+        entry.camera = Some(commands);
+        Ok(())
+    }
+
+    pub(super) fn camera_frame(
+        &mut self,
+        id: &str,
+        peer: &str,
+        facing: CameraFacing,
+    ) -> Result<Session, Error> {
+        let entry = self.active_camera(id, peer)?;
+        if !entry.session.available_camera_facings.contains(&facing) {
+            return Err(Error::Unavailable);
+        }
+        entry.session.camera_facing = Some(facing);
+        Ok(entry.session.clone())
+    }
+
+    pub(super) fn request_camera(
+        &mut self,
+        id: &str,
+        peer: &str,
+        request: CameraRequest,
+    ) -> Result<(), Error> {
+        let entry = self.active_camera(id, peer)?;
+        if entry.session.camera_facing.is_none()
+            || !entry
+                .session
+                .available_camera_facings
+                .contains(&request.facing)
+        {
+            return Err(Error::Unavailable);
+        }
+        entry
+            .camera
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .try_send(request)
+            .map_err(|_| Error::Busy)
     }
 
     pub fn snapshot(&self, verified_peer_id: Option<&str>) -> Option<Session> {

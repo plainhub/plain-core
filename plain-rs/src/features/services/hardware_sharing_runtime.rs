@@ -1,8 +1,10 @@
-use super::hardware_sharing::{Error, HardwareKind, Session, Sessions};
+use super::hardware_sharing::{
+    CameraFacing, CameraRequest, Error, HardwareKind, Session, Sessions,
+};
 use crate::features::{access::AccessFeature, prefs::Prefs};
 use parking_lot::Mutex;
 use std::{sync::Arc, time::Instant};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 pub struct HardwareSharing {
     prefs: Arc<Prefs>,
@@ -73,6 +75,56 @@ impl HardwareSharing {
             self.publish(Some(session.clone()));
             Ok(session)
         })
+    }
+
+    fn with_camera<T>(
+        &self,
+        run: impl FnOnce(&mut Sessions) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.with_sessions(|slots| {
+            run(slots
+                .iter_mut()
+                .find(|s| s.kind == HardwareKind::Camera)
+                .ok_or(Error::Unavailable)?)
+        })
+    }
+
+    pub fn attach_camera(
+        &self,
+        id: &str,
+        peer: &str,
+        facings: Vec<CameraFacing>,
+    ) -> Result<mpsc::Receiver<CameraRequest>, Error> {
+        let (tx, rx) = mpsc::channel(1);
+        self.with_camera(|slot| slot.attach_camera(id, peer, facings, tx))?;
+        Ok(rx)
+    }
+
+    pub fn camera_frame(
+        &self,
+        id: &str,
+        peer: &str,
+        facing: CameraFacing,
+    ) -> Result<Session, Error> {
+        self.with_camera(|slot| {
+            let session = slot.camera_frame(id, peer, facing)?;
+            self.publish(Some(session.clone()));
+            Ok(session)
+        })
+    }
+
+    pub async fn set_camera_facing(
+        &self,
+        id: &str,
+        peer: &str,
+        facing: CameraFacing,
+    ) -> Result<Session, Error> {
+        let (reply, result) = oneshot::channel();
+        self.with_camera(|slot| slot.request_camera(id, peer, CameraRequest { facing, reply }))?;
+        tokio::time::timeout(std::time::Duration::from_secs(4), result)
+            .await
+            .map_err(|_| Error::Unavailable)?
+            .map_err(|_| Error::Unavailable)
     }
 
     pub fn disconnected(&self, id: &str, peer_id: &str) {
