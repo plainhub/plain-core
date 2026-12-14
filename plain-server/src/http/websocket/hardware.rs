@@ -21,7 +21,7 @@ pub(crate) fn format(kind: HardwareType) -> &'static [u8] {
     match kind {
         HardwareType::Speaker => SPEAKER_FORMAT,
         HardwareType::Microphone => b"pcm-s16le-48000-mono",
-        HardwareType::Camera => b"jpeg-640x480",
+        HardwareType::Camera => b"h264-1280x720-30",
     }
 }
 pub(crate) fn frame_limit(kind: HardwareType) -> usize {
@@ -31,13 +31,24 @@ pub(crate) fn frame_limit(kind: HardwareType) -> usize {
         MAX_AUDIO_BYTES
     }
 }
+pub(crate) const VIDEO_HEADER: usize = 14;
+pub(crate) const VIDEO_KEY: u8 = 1;
+pub(crate) const ROTATION_SHIFT: u8 = 3;
+
 pub(crate) fn valid_capture(kind: HardwareType, frame: &[u8]) -> bool {
     !frame.is_empty()
         && frame.len() <= frame_limit(kind)
         && match kind {
             HardwareType::Speaker => false,
             HardwareType::Microphone => frame.len().is_multiple_of(2),
-            HardwareType::Camera => frame.starts_with(&[255, 216]) && frame.ends_with(&[255, 217]),
+            HardwareType::Camera => {
+                let Some((header, data)) = frame.split_at_checked(VIDEO_HEADER) else {
+                    return false;
+                };
+                header[0] == 0x56
+                    && header[1] & !(VIDEO_KEY | (3 << ROTATION_SHIFT)) == 0
+                    && matches!(data, [0, 0, 1, _, ..] | [0, 0, 0, 1, _, ..])
+            }
         }
 }
 const PCM_CHANNELS: usize = 2;

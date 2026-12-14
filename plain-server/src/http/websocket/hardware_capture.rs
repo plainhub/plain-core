@@ -115,6 +115,7 @@ pub(super) async fn capture(
                 continue;
             }
             if confirmed.is_none() || pending.is_some() {
+                ensure!(frame[1] & VIDEO_KEY != 0, "Missing initial camera key frame");
                 let session = state
                     .hardware_sharing
                     .camera_frame(id, &owner.id, *target)

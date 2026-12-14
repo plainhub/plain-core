@@ -1,6 +1,8 @@
 mod asf;
 mod avi;
 mod bits;
+#[cfg(feature = "thumbnails")]
+pub mod camera;
 pub mod cover;
 pub mod documents;
 pub mod encoding;

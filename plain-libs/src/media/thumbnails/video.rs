@@ -330,7 +330,7 @@ fn compute_video_timepoint(duration_secs: u32) -> f64 {
     }
 }
 
-fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8]) {
+pub(crate) fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8]) {
     let (pixels, _) = rgb.as_chunks_mut::<3>();
     let start = y * frame.width + left;
     let luma = &frame.y[start..start + pixels.len()];

@@ -20,9 +20,15 @@ fn hardware_inputs_validate_kind_size_and_framing() {
     assert!(!valid_capture(Speaker, &[0; 4]));
     assert!(!valid_capture(Camera, &[0; 1920]));
     assert!(!valid_capture(Camera, &[255, 216, 0]));
-    assert!(valid_capture(Camera, &[255, 216, 0, 255, 217]));
-    let mut too_large = vec![0; frame_limit(Camera) + 1];
-    too_large[..2].copy_from_slice(&[255, 216]);
-    too_large[frame_limit(Camera) - 1..].copy_from_slice(&[255, 217]);
-    assert!(!valid_capture(Camera, &too_large));
+    assert!(!valid_capture(Camera, &[255, 216, 0, 255, 217]));
+    let mut packet = vec![0x56, 0x19, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0x67];
+    assert!(valid_capture(Camera, &packet));
+    for n in 0..packet.len() {
+        assert!(!valid_capture(Camera, &packet[..n]));
+    }
+    packet[1] = 4;
+    assert!(!valid_capture(Camera, &packet));
+    packet[1] = 0;
+    packet.resize(frame_limit(Camera) + 1, 0);
+    assert!(!valid_capture(Camera, &packet));
 }

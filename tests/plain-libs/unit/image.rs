@@ -94,24 +94,3 @@ fn resize_crop_and_orientation_preserve_the_existing_pixel_operations() {
         assert!(scaled.pixels().all(|p| p.0 == [12, 25, 253]));
     }
 }
-
-#[test]
-fn camera_rgb_fills_landscape_and_rejects_invalid_frames() {
-    let encode = |w: u32, h: u32| {
-        let mut jpeg = Vec::new();
-        let pixels: Vec<u8> = (0..h).flat_map(|y| std::iter::repeat_n(
-            if y < h / 5 || y >= h * 4 / 5 { 0 } else { 240 }, w as usize * 3
-        )).collect();
-        codecs::jpeg::JpegEncoder::new(&mut jpeg)
-            .encode(&pixels, w, h, ExtendedColorType::Rgb8).unwrap();
-        jpeg
-    };
-    let portrait = camera_rgb(&encode(480, 640)).unwrap();
-    assert_eq!(portrait.len(), 640 * 480 * 3);
-    assert!(portrait.iter().all(|v| *v > 220));
-    let landscape = camera_rgb(&encode(640, 480)).unwrap();
-    assert_eq!(landscape.len(), portrait.len());
-    assert!(landscape[0] < 10);
-    assert!(camera_rgb(&encode(16, 16)).is_err());
-    assert!(camera_rgb(&[255, 216, 255, 217]).is_err());
-}

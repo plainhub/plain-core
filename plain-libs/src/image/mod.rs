@@ -51,18 +51,3 @@ mod utils;
 #[cfg(test)]
 #[path = "../../../tests/plain-libs/unit/image.rs"]
 mod tests;
-
-pub fn camera_rgb(frame: &[u8]) -> Result<Vec<u8>, String> {
-    let mut decoder = codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(frame))
-        .map_err(|e| e.to_string())?;
-    if !matches!(decoder.dimensions(), (640, 480) | (480, 640)) {
-        return Err("Unexpected camera frame dimensions".into());
-    }
-    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    image.apply_orientation(orientation);
-    if image.width() != 640 {
-        image = image.resize_to_fill(640, 480, imageops::FilterType::Triangle);
-    }
-    Ok(image.into_rgb8().into_raw())
-}

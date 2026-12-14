@@ -84,14 +84,17 @@ impl NativeHardware {
         Ok(())
     }
 
+    #[cfg(feature = "media")]
     pub async fn receive(
         self,
         peer: &str,
         session: &str,
         kind: HardwareType,
-        mut write: impl FnMut(&[u8]) -> Result<(), String>,
+        mut write: impl FnMut(Vec<u8>) -> Result<(), String>,
         connected: oneshot::Sender<()>,
     ) -> Result<()> {
+        use crate::http::websocket::hardware::{ROTATION_SHIFT, VIDEO_HEADER, VIDEO_KEY};
+        let mut camera = plain_libs::media::camera::CameraDecoder::default();
         ensure!(kind != HardwareType::Speaker, "Invalid capture session");
         let mut stop = self.state.stop.clone();
         let mut changed = self.state.db.peer_changes();
@@ -110,7 +113,14 @@ impl NativeHardware {
                     let Some(Ok(Message::Binary(packet))) = incoming else { return Err(anyhow!("Device stopped capture")) };
                     let frame = stream.decode(&packet,&route.key).ok_or_else(||anyhow!("Invalid capture packet"))?;
                     ensure!(valid_capture(kind,&frame),"Invalid capture frame");
-                    write(&frame).map_err(plain_libs::anyhow::Error::msg)?;
+                    let frame = if kind == HardwareType::Camera {
+                        let flags = frame[1];
+                        camera.decode(&frame[VIDEO_HEADER..], flags & VIDEO_KEY != 0, flags >> ROTATION_SHIFT)
+                            .map_err(plain_libs::anyhow::Error::msg)?
+                    } else {
+                        frame
+                    };
+                    write(frame).map_err(plain_libs::anyhow::Error::msg)?;
                     if let Some(reply) = connected.take() {reply.send(()).map_err(|_|anyhow!("Capture canceled"))?;}
                     deadline = tokio::time::Instant::now()+Duration::from_secs(10);
                 }
