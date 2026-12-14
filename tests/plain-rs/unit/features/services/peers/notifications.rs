@@ -468,6 +468,14 @@ async fn invalid_snapshots_do_not_mutate_projection_and_icons_decrypt_with_stand
     let value = event(&mut receiver);
     let url =
         http_client::Url::parse(value["group"]["items"][0]["icon"].as_str().unwrap()).unwrap();
+    assert_eq!(url.path(), "/fs");
+    assert_eq!(
+        url.query_pairs()
+            .filter(|(key, _)| key == "action")
+            .map(|(_, value)| value.into_owned())
+            .collect::<Vec<_>>(),
+        ["PREVIEW"]
+    );
     let file_id = url
         .query_pairs()
         .find(|(key, _)| key == "id")
