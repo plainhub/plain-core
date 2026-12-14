@@ -24,13 +24,17 @@ impl Direction {
     }
 }
 
-pub fn direction(prefs: &Prefs, peer_id: &str) -> Result<Direction> {
-    Ok(prefs
+pub fn configured_direction(prefs: &Prefs, peer_id: &str) -> Result<Option<Direction>> {
+    prefs
         .get::<BTreeMap<String, plain_libs::serde_json::Value>>(CLIPBOARD_DIRECTIONS)?
         .and_then(|mut directions| directions.remove(peer_id))
         .map(plain_libs::serde_json::from_value)
-        .transpose()?
-        .unwrap_or_default())
+        .transpose()
+        .map_err(Into::into)
+}
+
+pub fn direction(prefs: &Prefs, peer_id: &str) -> Result<Direction> {
+    Ok(configured_direction(prefs, peer_id)?.unwrap_or_default())
 }
 
 #[cfg(test)]

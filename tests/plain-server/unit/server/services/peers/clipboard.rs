@@ -59,6 +59,7 @@ fn peer(owner: &Runtime, grant: &SessionRow, remote_id: &str, remote_port: u16) 
 
 fn host(
     state: &Runtime,
+    include_app_access: bool,
 ) -> (
     mpsc::UnboundedReceiver<()>,
     mpsc::UnboundedReceiver<Value>,
@@ -74,7 +75,12 @@ fn host(
             let result = match request["method"].as_str().unwrap() {
                 "systemCapabilities" => json!(["CLIPBOARD"]),
                 "systemAccessFacts" => {
-                    if params["features"] == json!(["CLIPBOARD"]) {
+                    if params["features"] == json!(["CLIPBOARD"])
+                        || (include_app_access
+                            && params["features"]
+                                .as_array()
+                                .is_some_and(|features| features.contains(&json!("CLIPBOARD"))))
+                    {
                         let _ = accessed.send(());
                     }
                     let granted = params["features"]
@@ -149,17 +155,99 @@ fn capture(state: &Runtime, text: &str, sensitive: bool) {
 }
 
 #[tokio::test]
-async fn managed_encrypted_live_stream_syncs_only_when_both_local_directions_agree() {
+async fn one_management_grant_carries_clipboard_in_both_directions() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let (a, sender, sender_port) = device(&directory.path().join("sender")).await;
     let (b, receiver, receiver_port) = device(&directory.path().join("receiver")).await;
     let sender_id = sender.native_client_id().unwrap();
     let receiver_id = receiver.native_client_id().unwrap();
-    let (mut sender_access, mut sender_writes, sender_host) = host(&sender);
-    let (_, mut receiver_writes, receiver_host) = host(&receiver);
+    let (_, mut sender_writes, sender_host) = host(&sender, false);
+    let (mut receiver_access, mut receiver_writes, receiver_host) = host(&receiver, true);
+
+    let grant = grant(&receiver, &sender_id, SessionType::Login, 31);
+    direction(&sender, &receiver_id, "BOTH");
+    peer(&sender, &grant, &receiver_id, receiver_port);
+    assert!(sender.db.session_get(&receiver_id).unwrap().is_none());
+    let mut paired_sender = DPeer::new(
+        &sender_id,
+        "Synthetic desktop",
+        "127.0.0.1",
+        Some(sender_port),
+        DeviceType::Computer,
+    );
+    paired_sender.status = PeerStatus::Paired;
+    peers::save(&receiver.db, &[paired_sender], SaveMode::Insert).unwrap();
+    assert!(
+        peers::get(&receiver.db, &sender_id)
+            .unwrap()
+            .unwrap()
+            .token
+            .is_empty()
+    );
+    tokio::time::timeout(Duration::from_secs(8), receiver_access.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut phone_history = receiver.db.clipboard_changes();
+    capture(&sender, "one-way management hello 中文", false);
+    write(&mut receiver_writes, "one-way management hello 中文").await;
+    tokio::time::timeout(Duration::from_secs(8), phone_history.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let rows = receiver.db.clipboard_page("", 20, 0).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].text, "one-way management hello 中文");
+    assert_eq!(rows[0].source, sender_id);
+    quiet(&mut sender_writes).await;
+    quiet(&mut receiver_writes).await;
+    let mut desktop_history = sender.db.clipboard_changes();
+    capture(&receiver, "return text on the existing subscription", false);
+    write(
+        &mut sender_writes,
+        "return text on the existing subscription",
+    )
+    .await;
+    assert_eq!(
+        sender.db.clipboard_page("return text", 1, 0).unwrap()[0].source,
+        receiver_id
+    );
+    quiet(&mut receiver_writes).await;
+
+    receiver.prefs.set("api_permissions", json!([])).unwrap();
+    capture(&sender, "recipient clipboard permission is off", false);
+    quiet(&mut receiver_writes).await;
+    assert_eq!(receiver.db.clipboard_count_rows().unwrap(), 2);
+    receiver
+        .prefs
+        .set("api_permissions", json!(["CLIPBOARD"]))
+        .unwrap();
+
+    direction(&sender, &receiver_id, "RECEIVE");
+    capture(&sender, "manager disabled sending", false);
+    quiet(&mut receiver_writes).await;
+    assert_eq!(receiver.db.clipboard_count_rows().unwrap(), 2);
+
+    b.stop_core().await;
+    a.stop_core().await;
+    receiver_host.abort();
+    sender_host.abort();
+}
+
+#[tokio::test]
+async fn pull_requires_paired_login_and_agreeing_directions() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let (a, sender, sender_port) = device(&directory.path().join("sender")).await;
+    let (b, receiver, receiver_port) = device(&directory.path().join("receiver")).await;
+    let sender_id = sender.native_client_id().unwrap();
+    let receiver_id = receiver.native_client_id().unwrap();
+    let (mut sender_access, mut sender_writes, sender_host) = host(&sender, false);
+    let (_, mut receiver_writes, receiver_host) = host(&receiver, false);
 
     let inbound = grant(&sender, &receiver_id, SessionType::Login, 31);
     let reverse = grant(&receiver, &sender_id, SessionType::Login, 32);
+    receiver.db.session_delete(&sender_id).unwrap();
     direction(&sender, &receiver_id, "SEND");
     direction(&receiver, &sender_id, "BOTH");
 
@@ -176,19 +264,31 @@ async fn managed_encrypted_live_stream_syncs_only_when_both_local_directions_agr
     let mut chat_only = reverse.clone();
     chat_only.token.clear();
     peer(&sender, &chat_only, &receiver_id, receiver_port);
-    capture(&sender, "chat only cannot receive", false);
-    quiet(&mut receiver_writes).await;
+    capture(&sender, "paired without reverse login", false);
+    write(&mut receiver_writes, "paired without reverse login").await;
     sender
         .db
         .with_conn(|db| {
             db.execute(
                 "UPDATE peers SET status='UNPAIRED',manage_token=?1 WHERE id=?2",
-                plain_libs::rusqlite::params![plain_libs::utils::base64::base64_decode(&reverse.token), receiver_id],
+                plain_libs::rusqlite::params![
+                    plain_libs::utils::base64::base64_decode(&reverse.token),
+                    receiver_id
+                ],
             )
         })
         .unwrap();
     capture(&sender, "unpaired with stale token cannot receive", false);
     quiet(&mut receiver_writes).await;
+    sender
+        .db
+        .with_conn(|db| {
+            db.execute(
+                "UPDATE peers SET manage_token=NULL WHERE id=?1",
+                [&receiver_id],
+            )
+        })
+        .unwrap();
     sender
         .db
         .update_peer_status(&receiver_id, PeerStatus::Paired);
@@ -198,7 +298,7 @@ async fn managed_encrypted_live_stream_syncs_only_when_both_local_directions_agr
     quiet(&mut receiver_writes).await;
     quiet(&mut sender_writes).await;
     let rows = receiver.db.clipboard_page("", 20, 0).unwrap();
-    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].text, "live exact capture");
     assert_eq!(rows[0].source, sender_id);
 
@@ -235,7 +335,7 @@ async fn managed_encrypted_live_stream_syncs_only_when_both_local_directions_agr
     capture(&sender, "reject OS write", false);
     write(&mut receiver_writes, "reject OS write").await;
     quiet(&mut receiver_writes).await;
-    assert_eq!(receiver.db.clipboard_count_rows().unwrap(), 2);
+    assert_eq!(receiver.db.clipboard_count_rows().unwrap(), 3);
 
     direction(&sender, &receiver_id, "OFF");
     let explicit = plain_rs::features::services::peers::management_http::query(

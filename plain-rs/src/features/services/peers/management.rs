@@ -380,6 +380,7 @@ async fn run(
         _ = stop.wait_for(|stopped| *stopped) => {},
         _ = canceled.wait_for(|canceled| *canceled) => {},
         _ = follow_data(&state, &id, &identity, &publication_canceled, &changed) => {},
+        _ = super::clipboard::push_local_changes(&state, &id, &identity, &publication_canceled, state.events.subscribe()) => {},
         _ = connection_loop(state.clone(), id.clone(), identity.clone(), publication_canceled.clone(), &changed) => {},
     }
 }
