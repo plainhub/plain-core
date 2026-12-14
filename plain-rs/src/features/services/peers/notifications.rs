@@ -1,6 +1,7 @@
 use crate::features::access_error::AccessErrorCode;
 use crate::features::capability::Capability;
 use crate::features::chat::enums::DeviceType;
+use crate::features::services::files::content::Action;
 use crate::features::services::notifications::types::Notification;
 use crate::features::services::peers::management::Identity;
 use crate::features::services::peers::management::current_peer;
@@ -258,7 +259,9 @@ impl Store {
                                     )),
                                 )?;
                                 let mut url = base.join("/fs")?;
-                                url.query_pairs_mut().append_pair("id", &file_id);
+                                url.query_pairs_mut()
+                                    .append_pair("id", &file_id)
+                                    .append_pair("action", Action::Preview.as_str());
                                 let icon = url.to_string();
                                 peer.icons
                                     .insert(notification.app_id.to_string(), icon.clone());
