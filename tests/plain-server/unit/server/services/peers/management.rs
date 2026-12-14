@@ -101,12 +101,15 @@ async fn actual_management_socket_authenticates_and_relays_only_decrypted_native
         DeviceType::Computer,
     );
     reverse.status = PeerStatus::Paired;
-    reverse.token = plain_libs::utils::base64::base64_encode(&[3; 32]);
     peers::save(&remote_state.db, &[reverse], SaveMode::Insert).unwrap();
     remote_state
         .prefs
-        .set("clipboard_directions", json!({session.client_id:"SEND"}))
+        .set("clipboard_directions", json!({session.client_id.as_str():"SEND"}))
         .unwrap();
+    assert!(
+        plain_rs::features::services::peers::clipboard::can_publish(&remote_state, &session.client_id)
+            .unwrap()
+    );
     peers::save(&state.db, &[peer.clone()], SaveMode::Insert).unwrap();
     tokio::time::timeout(Duration::from_secs(10), ready_rx.recv())
         .await
