@@ -1196,40 +1196,6 @@ async fn playlist_cover_queries_are_optional_batched_and_scoped_to_one_playlist(
     let result = query(&schema, "{ audioPlaylists { id coverCandidatePaths } }").await;
     assert!(result["errors"].is_null(), "{result}");
     assert_eq!(preparations.load(Ordering::SeqCst), 0);
-    seed_queue(&schema, &[("/one.mp3", "One", "Artist")]);
-    let track = domain::track_by_id(db, "test:/one.mp3").unwrap();
-    let mut ids = Vec::new();
-    for name in ["First", "Second"] {
-        let playlist = domain::create_playlist(db, name).unwrap();
-        domain::add_playlist_items(db, &playlist.id, &[track.clone()]).unwrap();
-        ids.push(playlist.id);
-    }
-    preparations.store(0, Ordering::SeqCst);
-    for request in [
-        "{ audioPlaylists { id name itemCount } }".to_string(),
-        format!(r#"{{ audioPlaylist(id:"{}") {{ id name }} }}"#, ids[0]),
-        format!(r#"{{ audioPlaylist(id:"{}") {{ coverCandidatePaths }} }}"#, empty.id),
-    ] {
-        let result = query(&schema, &request).await;
-        assert!(result["errors"].is_null(), "{result}");
-    }
-    assert_eq!(preparations.load(Ordering::SeqCst), 0);
-    let result = query(&schema, "{ audioPlaylists { id ...Covers } } fragment Covers on AudioPlaylist { artwork: coverCandidatePaths }").await;
-    assert!(result["errors"].is_null(), "{result}");
-    assert_eq!(preparations.swap(0, Ordering::SeqCst), 1);
-    let result = query(&schema, &format!(r#"{{ audioPlaylist(id:"{}") {{ id coverCandidatePaths }} }}"#, ids[0])).await;
-    assert!(result["errors"].is_null(), "{result}");
-    assert_eq!(result["data"]["audioPlaylist"]["id"], ids[0]);
-    assert_eq!(preparations.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn merged_playlist_reads_preserve_cover_candidates_without_extra_sql_work() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let (_dir, schema) = fixture_with(GRANTED, |method, _| panic!("unexpected host call {method}"));
-    let db = database(&schema);
-    db.use_platform_audio_catalog().unwrap();
     let mut ids = Vec::new();
     for index in 0..20 {
         let row = domain::create_playlist(db, &format!("Playlist {index:02}")).unwrap();
@@ -1244,45 +1210,37 @@ async fn merged_playlist_reads_preserve_cover_candidates_without_extra_sql_work(
             }
         }
     });
-    let service = schema.data::<Arc<AudioService>>().unwrap().remote();
-    let warm = query(&schema, "{ audioPlaylists { id } }").await;
-    assert!(warm["errors"].is_null(), "{warm}");
-    let steps = Arc::new(AtomicUsize::new(0));
-    db.with_conn(|conn| {
-        let steps = steps.clone();
-        conn.progress_handler(1, Some(move || {
-            steps.fetch_add(1, Ordering::Relaxed);
-            false
-        })).unwrap();
-    });
-    service.run(|db, _| domain::playlists(db)).await.unwrap();
-    let batch_ids = ids.clone();
-    let expected = service.run(move |db, _| {
-        plain_rs::features::media::audio::playlist_covers::playlist_cover_candidates(db, &batch_ids)
-    }).await.unwrap();
-    let old_list_steps = steps.swap(0, Ordering::Relaxed);
-    let merged = query(&schema, "{ audioPlaylists { id coverCandidatePaths } }").await;
-    assert!(merged["errors"].is_null(), "{merged}");
-    let new_list_steps = steps.swap(0, Ordering::Relaxed);
-    assert!(new_list_steps <= old_list_steps, "list SQL work increased: {old_list_steps} -> {new_list_steps}");
-    for (id, candidates) in ids.iter().zip(&expected) {
-        assert_eq!(candidates.len(), 40);
-        let actual = merged["data"]["audioPlaylists"].as_array().unwrap().iter().find(|row| row["id"] == *id).unwrap();
-        assert_eq!(actual["coverCandidatePaths"], json!(candidates));
+    // Count preparations of the uncached cover query, not VM progress callbacks
+    // from two different request paths. One list request must cover all playlists.
+    preparations.store(0, Ordering::SeqCst);
+    for request in [
+        "{ audioPlaylists { id name itemCount } }".to_string(),
+        format!(r#"{{ audioPlaylist(id:"{}") {{ id name }} }}"#, ids[0]),
+        format!(r#"{{ audioPlaylist(id:"{}") {{ coverCandidatePaths }} }}"#, empty.id),
+    ] {
+        let result = query(&schema, &request).await;
+        assert!(result["errors"].is_null(), "{result}");
     }
-    service.run(|db, _| domain::playlists(db)).await.unwrap();
-    let selected = ids[0].clone();
-    service.run(move |db, _| {
-        plain_rs::features::media::audio::playlist_covers::playlist_cover_candidates(db, &[selected])
-    }).await.unwrap();
-    let old_detail_steps = steps.swap(0, Ordering::Relaxed);
-    let detail = query(&schema, &format!(r#"{{ audioPlaylist(id:"{}") {{ id name itemCount coverCandidatePaths }} }}"#, ids[0])).await;
+    assert_eq!(preparations.load(Ordering::SeqCst), 0);
+
+    let result = query(&schema, "{ audioPlaylists { id ...Covers } } fragment Covers on AudioPlaylist { artwork: coverCandidatePaths }").await;
+    assert!(result["errors"].is_null(), "{result}");
+    assert_eq!(preparations.swap(0, Ordering::SeqCst), 1);
+    let playlists = result["data"]["audioPlaylists"].as_array().unwrap();
+    assert_eq!(playlists.len(), ids.len() + 1);
+    let playlist = |id: &str| playlists.iter().find(|row| row["id"] == id).unwrap();
+    assert_eq!(playlist(&empty.id)["artwork"], json!([]));
+    for (index, id) in ids.iter().enumerate() {
+        let expected: Vec<_> = (0..40).map(|order| format!("/track-{index}-{order}.mp3")).collect();
+        assert_eq!(playlist(id)["artwork"], json!(expected));
+    }
+
+    let selected = &ids[0];
+    let detail = query(&schema, &format!(r#"{{ audioPlaylist(id:"{selected}") {{ id coverCandidatePaths }} }}"#)).await;
     assert!(detail["errors"].is_null(), "{detail}");
-    let new_detail_steps = steps.swap(0, Ordering::Relaxed);
-    assert!(new_detail_steps <= old_detail_steps, "detail SQL work increased: {old_detail_steps} -> {new_detail_steps}");
-    let list = merged["data"]["audioPlaylists"].as_array().unwrap().iter().find(|row| row["id"] == ids[0]).unwrap();
-    assert_eq!(detail["data"]["audioPlaylist"]["coverCandidatePaths"], list["coverCandidatePaths"]);
-    eprintln!("playlist SQL progress steps: list {old_list_steps} -> {new_list_steps}; detail {old_detail_steps} -> {new_detail_steps}");
+    assert_eq!(detail["data"]["audioPlaylist"]["id"], *selected);
+    assert_eq!(detail["data"]["audioPlaylist"]["coverCandidatePaths"], playlist(selected)["artwork"]);
+    assert_eq!(preparations.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
