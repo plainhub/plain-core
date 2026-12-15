@@ -2,12 +2,11 @@ mod paths;
 pub mod platform;
 mod rules;
 
+pub(crate) use paths::component_eq;
 pub use paths::{
     absolute_directory, normalized, relative_directories, under, validate_directories,
 };
 pub use rules::{Defaults, defaults};
-#[cfg(target_os = "macos")]
-pub(crate) use platform::{macos_cloud_documents_ancestor, macos_cloud_documents_root};
 
 use crate::infrastructure::db::{FileIndexMode, VolumeRow};
 use std::path::Path;
@@ -42,7 +41,7 @@ impl Scope {
         defaults: Defaults,
     ) -> Self {
         let directories = source_directories(&volumes);
-        let mut exclusions = extra.to_vec();
+        let mut exclusions: Vec<_> = extra.iter().map(|root| normalized(Path::new(root))).collect();
         exclusions.extend([normalized(data), normalized(cache)]);
         Self {
             directories,
@@ -79,17 +78,16 @@ impl Scope {
     }
 
     pub fn excluded(&self, path: &str) -> bool {
-        self.excluded_entry(path, Path::new(path).is_dir())
+        self.excluded_entry(&normalized(Path::new(path)), Path::new(path).is_dir())
     }
 
     fn excluded_entry(&self, path: &str, is_dir: bool) -> bool {
-        let path = normalized(Path::new(path));
-        self.exclusions.iter().any(|root| under(&path, root))
-            || self.defaults.excluded(&path, is_dir)
+        self.exclusions.iter().any(|root| under(path, root))
+            || self.defaults.excluded(path, is_dir)
             || self
                 .volumes
                 .iter()
-                .filter(|volume| under(&path, &volume.path))
+                .filter(|volume| under(path, &volume.path))
                 .max_by_key(|volume| (volume.path.len(), volume.is_available))
                 .is_some_and(|volume| {
                     if !volume.is_available {
@@ -97,7 +95,7 @@ impl Scope {
                     }
                     let listed = |dirs: &[String]| {
                         dirs.iter()
-                            .any(|dir| under(&path, &absolute_directory(&volume.path, dir)))
+                            .any(|dir| under(path, &absolute_directory(&volume.path, dir)))
                     };
                     match volume.index_mode {
                         FileIndexMode::Unconfigured | FileIndexMode::Disabled => true,

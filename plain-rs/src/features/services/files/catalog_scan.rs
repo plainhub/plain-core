@@ -370,8 +370,7 @@ impl NativeMediaCatalog {
 
     #[cfg(feature = "runtime-media")]
     async fn apply_watch_event(&self, event: plain_libs::file_events::Event) -> Result<(), String> {
-        use crate::features::services::files::media_watch::Effect;
-        use crate::features::services::files::media_watch::effect_for;
+        use super::media_watch::{Effect, effect_for, event_target};
         use plain_libs::file_events::event::{EventKind, ModifyKind, RenameMode};
         let uses_sdk = self.state.file_platform.uses_sdk();
         let discover_volumes = !uses_sdk
@@ -406,16 +405,13 @@ impl NativeMediaCatalog {
             }
             // A watcher reports only its roots. Ignore roots removed from the current scope.
             let policy = self.state.media_scans.policy()?;
+            use crate::features::files::index_scope::{component_eq, normalized};
+            let roots = event.paths.iter().map(|path| normalized(path)).collect::<Vec<_>>();
             let sources = policy
                 .scope
                 .iter()
                 .flat_map(|scope| &scope.directories)
-                .filter(|source| {
-                    event
-                        .paths
-                        .iter()
-                        .any(|root| root == std::path::Path::new(source))
-                })
+                .filter(|source| roots.iter().any(|root| component_eq(root, source)))
                 .cloned()
                 .collect::<Vec<_>>();
             if !sources.is_empty() {
@@ -469,22 +465,19 @@ impl NativeMediaCatalog {
         }
         let policy = self.state.media_scans.policy()?;
         for path in event.paths {
-            if crate::features::media::catalog_paths::scan_excluded_root(&path).is_some() {
+            let Some(target) = event_target(&path, policy.scope.as_ref()) else {
+                continue;
+            };
+            let excluded = policy.scope.is_none()
+                && crate::features::media::catalog_paths::is_file_excluded_at(
+                    &target.to_string_lossy(),
+                    &self.state.directory,
+                    &policy.cache_directory,
+                    &policy.excluded_roots,
+                );
+            if excluded && target != path {
                 continue;
             }
-            if policy
-                .scope
-                .as_ref()
-                .is_some_and(|scope| !scope.contains(&path))
-            {
-                continue;
-            }
-            let excluded = crate::features::media::catalog_paths::is_file_excluded_at(
-                &path.to_string_lossy(),
-                &self.state.directory,
-                &policy.cache_directory,
-                &policy.excluded_roots,
-            );
             let effect = effect_for(&path, &event.kind, excluded);
             if matches!(effect, Effect::Forget | Effect::RescanSubtree)
                 && !self.state.media_scans.wait_idle().await?
@@ -516,13 +509,8 @@ impl NativeMediaCatalog {
                     }
                 }
                 Effect::RescanSubtree => {
-                    let root = if path.is_dir() {
-                        path.as_path()
-                    } else {
-                        path.parent().ok_or("Media directory parent required")?
-                    };
                     self.scan_directories(
-                        vec![root.to_string_lossy().into_owned()],
+                        vec![target.to_string_lossy().into_owned()],
                         Purpose::Reconcile,
                     )
                     .await?;
@@ -647,7 +635,7 @@ impl NativeMediaCatalog {
         let worker_cancel = cancel.clone();
         let worker_stop = stop.clone();
         use crate::features::{
-            files::index_scope::{normalized, under},
+            files::index_scope::normalized,
             media::catalog_paths::requires_foreground_scan,
             services::files::media_scans::CoverageState,
         };
@@ -711,108 +699,35 @@ impl NativeMediaCatalog {
                     continue;
                 }
                 session.source_state(&reference, CoverageState::Scanning, None)?;
-                let root = match crate::features::services::files::file_access::resolve_native(
+                let resolved = directory_walk::resolve_root(
                     &self.state,
                     &reference,
+                    policy.scope.as_ref(),
+                    &unavailable_volumes,
                 )
-                .await
-                {
-                    Ok(path) => path,
-                    Err(error)
-                        if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
-                            error.kind() == std::io::ErrorKind::PermissionDenied
-                        }) =>
-                    {
-                        session.source_state(&reference, CoverageState::Excluded, None)?;
-                        continue;
-                    }
-                    Err(error) => {
-                        let error = error.to_string();
-                        volume_scans.failed(std::path::Path::new(&reference));
-                        session.source_state(
-                            &reference,
-                            CoverageState::Failed,
-                            Some(error.clone()),
-                        )?;
-                        discovery_failed = true;
-                        errors.push(error);
-                        continue;
-                    }
-                };
-                let canonical_root = match tokio::fs::canonicalize(&root).await {
-                    Ok(path) if background && requires_foreground_scan(&path) => {
+                .await;
+                let (canonical_root, current_volume) = match resolved {
+                    Ok((path, _)) if background && requires_foreground_scan(&path) => {
                         skipped_scan_roots.push(path);
                         session.source_state(&reference, CoverageState::Excluded, None)?;
                         continue;
                     }
-                    Ok(path) if path.is_dir() => path,
-                    Ok(_) => {
-                        let error = "Real scan directory required".to_string();
-                        volume_scans.failed(std::path::Path::new(&reference));
-                        session.source_state(
-                            &reference,
-                            CoverageState::Failed,
-                            Some(error.clone()),
-                        )?;
-                        discovery_failed = true;
-                        errors.push(error);
-                        continue;
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                        session.source_state(&reference, CoverageState::Excluded, None)?;
-                        continue;
-                    }
+                    Ok(root) => root,
                     Err(error) => {
-                        let error = format!("{reference}: {error}");
                         volume_scans.failed(std::path::Path::new(&reference));
-                        session.source_state(
-                            &reference,
-                            CoverageState::Failed,
-                            Some(error.clone()),
-                        )?;
+                        session.source_state(&reference, CoverageState::Failed, Some(error.clone()))?;
                         discovery_failed = true;
                         errors.push(error);
                         continue;
                     }
                 };
-                let excluded =
-                    crate::features::media::catalog_paths::scan_excluded_root(&canonical_root)
-                        .is_some();
-                let current_volume = match plain_libs::platform::volumes::locate(&canonical_root) {
-                    Ok(location) => location.volume,
-                    Err(error) => {
-                        let error = format!("{reference}: {error}");
-                        volume_scans.failed(std::path::Path::new(&reference));
-                        session.source_state(
-                            &reference,
-                            CoverageState::Failed,
-                            Some(error.clone()),
-                        )?;
-                        discovery_failed = true;
-                        errors.push(error);
-                        continue;
-                    }
-                };
-                let root_path = normalized(&canonical_root);
-                let volume_path = normalized(&current_volume.path);
-                if unavailable_volumes.iter().any(|volume| {
-                    under(&root_path, volume)
-                        && !(under(volume, &volume_path) && under(&volume_path, volume))
-                }) {
-                    let error = format!("File source volume is offline: {reference}");
-                    volume_scans.failed(std::path::Path::new(&reference));
-                    session.source_state(&reference, CoverageState::Failed, Some(error.clone()))?;
-                    discovery_failed = true;
-                    errors.push(error);
-                    continue;
-                }
                 let volume_id = self
                     .state
                     .db
                     .register_volume(&canonical_root)
                     .map_err(|error| error.to_string())?
                     .ok_or("Scan volume is unavailable")?;
-                if excluded {
+                if crate::features::media::catalog_paths::scan_excluded_root(&canonical_root).is_some() {
                     volume_scans.discovered_root(&volume_id, &canonical_root);
                     session.source_state(&reference, CoverageState::Excluded, None)?;
                     completed_roots.push((canonical_root, current_volume, volume_id));
@@ -866,23 +781,13 @@ impl NativeMediaCatalog {
                     if file_count > 0 {
                         volume_scans.discovered_file(&actual)?;
                     }
-                    let data_type = if file_count > 0
-                        && !crate::features::media::catalog_paths::is_media_excluded_at(
+                    let data_type = if file_count > 0 {
+                        super::media_index::data_type(
                             &path,
                             &directory,
                             &policy.cache_directory,
                             &policy.excluded_roots,
-                        ) {
-                        let kind = crate::features::media::catalog_paths::infer_type(&path);
-                        [
-                            DataType::Audio,
-                            DataType::Video,
-                            DataType::Image,
-                            DataType::Doc,
-                        ]
-                        .into_iter()
-                        .find(|data_type| data_type.media_type_str() == Some(kind))
-                        .unwrap_or(DataType::File)
+                        )
                     } else {
                         DataType::File
                     };

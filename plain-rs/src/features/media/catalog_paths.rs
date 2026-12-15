@@ -3,8 +3,10 @@ use crate::features::files::index_scope::platform::under_root_case_insensitive;
 use crate::features::files::index_scope::platform::{
     media_package_component as is_excluded_package_component,
     media_private_directory as is_platform_private_root, media_system_directory as is_system_root,
-    under_root,
+    hidden_ancestor_excluded, is_native_hidden, under_root,
 };
+#[cfg(all(test, target_os = "macos"))]
+use crate::features::files::index_scope::platform::is_cloud_drive_ancestor;
 use std::path::Path;
 
 const EXCLUDED_DIR_NAMES: &[&str] = &["node_modules"];
@@ -76,6 +78,10 @@ fn volume_ancestors(path: &Path) -> impl Iterator<Item = &Path> {
 }
 
 pub fn scan_excluded_root(path: &Path) -> Option<&Path> {
+    hidden_root(path).or_else(|| git_project_root(path))
+}
+
+pub(crate) fn hidden_root(path: &Path) -> Option<&Path> {
     volume_ancestors(path)
         .find(|ancestor| {
             ancestor
@@ -87,7 +93,6 @@ pub fn scan_excluded_root(path: &Path) -> Option<&Path> {
                     is_native_hidden(ancestor),
                 )
         })
-        .or_else(|| git_project_root(path))
 }
 
 pub fn git_project_root(path: &Path) -> Option<&Path> {
@@ -111,14 +116,13 @@ pub fn is_file_excluded_at(
     cache_dir: &Path,
     extra_roots: &[String],
 ) -> bool {
-    let mut exclusions = extra_roots.to_vec();
-    exclusions.extend([data_dir, cache_dir].map(crate::features::files::index_scope::normalized));
-    crate::features::files::index_scope::Scope {
-        directories: Vec::new(),
-        volumes: Vec::new(),
-        exclusions,
-        defaults: crate::features::files::index_scope::defaults(),
-    }
+    crate::features::files::index_scope::Scope::new(
+        Vec::new(),
+        data_dir,
+        cache_dir,
+        extra_roots,
+        crate::features::files::index_scope::defaults(),
+    )
     .excluded(path)
 }
 
@@ -135,25 +139,6 @@ pub fn is_media_excluded_at(
     volume_ancestors(Path::new(path)).any(|dir| {
         dir.join(".nomedia").is_file() || hidden_ancestor_excluded(&p, dir, is_native_hidden(dir))
     })
-}
-
-fn hidden_ancestor_excluded(path: &str, ancestor: &Path, hidden: bool) -> bool {
-    hidden && !is_cloud_drive_ancestor(path, ancestor)
-}
-
-#[cfg(target_os = "macos")]
-fn is_cloud_drive_ancestor(path: &str, ancestor: &Path) -> bool {
-    if let Some(cloud) = crate::features::files::index_scope::macos_cloud_documents_root(path) {
-        cloud.starts_with(ancestor)
-    } else {
-        crate::features::files::index_scope::macos_cloud_documents_ancestor(path)
-            && Path::new(path).starts_with(ancestor)
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn is_cloud_drive_ancestor(_path: &str, _ancestor: &Path) -> bool {
-    false
 }
 
 pub fn is_media_excluded_name_or_root(
@@ -197,23 +182,6 @@ pub fn is_media_excluded_name_or_root(
             return true;
         }
     }
-    false
-}
-
-#[cfg(target_os = "windows")]
-pub fn is_native_hidden(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_attributes() & (0x2 | 0x4) != 0)
-}
-
-#[cfg(target_os = "macos")]
-pub fn is_native_hidden(path: &Path) -> bool {
-    use std::os::macos::fs::MetadataExt;
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.st_flags() & 0x8000 != 0)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub fn is_native_hidden(_path: &Path) -> bool {
     false
 }
 

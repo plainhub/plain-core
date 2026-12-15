@@ -81,9 +81,13 @@ pub fn validate_directories(paths: Vec<String>) -> Result<Vec<String>, String> {
     Ok(result)
 }
 
+pub(super) fn is_drive_root(path: &str) -> bool {
+    matches!(path.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', b'/'])
+}
+
 pub fn normalized(path: &Path) -> String {
     let path = plain_libs::utils::file_path::index_text(&path.to_string_lossy());
-    if path == "/" || (path.len() == 3 && path.as_bytes()[1] == b':' && path.ends_with('/')) {
+    if path == "/" || is_drive_root(&path) {
         path
     } else {
         path.trim_end_matches('/').to_owned()
@@ -98,7 +102,7 @@ pub fn under(path: &str, root: &str) -> bool {
             || path.as_bytes().get(root.len()) == Some(&b'/'))
 }
 
-pub(super) fn component_eq(a: &str, b: &str) -> bool {
+pub(crate) fn component_eq(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
     } else {

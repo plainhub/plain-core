@@ -123,3 +123,46 @@ fn file_index_rule_matching_benchmark() {
         start.elapsed().as_nanos()
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_hidden_library_ancestors_do_not_hide_cloud_documents() {
+    let library = Path::new("/Users/profile/Library");
+    let cloud = "/Users/profile/Library/Mobile Documents/com~apple~CloudDocs/photo.jpg";
+    assert!(!hidden_ancestor_excluded(cloud, library, true));
+    assert!(!hidden_ancestor_excluded(
+        "/Users/profile/Library",
+        library,
+        true
+    ));
+    assert!(!hidden_ancestor_excluded(
+        "/Users/profile/Library/Mobile Documents",
+        library,
+        true
+    ));
+    assert!(hidden_ancestor_excluded(
+        "/Users/profile/Library/Caches/photo.jpg",
+        library,
+        true
+    ));
+    assert!(hidden_ancestor_excluded(
+        "/Users/profile/Library/Mobile Documents/com~apple~CloudDocs/.hidden/photo.jpg",
+        Path::new("/Users/profile/Library/Mobile Documents/com~apple~CloudDocs/.hidden"),
+        true
+    ));
+}
+
+#[test]
+fn windows_drive_attributes_do_not_hide_the_drive_or_its_descendants() {
+    for drive in [r"C:\", "D:/", r"\\?\C:\"] {
+        assert!(!hidden_ancestor_excluded(drive, Path::new(drive), true));
+        assert!(!hidden_ancestor_excluded(
+            &format!("{drive}Users/profile/photo.jpg"),
+            Path::new(drive),
+            true,
+        ));
+    }
+    for folder in [r"C:\Users\hidden", r"\\?\D:\hidden", r"\\server\share\hidden"] {
+        assert!(hidden_ancestor_excluded(folder, Path::new(folder), true));
+    }
+}

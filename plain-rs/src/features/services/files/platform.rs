@@ -527,19 +527,29 @@ impl FilePlatform {
         }
         let db = self.db.clone();
         let paths = paths.to_vec();
-        Ok(tokio::task::spawn_blocking(move || db.with_conn(|connection| {
-            Ok::<_, plain_libs::rusqlite::Error>(
-                crate::infrastructure::db::files::catalog_at_paths(connection, &paths)?
-                    .into_iter()
-                    .filter(|row| row.available && !row.missing && matches!(row.data_type, 1 | 2 | 3 | 22 | 24))
-                    .map(|row| crate::features::services::files::file_task_media::Identity {
+        tokio::task::spawn_blocking(move || {
+            let rows = db.with_conn(|connection| {
+                crate::infrastructure::db::files::catalog_at_paths(connection, &paths)
+            })?;
+            let mut requested = paths
+                .into_iter()
+                .map(|path| (plain_libs::utils::file_path::index_text(&path), path))
+                .collect::<std::collections::HashMap<_, _>>();
+            rows.into_iter()
+                .filter(|row| row.available && !row.missing && matches!(row.data_type, 1 | 2 | 3 | 22 | 24))
+                .map(|row| {
+                    let path = requested
+                        .remove(&row.path)
+                        .ok_or_else(|| anyhow!("invalid native media identity receipt"))?;
+                    Ok(crate::features::services::files::file_task_media::Identity {
                         media_type: row.data_type,
                         file_id: row.id,
-                        path: row.path,
+                        path,
                     })
-                    .collect(),
-            )
-        })).await??)
+                })
+                .collect()
+        })
+        .await?
     }
     pub async fn scan(
         &self,

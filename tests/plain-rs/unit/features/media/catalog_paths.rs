@@ -372,34 +372,6 @@ fn hidden_files_and_directory_descendants_are_excluded_from_scanning() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn native_hidden_library_ancestors_do_not_hide_cloud_documents() {
-    let library = Path::new("/Users/profile/Library");
-    let cloud = "/Users/profile/Library/Mobile Documents/com~apple~CloudDocs/photo.jpg";
-    assert!(!hidden_ancestor_excluded(cloud, library, true));
-    assert!(!hidden_ancestor_excluded(
-        "/Users/profile/Library",
-        library,
-        true
-    ));
-    assert!(!hidden_ancestor_excluded(
-        "/Users/profile/Library/Mobile Documents",
-        library,
-        true
-    ));
-    assert!(hidden_ancestor_excluded(
-        "/Users/profile/Library/Caches/photo.jpg",
-        library,
-        true
-    ));
-    assert!(hidden_ancestor_excluded(
-        "/Users/profile/Library/Mobile Documents/com~apple~CloudDocs/.hidden/photo.jpg",
-        Path::new("/Users/profile/Library/Mobile Documents/com~apple~CloudDocs/.hidden"),
-        true
-    ));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
 fn mounted_volume_exclusions_stop_before_hidden_and_git_ancestors() {
     use std::os::unix::fs::MetadataExt;
     use std::process::Command;
@@ -519,3 +491,19 @@ fn mounted_volume_exclusions_stop_before_hidden_and_git_ancestors() {
 
 #[path = "catalog_paths/allocations.rs"]
 mod allocations;
+
+#[cfg(windows)]
+#[test]
+fn canonical_windows_drive_does_not_exclude_visible_files() {
+    let home = std::env::var_os("USERPROFILE").unwrap();
+    let fixture = plain_libs::temporary::Builder::new()
+        .prefix("visible-")
+        .tempdir_in(home)
+        .unwrap();
+    let file = fixture.path().join("visible.txt");
+    std::fs::write(&file, b"visible").unwrap();
+    let path = file.canonicalize().unwrap();
+    let root = path.ancestors().last().unwrap();
+    assert_eq!(scan_excluded_root(root), None);
+    assert_eq!(scan_excluded_root(&path), None);
+}

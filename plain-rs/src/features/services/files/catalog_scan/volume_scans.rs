@@ -1,4 +1,6 @@
-use crate::features::files::index_scope::{Scope, normalized, source_directories, under};
+use crate::features::files::index_scope::{
+    Scope, component_eq, normalized, source_directories, under,
+};
 use crate::infrastructure::db::{Db, FileIndexScanStatus};
 use std::path::Path;
 
@@ -28,13 +30,21 @@ impl VolumeScans {
         let Some(scope) = scope else {
             return Self::default();
         };
+        let references: Vec<_> = references
+            .iter()
+            .map(|path| normalized(Path::new(path)))
+            .collect();
         Self(
             scope
                 .volumes
                 .iter()
                 .filter_map(|volume| {
                     let roots = source_directories(std::slice::from_ref(volume));
-                    if roots.is_empty() || !roots.iter().all(|root| references.contains(root)) {
+                    if roots.is_empty()
+                        || !roots
+                            .iter()
+                            .all(|root| references.iter().any(|path| component_eq(path, root)))
+                    {
                         return None;
                     }
                     Some(VolumeScan {

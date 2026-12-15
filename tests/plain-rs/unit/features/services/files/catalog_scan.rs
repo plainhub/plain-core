@@ -1018,14 +1018,15 @@ async fn scanning_skips_unreadable_directories_and_preserves_their_existing_rows
     let denied_result = catalog.scan_directory(denied.to_str().unwrap()).await;
     std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o700)).unwrap();
     let denied_result = denied_result.unwrap();
-    assert_eq!(
-        denied_result.status,
-        crate::features::services::files::media_scans::Status::Completed
-    );
     if denied_by_os {
+        assert_eq!(
+            denied_result.status,
+            crate::features::services::files::media_scans::Status::Failed
+        );
+        assert!(denied_result.error.is_some());
         assert!(matches!(
             denied_result.sources[0].state,
-            crate::features::services::files::media_scans::CoverageState::Excluded
+            crate::features::services::files::media_scans::CoverageState::Failed
         ));
     }
     let result = result.unwrap();
@@ -1734,5 +1735,126 @@ async fn bookmarked_sources_follow_access_without_a_manual_volume_index() {
     assert!(state.media_watch.lock().unwrap().is_empty());
     state.host.disconnect(generation);
     replies.await.unwrap();
+    core.stop_core().await;
+}
+
+#[cfg(feature = "runtime-media")]
+#[tokio::test]
+async fn marker_events_reconcile_only_the_parent_with_rebuild_rules() {
+    use plain_libs::file_events::event::{EventKind, ModifyKind, RemoveKind};
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("source");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let file = project.join("report.txt");
+    std::fs::write(&file, b"document").unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    let catalog = NativeMediaCatalog::new(state.clone());
+    state.media_scans.set_defaults(Default::default()).unwrap();
+    crate::features::services::files::indexing::set_directories(
+        &state.db,
+        &[root.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    catalog.configure_scan_directories(None).unwrap();
+    let initial = catalog
+        .scan_directory(root.to_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(catalog.count(DataType::Doc).unwrap(), 1);
+    std::fs::write(root.join("unrelated.txt"), b"not reported").unwrap();
+    for name in [".nomedia", ".git"] {
+        let marker = project.join(name);
+        if name == ".git" {
+            std::fs::create_dir(&marker).unwrap();
+        } else {
+            std::fs::write(&marker, b"").unwrap();
+        }
+        catalog
+            .apply_watch_event(
+                plain_libs::file_events::Event::new(EventKind::Modify(ModifyKind::Any))
+                    .add_path(marker.clone()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(catalog.count(DataType::Doc).unwrap(), 0, "{name}");
+        let items = catalog.path_identities(&file).await.unwrap();
+        if name == ".git" {
+            assert!(items.is_empty());
+            std::fs::remove_dir(&marker).unwrap();
+        } else {
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].media_type, DataType::File.kind());
+            std::fs::remove_file(&marker).unwrap();
+        }
+        catalog
+            .apply_watch_event(
+                plain_libs::file_events::Event::new(EventKind::Remove(RemoveKind::Any))
+                    .add_path(marker),
+            )
+            .await
+            .unwrap();
+        assert_eq!(catalog.count(DataType::Doc).unwrap(), 1);
+        assert_eq!(
+            state.media_scans.snapshot().unwrap().unwrap().id,
+            initial.id
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"document");
+    }
+    core.stop_core().await;
+}
+
+#[cfg(all(unix, feature = "runtime-media"))]
+#[tokio::test]
+async fn rebuild_does_not_reconcile_a_redirected_root_outside_the_scope() {
+    let directory = directory_scan_fixture();
+    let selected = directory.path().join("selected");
+    let outside = directory.path().join("outside");
+    std::fs::create_dir(&selected).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    let file = outside.join("keep.txt");
+    std::fs::write(&file, b"keep").unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    let catalog = NativeMediaCatalog::new(state.clone());
+    state.media_scans.set_defaults(Default::default()).unwrap();
+    let id = state
+        .db
+        .record_file_paths(&[file.to_string_lossy().into_owned()], None)
+        .unwrap()[0]
+        .id
+        .clone();
+    crate::features::services::files::indexing::set_directories(
+        &state.db,
+        &[selected.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    catalog.configure_scan_directories(None).unwrap();
+    let volume_id = state.db.register_volume(&selected).unwrap().unwrap();
+    std::fs::remove_dir(&selected).unwrap();
+    std::os::unix::fs::symlink(&outside, &selected).unwrap();
+    catalog
+        .start_volume_scan(Some(&volume_id))
+        .unwrap()
+        .unwrap();
+    state.media_scans.wait_volume(&volume_id).await.unwrap();
+    assert!(state.db.file(&id).unwrap().is_some());
+    let volume = state
+        .db
+        .volumes()
+        .unwrap()
+        .into_iter()
+        .find(|v| v.id == volume_id)
+        .unwrap();
+    assert_eq!(
+        volume.last_scan_status,
+        Some(crate::infrastructure::db::FileIndexScanStatus::Failed)
+    );
+    assert_eq!(volume.last_scan_total, None);
+    assert_eq!(
+        state.media_scans.snapshot().unwrap().unwrap().status,
+        crate::features::services::files::media_scans::Status::Failed
+    );
     core.stop_core().await;
 }

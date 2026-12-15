@@ -1,4 +1,5 @@
-use crate::features::media::catalog_paths::requires_foreground_scan;
+use crate::features::files::index_scope::Scope;
+use crate::features::media::catalog_paths::{git_project_root, hidden_root, requires_foreground_scan, scan_excluded_root};
 use std::path::Path;
 
 use plain_libs::file_events::event::{EventKind, ModifyKind};
@@ -12,11 +13,35 @@ pub enum Effect {
     Ignore,
 }
 
+fn marker_parent(path: &Path) -> Option<&Path> {
+    match path.file_name()?.to_str()? {
+        ".git" | ".nomedia" => path.parent(),
+        _ => None,
+    }
+}
+
+pub(super) fn event_target<'a>(path: &'a Path, scope: Option<&Scope>) -> Option<&'a Path> {
+    let target = marker_parent(path).unwrap_or(path);
+    if scope.is_some_and(|scope| !scope.contains(target)) {
+        return None;
+    }
+    if path.ends_with(".git") {
+        return watch_directory(target, None).then_some(target);
+    }
+    scan_excluded_root(target).is_none().then_some(target)
+}
+
+fn watch_directory(path: &Path, scope: Option<&Scope>) -> bool {
+    scope.is_none_or(|scope| scope.contains_entry(path, true))
+        && hidden_root(path).is_none()
+        && git_project_root(path).is_none_or(|root| root == path && path.join(".git").exists())
+}
+
 pub fn effect_for(path: &Path, kind: &EventKind, is_excluded: bool) -> Effect {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+    if path.file_name().and_then(|name| name.to_str()).is_none() {
         return Effect::Ignore;
-    };
-    if name == ".nomedia" {
+    }
+    if marker_parent(path).is_some() {
         return Effect::RescanSubtree;
     }
     match kind {
@@ -80,7 +105,7 @@ fn completed_event(event: Event) -> Option<Event> {
 
 fn enqueue_event(
     send: &tokio::sync::mpsc::Sender<Event>,
-    scope: Option<&crate::features::files::index_scope::Scope>,
+    scope: Option<&Scope>,
     mut event: Event,
 ) -> Result<(), tokio::sync::mpsc::error::TrySendError<Event>> {
     if !event.need_rescan() {
@@ -90,10 +115,7 @@ fn enqueue_event(
         event = completed;
         if !event.paths.is_empty() {
             event.paths.retain(|path| !requires_foreground_scan(path));
-            if event.paths.iter().all(|path| {
-                crate::features::media::catalog_paths::scan_excluded_root(path).is_some()
-                    || scope.is_some_and(|scope| !scope.contains(path))
-            }) {
+            if !event.paths.iter().any(|path| event_target(path, scope).is_some()) {
                 return Ok(());
             }
         }
@@ -122,7 +144,7 @@ impl Drop for WatcherHandle {
 
 pub fn start<F, Pending>(
     roots: &[std::path::PathBuf],
-    scope: Option<crate::features::files::index_scope::Scope>,
+    scope: Option<Scope>,
     on_event: F,
 ) -> Result<WatcherHandle, String>
 where
@@ -139,7 +161,7 @@ where
 
 fn start_with_watcher<W, F, Pending>(
     roots: &[std::path::PathBuf],
-    scope: Option<crate::features::files::index_scope::Scope>,
+    scope: Option<Scope>,
     create: impl FnOnce(
         Box<dyn FnMut(plain_libs::file_events::Result<Event>) + Send>,
     ) -> plain_libs::file_events::Result<W>,
@@ -259,15 +281,19 @@ where
                     }
                 }
                 let Some(event) = event else { continue };
-                if let Some(scope) = &scope {
-                    if event.paths.iter().all(|path| !scope.contains(path)) { continue; }
-                }
                 for path in &event.paths {
-                    if path.is_dir() && !watched.contains(path) {
-                        if let Err(error) = watch_tree(&mut watcher, &mut watched, path, scope.as_ref(), &watch_stop) {
-                            log::warn!("File watch directory: {error}");
-                            dirty.store(true, Ordering::Release);
-                        }
+                    let directory = if path.ends_with(".git") && !path.exists() {
+                        path.parent()
+                    } else if !watched.contains(path) && path.is_dir() {
+                        Some(path.as_path())
+                    } else {
+                        None
+                    };
+                    if let Some(directory) = directory
+                        && let Err(error) = watch_tree(&mut watcher, &mut watched, directory, scope.as_ref(), &watch_stop)
+                    {
+                        log::warn!("File watch directory: {error}");
+                        dirty.store(true, Ordering::Release);
                     }
                 }
                 if *watch_stop.borrow() { return; }
@@ -316,18 +342,14 @@ fn watch_tree(
     watcher: &mut dyn Watcher,
     watched: &mut std::collections::BTreeSet<std::path::PathBuf>,
     root: &Path,
-    scope: Option<&crate::features::files::index_scope::Scope>,
+    scope: Option<&Scope>,
     stopped: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
-    if *stopped.borrow()
-        || !root.is_dir()
-        || crate::features::media::catalog_paths::scan_excluded_root(root).is_some()
-        || scope.is_some_and(|scope| !scope.contains(root))
-    {
+    if *stopped.borrow() || !root.is_dir() {
         return Ok(());
     }
     if cfg!(any(target_os = "macos", target_os = "windows")) {
-        if !watched.iter().any(|path| root.starts_with(path)) {
+        if !watched.iter().any(|path| root.starts_with(path)) && watch_directory(root, scope) {
             match watcher.watch(root, RecursiveMode::Recursive) {
                 Ok(()) => {
                     watched.insert(root.to_owned());
@@ -345,9 +367,7 @@ fn watch_tree(
         if *stopped.borrow() {
             return Ok(());
         }
-        if crate::features::media::catalog_paths::scan_excluded_root(&path).is_some()
-            || scope.is_some_and(|scope| !scope.contains_entry(&path, true))
-        {
+        if !watch_directory(&path, scope) {
             continue;
         }
         if !watched.contains(&path) {
@@ -368,6 +388,9 @@ fn watch_tree(
         }
         if *stopped.borrow() {
             return Ok(());
+        }
+        if path.join(".git").exists() {
+            continue;
         }
         match std::fs::read_dir(&path) {
             Ok(entries) => {

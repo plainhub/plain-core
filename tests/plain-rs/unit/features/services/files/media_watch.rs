@@ -326,13 +326,14 @@ fn watch_registration_uses_native_recursion_or_only_allowed_directory_watches() 
         .unwrap();
         assert_eq!(watcher.0.len(), 1);
     } else {
-        assert_eq!(watcher.0.len(), 3);
+        assert_eq!(watcher.0.len(), 4);
+        assert!(watched.contains(&root.join("repository")));
         assert!(
             watcher
                 .0
                 .iter()
                 .all(|(path, mode)| !path.starts_with(root.join("project/cache"))
-                    && !path.starts_with(root.join("repository"))
+                    && !path.starts_with(root.join("repository/.git"))
                     && *mode == RecursiveMode::NonRecursive)
         );
     }
@@ -694,4 +695,51 @@ pub(crate) fn pending_watcher(
     )
     .unwrap();
     (handle, ready, release)
+}
+
+#[test]
+fn marker_changes_reach_the_queue_only_inside_the_index_scope() {
+    let fixture = watch_directory_fixture();
+    let root = fixture.path();
+    let scope = crate::features::files::index_scope::Scope {
+        volumes: Vec::new(),
+        directories: vec![crate::features::files::index_scope::normalized(root)],
+        exclusions: vec![crate::features::files::index_scope::normalized(
+            &root.join("private"),
+        )],
+        defaults: Default::default(),
+    };
+    let (send, mut receive) = tokio::sync::mpsc::channel(4);
+    for name in [".nomedia", ".git"] {
+        for parent in [root.join("private"), root.join("public")] {
+            let event = Event::new(EventKind::Remove(RemoveKind::Any)).add_path(parent.join(name));
+            enqueue_event(&send, Some(&scope), event).unwrap();
+        }
+        assert_eq!(
+            receive.try_recv().unwrap().paths,
+            [root.join("public").join(name)]
+        );
+        assert!(receive.try_recv().is_err());
+    }
+}
+
+#[test]
+fn configured_repository_root_can_report_marker_removal() {
+    let directory = watch_directory_fixture();
+    let root = directory.path();
+    std::fs::create_dir_all(root.join(".git/objects")).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let mut watcher = DeniedWatcher::default();
+    let mut watched = std::collections::BTreeSet::new();
+    let (_, stopped) = tokio::sync::watch::channel(false);
+    watch_tree(&mut watcher, &mut watched, root, None, &stopped).unwrap();
+    assert_eq!(watcher.calls, [root.to_owned()]);
+    let (send, mut receive) = tokio::sync::mpsc::channel(2);
+    let changed = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join("src/a.rs"));
+    enqueue_event(&send, None, changed).unwrap();
+    assert!(receive.try_recv().is_err());
+    std::fs::remove_dir_all(root.join(".git")).unwrap();
+    let removed = Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.join(".git"));
+    enqueue_event(&send, None, removed.clone()).unwrap();
+    assert_eq!(receive.try_recv().unwrap(), removed);
 }

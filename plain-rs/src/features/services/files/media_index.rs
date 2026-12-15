@@ -1,4 +1,6 @@
 use crate::features::enums::DataType;
+use crate::features::files::index_scope::Scope;
+use crate::features::media::catalog_paths;
 use crate::infrastructure::db::MediaFileMetadataRead;
 use std::path::Path;
 
@@ -7,12 +9,54 @@ pub struct FileReads {
     pub generic: Vec<String>,
 }
 
+pub(super) fn accepts(
+    path: &Path,
+    scope: Option<&Scope>,
+    directory: &Path,
+    cache: &Path,
+    excluded_roots: &[String],
+) -> bool {
+    if catalog_paths::scan_excluded_root(path).is_some() {
+        return false;
+    }
+    match scope {
+        Some(scope) => scope.contains(path),
+        None => !catalog_paths::is_file_excluded_at(
+            &path.to_string_lossy(),
+            directory,
+            cache,
+            excluded_roots,
+        ),
+    }
+}
+
+pub(super) fn data_type(
+    path: &str,
+    directory: &Path,
+    cache: &Path,
+    excluded_roots: &[String],
+) -> DataType {
+    if catalog_paths::is_media_excluded_at(path, directory, cache, excluded_roots) {
+        return DataType::File;
+    }
+    let kind = catalog_paths::infer_type(path);
+    [
+        DataType::Audio,
+        DataType::Video,
+        DataType::Image,
+        DataType::Doc,
+    ]
+    .into_iter()
+    .find(|data_type| data_type.media_type_str() == Some(kind))
+    .unwrap_or(DataType::File)
+}
+
 pub fn read_files(
     directory: &Path,
     cache: &Path,
     excluded_roots: &[String],
     paths: Vec<String>,
-    scope: Option<&crate::features::files::index_scope::Scope>,
+    scope: Option<&Scope>,
 ) -> Result<FileReads, String> {
     for path in &paths {
         crate::features::services::files::platform::authorize_native(Path::new(path), false)
@@ -29,50 +73,25 @@ pub fn read_files(
         let path = Path::new(&path)
             .canonicalize()
             .map_err(|error| error.to_string())?;
-        if !path.is_dir() && !path.is_file() {
+        let metadata = path.metadata().map_err(|error| error.to_string())?;
+        if !metadata.is_dir() && !metadata.is_file() {
             return Err("Regular completed file required".into());
         }
         let name = path
             .to_str()
             .ok_or("Invalid completed file path encoding")?;
-        if crate::features::media::catalog_paths::scan_excluded_root(&path).is_some()
-            || scope.map_or_else(
-                || {
-                    crate::features::media::catalog_paths::is_file_excluded_at(
-                        name,
-                        &directory,
-                        cache,
-                        excluded_roots,
-                    )
-                },
-                |scope| !scope.contains(&path),
-            )
-        {
+        if !accepts(&path, scope, &directory, cache, excluded_roots) {
             continue;
         }
-        if path.is_dir()
-            || crate::features::media::catalog_paths::is_media_excluded_at(
-                name,
-                &directory,
-                cache,
-                excluded_roots,
-            )
-        {
-            files.generic.push(name.to_owned());
-            continue;
-        }
-        let kind = crate::features::media::catalog_paths::infer_type(name);
-        let Some(data_type) = [
-            DataType::Audio,
-            DataType::Video,
-            DataType::Image,
-            DataType::Doc,
-        ]
-        .into_iter()
-        .find(|data_type| data_type.media_type_str() == Some(kind)) else {
-            files.generic.push(name.to_owned());
-            continue;
+        let data_type = if metadata.is_file() {
+            data_type(name, &directory, cache, excluded_roots)
+        } else {
+            DataType::File
         };
+        if data_type == DataType::File {
+            files.generic.push(name.to_owned());
+            continue;
+        }
         let read = crate::features::media::file_metadata::read(
             &path,
             data_type,

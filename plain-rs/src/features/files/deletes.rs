@@ -7,6 +7,7 @@ use crate::infrastructure::db::files::{
 };
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
+use plain_libs::utils::file_path::index_text;
 use plain_libs::rusqlite::{OptionalExtension, params, params_from_iter};
 #[derive(Clone, serde::Serialize)]
 pub struct Item {
@@ -23,13 +24,14 @@ pub fn cleanup(db: &Db, items: &[Item], paths: &[String], roots: &[String]) -> D
     }) {
         return Err(DomainError::Other("invalid deleted media receipt".into()));
     }
+    let roots = roots.iter().map(|root| index_text(root)).collect::<Vec<_>>();
     db.audio_transaction(|tx, state| {
         let mut media = typed_ids(items)?;
         let mut scopes = Vec::new();
         let mut bindings = Vec::new();
         if !roots.is_empty() {
             for (id, volume) in volume_paths(tx)? {
-                for root in roots {
+                for root in &roots {
                     for (range, args) in path_ranges(&volume, root, "path") {
                         scopes.push(format!("(volume_id=?{range})"));
                         bindings.push(id.clone());
@@ -39,8 +41,9 @@ pub fn cleanup(db: &Db, items: &[Item], paths: &[String], roots: &[String]) -> D
             }
         }
         let paths: Vec<_> = paths.iter()
-            .filter(|path| !roots.iter().any(|root| std::path::Path::new(path).starts_with(root)))
-            .cloned().collect();
+            .map(|path| index_text(path))
+            .filter(|path| !roots.iter().any(|root| under(path, root)))
+            .collect();
         if !paths.is_empty() {
             let encoded = plain_libs::serde_json::to_string(&paths).map_err(sql_error)?;
             let rows = catalog_at_paths(tx, &paths)?;
@@ -53,11 +56,11 @@ pub fn cleanup(db: &Db, items: &[Item], paths: &[String], roots: &[String]) -> D
             tx.execute("DELETE FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1) AND target_key IN (SELECT value FROM json_each(?2))",params![DataType::File,encoded])?;
             tx.execute("DELETE FROM image_embeddings WHERE path IN (SELECT value FROM json_each(?1))",[encoded])?;
         }
-        for root in roots {
-            let prefix = directory_prefix(root);
+        for root in &roots {
+            let base = root.trim_end_matches('/');
+            let prefix = format!("{base}/");
             audio_queue::remove_root_paths_except_conn(tx, root, state, None)?;
-            let (parent, separator) = prefix.split_at(prefix.len() - 1);
-            let upper = format!("{parent}{}", char::from(separator.as_bytes()[0] + 1));
+            let upper = format!("{base}0");
             tx.execute(DELETE_ROOT_TAGS, params![DataType::File,root,prefix,upper])?;
             tx.execute("DELETE FROM image_embeddings WHERE path=?1 OR (path>=?2 AND path<?3)",params![root,prefix,upper])?;
         }
@@ -200,15 +203,6 @@ fn remove_identities(tx: &plain_libs::rusqlite::Connection, ids: &[(String, Data
 const DELETE_ROOT_TAGS: &str = "DELETE FROM tag_relations
     WHERE (target_key=?2 OR (target_key>=?3 AND target_key<?4))
       AND EXISTS (SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1)";
-
-fn directory_prefix(root: &str) -> String {
-    let separator = if cfg!(windows) && !root.contains('/') {
-        '\\'
-    } else {
-        '/'
-    };
-    format!("{}{separator}", root.trim_end_matches(separator))
-}
 
 #[cfg(test)]
 #[path = "../../../../tests/plain-rs/unit/features/files/deletes.rs"]

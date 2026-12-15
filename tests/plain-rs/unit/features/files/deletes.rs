@@ -225,13 +225,6 @@ fn catalog_deletion_failure_rolls_back_all_associated_state_cleanup() {
     .unwrap();
 }
 
-#[cfg(windows)]
-#[test]
-fn directory_prefix_uses_the_same_separator_as_native_canonical_paths() {
-    assert_eq!(directory_prefix(r"C:\root"), r"C:\root\");
-    assert_eq!(directory_prefix("C:/root"), "C:/root/");
-}
-
 #[test]
 fn missing_paths_keep_user_state_until_confirmed_permanent_deletion() {
     let dir = plain_libs::temporary::tempdir().unwrap();
@@ -607,4 +600,28 @@ fn windows_canonical_scan_root_reconciles_only_readable_entries_on_its_drive() {
     for id in ["found", "gap", "neighbor", "other-drive"] {
         assert!(db.file(id).unwrap().is_some(), "{id}");
     }
+}
+
+#[test]
+fn native_removal_cleans_index_path_tags_without_touching_neighbors() {
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO tags VALUES('file','file','FILE','t','t');
+         INSERT INTO tag_relations VALUES
+             ('file','D:/docs','t'),('file','D:/docs/a.txt','t'),
+             ('file','D:/docs-other/keep.txt','t'),('file','D:/item.txt','t');",
+        )
+    })
+    .unwrap();
+    cleanup(&db, &[], &[r"D:\item.txt".into()], &[r"\\?\D:\docs".into()]).unwrap();
+    let remaining = db.with_conn(|conn| {
+        conn.prepare("SELECT target_key FROM tag_relations")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    });
+    assert_eq!(remaining, ["D:/docs-other/keep.txt"]);
 }

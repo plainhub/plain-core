@@ -478,3 +478,18 @@ fn selected_unavailable_or_unconfigured_volumes_have_no_scan_roots() {
     scope.volumes[0].is_available = false;
     assert!(scope.for_volume("disk").unwrap().directories.is_empty());
 }
+
+#[test]
+fn native_exclusions_match_the_same_entries_as_index_paths() {
+    let scope = Scope::new(
+        vec![volume("drive", "D:/", FileIndexMode::Blocklist)],
+        Path::new(r"D:\data"),
+        Path::new(r"D:\cache"),
+        &[r"\\?\D:\skip\".into()],
+        Defaults::default(),
+    );
+    for path in ["D:/skip", r"D:\skip\one.txt", r"\\?\D:\skip\two.txt"] {
+        assert!(!scope.contains_entry(Path::new(path), false), "{path}");
+    }
+    assert!(scope.contains_entry(Path::new("D:/skipper/three.txt"), false));
+}

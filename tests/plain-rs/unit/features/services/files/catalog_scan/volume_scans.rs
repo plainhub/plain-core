@@ -227,3 +227,31 @@ fn windows_canonical_paths_complete_the_configured_drive_scan() {
         );
     }
 }
+
+#[test]
+fn native_root_references_record_history_for_the_configured_drive() {
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO volumes(id,identity,path,is_available,index_mode)
+         VALUES('drive','drive','D:/',1,'BLOCKLIST');",
+        )
+    })
+    .unwrap();
+    let scope = Scope::new(
+        db.volumes().unwrap(),
+        Path::new("D:/data"),
+        Path::new("D:/cache"),
+        &[],
+        Default::default(),
+    );
+    let mut scans = VolumeScans::new(Some(&scope), &[r"\\?\D:\".into()], false);
+    let root = Path::new(r"\\?\D:\");
+    let file = Path::new(r"\\?\D:\docs\a.txt");
+    scans.discovered_file(file).unwrap();
+    scans.processed([file]).unwrap();
+    scans.discovered_root("drive", root);
+    scans.completed_root("drive", root);
+    scans.persist(&db, false).unwrap();
+    assert_eq!(db.volumes().unwrap()[0].last_scan_count, Some(1));
+}
