@@ -221,6 +221,12 @@ impl Graph {
             }
             images.push(values);
         }
+        let chunk_size = if images.len() > 1 {
+            let workers = std::thread::available_parallelism().map_or(1, usize::from);
+            images.len().div_ceil(workers)
+        } else {
+            1
+        };
         for (index, step) in self.steps.iter().enumerate() {
             let weight = if images.len() > 1 {
                 step.shared_weight.and_then(|i| match &self.constants[i].1 {
@@ -230,17 +236,15 @@ impl Graph {
             } else {
                 None
             };
-            for values in &mut images {
-                let inputs = step
-                    .inputs
-                    .iter()
-                    .map(|input| input.and_then(|slot| values[slot].as_ref()))
-                    .collect::<Vec<_>>();
-                let outputs = match (&weight, inputs.as_slice()) {
-                    (Some(b), [Some(Tensor::F16(a)), Some(_)]) => {
-                        super::matmul::half_product(a, b.view(), false, false, 1.).map(|v| vec![v])
-                    }
-                    _ => step.op.eval(&inputs),
+            let evaluate = |values: &mut Vec<Option<Tensor>>| -> Result<(), String> {
+                let input = |slot: &Option<usize>| slot.and_then(|i| values[i].as_ref());
+                let outputs = if let Some(b) = &weight
+                    && let Some(Tensor::F16(a)) = input(&step.inputs[0])
+                {
+                    super::matmul::half_product(a, b.view(), false, false, 1.).map(|v| vec![v])
+                } else {
+                    step.op
+                        .eval(&step.inputs.iter().map(input).collect::<Vec<_>>())
                 }
                 .map_err(|e| format!("ONNX node {index}: {e}"))?;
                 if outputs.len() != step.outputs.len() {
@@ -255,6 +259,29 @@ impl Graph {
                 for &slot in &step.release {
                     values[slot] = None;
                 }
+                Ok(())
+            };
+            if weight.is_some() && chunk_size < images.len() {
+                let (first, rest) = images.split_at_mut(chunk_size);
+                std::thread::scope(|scope| {
+                    let mut handles = Vec::new();
+                    for chunk in rest.chunks_mut(chunk_size) {
+                        handles.push(
+                            std::thread::Builder::new()
+                                .spawn_scoped(scope, || chunk.iter_mut().try_for_each(&evaluate))
+                                .map_err(|e| e.to_string())?,
+                        );
+                    }
+                    first.iter_mut().try_for_each(&evaluate)?;
+                    for handle in handles {
+                        handle
+                            .join()
+                            .map_err(|_| "Image matrix worker panicked")??;
+                    }
+                    Ok::<_, String>(())
+                })?;
+            } else {
+                images.iter_mut().try_for_each(evaluate)?;
             }
         }
         images

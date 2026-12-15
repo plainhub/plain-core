@@ -333,7 +333,7 @@ fn importing_two_text_inputs_binds_ids_and_attention_by_name() {
 
 #[test]
 fn batches_widen_constant_weights_once_and_keep_dynamic_products_per_image() {
-    use super::super::matmul::RHS_CONVERSIONS;
+    use super::super::matmul::{HALF_PRODUCTS, RHS_CONVERSIONS};
     use crate::binary16::from_f32;
     use onnx::proto::{NodeProto, OperatorSetIdProto, TensorProto, ValueInfoProto};
 
@@ -390,7 +390,14 @@ fn batches_widen_constant_weights_once_and_keep_dynamic_products_per_image() {
         }
         assert_eq!(RHS_CONVERSIONS.get(), 2 * size, "serial size {size}");
         RHS_CONVERSIONS.set(0);
+        HALF_PRODUCTS.set(0);
         let results = graph.eval_many(feeds).unwrap();
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        assert_eq!(
+            HALF_PRODUCTS.get(),
+            size + size.div_ceil(workers),
+            "caller products for {size} images"
+        );
         assert_eq!(results.len(), size);
         for (i, result) in (1..=size).zip(results) {
             let [Tensor::F16(output)] = result.as_slice() else {

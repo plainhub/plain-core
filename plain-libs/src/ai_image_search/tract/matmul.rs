@@ -90,7 +90,7 @@ fn product<T: LinalgScalar>(
 }
 
 #[cfg(test)]
-pub(super) use tests::RHS_CONVERSIONS;
+pub(super) use tests::{HALF_PRODUCTS, RHS_CONVERSIONS};
 
 pub(super) fn widen_rhs(rhs: &Array<u16>) -> ArrayD<f32> {
     #[cfg(test)]
@@ -105,6 +105,8 @@ pub(super) fn half_product(
     b_trans: bool,
     alpha: f32,
 ) -> Result<Tensor, String> {
+    #[cfg(test)]
+    HALF_PRODUCTS.set(HALF_PRODUCTS.get() + 1);
     Ok(Tensor::F16(
         product(a.mapv(to_f32).view(), b, a_trans, b_trans, alpha)?
             .mapv(from_f32)
