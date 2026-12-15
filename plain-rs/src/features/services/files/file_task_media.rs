@@ -2,6 +2,7 @@ use crate::features::files::moves::Binding;
 use crate::features::services::files::file_task_walk::FileWalker;
 use crate::features::services::files::platform::FilePlatform;
 use plain_libs::anyhow::{Result, anyhow, bail};
+use plain_libs::utils::file_path::index_text;
 use std::{collections::HashSet, path::Path};
 
 pub use crate::features::files::tasks::Identity;
@@ -69,7 +70,9 @@ pub async fn prepare(platform: &FilePlatform, op: &FileTaskOp) -> Result<MoveSna
     Ok(MoveSnapshot { root, items })
 }
 pub(super) fn moved_path(path: &str, source: &str, destination: &str) -> Result<String> {
-    let relative = Path::new(path).strip_prefix(source)?;
+    let path = index_text(path);
+    let source = index_text(source);
+    let relative = Path::new(&path).strip_prefix(&source)?;
     if relative.as_os_str().is_empty() {
         return Ok(destination.to_owned());
     }

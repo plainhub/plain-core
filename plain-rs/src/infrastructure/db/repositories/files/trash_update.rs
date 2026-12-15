@@ -3,6 +3,7 @@ use super::{
 };
 use crate::features::enums::DataType;
 use plain_libs::rusqlite::{Connection, OptionalExtension, Result, params, params_from_iter};
+use plain_libs::utils::file_path::index_text;
 use std::path::Path;
 
 const MOVED: &str = "WITH moved AS MATERIALIZED (
@@ -26,6 +27,8 @@ pub(super) fn update_directory(
     if matches!(change, PathChange::Move) && locate(source)?.volume != target.volume {
         return Ok(None);
     }
+    let source_key = index_text(source);
+    let source = source_key.as_str();
     let root = &target.volume.path;
     let volume = path_text(root)?;
     let Some(id): Option<String> = conn

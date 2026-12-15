@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn moved_path_matches_catalog_paths_against_a_verbatim_windows_root() {
+    let source = r"\\?\D:\Photos\Before";
+    let destination = r"\\?\D:\Photos\After";
+    let moved = moved_path("D:/Photos/Before/Sub/image.png", source, destination).unwrap();
+
+    assert_eq!(index_text(&moved), "D:/Photos/After/Sub/image.png");
+    assert_eq!(
+        moved_path("D:/Photos/Before", source, destination).unwrap(),
+        destination
+    );
+    assert!(moved_path("D:/Photos/Before-other/image.png", source, destination).is_err());
+}
+
+#[test]
 fn identity_receipts_reject_empty_ids_duplicate_paths_foreign_paths_and_non_media_types() {
     let paths = vec!["/media/image.png".to_owned()];
     let row = Identity {
