@@ -14,6 +14,16 @@ use plain_rs::infrastructure::protocols::websocket::Stream;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
+#[cfg(feature = "media")]
+pub enum CaptureFrame<'a> {
+    Pcm(Vec<u8>),
+    H264 {
+        data: &'a [u8],
+        key: bool,
+        turns: u8,
+    },
+}
+
 pub struct NativeHardware {
     state: ServerState,
 }
@@ -93,8 +103,32 @@ impl NativeHardware {
         mut write: impl FnMut(Vec<u8>) -> Result<(), String>,
         connected: oneshot::Sender<()>,
     ) -> Result<()> {
-        use crate::http::websocket::hardware::{ROTATION_SHIFT, VIDEO_HEADER, VIDEO_KEY};
         let mut camera = plain_libs::media::camera::CameraDecoder::default();
+        self.receive_encoded(
+            peer,
+            session,
+            kind,
+            |frame| {
+                write(match frame {
+                    CaptureFrame::Pcm(samples) => samples,
+                    CaptureFrame::H264 { data, key, turns } => camera.decode(data, key, turns)?,
+                })
+            },
+            connected,
+        )
+        .await
+    }
+
+    #[cfg(feature = "media")]
+    pub async fn receive_encoded(
+        self,
+        peer: &str,
+        session: &str,
+        kind: HardwareType,
+        mut write: impl FnMut(CaptureFrame<'_>) -> Result<(), String>,
+        connected: oneshot::Sender<()>,
+    ) -> Result<()> {
+        use crate::http::websocket::hardware::{ROTATION_SHIFT, VIDEO_HEADER, VIDEO_KEY};
         ensure!(kind != HardwareType::Speaker, "Invalid capture session");
         let mut stop = self.state.stop.clone();
         let mut changed = self.state.db.peer_changes();
@@ -115,10 +149,13 @@ impl NativeHardware {
                     ensure!(valid_capture(kind,&frame),"Invalid capture frame");
                     let frame = if kind == HardwareType::Camera {
                         let flags = frame[1];
-                        camera.decode(&frame[VIDEO_HEADER..], flags & VIDEO_KEY != 0, flags >> ROTATION_SHIFT)
-                            .map_err(plain_libs::anyhow::Error::msg)?
+                        CaptureFrame::H264 {
+                            data: &frame[VIDEO_HEADER..],
+                            key: flags & VIDEO_KEY != 0,
+                            turns: flags >> ROTATION_SHIFT,
+                        }
                     } else {
-                        frame
+                        CaptureFrame::Pcm(frame)
                     };
                     write(frame).map_err(plain_libs::anyhow::Error::msg)?;
                     if let Some(reply) = connected.take() {reply.send(()).map_err(|_|anyhow!("Capture canceled"))?;}
