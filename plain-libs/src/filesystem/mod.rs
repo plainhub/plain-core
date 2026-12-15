@@ -360,17 +360,20 @@ pub async fn transfer_move(
             Ok((resolved, true))
         }
         Err(error) if rename::copy_required(&error, overwrite) => {
-            copy_to(&src, &resolved, overwrite, progress).await?;
-            remove(&src).await?;
+            copy_and_remove(&src, &resolved, overwrite, progress).await?;
             Ok((resolved, false))
         }
         Err(error) => Err(error),
     }
 }
 
-#[cfg(test)]
-async fn copy_and_remove(src: &Path, dst: &Path, overwrite: bool) -> std::io::Result<()> {
-    copy_to(src, dst, overwrite, None).await?;
+async fn copy_and_remove(
+    src: &Path,
+    dst: &Path,
+    overwrite: bool,
+    progress: Option<&TransferProgress>,
+) -> std::io::Result<()> {
+    copy_to(src, dst, overwrite, progress).await?;
     remove(src).await
 }
 
@@ -586,11 +589,6 @@ async fn copy_file_contents(
     overwrite: bool,
     progress: Option<&TransferProgress>,
 ) -> std::io::Result<()> {
-    if let Some(parent) = dst.parent() {
-        if !parent.as_os_str().is_empty() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-    }
     if !tokio::fs::symlink_metadata(src).await?.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
@@ -598,14 +596,14 @@ async fn copy_file_contents(
         ));
     }
     let mut in_f = tokio::fs::File::open(src).await?;
-    let mut options = tokio::fs::OpenOptions::new();
-    options.write(true);
-    if overwrite {
-        options.create(true).truncate(true);
-    } else {
-        options.create_new(true);
-    }
-    let mut out_f = options.open(dst).await?;
+    let metadata = in_f.metadata().await?;
+    let parent = dst.parent().unwrap_or(Path::new(".")).to_owned();
+    let temp = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&parent)?;
+        crate::temporary::NamedTempFile::new_in(parent)
+    })
+    .await??;
+    let mut out_f = tokio::fs::File::from_std(temp.as_file().try_clone()?);
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {
@@ -618,10 +616,19 @@ async fn copy_file_contents(
             callback(length as i64, 0)?;
         }
     }
-    out_f
-        .set_permissions(in_f.metadata().await?.permissions())
-        .await?;
-    out_f.sync_all().await?;
+    out_f.flush().await?;
+    let destination = dst.to_owned();
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        let file = temp.as_file();
+        if file.metadata()?.len() != metadata.len() {
+            return Err(std::io::Error::other("source size changed during copy"));
+        }
+        file.set_permissions(metadata.permissions())?;
+        file.sync_all()?;
+        temp.persist_to(&destination, overwrite)?;
+        Ok(())
+    })
+    .await??;
     if let Some(callback) = progress {
         callback(0, 1)?;
     }

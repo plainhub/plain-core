@@ -117,7 +117,11 @@ impl NamedTempFile {
         self.persist_to(destination.as_ref(), false)
     }
 
-    fn persist_to(mut self, destination: &Path, overwrite: bool) -> Result<File, PersistError> {
+    pub(crate) fn persist_to(
+        mut self,
+        destination: &Path,
+        overwrite: bool,
+    ) -> Result<File, PersistError> {
         match platform::persist(&self.path.0, destination, overwrite) {
             Ok(()) => {
                 self.path.0.clear();

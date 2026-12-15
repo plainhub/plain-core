@@ -129,9 +129,8 @@ async fn stream_to_file(field: &mut Field<'_>, destination: &Path) -> plain_libs
             .map_err(|error| plain_libs::anyhow::Error::msg(error.to_string()))?;
         written += chunk.len() as u64;
     }
-    file.flush()
-        .await
-        .map_err(|error| plain_libs::anyhow::Error::msg(error.to_string()))?;
+    file.flush().await?;
+    file.sync_all().await?;
     Ok(written)
 }
 

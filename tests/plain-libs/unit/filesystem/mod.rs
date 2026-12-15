@@ -57,6 +57,68 @@ async fn real_copy_and_move_preserve_existing_destination_and_return_actual_path
     );
 }
 #[tokio::test]
+async fn interrupted_copy_never_publishes_partial_bytes() {
+    for overwrite in [false, true] {
+        let dir = crate::temporary::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let target = dir.path().join("target");
+        let data = vec![42; 256 * 1024];
+        std::fs::write(&source, &data).unwrap();
+        if overwrite {
+            std::fs::write(&target, b"original").unwrap();
+        }
+        let interrupt = |_, _| Err(std::io::Error::other("interrupted"));
+        let error = copy_path_with_progress(&source, &target, overwrite, Some(&interrupt))
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "interrupted");
+        assert_eq!(std::fs::read(&source).unwrap(), data);
+        if overwrite {
+            assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        }
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            1 + usize::from(overwrite)
+        );
+        copy_path(&source, &target, overwrite).await.unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), data);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+}
+
+#[tokio::test]
+async fn concurrent_destination_creation_prevents_move_and_preserves_source() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let target = dir.path().join("target");
+    std::fs::write(&source, b"source").unwrap();
+    let other = target.clone();
+    let compete = move |_, _| std::fs::write(&other, b"other");
+    let error = copy_and_remove(&source, &target, false, Some(&compete))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(source).unwrap(), b"source");
+    assert_eq!(std::fs::read(target).unwrap(), b"other");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn shortened_source_cannot_replace_destination() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let source = dir.path().join("source");
+    let target = dir.path().join("target");
+    std::fs::write(&source, vec![42; 256 * 1024]).unwrap();
+    std::fs::write(&target, b"original").unwrap();
+    let input = std::fs::File::options().write(true).open(&source).unwrap();
+    let shorten = move |_, _| input.set_len(0);
+    assert!(copy_and_remove(&source, &target, true, Some(&shorten)).await.is_err());
+    assert!(source.exists());
+    assert_eq!(std::fs::read(target).unwrap(), b"original");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[tokio::test]
 async fn cross_device_pipeline_streams_a_complete_file_and_removes_source() {
     let temp = crate::temporary::tempdir().unwrap();
     let source = temp.path().join("source");
@@ -64,7 +126,7 @@ async fn cross_device_pipeline_streams_a_complete_file_and_removes_source() {
     let mut file = std::fs::File::create(&source).unwrap();
     std::io::Write::write_all(&mut file, &vec![42; 2 * 1024 * 1024]).unwrap();
     drop(file);
-    copy_and_remove(&source, &destination, false).await.unwrap();
+    copy_and_remove(&source, &destination, false, None).await.unwrap();
     assert!(!source.exists());
     assert_eq!(
         std::fs::read(&destination).unwrap(),
@@ -78,7 +140,7 @@ async fn failed_copy_keeps_source_and_existing_destination() {
     let destination = temp.path().join("destination");
     std::fs::write(&source, b"source").unwrap();
     std::fs::write(&destination, b"existing").unwrap();
-    assert!(copy_and_remove(&source, &destination, false).await.is_err());
+    assert!(copy_and_remove(&source, &destination, false, None).await.is_err());
     assert_eq!(std::fs::read(source).unwrap(), b"source");
     assert_eq!(std::fs::read(destination).unwrap(), b"existing");
 }
