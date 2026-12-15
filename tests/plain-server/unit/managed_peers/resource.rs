@@ -436,3 +436,90 @@ async fn generic_downloads_use_remote_file_urls_and_preserve_pinning_and_managem
     assert_eq!(std::fs::read(target.join("source.bin")).unwrap(), bytes);
     fixture.stop().await;
 }
+
+#[tokio::test]
+async fn native_archive_batch_reports_real_zip_bytes_for_local_and_paired_sources() {
+    use crate::native::resources::{DownloadEvent, DownloadFile};
+    use plain_libs::serde_json::{from_value, json};
+    use std::io::Read;
+    let fixture = Fixture::new().await;
+    let input = fixture.root.path().join("videos");
+    std::fs::create_dir(&input).unwrap();
+    let path = input.join("clip.mp4");
+    std::fs::write(&path, b"generated clip").unwrap();
+    let output = fixture.root.path().join("downloads");
+    let resources = fixture.local.native_resources().unwrap();
+    for (state, peer) in [
+        (fixture.local.runtime_state(), None),
+        (
+            fixture.remote.runtime_state(),
+            Some(fixture.peer.id.as_str()),
+        ),
+    ] {
+        let rows = state
+            .db
+            .record_media_files(&[plain_rs::infrastructure::db::MediaFileMetadata {
+                data_type: plain_rs::features::enums::DataType::Video,
+                path: path.to_string_lossy().into_owned(),
+                title: "clip".into(),
+                artist: String::new(),
+                album: String::new(),
+                album_artist: String::new(),
+                bucket_id: "videos".into(),
+                size_bytes: 14,
+                duration_ms: 1000,
+                width: 320,
+                height: 240,
+                rotation: 0,
+                taken_at: None,
+                created_at: "2026-01-01T00:00:00.000Z".into(),
+                updated_at: "2026-01-01T00:00:00.000Z".into(),
+            }])
+            .unwrap();
+        state
+            .temp_values
+            .set("selection".into(), json!([{"path":path}]).to_string());
+        for request in [
+            json!({"name":"videos.zip", "archive":{"type":"FILE", "id":"selection"}}),
+            json!({"name":"videos.zip", "directory":input}),
+            json!({"name":"videos.zip", "archive":{"type":"VIDEO", "query":format!("ids:{}",rows[0].id)}}),
+        ] {
+            let events = std::sync::Mutex::new(Vec::new());
+            resources
+                .export_batch(
+                    &NativeRequestScope::default(),
+                    peer,
+                    output.to_str().unwrap(),
+                    vec![from_value::<DownloadFile>(request).unwrap()],
+                    &Default::default(),
+                    |event| events.lock().unwrap().push(event),
+                )
+                .await;
+            let events = events.into_inner().unwrap();
+            let Some(DownloadEvent::Saved { path, .. }) = events.last() else {
+                panic!(
+                    "archive failed: {}",
+                    plain_libs::serde_json::to_string(&events).unwrap()
+                );
+            };
+            let file = std::fs::File::open(path).unwrap();
+            let length = file.metadata().unwrap().len();
+            assert!(
+                matches!(events.first(), Some(DownloadEvent::Progress { bytes:0, total, .. }) if *total == length)
+            );
+            assert!(
+                matches!(&events[events.len()-2], DownloadEvent::Progress { bytes, total, .. } if *bytes == length && *total == length)
+            );
+            let mut archive = plain_libs::zip::ZipArchive::new(file).unwrap();
+            let mut bytes = Vec::new();
+            archive
+                .by_name("clip.mp4")
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            assert_eq!(bytes, b"generated clip");
+        }
+    }
+    assert_eq!(std::fs::read_dir(output).unwrap().count(), 6);
+    fixture.stop().await;
+}

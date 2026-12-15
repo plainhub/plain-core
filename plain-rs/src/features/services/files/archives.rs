@@ -1,6 +1,7 @@
+use super::archive_operations;
 use crate::runtime::Runtime as CoreRuntime;
 use std::{
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -79,6 +80,9 @@ impl Archives {
         ensure_running(&stop)?;
         let directory = self.cache.root().join("archives");
         let runtime = tokio::runtime::Handle::current();
+        let cancel = archive_operations::Cancel(Arc::default());
+        let canceled = cancel.0.clone();
+        let worker_stop = stop.clone();
         let (file, staging, size, permit) = tokio::task::spawn_blocking(move || {
             let _input_guard = input_guard;
             let _permit = permit;
@@ -86,6 +90,8 @@ impl Archives {
                 &directory,
                 items,
                 photos.as_ref().map(|photos| (&runtime, photos)),
+                &worker_stop,
+                &canceled,
             )?;
             let size = file.metadata()?.len();
             Ok::<_, plain_libs::anyhow::Error>((file, staging, size, _permit))
@@ -121,6 +127,12 @@ pub struct ArchiveReader {
 }
 
 impl ArchiveReader {
+    pub fn into_stream(self) -> impl futures_util::Stream<Item = Result<bytes::Bytes, String>> {
+        futures_util::stream::try_unfold(self, |mut reader| async move {
+            reader.read().await.map(|chunk| chunk.map(|bytes| (bytes::Bytes::from(bytes), reader)))
+        })
+    }
+
     pub async fn read(&mut self) -> Result<Option<Vec<u8>>, String> {
         use tokio::io::AsyncReadExt;
         ensure_running(&self.stop)?;
@@ -165,6 +177,8 @@ fn build_archive(
     directory: &Path,
     items: Vec<(PathBuf, String)>,
     photos: Option<(&tokio::runtime::Handle, &CoreRuntime)>,
+    stop: &watch::Receiver<bool>,
+    canceled: &std::sync::atomic::AtomicBool,
 ) -> plain_libs::anyhow::Result<(std::fs::File, StagedFile)> {
     plain_libs::anyhow::ensure!(!items.is_empty(), "nothing to zip");
     let items = items
@@ -202,12 +216,18 @@ fn build_archive(
     let mut writer = plain_libs::zip::ZipWriter::new(file);
     let options = plain_libs::zip::write::SimpleFileOptions::default()
         .compression_method(plain_libs::zip::CompressionMethod::Deflated);
-    let mut buffer = vec![0; 64 * 1024];
     for (source, entry_name) in items {
-        if let Some(path) = photo_path(&source) {
+        archive_operations::running(stop, canceled).map_err(plain_libs::anyhow::Error::msg)?;
+        if source.is_dir() {
+            writer.add_directory(format!("{}/", entry_name.trim_end_matches('/')), options)?;
+            continue;
+        }
+        let mut photo;
+        let mut file;
+        let mut reader: &mut dyn std::io::Read = if let Some(path) = photo_path(&source) {
             let (runtime, state) = photos
                 .ok_or_else(|| plain_libs::anyhow::anyhow!("PhotoKit archive input is unavailable"))?;
-            let mut reader = runtime
+            photo = runtime
                 .block_on(super::photo_catalog::open_resource(
                     &state.db,
                     &state.resources,
@@ -216,23 +236,13 @@ fn build_archive(
                 ))
                 .and_then(|file| file.into_reader())
                 .map_err(plain_libs::anyhow::Error::msg)?;
-            writer.start_file(entry_name, options)?;
-            std::io::copy(&mut reader, &mut writer)?;
-            continue;
-        }
-        if source.is_dir() {
-            writer.add_directory(format!("{}/", entry_name.trim_end_matches('/')), options)?;
-            continue;
-        }
-        let mut reader = std::fs::File::open(&source)?;
+            &mut photo
+        } else {
+            file = std::fs::File::open(&source)?;
+            &mut file
+        };
         writer.start_file(entry_name, options)?;
-        loop {
-            let read = reader.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            writer.write_all(&buffer[..read])?;
-        }
+        archive_operations::copy(&mut reader, &mut writer, stop, canceled).map_err(plain_libs::anyhow::Error::msg)?;
     }
     let mut file = writer.finish()?;
     file.seek(SeekFrom::Start(0))?;

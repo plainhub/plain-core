@@ -39,13 +39,7 @@ fn response(result: Result<Download, Error>) -> Response {
     let encoded = plain_libs::utils::query::url_encode(&name);
     let disposition = format!("attachment;filename=\"{encoded}\";filename*=utf-8''{encoded}");
     let length = reader.size;
-    let stream = futures_util::stream::try_unfold(reader, |mut reader| async move {
-        reader
-            .read()
-            .await
-            .map(|chunk| chunk.map(|bytes| (plain_libs::axum::body::Bytes::from(bytes), reader)))
-            .map_err(std::io::Error::other)
-    });
+    let stream = reader.into_stream();
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/zip")

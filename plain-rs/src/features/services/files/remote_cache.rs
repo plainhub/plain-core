@@ -13,11 +13,74 @@ use tokio::{
 
 pub const DOWNLOAD_CONCURRENCY: usize = 4;
 
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadAction {
+    #[default]
+    Resume,
+    Pause,
+    Cancel,
+}
+
+#[derive(Clone)]
+pub struct DownloadControl(watch::Sender<DownloadAction>);
+
+impl Default for DownloadControl {
+    fn default() -> Self {
+        Self(watch::channel(DownloadAction::default()).0)
+    }
+}
+
+impl DownloadControl {
+    pub fn set(&self, action: DownloadAction) {
+        self.0.send_if_modified(|current| {
+            if *current == DownloadAction::Cancel || *current == action {
+                return false;
+            }
+            *current = action;
+            true
+        });
+    }
+
+    pub fn canceled(&self) -> bool {
+        *self.0.borrow() == DownloadAction::Cancel
+    }
+
+    pub async fn wait_running(&self) -> Result<(), String> {
+        if *self.0.borrow() == DownloadAction::Pause {
+            let _ = self
+                .0
+                .subscribe()
+                .wait_for(|state| *state != DownloadAction::Pause)
+                .await;
+        }
+        if self.canceled() {
+            Err("Download canceled".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub async fn wait_canceled(&self) {
+        let _ = self
+            .0
+            .subscribe()
+            .wait_for(|state| *state == DownloadAction::Cancel)
+            .await;
+    }
+}
+
 pub struct DownloadSlot<'a> {
+    control: Option<&'a DownloadControl>,
     _permit: tokio::sync::SemaphorePermit<'a>,
 }
 
-impl DownloadSlot<'_> {
+impl<'a> DownloadSlot<'a> {
+    pub fn controlled(mut self, control: &'a DownloadControl) -> Self {
+        self.control = Some(control);
+        self
+    }
+
     pub async fn stage_stream_in<S>(
         self,
         directory: &Path,
@@ -29,8 +92,11 @@ impl DownloadSlot<'_> {
         S: Stream<Item = Result<bytes::Bytes, String>> + Send,
     {
         progress(0, expected);
+        if let Some(control) = self.control {
+            control.wait_running().await?;
+        }
         let mut last = std::time::Instant::now();
-        write_download(directory, Some(expected), stream, |bytes| {
+        write_download(directory, Some(expected), stream, self.control, |bytes| {
             if bytes == expected || last.elapsed() >= Duration::from_millis(150) {
                 progress(bytes, expected);
                 last = std::time::Instant::now();
@@ -151,6 +217,7 @@ impl RemoteCache {
                 response
                     .bytes_stream()
                     .map(|chunk| chunk.map_err(|error| error.to_string())),
+                None,
                 |_| {},
             )
             .await
@@ -167,7 +234,10 @@ impl RemoteCache {
             .acquire()
             .await
             .map_err(|error| error.to_string())?;
-        Ok(DownloadSlot { _permit: permit })
+        Ok(DownloadSlot {
+            _permit: permit,
+            control: None,
+        })
     }
 
     async fn download_with<F, FF, S>(
@@ -196,7 +266,7 @@ impl RemoteCache {
                 }
                 let _permit = self.reserve().await?;
                 let (expected, stream) = fetch().await?;
-                let temporary = write_download(directory, expected, stream, |_| {}).await?;
+                let temporary = write_download(directory, expected, stream, None, |_| {}).await?;
                 temporary
                     .persist_noclobber(&destination)
                     .map_err(|error| error.to_string())?;
@@ -209,6 +279,7 @@ async fn write_download<S>(
     directory: &Path,
     expected: Option<u64>,
     stream: S,
+    control: Option<&DownloadControl>,
     mut progress: impl FnMut(u64),
 ) -> Result<plain_libs::temporary::NamedTempFile, String>
 where
@@ -229,9 +300,15 @@ where
     let mut size = 0u64;
     tokio::pin!(stream);
     loop {
+        if let Some(control) = control {
+            control.wait_running().await?;
+        }
         let chunk = tokio::time::timeout(Duration::from_secs(60), stream.next())
             .await
             .map_err(|_| "Download body timed out")?;
+        if let Some(control) = control {
+            control.wait_running().await?;
+        }
         let Some(chunk) = chunk else { break };
         let chunk = chunk?;
         size = size

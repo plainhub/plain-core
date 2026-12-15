@@ -82,7 +82,7 @@ impl NativeResources {
 
 mod export;
 mod registry;
-pub use export::{DownloadEvent, DownloadFile, ResourceDestination};
+pub use export::{DownloadEvent, DownloadFile, DownloadSource, ResourceDestination};
 pub use registry::{NativeResource, NativeResourceRegistry, ResourceAccessError};
 
 pub const MAX_RESOURCE_READ_BYTES: usize = 64 * 1024;

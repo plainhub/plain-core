@@ -40,18 +40,39 @@ impl PeerResource {
         Ok(resource)
     }
 
-    pub(crate) async fn inspect(
+    pub(crate) async fn export(
+        state: &ServerState,
+        peer_id: &str,
+        source: &crate::native::resources::DownloadSource,
+        slot: plain_rs::features::services::files::remote_cache::DownloadSlot<'_>,
+        directory: &std::path::Path,
+        progress: impl FnMut(u64, u64) + Send,
+    ) -> Result<(plain_libs::temporary::NamedTempFile, Arc<PeerRoute>), String> {
+        let route = route(state, peer_id).await?;
+        let (path, id) = source.link(route.client_id.clone(), &route.url_key)?;
+        let mut url = route.base.join(path).map_err(|error| error.to_string())?;
+        url.query_pairs_mut().append_pair("id", &id);
+        let request = if path == "/fs" {
+            url.query_pairs_mut().append_pair("action", "DOWNLOAD");
+            request(&route, Method::GET, url)
+        } else {
+            // ZIP generation completes before headers; the stream has its own read timeout.
+            request(&route, Method::GET, url).read_timeout(None)
+        };
+        let response = request.send().await.map_err(|error| error.to_string())?;
+        validate(&response, StatusCode::OK)?;
+        let size = response.content_length().ok_or("Resource length missing")?;
+        let file = stage_response(state, &route, response, size, slot, directory, progress).await?;
+        Ok((file, route))
+    }
+
+    async fn inspect(
         state: ServerState,
         peer_id: &str,
         reference: &str,
         thumbnail: Option<Size>,
     ) -> Result<(Self, bool), String> {
-        let route = state
-            .managed_resources
-            .route(&state, peer_id)
-            .await
-            .map_err(request_error)?;
-        route.check_current(&state).map_err(request_error)?;
+        let route = route(&state, peer_id).await?;
         let id = resource_link::seal(
             &Scope::Session(route.client_id.clone()),
             &route.url_key,
@@ -119,13 +140,16 @@ impl PeerResource {
         directory: &std::path::Path,
         progress: impl FnMut(u64, u64) + Send,
     ) -> Result<plain_libs::temporary::NamedTempFile, String> {
-        use futures_util::StreamExt;
-        let stream = self.download().await?.bytes_stream().map(|chunk| {
-            self.check_current()?;
-            chunk.map_err(|error| error.to_string())
-        });
-        slot.stage_stream_in(directory, self.size, stream, progress)
-            .await
+        stage_response(
+            &self.state,
+            &self.route,
+            self.download().await?,
+            self.size,
+            slot,
+            directory,
+            progress,
+        )
+        .await
     }
 
     pub(crate) async fn download(&self) -> Result<http_client::Response, String> {
@@ -190,6 +214,35 @@ impl PeerResource {
             } => result,
         }
     }
+}
+
+async fn route(state: &ServerState, peer_id: &str) -> Result<Arc<PeerRoute>, String> {
+    let route = state
+        .managed_resources
+        .route(state, peer_id)
+        .await
+        .map_err(request_error)?;
+    route.check_current(state).map_err(request_error)?;
+    Ok(route)
+}
+
+async fn stage_response(
+    state: &ServerState,
+    route: &PeerRoute,
+    response: http_client::Response,
+    size: u64,
+    slot: plain_rs::features::services::files::remote_cache::DownloadSlot<'_>,
+    directory: &std::path::Path,
+    progress: impl FnMut(u64, u64) + Send,
+) -> Result<plain_libs::temporary::NamedTempFile, String> {
+    use futures_util::StreamExt;
+    let stream = response.bytes_stream().map(|chunk| {
+        state.native_client_id()?;
+        route.check_current(state).map_err(request_error)?;
+        chunk.map_err(|error| error.to_string())
+    });
+    slot.stage_stream_in(directory, size, stream, progress)
+        .await
 }
 
 fn request(

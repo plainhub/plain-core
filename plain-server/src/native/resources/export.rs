@@ -1,8 +1,14 @@
 use super::{MAX_RESOURCE_READ_BYTES, NativeRequestScope, NativeResources};
+use crate::managed_peers::resource::PeerResource;
+use plain_rs::features::files::resource_link::{
+    self, Resource, ResourcePurpose, ResourceType, Scope,
+};
 use plain_rs::features::services::files::{
+    archive_downloads::{self, ZipFilesRequest},
     content::{self, Content, Options},
     file_tasks::named_directory,
     links,
+    remote_cache::DownloadControl,
 };
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
@@ -14,13 +20,59 @@ pub enum ResourceDestination {
 
 #[derive(serde::Deserialize)]
 pub struct DownloadFile {
-    pub path: String,
+    #[serde(flatten)]
+    pub source: DownloadSource,
     pub name: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadSource {
+    Path(String),
+    Media(String),
+    Directory(String),
+    Archive(ZipFilesRequest),
+}
+
+impl DownloadSource {
+    pub(crate) fn link(
+        &self,
+        client: String,
+        key: &[u8],
+    ) -> Result<(&'static str, String), String> {
+        let scope = Scope::Session(client);
+        let seal = |resource| {
+            resource_link::seal(&scope, key, &resource).map_err(|error| error.to_string())
+        };
+        Ok(match self {
+            Self::Archive(selection) => {
+                let payload =
+                    plain_libs::serde_json::to_vec(selection).map_err(|error| error.to_string())?;
+                (
+                    "/zip/files",
+                    resource_link::encrypt(&scope, ResourcePurpose::ZipFiles, key, &payload)
+                        .map_err(|error| error.to_string())?,
+                )
+            }
+            Self::Directory(path) => ("/zip/dir", seal(Resource::reference(path))?),
+            Self::Path(path) => ("/fs", seal(Resource::reference(path))?),
+            Self::Media(id) => (
+                "/fs",
+                seal(Resource {
+                    r#type: ResourceType::Media,
+                    id: id.clone(),
+                })?,
+            ),
+        })
+    }
 }
 
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DownloadEvent {
+    Ready {
+        id: u32,
+    },
     Progress {
         index: usize,
         bytes: u64,
@@ -43,33 +95,55 @@ impl NativeResources {
         peer_id: Option<&str>,
         directory: &str,
         files: Vec<DownloadFile>,
+        control: &DownloadControl,
         emit: impl Fn(DownloadEvent) + Sync,
     ) {
         use futures_util::StreamExt;
         use plain_rs::features::services::files::remote_cache::DOWNLOAD_CONCURRENCY;
 
         let emit = &emit;
-        futures_util::stream::iter(files.into_iter().enumerate())
-            .for_each_concurrent(DOWNLOAD_CONCURRENCY, |(index, file)| async move {
+        let concurrency = if files
+            .iter()
+            .any(|file| matches!(file.source, DownloadSource::Directory(_)))
+        {
+            1
+        } else {
+            DOWNLOAD_CONCURRENCY
+        };
+        let work = futures_util::stream::iter(files.into_iter().enumerate()).for_each_concurrent(
+            concurrency,
+            |(index, file)| async move {
                 let destination = ResourceDestination::Directory {
                     directory: directory.into(),
                     name: file.name,
                 };
                 let result = self
-                    .export(scope, peer_id, &file.path, destination, |bytes, total| {
-                        emit(DownloadEvent::Progress {
-                            index,
-                            bytes,
-                            total,
-                        });
-                    })
+                    .export_source(
+                        scope,
+                        peer_id,
+                        &file.source,
+                        destination,
+                        control,
+                        |bytes, total| {
+                            emit(DownloadEvent::Progress {
+                                index,
+                                bytes,
+                                total,
+                            });
+                        },
+                    )
                     .await;
                 emit(match result {
                     Ok(path) => DownloadEvent::Saved { index, path },
                     Err(error) => DownloadEvent::Failed { index, error },
                 });
-            })
-            .await;
+            },
+        );
+        tokio::select! {
+            biased;
+            _ = control.wait_canceled() => (),
+            _ = work => (),
+        }
     }
 
     pub async fn export(
@@ -78,6 +152,26 @@ impl NativeResources {
         peer_id: Option<&str>,
         reference: &str,
         destination: ResourceDestination,
+        progress: impl FnMut(u64, u64) + Send,
+    ) -> Result<String, String> {
+        self.export_source(
+            scope,
+            peer_id,
+            &DownloadSource::Path(reference.into()),
+            destination,
+            &DownloadControl::default(),
+            progress,
+        )
+        .await
+    }
+
+    async fn export_source(
+        &self,
+        scope: &NativeRequestScope,
+        peer_id: Option<&str>,
+        source: &DownloadSource,
+        destination: ResourceDestination,
+        control: &DownloadControl,
         progress: impl FnMut(u64, u64) + Send,
     ) -> Result<String, String> {
         let (path, overwrite) = match destination {
@@ -95,7 +189,8 @@ impl NativeResources {
         let directory = path.parent().ok_or("Destination directory required")?;
         let mut stop = self.state.stop.clone();
         let prepare = async {
-            let slot = self.state.remote_cache.reserve().await?;
+            control.wait_running().await?;
+            let slot = self.state.remote_cache.reserve().await?.controlled(control);
             self.state.native_client_id()?;
             self.state
                 .file_platform
@@ -108,21 +203,41 @@ impl NativeResources {
             {
                 return Err("Regular destination file required".into());
             }
+            control.wait_running().await?;
             if let Some(peer_id) = peer_id {
-                let (peer, _) = crate::managed_peers::resource::PeerResource::inspect(
-                    self.state.clone(),
-                    peer_id,
-                    reference,
-                    None,
-                )
-                .await?;
-                let file = peer.stage(slot, directory, progress).await?;
-                peer.check_current()?;
-                return Ok((Some(file), Some(peer)));
+                let (file, route) =
+                    PeerResource::export(&self.state, peer_id, source, slot, directory, progress)
+                        .await?;
+                return Ok((Some(file), Some(route)));
             }
-            let source = links::resolve_native_reference(&self.state, reference)
-                .await
-                .map_err(|error| error.to_string())?;
+            let source = if let DownloadSource::Path(reference) = source {
+                links::resolve_native_reference(&self.state, reference)
+                    .await
+                    .map_err(|error| error.to_string())?
+            } else {
+                let token = self.state.native_url_token()?;
+                let key = plain_rs::features::sessions::token_key(&token)
+                    .map_err(|error| error.to_string())?;
+                let (_, id) = source.link(self.state.native_client_id()?, &key)?;
+                if matches!(source, DownloadSource::Media(_)) {
+                    links::resolve(&self.state, &id, content::Action::Download, None)
+                        .await
+                        .map_err(|error| error.to_string())?
+                } else {
+                    let archive = match source {
+                        DownloadSource::Directory(_) => {
+                            archive_downloads::directory(&self.state, &id).await
+                        }
+                        _ => archive_downloads::files(&self.state, &id).await,
+                    }
+                    .map_err(|error| format!("Archive unavailable: {error:?}"))?;
+                    let reader = archive.reader;
+                    return slot
+                        .stage_stream_in(directory, reader.size, reader.into_stream(), progress)
+                        .await
+                        .map(|file| (Some(file), None));
+                }
+            };
             let content = content::read(
                 &self.state,
                 source,
@@ -185,7 +300,7 @@ impl NativeResources {
             biased;
             _ = scope.wait_closed() => return Err("resource owner closed".into()),
             _ = stop.wait_for(|stopped| *stopped) => return Err("Rust core stopped".into()),
-            result = prepare => result?,
+            result = async { let result = prepare.await?; control.wait_running().await?; Ok::<_,String>(result) } => result?,
         };
         self.state.native_client_id()?;
         if scope.is_closed() {
@@ -196,6 +311,7 @@ impl NativeResources {
         };
         let state = self.state.clone();
         let scope = scope.clone();
+        let control = control.clone();
         tokio::task::spawn_blocking(move || {
             loop {
                 state.native_client_id()?;
@@ -203,7 +319,8 @@ impl NativeResources {
                     return Err("resource owner closed".into());
                 }
                 if let Some(peer) = &peer {
-                    peer.check_current()?;
+                    peer.check_current(&state)
+                        .map_err(crate::managed_peers::request_error)?;
                 }
                 let destination = if overwrite {
                     path.clone()
@@ -211,6 +328,9 @@ impl NativeResources {
                     plain_libs::utils::unique_path::unique_sibling(&path)
                         .map_err(|error| error.to_string())?
                 };
+                if control.canceled() {
+                    return Err("Download canceled".into());
+                }
                 let result = if overwrite {
                     temporary.persist(&destination)
                 } else {

@@ -27,9 +27,9 @@ pub struct Download {
     pub name: String,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, serde::Serialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct ZipFilesRequest {
+pub struct ZipFilesRequest {
     r#type: String,
     query: String,
     id: String,

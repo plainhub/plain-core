@@ -1,5 +1,5 @@
 use super::*;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 
 #[tokio::test]
 async fn streamed_archives_preserve_many_entries_and_repeated_source_bytes() {
@@ -70,6 +70,8 @@ fn malformed_names_fail_before_sources_are_read_or_staging_is_created() {
                 (missing, name.into()),
             ],
             None,
+            &watch::channel(false).1,
+            &Default::default(),
         )
         .err()
         .unwrap();
