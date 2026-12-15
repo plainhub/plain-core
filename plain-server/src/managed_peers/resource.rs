@@ -1,8 +1,8 @@
-use plain_rs::features::access_error::AccessErrorCode;
 use super::request_error;
 use crate::{native::resources::MAX_RESOURCE_RESPONSE_BYTES, server::ServerState};
 use plain_libs::axum::http::{Method, StatusCode, header};
 use plain_libs::protocols::http_client;
+use plain_rs::features::access_error::AccessErrorCode;
 use plain_rs::features::services::peers::managed_resources::PeerRoute;
 use plain_rs::features::{
     files::resource_link::{self, Resource, Scope},
@@ -28,6 +28,24 @@ impl PeerResource {
         reference: &str,
         thumbnail: Option<Size>,
     ) -> Result<Self, String> {
+        let (mut resource, range_supported) =
+            Self::inspect(state, peer_id, reference, thumbnail).await?;
+        let size = resource.size;
+        if !range_supported && size <= MAX_RESOURCE_RESPONSE_BYTES {
+            let slot = resource.state.remote_cache.reserve().await?;
+            let directory = resource.state.cache.root().join("native_resources");
+            let temporary = resource.stage(slot, &directory, |_, _| {}).await?;
+            resource.prepared = Some(temporary.into_temp_path());
+        }
+        Ok(resource)
+    }
+
+    pub(crate) async fn inspect(
+        state: ServerState,
+        peer_id: &str,
+        reference: &str,
+        thumbnail: Option<Size>,
+    ) -> Result<(Self, bool), String> {
         let route = state
             .managed_resources
             .route(&state, peer_id)
@@ -77,38 +95,37 @@ impl PeerResource {
             .get(header::ACCEPT_RANGES)
             .is_some_and(|value| value == "bytes");
         route.check_current(&state).map_err(request_error)?;
-        let mut resource = Self {
-            state,
-            route,
-            url,
-            size,
-            mime,
-            prepared: None,
-        };
-        if !range_supported && size <= MAX_RESOURCE_RESPONSE_BYTES {
-            use futures_util::StreamExt;
-            let response = resource.download().await?;
-            let stream = response.bytes_stream().map(|chunk| {
-                resource.check_current()?;
-                chunk.map_err(|error| error.to_string())
-            });
-            let temporary = resource
-                .state
-                .remote_cache
-                .stage_stream_in(
-                    &resource.state.cache.root().join("native_resources"),
-                    size,
-                    stream,
-                )
-                .await?;
-            resource.prepared = Some(temporary.into_temp_path());
-        }
-        Ok(resource)
+        Ok((
+            Self {
+                state,
+                route,
+                url,
+                size,
+                mime,
+                prepared: None,
+            },
+            range_supported,
+        ))
     }
 
     pub(crate) fn check_current(&self) -> Result<(), String> {
         self.state.native_client_id()?;
         self.route.check_current(&self.state).map_err(request_error)
+    }
+
+    pub(crate) async fn stage(
+        &self,
+        slot: plain_rs::features::services::files::remote_cache::DownloadSlot<'_>,
+        directory: &std::path::Path,
+        progress: impl FnMut(u64, u64) + Send,
+    ) -> Result<plain_libs::temporary::NamedTempFile, String> {
+        use futures_util::StreamExt;
+        let stream = self.download().await?.bytes_stream().map(|chunk| {
+            self.check_current()?;
+            chunk.map_err(|error| error.to_string())
+        });
+        slot.stage_stream_in(directory, self.size, stream, progress)
+            .await
     }
 
     pub(crate) async fn download(&self) -> Result<http_client::Response, String> {

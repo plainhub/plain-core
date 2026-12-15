@@ -11,6 +11,35 @@ use tokio::{
     sync::{Semaphore, watch},
 };
 
+pub const DOWNLOAD_CONCURRENCY: usize = 4;
+
+pub struct DownloadSlot<'a> {
+    _permit: tokio::sync::SemaphorePermit<'a>,
+}
+
+impl DownloadSlot<'_> {
+    pub async fn stage_stream_in<S>(
+        self,
+        directory: &Path,
+        expected: u64,
+        stream: S,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<plain_libs::temporary::NamedTempFile, String>
+    where
+        S: Stream<Item = Result<bytes::Bytes, String>> + Send,
+    {
+        progress(0, expected);
+        let mut last = std::time::Instant::now();
+        write_download(directory, Some(expected), stream, |bytes| {
+            if bytes == expected || last.elapsed() >= Duration::from_millis(150) {
+                progress(bytes, expected);
+                last = std::time::Instant::now();
+            }
+        })
+        .await
+    }
+}
+
 pub struct RemoteCache {
     cache: PathBuf,
     client: OnceLock<Result<http_client::Client, String>>,
@@ -25,7 +54,7 @@ impl RemoteCache {
             client: OnceLock::new(),
             verified_client: OnceLock::new(),
             locks: plain_libs::utils::keyed_locks::KeyedLocks::new(),
-            permits: Semaphore::new(4),
+            permits: Semaphore::new(DOWNLOAD_CONCURRENCY),
         }
     }
     fn directory(&self) -> PathBuf {
@@ -94,11 +123,7 @@ impl RemoteCache {
         }
         let url = url(raw)?;
         let work = async {
-            let _permit = self
-                .permits
-                .acquire()
-                .await
-                .map_err(|error| error.to_string())?;
+            let _permit = self.reserve().await?;
             let client = self
                 .verified_client
                 .get_or_init(|| {
@@ -126,6 +151,7 @@ impl RemoteCache {
                 response
                     .bytes_stream()
                     .map(|chunk| chunk.map_err(|error| error.to_string())),
+                |_| {},
             )
             .await
         };
@@ -135,21 +161,13 @@ impl RemoteCache {
             result = work => result,
         }
     }
-    pub async fn stage_stream_in<S>(
-        &self,
-        directory: &Path,
-        expected: u64,
-        stream: S,
-    ) -> Result<plain_libs::temporary::NamedTempFile, String>
-    where
-        S: Stream<Item = Result<bytes::Bytes, String>> + Send,
-    {
-        let _permit = self
+    pub async fn reserve(&self) -> Result<DownloadSlot<'_>, String> {
+        let permit = self
             .permits
             .acquire()
             .await
             .map_err(|error| error.to_string())?;
-        write_download(directory, Some(expected), stream).await
+        Ok(DownloadSlot { _permit: permit })
     }
 
     async fn download_with<F, FF, S>(
@@ -176,13 +194,9 @@ impl RemoteCache {
                 {
                     return Ok(destination.to_string_lossy().into_owned());
                 }
-                let _permit = self
-                    .permits
-                    .acquire()
-                    .await
-                    .map_err(|error| error.to_string())?;
+                let _permit = self.reserve().await?;
                 let (expected, stream) = fetch().await?;
-                let temporary = write_download(directory, expected, stream).await?;
+                let temporary = write_download(directory, expected, stream, |_| {}).await?;
                 temporary
                     .persist_noclobber(&destination)
                     .map_err(|error| error.to_string())?;
@@ -195,6 +209,7 @@ async fn write_download<S>(
     directory: &Path,
     expected: Option<u64>,
     stream: S,
+    mut progress: impl FnMut(u64),
 ) -> Result<plain_libs::temporary::NamedTempFile, String>
 where
     S: Stream<Item = Result<bytes::Bytes, String>> + Send,
@@ -229,6 +244,7 @@ where
             .write_all(&chunk)
             .await
             .map_err(|error| error.to_string())?;
+        progress(size);
     }
     if expected.is_some_and(|expected| size != expected) {
         return Err("Download ended before declared length".into());

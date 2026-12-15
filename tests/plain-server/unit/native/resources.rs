@@ -130,6 +130,7 @@ async fn native_export_replaces_only_the_selected_local_destination() {
             None,
             source.to_str().unwrap(),
             ResourceDestination::File(destination.clone()),
+            |_, _| {},
         )
         .await
         .unwrap();
@@ -177,6 +178,7 @@ async fn native_archive_entries_use_the_existing_content_materializer_for_previe
             None,
             &reference,
             ResourceDestination::File(destination.clone()),
+            |_, _| {},
         )
         .await
         .unwrap();
@@ -200,6 +202,7 @@ async fn native_export_to_the_same_inode_does_not_replace_its_identity() {
             None,
             source.to_str().unwrap(),
             ResourceDestination::File(alias.clone()),
+            |_, _| {},
         )
         .await
         .unwrap();
@@ -226,5 +229,77 @@ async fn resource_preparation_is_bounded_before_metadata_or_thumbnail_work() {
     scope.close();
     assert!(open.await.is_err());
     drop(permits);
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn queued_exports_wait_before_contacting_the_peer() {
+    let root = plain_libs::temporary::tempdir().unwrap();
+    let core = ContentServer::open(root.path()).unwrap();
+    let files = plain_libs::temporary::tempdir().unwrap();
+    let resources = core.native_resources().unwrap();
+    let scope = NativeRequestScope::default();
+    let mut occupied = Vec::new();
+    for _ in 0..4 {
+        occupied.push(resources.state.remote_cache.reserve().await.unwrap());
+    }
+    let mut export = Box::pin(resources.export(
+        &scope,
+        Some("missing-peer"),
+        "/fixture.bin",
+        ResourceDestination::File(files.path().join("out.bin")),
+        |_, _| {},
+    ));
+    tokio::select! {
+        biased;
+        result = &mut export => panic!("peer resolved before admission: {result:?}"),
+        _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+    }
+    scope.close();
+    assert_eq!(export.await.unwrap_err(), "resource owner closed");
+    drop(occupied);
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn batch_downloads_finish_each_file_once_and_continue_after_a_failure() {
+    let root = plain_libs::temporary::tempdir().unwrap();
+    let core = ContentServer::open(root.path()).unwrap();
+    let files = plain_libs::temporary::tempdir().unwrap();
+    let source = files.path().join("source.bin");
+    std::fs::write(&source, b"fixture").unwrap();
+    let events = Mutex::new(Vec::new());
+    let batch = (0..200).map(|index| DownloadFile {
+        path: source.to_string_lossy().into_owned(),
+        name: if index == 7 { "../invalid".into() } else { format!("{index}.bin") },
+    }).collect();
+    core.native_resources().unwrap().export_batch(
+        &NativeRequestScope::default(), None, files.path().to_str().unwrap(), batch,
+        |event| events.lock().unwrap().push(event),
+    ).await;
+    let mut active = std::collections::HashSet::new();
+    let mut finished = std::collections::HashSet::new();
+    for event in events.into_inner().unwrap() {
+        match event {
+            DownloadEvent::Progress { index, bytes, total } => {
+                assert_eq!(total, 7);
+                if bytes == 0 {
+                    assert!(active.insert(index));
+                    assert!(active.len() <= 4);
+                }
+            }
+            DownloadEvent::Saved { index, path } => {
+                assert!(active.remove(&index));
+                assert!(finished.insert(index));
+                assert_eq!(std::fs::read(path).unwrap(), b"fixture");
+            }
+            DownloadEvent::Failed { index, .. } => {
+                assert_eq!(index, 7);
+                assert!(finished.insert(index));
+            }
+        }
+    }
+    assert!(active.is_empty());
+    assert_eq!(finished.len(), 200);
     core.stop_core().await;
 }

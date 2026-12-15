@@ -49,7 +49,7 @@ impl NativeResources {
                     let bytes = bytes.map_err(|error| error.to_string())?.ok_or("resource unavailable")?;
                     if bytes.len() as u64 > MAX_RESOURCE_RESPONSE_BYTES { return Err("resource response exceeds limit".into()); }
                     let mime = content::thumbnail_mime(&bytes).to_owned();
-                    let file = self.state.remote_cache.stage_stream_in(&self.state.cache.root().join("native_resources"), bytes.len() as u64, futures_util::stream::once(async move { Ok(bytes) })).await?;
+                    let file = self.state.remote_cache.reserve().await?.stage_stream_in(&self.state.cache.root().join("native_resources"), bytes.len() as u64, futures_util::stream::once(async move { Ok(bytes) }), |_, _| {}).await?;
                     registry.open_staged(scope, file, name, mime, Some(self.state.stop.clone())).await
                 } else {
                     registry.open_content(scope, content, Some(self.state.stop.clone())).await
@@ -82,7 +82,7 @@ impl NativeResources {
 
 mod export;
 mod registry;
-pub use export::ResourceDestination;
+pub use export::{DownloadEvent, DownloadFile, ResourceDestination};
 pub use registry::{NativeResource, NativeResourceRegistry, ResourceAccessError};
 
 pub const MAX_RESOURCE_READ_BYTES: usize = 64 * 1024;

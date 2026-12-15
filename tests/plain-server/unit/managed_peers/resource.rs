@@ -178,6 +178,7 @@ async fn peer_exports_stream_large_files_to_local_collision_safe_destinations() 
     let occupied = destination.join("large.bin");
     std::fs::write(&occupied, b"existing file").unwrap();
     let scope = NativeRequestScope::default();
+    let mut samples = Vec::new();
     let path = fixture
         .local
         .native_resources()
@@ -190,9 +191,14 @@ async fn peer_exports_stream_large_files_to_local_collision_safe_destinations() 
                 directory: destination.to_string_lossy().into_owned(),
                 name: "large.bin".into(),
             },
+            |bytes, total| samples.push((bytes, total)),
         )
         .await
         .unwrap();
+    let length = std::fs::metadata(&source).unwrap().len();
+    assert_eq!(samples.first(), Some(&(0, length)));
+    assert_eq!(samples.last(), Some(&(length, length)));
+    assert!(samples.windows(2).all(|pair| pair[0].0 < pair[1].0));
     assert_ne!(std::path::Path::new(&path), occupied);
     assert_eq!(std::fs::read(&occupied).unwrap(), b"existing file");
     assert!(std::fs::metadata(&path).unwrap().len() > MAX_RESOURCE_RESPONSE_BYTES);
@@ -221,7 +227,8 @@ async fn peer_exports_stream_large_files_to_local_collision_safe_destinations() 
                 &scope,
                 Some(fixture.peer.id.as_str()),
                 source.to_str().unwrap(),
-                ResourceDestination::File(destination.join("canceled.bin"))
+                ResourceDestination::File(destination.join("canceled.bin")),
+                |_, _| {},
             )
             .await
             .is_err()

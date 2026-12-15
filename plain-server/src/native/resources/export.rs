@@ -1,5 +1,4 @@
 use super::{MAX_RESOURCE_READ_BYTES, NativeRequestScope, NativeResources};
-use futures_util::StreamExt;
 use plain_rs::features::services::files::{
     content::{self, Content, Options},
     file_tasks::named_directory,
@@ -13,13 +12,73 @@ pub enum ResourceDestination {
     File(PathBuf),
 }
 
+#[derive(serde::Deserialize)]
+pub struct DownloadFile {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DownloadEvent {
+    Progress {
+        index: usize,
+        bytes: u64,
+        total: u64,
+    },
+    Saved {
+        index: usize,
+        path: String,
+    },
+    Failed {
+        index: usize,
+        error: String,
+    },
+}
+
 impl NativeResources {
+    pub async fn export_batch(
+        &self,
+        scope: &NativeRequestScope,
+        peer_id: Option<&str>,
+        directory: &str,
+        files: Vec<DownloadFile>,
+        emit: impl Fn(DownloadEvent) + Sync,
+    ) {
+        use futures_util::StreamExt;
+        use plain_rs::features::services::files::remote_cache::DOWNLOAD_CONCURRENCY;
+
+        let emit = &emit;
+        futures_util::stream::iter(files.into_iter().enumerate())
+            .for_each_concurrent(DOWNLOAD_CONCURRENCY, |(index, file)| async move {
+                let destination = ResourceDestination::Directory {
+                    directory: directory.into(),
+                    name: file.name,
+                };
+                let result = self
+                    .export(scope, peer_id, &file.path, destination, |bytes, total| {
+                        emit(DownloadEvent::Progress {
+                            index,
+                            bytes,
+                            total,
+                        });
+                    })
+                    .await;
+                emit(match result {
+                    Ok(path) => DownloadEvent::Saved { index, path },
+                    Err(error) => DownloadEvent::Failed { index, error },
+                });
+            })
+            .await;
+    }
+
     pub async fn export(
         &self,
         scope: &NativeRequestScope,
         peer_id: Option<&str>,
         reference: &str,
         destination: ResourceDestination,
+        progress: impl FnMut(u64, u64) + Send,
     ) -> Result<String, String> {
         let (path, overwrite) = match destination {
             ResourceDestination::Directory { directory, name } => (
@@ -36,6 +95,7 @@ impl NativeResources {
         let directory = path.parent().ok_or("Destination directory required")?;
         let mut stop = self.state.stop.clone();
         let prepare = async {
+            let slot = self.state.remote_cache.reserve().await?;
             self.state.native_client_id()?;
             self.state
                 .file_platform
@@ -49,30 +109,20 @@ impl NativeResources {
                 return Err("Regular destination file required".into());
             }
             if let Some(peer_id) = peer_id {
-                let peer = crate::managed_peers::resource::PeerResource::open(
+                let (peer, _) = crate::managed_peers::resource::PeerResource::inspect(
                     self.state.clone(),
                     peer_id,
                     reference,
                     None,
                 )
                 .await?;
-                let response = peer.download().await?;
-                let stream = response.bytes_stream().map(|chunk| {
-                    peer.check_current()?;
-                    chunk.map_err(|error| error.to_string())
-                });
-                let file = self
-                    .state
-                    .remote_cache
-                    .stage_stream_in(directory, peer.size, stream)
-                    .await?;
+                let file = peer.stage(slot, directory, progress).await?;
                 peer.check_current()?;
                 return Ok((Some(file), Some(peer)));
             }
-            let source =
-                links::resolve_native_reference(&self.state, reference)
-                    .await
-                    .map_err(|error| error.to_string())?;
+            let source = links::resolve_native_reference(&self.state, reference)
+                .await
+                .map_err(|error| error.to_string())?;
             let content = content::read(
                 &self.state,
                 source,
@@ -127,9 +177,7 @@ impl NativeResources {
                     )))
                 },
             );
-            self.state
-                .remote_cache
-                .stage_stream_in(directory, size, stream)
+            slot.stage_stream_in(directory, size, stream, progress)
                 .await
                 .map(|file| (Some(file), None))
         };
