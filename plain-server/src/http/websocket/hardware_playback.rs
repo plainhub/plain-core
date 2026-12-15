@@ -11,6 +11,10 @@ use std::{
     slice,
 };
 
+#[cfg(all(debug_assertions, feature = "speaker-waveform-test"))]
+#[path = "../../../../scripts/speaker/waveform.rs"]
+mod waveform;
+
 type Builder = c_void;
 type Stream = c_void;
 type DataCallback = unsafe extern "C" fn(*mut Stream, *mut c_void, *mut c_void, c_int) -> c_int;
@@ -70,12 +74,16 @@ unsafe extern "C" fn render(
         };
         let buffer = unsafe { &*context.cast::<PlaybackBuffer>() };
         buffer.render(output);
+        #[cfg(all(debug_assertions, feature = "speaker-waveform-test"))]
+        waveform::observe(output);
     }
     CALLBACK_CONTINUE
 }
 
 impl Output {
     pub(super) fn open() -> Result<Self> {
+        #[cfg(all(debug_assertions, feature = "speaker-waveform-test"))]
+        waveform::init();
         let mut builder = ptr::null_mut();
         let mut stream = ptr::null_mut();
         let mut buffer = Box::new(PlaybackBuffer::new());

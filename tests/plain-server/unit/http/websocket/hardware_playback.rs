@@ -86,3 +86,17 @@ fn mi9_callbacks_preserve_every_frame_across_packet_boundaries_and_contention() 
         assert_eq!(queue.lock().unwrap().frames.capacity(), CAPACITY_FRAMES);
     }
 }
+
+#[test]
+fn wrapped_queue_copies_both_slices_before_padding_an_underrun() {
+    let mut buffer = PlaybackBuffer::new();
+    buffer.enqueue(&[1, 0, 2, 0].repeat(CAPACITY_FRAMES));
+    buffer.render(&mut vec![0; (CAPACITY_FRAMES - 17) * PCM_CHANNELS]);
+    buffer.enqueue(&[3, 0, 4, 0].repeat(45));
+    let mut output = [9; 96 * PCM_CHANNELS];
+    buffer.render(&mut output);
+    assert!(output[..34].chunks_exact(2).all(|p| p == [1, 2]));
+    assert!(output[34..124].chunks_exact(2).all(|p| p == [3, 4]));
+    assert!(output[124..].iter().all(|&s| s == 0));
+    assert_eq!(buffer.stats(), (1, 0));
+}

@@ -6,6 +6,7 @@ rust-version = "1.100.1"
 description = "Shared Plain GraphQL, HTTP and native transport adapters"
 
 [features]
+speaker-waveform-test = []
 "default" = ["core", "http_transport", "media"]
 "media" = ["plain-rs/runtime-media"]
 "http_transport" = ["plain-libs/http-client", "plain-libs/https", "tokio/net", "tokio/rt", "tokio/sync", "tokio/time", "plain-rs/tls"]

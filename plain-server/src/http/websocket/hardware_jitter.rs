@@ -33,11 +33,10 @@ impl PlaybackBuffer {
             return;
         };
         // Keep playing queued audio while the network thread is writing the next packet.
-        if let Ok(mut incoming) = self.incoming.try_lock() {
-            let overflow =
-                (ready.frames.len() + incoming.frames.len()).saturating_sub(CAPACITY_FRAMES);
-            ready.frames.drain(..overflow);
-            ready.dropped_frames += overflow as u64 + std::mem::take(&mut incoming.dropped_frames);
+        if let Ok(mut incoming) = self.incoming.try_lock()
+            && !incoming.frames.is_empty()
+        {
+            ready.make_room(incoming.frames.len());
             ready.frames.append(&mut incoming.frames);
         }
         ready.render(output);
@@ -69,48 +68,49 @@ impl JitterBuffer {
         }
     }
 
-    pub(super) fn push(&mut self, bytes: &[u8]) {
-        debug_assert!(bytes.len().is_multiple_of(PCM_FRAME_BYTES));
-        let frames = bytes.len() / PCM_FRAME_BYTES;
-        let skipped = frames.saturating_sub(CAPACITY_FRAMES);
-        let bytes = &bytes[skipped * PCM_FRAME_BYTES..];
-        let overflow =
-            (self.frames.len() + bytes.len() / PCM_FRAME_BYTES).saturating_sub(CAPACITY_FRAMES);
-        self.dropped_frames += (overflow + skipped) as u64;
+    fn make_room(&mut self, count: usize) {
+        let overflow = (self.frames.len() + count).saturating_sub(CAPACITY_FRAMES);
         self.frames.drain(..overflow);
-        self.frames
-            .extend(bytes.chunks_exact(PCM_FRAME_BYTES).map(|frame| {
-                [
-                    i16::from_le_bytes([frame[0], frame[1]]),
-                    i16::from_le_bytes([frame[2], frame[3]]),
-                ]
-            }));
+        self.dropped_frames += overflow as u64;
+    }
+
+    pub(super) fn push(&mut self, bytes: &[u8]) {
+        let (frames, tail) = bytes.as_chunks::<PCM_FRAME_BYTES>();
+        debug_assert!(tail.is_empty());
+        let skipped = frames.len().saturating_sub(CAPACITY_FRAMES);
+        self.dropped_frames += skipped as u64;
+        self.make_room(frames.len() - skipped);
+        self.frames.extend(
+            frames[skipped..]
+                .iter()
+                .map(|&[a, b, c, d]| [i16::from_le_bytes([a, b]), i16::from_le_bytes([c, d])]),
+        );
     }
 
     pub(super) fn render(&mut self, output: &mut [i16]) {
         debug_assert!(output.len().is_multiple_of(PCM_CHANNELS));
-        let output_frames = output.len() / PCM_CHANNELS;
-        if !self.playing {
-            let preroll = if self.underruns == 0 {
-                START_FRAMES
-            } else {
-                RECOVERY_FRAMES
-            };
-            if self.frames.len() < preroll.max(output_frames) {
-                output.fill(0);
-                return;
-            }
+        let (mut remaining, _) = output.as_chunks_mut::<PCM_CHANNELS>();
+        let output_frames = remaining.len();
+        let preroll = if self.underruns == 0 {
+            START_FRAMES
+        } else {
+            RECOVERY_FRAMES
+        };
+        if !self.playing && self.frames.len() < preroll.max(output_frames) {
+            output.fill(0);
+            return;
         }
 
-        let count = output_frames.min(self.frames.len());
-        for (out, frame) in output
-            .chunks_exact_mut(PCM_CHANNELS)
-            .zip(self.frames.drain(..count))
-        {
-            out.copy_from_slice(&frame);
+        let (first, second) = self.frames.as_slices();
+        for slice in [first, second] {
+            let count = remaining.len().min(slice.len());
+            let (dest, rest) = remaining.split_at_mut(count);
+            dest.copy_from_slice(&slice[..count]);
+            remaining = rest;
         }
-        output[count * PCM_CHANNELS..].fill(0);
-        self.playing = count == output_frames;
+        self.frames.drain(..output_frames - remaining.len());
+        remaining.fill([0; PCM_CHANNELS]);
+        self.playing = remaining.is_empty();
         if !self.playing {
             self.underruns += 1;
         }
