@@ -2,14 +2,13 @@
 // receiving task. AAudio pulls frames from a bounded shared buffer.
 use super::{
     PCM_CHANNELS,
-    jitter::{JitterBuffer, SAMPLE_RATE},
+    jitter::{PlaybackBuffer, SAMPLE_RATE},
 };
 use plain_libs::anyhow::{Result, anyhow, ensure};
 use std::{
     ffi::{c_int, c_void},
     ptr::{self, NonNull},
     slice,
-    sync::Mutex,
 };
 
 type Builder = c_void;
@@ -47,7 +46,7 @@ const CALLBACK_CONTINUE: c_int = 0;
 
 pub(super) struct Output {
     stream: NonNull<Stream>,
-    buffer: Box<Mutex<JitterBuffer>>,
+    buffer: Box<PlaybackBuffer>,
 }
 
 // AAudio streams can move between threads; only the owning task calls them.
@@ -69,13 +68,8 @@ unsafe extern "C" fn render(
         let output = unsafe {
             slice::from_raw_parts_mut(audio.cast::<i16>(), frames as usize * PCM_CHANNELS)
         };
-        let buffer = unsafe { &*context.cast::<Mutex<JitterBuffer>>() };
-        if let Ok(mut buffer) = buffer.try_lock() {
-            buffer.render(output);
-        } else {
-            // Never block the real-time audio callback on the network task.
-            output.fill(0);
-        }
+        let buffer = unsafe { &*context.cast::<PlaybackBuffer>() };
+        buffer.render(output);
     }
     CALLBACK_CONTINUE
 }
@@ -84,7 +78,7 @@ impl Output {
     pub(super) fn open() -> Result<Self> {
         let mut builder = ptr::null_mut();
         let mut stream = ptr::null_mut();
-        let mut buffer = Box::new(Mutex::new(JitterBuffer::new()));
+        let mut buffer = Box::new(PlaybackBuffer::new());
         unsafe {
             check(AAudio_createStreamBuilder(&mut builder))?;
             ensure!(!builder.is_null(), "Android speaker unavailable");
@@ -95,7 +89,7 @@ impl Output {
             AAudioStreamBuilder_setDataCallback(
                 builder,
                 render,
-                (&mut *buffer as *mut Mutex<JitterBuffer>).cast(),
+                (&mut *buffer as *mut PlaybackBuffer).cast(),
             );
             let result = AAudioStreamBuilder_openStream(builder, &mut stream);
             AAudioStreamBuilder_delete(builder);
@@ -121,9 +115,7 @@ impl Output {
     }
 
     pub(super) fn enqueue(&mut self, bytes: &[u8]) {
-        if let Ok(mut buffer) = self.buffer.lock() {
-            buffer.push(bytes);
-        }
+        self.buffer.enqueue(bytes);
     }
 }
 
@@ -134,12 +126,7 @@ impl Drop for Output {
             AAudioStream_requestFlush(self.stream.as_ptr());
             AAudioStream_close(self.stream.as_ptr());
         }
-        if let Ok(buffer) = self.buffer.lock() {
-            log::debug!(
-                "Speaker buffer: underruns={}, dropped_frames={}",
-                buffer.underruns,
-                buffer.dropped_frames
-            );
-        }
+        let (underruns, dropped_frames) = self.buffer.stats();
+        log::debug!("Speaker buffer: underruns={underruns}, dropped_frames={dropped_frames}");
     }
 }

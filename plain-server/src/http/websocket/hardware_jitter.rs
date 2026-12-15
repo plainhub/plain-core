@@ -1,5 +1,5 @@
 use super::{PCM_CHANNELS, PCM_FRAME_BYTES};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Mutex};
 
 pub(super) const SAMPLE_RATE: i32 = 48_000;
 
@@ -8,7 +8,51 @@ const START_FRAMES: usize = 2_880; // 60 ms
 const RECOVERY_FRAMES: usize = 5_760; // 120 ms after an actual underrun
 const CAPACITY_FRAMES: usize = 36_000; // 750 ms maximum queued audio
 
-pub(super) struct JitterBuffer {
+pub(super) struct PlaybackBuffer {
+    incoming: Mutex<JitterBuffer>,
+    ready: Mutex<JitterBuffer>,
+}
+
+impl PlaybackBuffer {
+    pub(super) fn new() -> Self {
+        Self {
+            incoming: Mutex::new(JitterBuffer::new()),
+            ready: Mutex::new(JitterBuffer::new()),
+        }
+    }
+
+    pub(super) fn enqueue(&self, bytes: &[u8]) {
+        if let Ok(mut incoming) = self.incoming.lock() {
+            incoming.push(bytes);
+        }
+    }
+
+    pub(super) fn render(&self, output: &mut [i16]) {
+        let Ok(mut ready) = self.ready.try_lock() else {
+            output.fill(0);
+            return;
+        };
+        // Keep playing queued audio while the network thread is writing the next packet.
+        if let Ok(mut incoming) = self.incoming.try_lock() {
+            let overflow =
+                (ready.frames.len() + incoming.frames.len()).saturating_sub(CAPACITY_FRAMES);
+            ready.frames.drain(..overflow);
+            ready.dropped_frames += overflow as u64 + std::mem::take(&mut incoming.dropped_frames);
+            ready.frames.append(&mut incoming.frames);
+        }
+        ready.render(output);
+    }
+
+    pub(super) fn stats(&mut self) -> (u64, u64) {
+        let ready = self.ready.get_mut().unwrap();
+        (
+            ready.underruns,
+            ready.dropped_frames + self.incoming.get_mut().unwrap().dropped_frames,
+        )
+    }
+}
+
+struct JitterBuffer {
     frames: VecDeque<[i16; PCM_CHANNELS]>,
     playing: bool,
     pub(super) underruns: u64,
@@ -163,3 +207,7 @@ mod tests {
         check(&out, 2);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-server/unit/http/websocket/hardware_playback.rs"]
+mod playback_tests;
