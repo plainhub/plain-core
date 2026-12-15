@@ -1,6 +1,9 @@
 use super::sockets::PeerSocket;
 use crate::{
-    http::websocket::hardware::{PATH, format, frame_limit, valid_capture, valid_pcm_packet},
+    http::websocket::hardware::{
+        CAMERA_CODEC_HEADER, CAMERA_CODECS, CAMERA_DUAL, PATH, format, frame_limit, valid_capture,
+        valid_pcm_packet,
+    },
     server::ServerState,
 };
 use futures_util::StreamExt;
@@ -17,7 +20,8 @@ use tokio::sync::{mpsc, oneshot};
 #[cfg(feature = "media")]
 pub enum CaptureFrame<'a> {
     Pcm(Vec<u8>),
-    H264 {
+    Video {
+        hevc: bool,
         data: &'a [u8],
         key: bool,
         turns: u8,
@@ -38,7 +42,8 @@ impl NativeHardware {
         peer: &str,
         session: &str,
         kind: HardwareType,
-    ) -> Result<(std::sync::Arc<PeerRoute>, PeerSocket, Stream)> {
+        allow_hevc: bool,
+    ) -> Result<(std::sync::Arc<PeerRoute>, PeerSocket, Stream, bool)> {
         ensure!(session.len() == 36, "Invalid hardware session");
         let mut stop = self.state.stop.clone();
         tokio::select! {
@@ -46,13 +51,16 @@ impl NativeHardware {
             _ = stop.wait_for(|stop| *stop) => Err(anyhow!("Server stopped")),
             result = tokio::time::timeout(Duration::from_secs(8), async {
                 let route = self.state.managed_resources.route(&self.state, peer).await?;
-                let (mut socket, mut stream) = super::sockets::connect_peer(&self.state, &route, PATH, frame_limit(kind) + 48, session.as_bytes()).await?;
+                let offer = (allow_hevc && kind == HardwareType::Camera).then_some((CAMERA_CODEC_HEADER, CAMERA_CODECS));
+                let (mut socket, mut stream) = super::sockets::connect_peer(&self.state, &route, PATH, frame_limit(kind) + 48, session.as_bytes(), offer).await?;
                 let Some(Ok(Message::Binary(accepted))) = socket.next().await else {
                     return Err(anyhow!("Device rejected the hardware session"));
                 };
-                ensure!(stream.decode(&accepted, &route.key).is_some_and(|bytes| bytes == format(kind)), "Hardware format mismatch");
+                let accepted = stream.decode(&accepted, &route.key).ok_or_else(|| anyhow!("Invalid hardware acceptance"))?;
+                let hevc = offer.is_some() && accepted == CAMERA_DUAL;
+                ensure!(hevc || accepted == format(kind), "Hardware format mismatch");
                 route.check_current(&self.state)?;
-                Ok((route, socket, stream))
+                Ok((route, socket, stream, hevc))
             }) => result?,
         }
     }
@@ -66,8 +74,9 @@ impl NativeHardware {
     ) -> Result<()> {
         let mut stop = self.state.stop.clone();
         let mut changed = self.state.db.peer_changes();
-        let (route, mut socket, mut stream) =
-            self.connect(peer, session, HardwareType::Speaker).await?;
+        let (route, mut socket, mut stream, _) = self
+            .connect(peer, session, HardwareType::Speaker, false)
+            .await?;
         connected.send(()).map_err(|_| anyhow!("Speaker stopped"))?;
         let mut keepalive = tokio::time::interval(Duration::from_secs(5));
         loop {
@@ -108,10 +117,13 @@ impl NativeHardware {
             peer,
             session,
             kind,
+            false,
             |frame| {
                 write(match frame {
                     CaptureFrame::Pcm(samples) => samples,
-                    CaptureFrame::H264 { data, key, turns } => camera.decode(data, key, turns)?,
+                    CaptureFrame::Video {
+                        data, key, turns, ..
+                    } => camera.decode(data, key, turns)?,
                 })
             },
             connected,
@@ -125,14 +137,16 @@ impl NativeHardware {
         peer: &str,
         session: &str,
         kind: HardwareType,
+        allow_hevc: bool,
         mut write: impl FnMut(CaptureFrame<'_>) -> Result<(), String>,
         connected: oneshot::Sender<()>,
     ) -> Result<()> {
-        use crate::http::websocket::hardware::{ROTATION_SHIFT, VIDEO_HEADER, VIDEO_KEY};
+        use crate::http::websocket::hardware::{VIDEO_HEADER, VIDEO_HEVC, VIDEO_KEY, video_turns};
         ensure!(kind != HardwareType::Speaker, "Invalid capture session");
         let mut stop = self.state.stop.clone();
         let mut changed = self.state.db.peer_changes();
-        let (route, mut socket, mut stream) = self.connect(peer, session, kind).await?;
+        let (route, mut socket, mut stream, hevc) =
+            self.connect(peer, session, kind, allow_hevc).await?;
         let mut connected = Some(connected);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -146,13 +160,14 @@ impl NativeHardware {
                 incoming = socket.next() => {
                     let Some(Ok(Message::Binary(packet))) = incoming else { return Err(anyhow!("Device stopped capture")) };
                     let frame = stream.decode(&packet,&route.key).ok_or_else(||anyhow!("Invalid capture packet"))?;
-                    ensure!(valid_capture(kind,&frame),"Invalid capture frame");
+                    ensure!(valid_capture(kind,&frame,hevc),"Invalid capture frame");
                     let frame = if kind == HardwareType::Camera {
                         let flags = frame[1];
-                        CaptureFrame::H264 {
+                        CaptureFrame::Video {
+                            hevc: flags & VIDEO_HEVC != 0,
                             data: &frame[VIDEO_HEADER..],
                             key: flags & VIDEO_KEY != 0,
-                            turns: flags >> ROTATION_SHIFT,
+                            turns: video_turns(flags),
                         }
                     } else {
                         CaptureFrame::Pcm(frame)

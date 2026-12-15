@@ -20,6 +20,7 @@ pub(super) async fn capture(
     owner: &Owner,
     id: &str,
     kind: HardwareType,
+    hevc: bool,
 ) -> Result<()> {
     let path = state.cache.root().join(id);
     let listener = tokio::net::UnixListener::bind(&path)?;
@@ -37,7 +38,7 @@ pub(super) async fn capture(
             .host
             .call(
                 "systemHardwareCapture",
-                plain_libs::serde_json::json!({"kind":kind,"path":path}),
+                plain_libs::serde_json::json!({"kind":kind,"path":path,"hevc":hevc}),
             )
             .await
             .map_err(plain_libs::anyhow::Error::msg)?;
@@ -83,7 +84,7 @@ pub(super) async fn capture(
             );
             let mut bytes = vec![0; size];
             input.read_exact(&mut bytes).await?;
-            ensure!(valid_capture(kind, &bytes), "Invalid capture frame");
+            ensure!(valid_capture(kind, &bytes, hevc), "Invalid capture frame");
             Ok::<_, plain_libs::anyhow::Error>((facing, bytes))
         };
         tokio::pin!(read);
@@ -116,7 +117,10 @@ pub(super) async fn capture(
                 continue;
             }
             if confirmed.is_none() || pending.is_some() {
-                ensure!(frame[1] & VIDEO_KEY != 0, "Missing initial camera key frame");
+                ensure!(
+                    frame[1] & VIDEO_KEY != 0,
+                    "Missing initial camera key frame"
+                );
                 let session = state
                     .hardware_sharing
                     .camera_frame(id, &owner.id, *target)

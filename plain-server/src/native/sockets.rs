@@ -317,6 +317,7 @@ async fn peer(
             session.kind.path(),
             MAX_SOCKET_FRAME_BYTES + 128,
             &[],
+            None,
         )
         .await?;
         Ok::<_, plain_libs::anyhow::Error>((route, socket, stream))
@@ -365,13 +366,19 @@ pub(super) async fn connect_peer(
     path: &str,
     max_bytes: usize,
     proof: &[u8],
+    header: Option<(&'static str, &'static str)>,
 ) -> Result<(PeerSocket, Stream)> {
     let mut url = route.base.join(path)?;
     url.set_scheme("wss")
         .map_err(|_| anyhow!("Invalid managed address"))?;
     url.query_pairs_mut().append_pair("cid", &route.client_id);
+    use plain_libs::tungstenite::client::IntoClientRequest;
+    let mut request = url.as_str().into_client_request()?;
+    if let Some((name, value)) = header {
+        request.headers_mut().insert(name, value.parse()?);
+    }
     let (mut socket, _) = plain_libs::tokio_tungstenite::connect_async_tls_with_config(
-        url.as_str(),
+        request,
         Some(
             WebSocketConfig::default()
                 .max_message_size(Some(max_bytes))

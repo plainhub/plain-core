@@ -2,7 +2,7 @@ use super::PublicState;
 use plain_libs::{
     axum::{
         extract::{ConnectInfo, Query, State},
-        http::StatusCode,
+        http::{HeaderMap, StatusCode},
         response::{IntoResponse, Response},
     },
     protocols::websocket::WebSocketUpgrade,
@@ -32,10 +32,18 @@ pub(crate) fn frame_limit(kind: HardwareType) -> usize {
     }
 }
 pub(crate) const VIDEO_HEADER: usize = 14;
+pub(crate) const CAMERA_CODEC_HEADER: &str = "plain-camera-codecs";
+pub(crate) const CAMERA_CODECS: &str = "h265,h264";
+pub(crate) const CAMERA_DUAL: &[u8] = b"h265+h264-1280x720-30";
+pub(crate) const VIDEO_HEVC: u8 = 1 << 5;
 pub(crate) const VIDEO_KEY: u8 = 1;
-pub(crate) const ROTATION_SHIFT: u8 = 3;
+const ROTATION_SHIFT: u8 = 3;
 
-pub(crate) fn valid_capture(kind: HardwareType, frame: &[u8]) -> bool {
+pub(crate) fn video_turns(flags: u8) -> u8 {
+    (flags >> ROTATION_SHIFT) & 3
+}
+
+pub(crate) fn valid_capture(kind: HardwareType, frame: &[u8], allow_hevc: bool) -> bool {
     !frame.is_empty()
         && frame.len() <= frame_limit(kind)
         && match kind {
@@ -46,7 +54,8 @@ pub(crate) fn valid_capture(kind: HardwareType, frame: &[u8]) -> bool {
                     return false;
                 };
                 header[0] == 0x56
-                    && header[1] & !(VIDEO_KEY | (3 << ROTATION_SHIFT)) == 0
+                    && header[1] & !(VIDEO_KEY | VIDEO_HEVC | (3 << ROTATION_SHIFT)) == 0
+                    && (allow_hevc || header[1] & VIDEO_HEVC == 0)
                     && matches!(data, [0, 0, 1, _, ..] | [0, 0, 0, 1, _, ..])
             }
         }
@@ -68,6 +77,7 @@ pub(crate) async fn upgrade(
     State(public): State<PublicState>,
     Query(params): Query<Params>,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
     if !plain_rs::features::client_identity::is_valid(&params.cid) {
@@ -76,10 +86,13 @@ pub(crate) async fn upgrade(
     let Some(permit) = public.state.main_ws.reserve_unauthenticated(remote.ip()) else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
+    let offer = headers
+        .get(CAMERA_CODEC_HEADER)
+        .is_some_and(|v| v == CAMERA_CODECS);
     ws.max_message_size(MAX_AUDIO_BYTES + 48)
         .max_frame_size(MAX_AUDIO_BYTES + 48)
         .on_upgrade(move |socket| async move {
-            if let Err(error) = run(socket, public, params.cid, permit).await {
+            if let Err(error) = run(socket, public, params.cid, permit, offer).await {
                 log::debug!("Hardware stream ended: {error}");
             }
         })
@@ -101,6 +114,7 @@ async fn run(
     public: PublicState,
     client: String,
     permit: super::runtime::UnauthenticatedConnection,
+    offer: bool,
 ) -> Result<()> {
     let PublicState {
         state,
@@ -146,10 +160,17 @@ async fn run(
     };
     drop(permit);
     let transfer = async {
-        let accepted = stream.encode(format(kind), &owner.key).ok_or_else(|| anyhow!("Hardware acceptance failed"))?;
-        tokio::time::timeout(Duration::from_secs(1), socket.send(Message::Binary(accepted.into()))).await??;
+        let hevc = offer && kind == HardwareType::Camera;
+        let accepted = stream
+            .encode(if hevc { CAMERA_DUAL } else { format(kind) }, &owner.key)
+            .ok_or_else(|| anyhow!("Hardware acceptance failed"))?;
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            socket.send(Message::Binary(accepted.into())),
+        )
+        .await??;
         let Some(output) = output.as_mut() else {
-            #[cfg(target_os="android")]
+            #[cfg(target_os = "android")]
             {
                 let mut events = changes;
                 return tokio::select! {
@@ -159,10 +180,10 @@ async fn run(
                             if event.id == id && matches!(event.status,Status::Closed(_)) { break; }
                         }
                     } => Ok(()),
-                    result = capture::capture(&mut socket, &mut stream, &state, &owner, &id, kind) => result,
+                    result = capture::capture(&mut socket, &mut stream, &state, &owner, &id, kind, hevc) => result,
                 };
             }
-            #[cfg(not(target_os="android"))]
+            #[cfg(not(target_os = "android"))]
             return Err(anyhow!("Capture unavailable"));
         };
         loop {

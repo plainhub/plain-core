@@ -12,26 +12,36 @@ fn stereo_packets_require_whole_frames_and_respect_the_limit() {
 #[test]
 fn hardware_inputs_validate_kind_size_and_framing() {
     use HardwareType::*;
-    assert!(valid_capture(Microphone, &[0; 1920]));
-    assert!(!valid_capture(Microphone, &[]));
-    assert!(!valid_capture(Microphone, &[0; 3]));
-    assert!(!valid_capture(Microphone, &[0; MAX_AUDIO_BYTES + 2]));
-    assert!(!valid_capture(Speaker, &[0; 4]));
-    assert!(!valid_capture(Camera, &[0; 1920]));
-    assert!(!valid_capture(Camera, &[255, 216, 0]));
-    assert!(!valid_capture(Camera, &[255, 216, 0, 255, 217]));
+    assert!(valid_capture(Microphone, &[0; 1920], false));
+    assert!(!valid_capture(Microphone, &[], false));
+    assert!(!valid_capture(Microphone, &[0; 3], false));
+    assert!(!valid_capture(Microphone, &[0; MAX_AUDIO_BYTES + 2], false));
+    assert!(!valid_capture(Speaker, &[0; 4], false));
+    assert!(!valid_capture(Camera, &[0; 1920], false));
+    assert!(!valid_capture(Camera, &[255, 216, 0], false));
+    assert!(!valid_capture(Camera, &[255, 216, 0, 255, 217], false));
     let mut packet = vec![
         0x56, 0x19, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0x67,
     ];
-    assert!(valid_capture(Camera, &packet));
+    assert!(valid_capture(Camera, &packet, false));
     for n in 0..packet.len() {
-        assert!(!valid_capture(Camera, &packet[..n]));
+        assert!(!valid_capture(Camera, &packet[..n], false));
     }
+    packet[1] |= VIDEO_HEVC;
+    assert!(!valid_capture(Camera, &packet, false));
+    assert!(valid_capture(Camera, &packet, true));
+    for turns in 0..4 {
+        let flags = VIDEO_KEY | (turns << ROTATION_SHIFT);
+        assert_eq!(video_turns(flags), turns);
+        assert_eq!(video_turns(flags | VIDEO_HEVC), turns);
+    }
+    packet[1] |= 0x40;
+    assert!(!valid_capture(Camera, &packet, true));
     packet[1] = 4;
-    assert!(!valid_capture(Camera, &packet));
+    assert!(!valid_capture(Camera, &packet, false));
     packet[1] = 0;
     packet.resize(frame_limit(Camera) + 1, 0);
-    assert!(!valid_capture(Camera, &packet));
+    assert!(!valid_capture(Camera, &packet, false));
 }
 
 #[tokio::test]
