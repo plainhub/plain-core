@@ -96,3 +96,28 @@ fn custom_graphs_execute_named_math_and_activation_outputs() {
         }
     }
 }
+
+thread_local! {
+    pub(super) static EXPONENTIALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn softmax_evaluates_each_exponential_once_in_axis_order() {
+    let input =
+        Tensor::F32(super::super::tensor::array(&[2, 2], vec![1000., -10., 999., -10.]).unwrap());
+    for log in [true, false] {
+        EXPONENTIALS.set(0);
+        let Tensor::F32(output) = super::softmax(&input, 0, log).unwrap() else {
+            panic!()
+        };
+        assert_eq!(EXPONENTIALS.get(), 4);
+        let e = (-1.0_f32).exp();
+        let sum = 1. + e;
+        let expected = if log {
+            [-sum.ln(), -2.0_f32.ln(), -1. - sum.ln(), -2.0_f32.ln()]
+        } else {
+            [1. / sum, 0.5, e / sum, 0.5]
+        };
+        assert_eq!(output.as_slice().unwrap(), expected);
+    }
+}

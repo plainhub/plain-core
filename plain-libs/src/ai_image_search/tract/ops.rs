@@ -15,6 +15,7 @@ pub(super) enum Op {
     LayerNorm(super::layer_norm::LayerNorm),
     LayerNormalization(super::layer_norm::LayerNormalization),
     MatMul,
+    HalfProjection(super::tensor::Array<f32>),
     EinSum(super::einsum::EinSum),
     Conv(super::conv::Conv),
     Slice,
@@ -331,6 +332,10 @@ impl Op {
                 )?
             }
 
+            (Self::HalfProjection(b), [Some(Tensor::F16(a))]) => {
+                super::matmul::half_product(a, b.view(), false, false, 1.)?
+            }
+            (Self::HalfProjection(_), [Some(_)]) => return Err("Incompatible MatMul types".into()),
             (Self::MatMul, [Some(a), Some(b)]) => super::matmul::matmul(a, b, false, false, 1.)?,
             (
                 Self::Gemm {
