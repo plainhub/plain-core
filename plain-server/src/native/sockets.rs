@@ -10,7 +10,7 @@ use plain_rs::infrastructure::{
 };
 use serde::Deserialize;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -86,7 +86,8 @@ struct QueuedFrame {
     _permit: tokio::sync::OwnedSemaphorePermit,
 }
 struct Output {
-    frames: mpsc::Sender<QueuedFrame>,
+    frames: Mutex<VecDeque<QueuedFrame>>,
+    available: tokio::sync::Notify,
     bytes: Arc<tokio::sync::Semaphore>,
 }
 struct Command {
@@ -98,7 +99,8 @@ pub struct SocketSession {
     scope: NativeRequestScope,
     closed: watch::Sender<bool>,
     commands: mpsc::Sender<Command>,
-    frames: tokio::sync::Mutex<mpsc::Receiver<QueuedFrame>>,
+    reader: tokio::sync::Mutex<()>,
+    output: Output,
     error: Mutex<Option<String>>,
 }
 impl SocketSession {
@@ -143,14 +145,14 @@ impl SocketSession {
     }
     pub async fn read(&self) -> Result<Vec<u8>, String> {
         self.current()?;
-        let mut frames = self
-            .frames
+        let _reader = self
+            .reader
             .try_lock()
             .map_err(|_| "Concurrent socket reader")?;
         let bytes = tokio::select! {
             biased;
             _ = self.canceled() => return Err(self.error.lock().unwrap().clone().unwrap_or_else(|| "Socket session closed".into())),
-            frame = frames.recv() => frame.ok_or("Socket session closed")?,
+            frame = self.output.recv() => frame,
         };
         self.current()?;
         Ok(bytes.bytes)
@@ -176,18 +178,14 @@ impl NativeSockets {
         }
         let id = plain_libs::utils::uuid::Uuid::new_v4().into_string();
         let (commands, incoming) = mpsc::channel(QUEUE_CAPACITY);
-        let (outgoing, frames) = mpsc::channel(QUEUE_CAPACITY);
-        let outgoing = Output {
-            frames: outgoing,
-            bytes: self.state.main_ws.native_sockets.bytes.clone(),
-        };
         let (closed, _) = watch::channel(false);
         let session = Arc::new(SocketSession {
             kind,
             scope,
             closed,
             commands,
-            frames: tokio::sync::Mutex::new(frames),
+            reader: tokio::sync::Mutex::new(()),
+            output: Output::new(self.state.main_ws.native_sockets.bytes.clone()),
             error: Mutex::default(),
         });
         {
@@ -207,8 +205,8 @@ impl NativeSockets {
                 _ = stop.wait_for(|v| *v) => Err(anyhow!("Server stopped")),
                 result = async {
                     match peer_id {
-                        Some(peer_id) => peer(&state, &session, &peer_id, incoming, &outgoing).await,
-                        None => local(&state, &handle, &session, incoming, &outgoing).await,
+                        Some(peer_id) => peer(&state, &session, &peer_id, incoming).await,
+                        None => local(&state, &handle, &session, incoming).await,
                     }
                 } => result,
             };
@@ -216,11 +214,7 @@ impl NativeSockets {
                 *session.error.lock().unwrap() = Some(error.to_string());
             }
             session.close();
-            {
-                let mut frames = session.frames.lock().await;
-                frames.close();
-                while frames.try_recv().is_ok() {}
-            }
+            session.output.frames.lock().unwrap().clear();
             runtime::remove_connection(&state, &handle).await;
             state
                 .main_ws
@@ -245,19 +239,45 @@ impl NativeSockets {
     }
 }
 
-fn publish(outgoing: &Output, frame: Vec<u8>) -> Result<()> {
-    let permit = outgoing
-        .bytes
-        .clone()
-        .try_acquire_many_owned(frame.len() as u32)
-        .map_err(|_| anyhow!("Socket byte backpressure"))?;
-    outgoing
-        .frames
-        .try_send(QueuedFrame {
+impl Output {
+    fn new(bytes: Arc<tokio::sync::Semaphore>) -> Self {
+        Self {
+            frames: Mutex::new(VecDeque::with_capacity(QUEUE_CAPACITY)),
+            available: tokio::sync::Notify::new(),
+            bytes,
+        }
+    }
+
+    fn publish(&self, kind: SocketKind, frame: Vec<u8>) -> Result<()> {
+        let mut frames = self.frames.lock().unwrap();
+        if frames.len() == QUEUE_CAPACITY {
+            ensure!(kind == SocketKind::Screen, "Socket client backpressure");
+            // Keep the readiness marker, then let the decoder detect any lost reference by frame ID.
+            let oldest = usize::from(frames[0].bytes == [0]);
+            frames.remove(oldest);
+        }
+        let permit = self
+            .bytes
+            .clone()
+            .try_acquire_many_owned(frame.len() as u32)
+            .map_err(|_| anyhow!("Socket byte backpressure"))?;
+        frames.push_back(QueuedFrame {
             bytes: frame,
             _permit: permit,
-        })
-        .map_err(|_| anyhow!("Socket client backpressure"))
+        });
+        drop(frames);
+        self.available.notify_one();
+        Ok(())
+    }
+
+    async fn recv(&self) -> QueuedFrame {
+        loop {
+            if let Some(frame) = self.frames.lock().unwrap().pop_front() {
+                return frame;
+            }
+            self.available.notified().await;
+        }
+    }
 }
 
 async fn local(
@@ -265,7 +285,6 @@ async fn local(
     id: &str,
     session: &SocketSession,
     mut commands: mpsc::Receiver<Command>,
-    outgoing: &Output,
 ) -> Result<()> {
     let client = state
         .native_client_id()
@@ -277,9 +296,11 @@ async fn local(
     let channel = session.kind.channel();
     let mut events = channel.subscribe(state);
     let mut closed = state.main_ws.register_native(id, client.clone(), channel);
-    publish(outgoing, vec![0])?;
+    session.output.publish(session.kind, vec![0])?;
     if session.kind == SocketKind::ImageEditor {
-        publish(outgoing, session.kind.frame("IMAGE_EDITOR_READY", &[])?)?;
+        session
+            .output
+            .publish(session.kind, session.kind.frame("IMAGE_EDITOR_READY", &[])?)?;
     }
     loop {
         tokio::select! {
@@ -296,7 +317,7 @@ async fn local(
                 let event = event.map_err(|error| anyhow!("Socket event stream: {error}"))?;
                 let Some(event) = channel.public_event(event, &client) else { continue; };
                 let payload = event.binary_payload.unwrap_or_else(|| event.payload.into_bytes());
-                publish(outgoing, session.kind.frame(event.event_type, &payload)?)?;
+                session.output.publish(session.kind, session.kind.frame(event.event_type, &payload)?)?;
             }
         }
     }
@@ -307,7 +328,6 @@ async fn peer(
     session: &SocketSession,
     peer_id: &str,
     mut commands: mpsc::Receiver<Command>,
-    outgoing: &Output,
 ) -> Result<()> {
     let (route, mut socket, mut stream) = tokio::time::timeout(Duration::from_secs(10), async {
         let route = state.managed_resources.route(state, peer_id).await?;
@@ -323,7 +343,7 @@ async fn peer(
         Ok::<_, plain_libs::anyhow::Error>((route, socket, stream))
     })
     .await??;
-    publish(outgoing, vec![0])?;
+    session.output.publish(session.kind, vec![0])?;
     let mut changed = state.db.peer_changes();
     let result = async {
         loop {
@@ -343,7 +363,7 @@ async fn peer(
                         route.check_current(state)?;
                         let plain = stream.decode(&bytes, &route.key).ok_or_else(|| anyhow!("Invalid socket frame"))?;
                         let (kind, payload) = websocket::decode_raw(&plain).ok_or_else(|| anyhow!("Invalid socket event"))?;
-                        publish(outgoing, session.kind.frame(kind, payload)?)?;
+                        session.output.publish(session.kind, session.kind.frame(kind, payload)?)?;
                     },
                     Some(Ok(Message::Ping(bytes))) => { socket.send(Message::Pong(bytes)).await?; },
                     Some(Ok(Message::Pong(_))) => {},
@@ -384,7 +404,7 @@ pub(super) async fn connect_peer(
                 .max_message_size(Some(max_bytes))
                 .max_frame_size(Some(max_bytes)),
         ),
-        false,
+        path == "/screen",
         Some(plain_libs::tokio_tungstenite::Connector::Rustls(Arc::new(
             plain_libs::protocols::http_client::pinned_tls_config(route.pin)?,
         ))),

@@ -1,8 +1,8 @@
 use super::*;
-use plain_rs::infrastructure::protocols::websocket::Role;
 use crate::{server::ContentServer, test_support::HostRequests};
 use plain_libs::serde_json::json;
 use plain_rs::infrastructure::events::WsEvent;
+use plain_rs::infrastructure::protocols::websocket::Role;
 
 fn fixture() -> (plain_libs::temporary::TempDir, ContentServer) {
     let dir = plain_libs::temporary::tempdir().unwrap();
@@ -250,16 +250,12 @@ fn binary_frame_and_queue_budgets_fail_before_delivery_and_release_on_drop() {
             .frame("SCREEN_MIRROR_VIDEO", &vec![0; MAX_SOCKET_FRAME_BYTES])
             .is_err()
     );
-    let (frames, mut incoming) = mpsc::channel(1);
     let budget = Arc::new(tokio::sync::Semaphore::new(3));
-    let output = Output {
-        frames,
-        bytes: budget.clone(),
-    };
-    publish(&output, vec![1, 2, 3]).unwrap();
-    assert!(publish(&output, vec![4]).is_err());
+    let output = Output::new(budget.clone());
+    output.publish(SocketKind::Screen, vec![1, 2, 3]).unwrap();
+    assert!(output.publish(SocketKind::Screen, vec![4]).is_err());
     assert_eq!(budget.available_permits(), 0);
-    drop(incoming.try_recv().unwrap());
+    output.frames.lock().unwrap().clear();
     assert_eq!(budget.available_permits(), 3);
 }
 
@@ -375,4 +371,61 @@ fn control_payload_limit_includes_sequence_and_encryption_overhead() {
         .encode(&vec![0; MAX_SOCKET_CONTROL_BYTES + 1], &key)
         .unwrap();
     assert_eq!(oversized.len(), 65537);
+}
+
+#[tokio::test]
+async fn burst_keeps_screen_ready_and_delivers_latest_media() {
+    let (_dir, core) = fixture();
+    let (host, _effects) = fake_host(&core, true);
+    let sockets = core.native_sockets().unwrap();
+    let owner = NativeRequestScope::default();
+    let handle = sockets
+        .open(SocketKind::Screen, None, owner.clone())
+        .unwrap();
+    let session = sockets.session(&handle).unwrap();
+    assert_eq!(read(&session).await, [0]);
+    let state = core.runtime_state();
+    let count = 4 * QUEUE_CAPACITY;
+    for n in 0..count {
+        state
+            .main_ws
+            .screen_events
+            .send(WsEvent::broadcast_binary(
+                "SCREEN_MIRROR_VIDEO",
+                vec![n as u8],
+            ))
+            .unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !state.main_ws.screen_events.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    for n in count - QUEUE_CAPACITY..count {
+        assert_eq!(read(&session).await, [1, n as u8]);
+    }
+    owner.close();
+    removed(&sockets, &handle).await;
+    core.stop_core().await;
+    host.abort();
+}
+
+#[tokio::test]
+async fn screen_burst_before_first_read_preserves_ready_and_releases_oldest_permit() {
+    let budget = Arc::new(tokio::sync::Semaphore::new(2 * QUEUE_CAPACITY - 1));
+    let output = Output::new(budget.clone());
+    output.publish(SocketKind::Screen, vec![0]).unwrap();
+    for n in 0..2 * QUEUE_CAPACITY {
+        output
+            .publish(SocketKind::Screen, vec![1, n as u8])
+            .unwrap();
+    }
+    assert_eq!(budget.available_permits(), 0);
+    assert_eq!(output.recv().await.bytes, [0]);
+    for n in QUEUE_CAPACITY + 1..2 * QUEUE_CAPACITY {
+        assert_eq!(output.recv().await.bytes, [1, n as u8]);
+    }
+    assert_eq!(budget.available_permits(), 2 * QUEUE_CAPACITY - 1);
 }
