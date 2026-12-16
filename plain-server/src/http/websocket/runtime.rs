@@ -22,7 +22,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
 const MAX_UNAUTHENTICATED_CONNECTIONS: usize = 128;
 const MAX_UNAUTHENTICATED_CONNECTIONS_PER_IP: usize = 5;
@@ -482,15 +482,10 @@ async fn run(
                 }
                 continue;
             },
-            event = receiver.recv(), if registered => {
+            event = channel.recv(&mut receiver), if registered => {
                 let event = match event {
                     Ok(event) => event,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) if channel == Channel::Screen => {
-                        // Skip stale media before encryption. The video frame gap triggers IDR recovery.
-                        receiver = receiver.resubscribe();
-                        continue;
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
                         let _ = socket.send(close(1013, SubscriptionErrorCode::SlowClient.as_str())).await;
                         break;
                     }
@@ -704,6 +699,21 @@ impl Channel {
             Self::Auth | Self::ImageEditor => state.events.subscribe(),
         }
     }
+    pub(crate) async fn recv(
+        self,
+        receiver: &mut broadcast::Receiver<WsEvent>,
+    ) -> Result<WsEvent, broadcast::error::RecvError> {
+        loop {
+            match receiver.recv().await {
+                // Both native and WebSocket decoders recover a frame gap via IDR.
+                Err(broadcast::error::RecvError::Lagged(_)) if self == Self::Screen => {
+                    *receiver = receiver.resubscribe();
+                }
+                event => return event,
+            }
+        }
+    }
+
     pub(crate) fn public_event(self, event: WsEvent, client_id: &str) -> Option<WsEvent> {
         let allowed = match self {
             Self::Screen => is_screen_event(event.event_type),

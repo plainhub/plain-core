@@ -347,7 +347,7 @@ async fn local(
                 let _ = command.result.send(result);
                 if failed { return Err(anyhow!("Screen controls unavailable")); }
             },
-            event = events.recv() => {
+            event = channel.recv(&mut events) => {
                 let event = event.map_err(|error| anyhow!("Socket event stream: {error}"))?;
                 let Some(event) = channel.public_event(event, &client) else { continue; };
                 let payload = event.binary_payload.unwrap_or_else(|| event.payload.into_bytes());
