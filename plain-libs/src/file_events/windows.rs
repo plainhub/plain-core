@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc::TryRecvError};
 use std::thread::{self, JoinHandle};
 use windows_sys::Win32::Foundation::{
-    ERROR_NOT_FOUND, ERROR_NOTIFY_ENUM_DIR, ERROR_OPERATION_ABORTED, ERROR_TOO_MANY_POSTS, HANDLE,
+    ERROR_NOT_FOUND, ERROR_NOTIFY_ENUM_DIR, ERROR_OPERATION_ABORTED, ERROR_TOO_MANY_POSTS,
     INVALID_HANDLE_VALUE, WAIT_IO_COMPLETION, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
@@ -25,7 +25,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, ReadDirectoryChangesW,
 };
-use windows_sys::Win32::System::IO::{CancelIoEx, OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
+use windows_sys::Win32::System::IO::{CancelIoEx, OVERLAPPED};
 use windows_sys::Win32::System::Threading::{
     CreateSemaphoreW, INFINITE, ReleaseSemaphore, SleepEx, WaitForSingleObjectEx,
 };
@@ -81,8 +81,7 @@ impl ReadDirectoryChangesServer {
                     return;
                 }
             }
-            let status =
-                unsafe { WaitForSingleObjectEx(self.wakeup.as_raw_handle() as HANDLE, 100, 1) };
+            let status = unsafe { WaitForSingleObjectEx(self.wakeup.as_raw_handle(), 100, 1) };
             if !matches!(status, WAIT_OBJECT_0 | WAIT_IO_COMPLETION | WAIT_TIMEOUT) {
                 emit_event(
                     &self.event_handler,
@@ -152,7 +151,7 @@ fn stop_watch(state: &WatchState) -> Result<()> {
     if !state.pending.get() {
         return Ok(());
     }
-    let error = if unsafe { CancelIoEx(state.handle.as_raw_handle() as HANDLE, ptr::null()) } == 0 {
+    let error = if unsafe { CancelIoEx(state.handle.as_raw_handle(), ptr::null()) } == 0 {
         let error = std::io::Error::last_os_error();
         (error.raw_os_error() != Some(ERROR_NOT_FOUND as i32)).then_some(error)
     } else {
@@ -172,17 +171,7 @@ fn stop_watch(state: &WatchState) -> Result<()> {
 
 fn start_read(state: Rc<WatchState>, event_handler: Arc<Mutex<dyn EventHandler>>) -> Result<()> {
     let request = Box::into_raw(Box::new(ReadDirectoryRequest {
-        overlapped: OVERLAPPED {
-            Internal: 0,
-            InternalHigh: 0,
-            Anonymous: OVERLAPPED_0 {
-                Anonymous: OVERLAPPED_0_0 {
-                    Offset: 0,
-                    OffsetHigh: 0,
-                },
-            },
-            hEvent: 0,
-        },
+        overlapped: OVERLAPPED::default(),
         buffer: NotificationBuffer([0; BUF_SIZE as usize]),
         state: state.clone(),
         event_handler,
@@ -198,7 +187,7 @@ fn start_read(state: Rc<WatchState>, event_handler: Arc<Mutex<dyn EventHandler>>
     state.pending.set(true);
     let result = unsafe {
         ReadDirectoryChangesW(
-            state.handle.as_raw_handle() as HANDLE,
+            state.handle.as_raw_handle(),
             ptr::addr_of_mut!((*request).buffer.0).cast(),
             BUF_SIZE,
             monitor_subdir,
@@ -317,10 +306,10 @@ unsafe extern "system" fn handle_event(
 
 fn create_wakeup() -> Result<OwnedHandle> {
     let raw = unsafe { CreateSemaphoreW(ptr::null_mut(), 0, 1, ptr::null_mut()) };
-    if raw == 0 || raw == INVALID_HANDLE_VALUE {
+    if raw.is_null() || raw == INVALID_HANDLE_VALUE {
         return Err(Error::io(std::io::Error::last_os_error()));
     }
-    Ok(unsafe { OwnedHandle::from_raw_handle(raw as _) })
+    Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
 #[derive(Debug)]
@@ -359,9 +348,7 @@ impl ReadDirectoryChangesWatcher {
     }
 
     fn wakeup_server(&self) -> Result<()> {
-        if unsafe { ReleaseSemaphore(self.wakeup.as_raw_handle() as HANDLE, 1, ptr::null_mut()) }
-            == 0
-        {
+        if unsafe { ReleaseSemaphore(self.wakeup.as_raw_handle(), 1, ptr::null_mut()) } == 0 {
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() != Some(ERROR_TOO_MANY_POSTS as i32) {
                 return Err(Error::io(error));

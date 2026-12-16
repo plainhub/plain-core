@@ -84,17 +84,7 @@ fn stopping_consumes_successful_or_aborted_completions_without_rearming() {
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = calls.clone();
         let request = Box::new(ReadDirectoryRequest {
-            overlapped: OVERLAPPED {
-                Internal: 0,
-                InternalHigh: 0,
-                Anonymous: OVERLAPPED_0 {
-                    Anonymous: OVERLAPPED_0_0 {
-                        Offset: 0,
-                        OffsetHigh: 0,
-                    },
-                },
-                hEvent: 0,
-            },
+            overlapped: OVERLAPPED::default(),
             buffer: NotificationBuffer([0; BUF_SIZE as usize]),
             state: state.clone(),
             event_handler: Arc::new(Mutex::new(move |_| {
