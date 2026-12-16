@@ -1,6 +1,6 @@
-use super::tensor::{Array, Tensor};
+use super::tensor::Tensor;
 use crate::binary16::{from_f32, to_f32};
-use ndarray::{ArrayViewD, IxDyn, Zip};
+use ndarray::{ArrayD, IxDyn, Zip};
 use num_traits::Float;
 
 #[path = "half_binary.rs"]
@@ -270,29 +270,34 @@ fn erf<T: Float>(x: T) -> T {
 pub(super) fn softmax(input: &Tensor, axis: i64, log: bool) -> Result<Tensor, String> {
     let rank = input.shape().len();
     let at = super::array_ops::axis(axis, rank, false)?;
-    fn run<T: Float>(a: ArrayViewD<'_, T>, at: usize, log: bool) -> Array<T> {
-        let mut result = a.to_owned();
+    fn run<T: Float>(mut result: ArrayD<T>, at: usize, log: bool) -> ArrayD<T> {
+        let exp = |x: T| {
+            #[cfg(test)]
+            tests::EXPONENTIALS.set(tests::EXPONENTIALS.get() + 1);
+            x.exp()
+        };
         for mut lane in result.lanes_mut(ndarray::Axis(at)) {
             let max = lane.iter().copied().fold(T::neg_infinity(), T::max);
-            lane.mapv_inplace(|x| x - max);
-            let sum = lane.iter().fold(T::zero(), |s, &x| s + x.exp());
+            let mut sum = T::zero();
+            for x in &mut lane {
+                let shifted = *x - max;
+                let value = exp(shifted);
+                sum = sum + value;
+                *x = if log { shifted } else { value };
+            }
             if log {
                 let log_sum = sum.ln();
                 lane.mapv_inplace(|x| x - log_sum);
             } else {
-                lane.mapv_inplace(|x| x.exp() / sum);
+                lane.mapv_inplace(|x| x / sum);
             }
         }
-        result.into_shared()
+        result
     }
     Ok(match input {
-        Tensor::F16(a) => Tensor::F16(
-            run(a.mapv(to_f32).view(), at, log)
-                .mapv(from_f32)
-                .into_shared(),
-        ),
-        Tensor::F32(a) => Tensor::F32(run(a.view(), at, log)),
-        Tensor::F64(a) => Tensor::F64(run(a.view(), at, log)),
+        Tensor::F16(a) => Tensor::F16(run(a.mapv(to_f32), at, log).mapv(from_f32).into_shared()),
+        Tensor::F32(a) => Tensor::F32(run(a.to_owned(), at, log).into_shared()),
+        Tensor::F64(a) => Tensor::F64(run(a.to_owned(), at, log).into_shared()),
         _ => return Err("Softmax requires float data".into()),
     })
 }

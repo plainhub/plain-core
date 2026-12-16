@@ -24,7 +24,6 @@ struct Step {
     inputs: Vec<Option<usize>>,
     outputs: Vec<Option<usize>>,
     release: Vec<usize>,
-    shared_weight: Option<usize>,
 }
 
 impl Model {
@@ -124,29 +123,35 @@ impl Graph {
             .map(|name| plan.names[name].slot)
             .collect();
         let mut live = vec![false; plan.names.len()];
+        let mut projection_only = vec![true; plan.names.len()];
         for &output in &plan.outputs {
             live[output] = true;
+            projection_only[output] = false;
         }
         let mut ops: Vec<_> = ops.into_iter().map(Some).collect();
         let mut steps = Vec::with_capacity(plan.order.len());
         for (&node, release) in plan.order.iter().zip(plan.release) {
             let wiring = &mut plan.nodes[node];
+            let op = ops[node].take().unwrap();
+            let matmul =
+                matches!(op, Op::MatMul) && matches!(wiring.inputs.as_slice(), [Some(_), Some(_)]);
             let inputs = wiring
                 .inputs
                 .iter()
-                .map(|input| {
+                .enumerate()
+                .map(|(index, input)| {
                     input.map(|v| {
+                        projection_only[v.slot] &= matmul && index == 1;
                         live[v.slot] = true;
                         v.slot
                     })
                 })
                 .collect();
             steps.push(Step {
-                op: ops[node].take().unwrap(),
+                op,
                 inputs,
                 outputs: std::mem::take(&mut wiring.outputs),
                 release,
-                shared_weight: None,
             });
         }
         let retained_slot = |name: &str| {
@@ -154,9 +159,21 @@ impl Graph {
             (live[slot] && !input_names.iter().any(|input| input == name)).then_some(slot)
         };
         let mut constants = Vec::new();
+        let mut weights = vec![None; plan.names.len()];
+        let mut record = |slot: usize, tensor: Tensor| -> Result<(), String> {
+            facts[slot].unify(InferenceFact::from_tensor(&tensor))?;
+            if projection_only[slot]
+                && let Tensor::F16(b) = &tensor
+            {
+                weights[slot] = Some(super::matmul::widen_rhs(b).into_shared());
+            } else {
+                constants.push((slot, tensor));
+            }
+            Ok(())
+        };
         for tensor in graph.initializer {
             if let Some(slot) = retained_slot(&tensor.name) {
-                constants.push((slot, Tensor::from_proto(tensor)?));
+                record(slot, Tensor::from_proto(tensor)?)?;
             }
         }
         for sparse in graph.sparse_initializer {
@@ -166,17 +183,15 @@ impl Graph {
                 .ok_or("Missing sparse tensor values")?
                 .name;
             if let Some(slot) = retained_slot(name) {
-                constants.push((slot, Tensor::from_sparse(sparse)?));
+                record(slot, Tensor::from_sparse(sparse)?)?;
             }
         }
-        for (slot, tensor) in &constants {
-            facts[*slot].unify(InferenceFact::from_tensor(tensor))?;
-        }
         for step in &mut steps {
-            if let (Op::MatMul, [Some(_), Some(rhs)]) = (&step.op, step.inputs.as_slice()) {
-                step.shared_weight = constants
-                    .iter()
-                    .position(|(slot, t)| slot == rhs && matches!(t, Tensor::F16(_)));
+            if let [Some(_), Some(rhs)] = step.inputs.as_slice()
+                && let Some(weight) = &weights[*rhs]
+            {
+                step.op = Op::HalfProjection(weight.clone());
+                step.inputs.truncate(1);
             }
             for (index, slot) in step.outputs.iter().enumerate() {
                 if let Some(slot) = slot
@@ -200,103 +215,84 @@ impl Graph {
     }
 
     pub(super) fn eval(&self, inputs: Vec<Option<Tensor>>) -> Result<Vec<Tensor>, String> {
-        Ok(self.eval_many(vec![inputs])?.pop().unwrap())
-    }
-
-    fn eval_many(&self, feeds: Vec<Vec<Option<Tensor>>>) -> Result<Vec<Vec<Tensor>>, String> {
-        let mut images = Vec::with_capacity(feeds.len());
-        for inputs in feeds {
-            if inputs.len() != self.inputs.len() {
-                return Err("Unexpected ONNX graph input count".into());
-            }
-            let mut values = vec![None; self.facts.len()];
-            for (slot, tensor) in &self.constants {
-                values[*slot] = Some(tensor.clone());
-            }
-            for (&slot, tensor) in self.inputs.iter().zip(inputs) {
-                if let Some(tensor) = tensor {
-                    self.facts[slot].check(tensor.dtype() as i32, tensor.shape())?;
-                    values[slot] = Some(tensor);
-                }
-            }
-            images.push(values);
+        if inputs.len() != self.inputs.len() {
+            return Err("Unexpected ONNX graph input count".into());
         }
-        let chunk_size = if images.len() > 1 {
-            let workers = std::thread::available_parallelism().map_or(1, usize::from);
-            images.len().div_ceil(workers)
-        } else {
-            1
-        };
+        let mut values = vec![None; self.facts.len()];
+        for (slot, tensor) in &self.constants {
+            values[*slot] = Some(tensor.clone());
+        }
+        for (&slot, tensor) in self.inputs.iter().zip(inputs) {
+            if let Some(tensor) = tensor {
+                self.facts[slot].check(tensor.dtype() as i32, tensor.shape())?;
+                values[slot] = Some(tensor);
+            }
+        }
         for (index, step) in self.steps.iter().enumerate() {
-            let weight = if images.len() > 1 {
-                step.shared_weight.and_then(|i| match &self.constants[i].1 {
-                    Tensor::F16(b) => Some(super::matmul::widen_rhs(b)),
-                    _ => None,
-                })
-            } else {
-                None
-            };
-            let evaluate = |values: &mut Vec<Option<Tensor>>| -> Result<(), String> {
-                let input = |slot: &Option<usize>| slot.and_then(|i| values[i].as_ref());
-                let outputs = if let Some(b) = &weight
-                    && let Some(Tensor::F16(a)) = input(&step.inputs[0])
-                {
-                    super::matmul::half_product(a, b.view(), false, false, 1.).map(|v| vec![v])
-                } else {
-                    step.op
-                        .eval(&step.inputs.iter().map(input).collect::<Vec<_>>())
+            let outputs = {
+                let inputs = step
+                    .inputs
+                    .iter()
+                    .map(|slot| slot.and_then(|i| values[i].as_ref()))
+                    .collect::<smallvec::SmallVec<[_; 4]>>();
+                step.op.eval(&inputs)
+            }
+            .map_err(|e| format!("ONNX node {index}: {e}"))?;
+            if outputs.len() != step.outputs.len() {
+                return Err(format!("Invalid output count at ONNX node {index}"));
+            }
+            for (slot, tensor) in step.outputs.iter().zip(outputs) {
+                if let Some(slot) = slot {
+                    self.facts[*slot].check(tensor.dtype() as i32, tensor.shape())?;
+                    values[*slot] = Some(tensor);
                 }
-                .map_err(|e| format!("ONNX node {index}: {e}"))?;
-                if outputs.len() != step.outputs.len() {
-                    return Err(format!("Invalid output count at ONNX node {index}"));
-                }
-                for (slot, tensor) in step.outputs.iter().zip(outputs) {
-                    if let Some(slot) = slot {
-                        self.facts[*slot].check(tensor.dtype() as i32, tensor.shape())?;
-                        values[*slot] = Some(tensor);
-                    }
-                }
-                for &slot in &step.release {
-                    values[slot] = None;
-                }
-                Ok(())
-            };
-            if weight.is_some() && chunk_size < images.len() {
-                let (first, rest) = images.split_at_mut(chunk_size);
-                std::thread::scope(|scope| {
-                    let mut handles = Vec::new();
-                    for chunk in rest.chunks_mut(chunk_size) {
-                        handles.push(
-                            std::thread::Builder::new()
-                                .spawn_scoped(scope, || chunk.iter_mut().try_for_each(&evaluate))
-                                .map_err(|e| e.to_string())?,
-                        );
-                    }
-                    first.iter_mut().try_for_each(&evaluate)?;
-                    for handle in handles {
-                        handle
-                            .join()
-                            .map_err(|_| "Image matrix worker panicked")??;
-                    }
-                    Ok::<_, String>(())
-                })?;
-            } else {
-                images.iter_mut().try_for_each(evaluate)?;
+            }
+            for &slot in &step.release {
+                values[slot] = None;
             }
         }
-        images
-            .into_iter()
-            .map(|values| {
-                self.outputs
-                    .iter()
-                    .map(|&slot| {
-                        values[slot]
-                            .clone()
-                            .ok_or_else(|| "Missing ONNX graph output".into())
-                    })
-                    .collect()
+        self.outputs
+            .iter()
+            .map(|&slot| {
+                values[slot]
+                    .clone()
+                    .ok_or_else(|| "Missing ONNX graph output".into())
             })
             .collect()
+    }
+
+    fn eval_many(&self, mut feeds: Vec<Vec<Option<Tensor>>>) -> Result<Vec<Vec<Tensor>>, String> {
+        let run = |chunk: &mut [Vec<Option<Tensor>>]| {
+            chunk
+                .iter_mut()
+                .map(|feed| self.eval(std::mem::take(feed)))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        if feeds.len() <= 1 {
+            return run(&mut feeds);
+        }
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        let size = feeds.len().div_ceil(workers);
+        let (first, rest) = feeds.split_at_mut(size);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for chunk in rest.chunks_mut(size) {
+                handles.push(
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, || run(chunk))
+                        .map_err(|e| e.to_string())?,
+                );
+            }
+            let mut results = run(first)?;
+            for handle in handles {
+                results.extend(
+                    handle
+                        .join()
+                        .map_err(|_| "Image inference worker panicked")??,
+                );
+            }
+            Ok(results)
+        })
     }
 }
 

@@ -139,7 +139,7 @@ fn original_vision_encoder_matches_ort() {
             .graph
             .steps
             .iter()
-            .any(|step| step.shared_weight.is_some())
+            .any(|step| matches!(step.op, Op::HalfProjection(_)))
     );
     let Tensor::F32(output) = model.run(&mut inputs).unwrap() else {
         panic!("expected FP32 output")
@@ -332,7 +332,7 @@ fn importing_two_text_inputs_binds_ids_and_attention_by_name() {
 }
 
 #[test]
-fn batches_widen_constant_weights_once_and_keep_dynamic_products_per_image() {
+fn projections_convert_weights_only_at_compile_time_and_preserve_dynamic_products() {
     use super::super::matmul::{HALF_PRODUCTS, RHS_CONVERSIONS};
     use crate::binary16::from_f32;
     use onnx::proto::{NodeProto, OperatorSetIdProto, TensorProto, ValueInfoProto};
@@ -365,18 +365,34 @@ fn batches_widen_constant_weights_once_and_keep_dynamic_products_per_image() {
         ],
         ..Default::default()
     };
-    let graph = Graph::body(
-        graph,
-        &onnx::ParsingContext::new(
-            &[],
-            &[OperatorSetIdProto {
-                version: 13,
-                ..Default::default()
-            }],
-            &Default::default(),
-        ),
-    )
-    .unwrap();
+    let opsets = [OperatorSetIdProto {
+        version: 13,
+        ..Default::default()
+    }];
+    let symbols = Default::default();
+    let context = onnx::ParsingContext::new(&[], &opsets, &symbols);
+    let mut exposed = graph.clone();
+    exposed.output.push(ValueInfoProto {
+        name: "weights".into(),
+        ..Default::default()
+    });
+    let exposed = Graph::body(exposed, &context).unwrap();
+    let image = Tensor::F16(array(&[2, 2], [1., 0., 0., 1.].map(from_f32).into()).unwrap());
+    let output = exposed.eval(vec![Some(image.clone())]).unwrap();
+    let Tensor::F16(original) = &output[1] else {
+        panic!()
+    };
+    assert_eq!(original.as_slice().unwrap(), [2., 0., 0., 3.].map(from_f32));
+    RHS_CONVERSIONS.set(0);
+    let graph = Graph::body(graph, &context).unwrap();
+    assert_eq!(RHS_CONVERSIONS.get(), 1, "compile projection once");
+    assert!(graph.constants.is_empty());
+    let invalid = Tensor::F32(array(&[2, 2], vec![0.; 4]).unwrap());
+    let error = graph
+        .eval_many(vec![vec![Some(image)], vec![Some(invalid)]])
+        .err()
+        .unwrap();
+    assert_eq!(error, "ONNX node 0: Incompatible MatMul types");
     for size in [0, 1, 2, 3, 4] {
         let feeds: Vec<_> = (1..=size)
             .map(|i| {
@@ -388,14 +404,14 @@ fn batches_widen_constant_weights_once_and_keep_dynamic_products_per_image() {
         for image in &feeds {
             graph.eval(image.clone()).unwrap();
         }
-        assert_eq!(RHS_CONVERSIONS.get(), 2 * size, "serial size {size}");
+        assert_eq!(RHS_CONVERSIONS.get(), size, "serial size {size}");
         RHS_CONVERSIONS.set(0);
         HALF_PRODUCTS.set(0);
         let results = graph.eval_many(feeds).unwrap();
         let workers = std::thread::available_parallelism().map_or(1, usize::from);
         assert_eq!(
             HALF_PRODUCTS.get(),
-            size + size.div_ceil(workers),
+            2 * size.div_ceil(workers),
             "caller products for {size} images"
         );
         assert_eq!(results.len(), size);
@@ -412,7 +428,7 @@ fn batches_widen_constant_weights_once_and_keep_dynamic_products_per_image() {
         }
         assert_eq!(
             RHS_CONVERSIONS.get(),
-            usize::from(size != 0) + size,
+            size.div_ceil(workers),
             "batch size {size}"
         );
     }
