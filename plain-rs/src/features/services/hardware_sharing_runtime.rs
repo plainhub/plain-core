@@ -7,6 +7,8 @@ use std::{sync::Arc, time::Instant};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 pub struct HardwareSharing {
+    // The single camera slot cannot change lenses during a host control call.
+    pub camera_commands: tokio::sync::RwLock<()>,
     prefs: Arc<Prefs>,
     sessions: Mutex<[Sessions; 3]>,
     changes: broadcast::Sender<Session>,
@@ -15,6 +17,7 @@ pub struct HardwareSharing {
 impl HardwareSharing {
     pub fn new(prefs: Arc<Prefs>) -> Self {
         Self {
+            camera_commands: tokio::sync::RwLock::new(()),
             prefs,
             sessions: Mutex::new(
                 [
@@ -72,7 +75,10 @@ impl HardwareSharing {
                 .iter_mut()
                 .find_map(|s| s.claim(id, peer_id, Instant::now()).ok())
                 .ok_or(Error::Unavailable)?;
-            self.publish(Some(session.clone()));
+            // Camera readiness is published when the first lens is confirmed.
+            if session.kind != HardwareType::Camera {
+                self.publish(Some(session.clone()));
+            }
             Ok(session)
         })
     }

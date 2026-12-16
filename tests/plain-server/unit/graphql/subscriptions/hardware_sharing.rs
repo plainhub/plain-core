@@ -42,7 +42,7 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
     let run = |document: &str, context: RequestContext| {
         execute_graphql(&state.public, Request::new(document), context)
     };
-    let start = "mutation { startHardwareSession(type: SPEAKER) { id peerId type status cameraFacing availableCameraFacings } }";
+    let start = "mutation { startHardwareSession(type: SPEAKER) { id peerId type status } }";
     let local = RequestContext::local(state.clone());
     let enable = r#"mutation { setPref(key:"api_permissions",value:{HARDWARE_SPEAKER:true}) }"#;
     let disable = r#"mutation { setPref(key:"api_permissions",value:{HARDWARE_SPEAKER:false}) }"#;
@@ -143,15 +143,11 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
             .unwrap();
         assert_eq!(result["startHardwareSession"]["type"], kind);
         let input = result["startHardwareSession"]["id"].as_str().unwrap();
-        assert!(result["startHardwareSession"]["cameraFacing"].is_null());
-        assert_eq!(
-            result["startHardwareSession"]["availableCameraFacings"],
-            json!([])
-        );
         let flip = format!(
-            r#"mutation {{ setCameraFacing(id: "{input}", facing: FRONT) {{ id status cameraFacing availableCameraFacings }} }}"#
+            r#"mutation {{ setCameraFacing(id: "{input}", facing: FRONT) {{ facing availableFacings minZoomPercent maxZoomPercent zoomPercent torchAvailable torch }} }}"#
         );
         assert!(!run(&flip, desktop.clone()).await.errors.is_empty());
+        let mut readiness = state.hardware_sharing.subscribe();
         state.hardware_sharing.claim(input, &id).unwrap();
         assert!(!run(&flip, desktop.clone()).await.errors.is_empty());
         if kind == "CAMERA" {
@@ -161,17 +157,19 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
                 .attach_camera(input, &id, vec![Back, Front])
                 .unwrap();
             let controls = format!(
-                r#"mutation {{ setCameraZoom(id: "{input}", facing: BACK, zoomPercent: 200) {{ zoomPercent torch }} }}"#
+                r#"mutation {{ setCameraZoom(id: "{input}", zoomPercent: 200) {{ facing zoomPercent torch }} }}"#
             );
             assert!(!run(&controls, desktop.clone()).await.errors.is_empty());
-            sharing.camera_frame(input, &id, Back).unwrap();
+            assert!(readiness.try_recv().is_err());
+            let first = sharing.camera_frame(input, &id, Back).unwrap();
+            assert_eq!(readiness.try_recv().unwrap(), first);
             assert_eq!(
                 run(&controls, desktop.clone())
                     .await
                     .data
                     .into_json()
                     .unwrap()["setCameraZoom"],
-                json!({"zoomPercent":200,"torch":true})
+                json!({"facing":"BACK","zoomPercent":200,"torch":true})
             );
             assert!(
                 !run(
@@ -184,22 +182,16 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
             );
             for operation in [
                 format!(
-                    r#"query {{ cameraControls(id: "{input}", facing: BACK) {{ minZoomPercent maxZoomPercent }} }}"#
+                    r#"query {{ cameraControls(id: "{input}") {{ minZoomPercent maxZoomPercent }} }}"#
                 ),
                 format!(
-                    r#"mutation {{ setCameraTorch(id: "{input}", facing: BACK, enabled: true) {{ torch }} }}"#
+                    r#"mutation {{ setCameraTorch(id: "{input}", enabled: true) {{ torch }} }}"#
                 ),
-                format!(r#"mutation {{ requestCameraKeyFrame(id: "{input}", facing: BACK) }}"#),
+                format!(r#"mutation {{ requestCameraKeyFrame(id: "{input}") }}"#),
                 controls.replace("zoomPercent: 200", "zoomPercent: 50"),
             ] {
                 assert!(run(&operation, desktop.clone()).await.errors.is_empty());
                 assert!(!run(&operation, other.clone()).await.errors.is_empty());
-                assert!(
-                    !run(&operation.replace("BACK", "FRONT"), desktop.clone())
-                        .await
-                        .errors
-                        .is_empty()
-                );
             }
             for denied in [&other, &local, &token_context] {
                 assert!(!run(&flip, denied.clone()).await.errors.is_empty());
@@ -213,16 +205,26 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
                 command = commands.recv() => command.unwrap(),
             };
             assert_eq!(command.facing, Front);
+            assert!(!run(&controls, desktop.clone()).await.errors.is_empty());
             assert!(events.try_recv().is_err());
             let confirmed = sharing.camera_frame(input, &id, Front).unwrap();
             command.reply.send(confirmed.clone()).unwrap();
             assert_eq!(events.try_recv().unwrap(), confirmed);
             let response = change.await.data.into_json().unwrap();
-            assert!(!run(&controls, desktop.clone()).await.errors.is_empty());
+            assert_eq!(
+                run(&controls, desktop.clone())
+                    .await
+                    .data
+                    .into_json()
+                    .unwrap()["setCameraZoom"]["facing"],
+                "FRONT"
+            );
             assert_eq!(
                 response["setCameraFacing"],
                 json!({
-                    "id":input,"status":"ACTIVE","cameraFacing":"FRONT","availableCameraFacings":["BACK","FRONT"]
+                    "facing":"FRONT","availableFacings":["BACK","FRONT"],
+                    "minZoomPercent":50,"maxZoomPercent":400,"zoomPercent":200,
+                    "torchAvailable":true,"torch":true
                 })
             );
         }

@@ -1,4 +1,6 @@
 type CameraControls {
+	facing: CameraFacing!
+	availableFacings: [CameraFacing!]!
 	minZoomPercent: Int!
 	maxZoomPercent: Int!
 	zoomPercent: Int!
@@ -17,8 +19,6 @@ type HardwareSession {
 	type: HardwareType!
 	status: HardwareSessionStatus!
 	closeReason: HardwareSessionCloseReason
-	cameraFacing: CameraFacing
-	availableCameraFacings: [CameraFacing!]!
 }
 
 enum HardwareSessionCloseReason {
@@ -41,16 +41,16 @@ enum HardwareType {
 }
 
 extend type Mutation {
-	requestCameraKeyFrame(id: ID!, facing: CameraFacing!): Boolean!
-	setCameraFacing(id: ID!, facing: CameraFacing!): HardwareSession!
-	setCameraTorch(id: ID!, facing: CameraFacing!, enabled: Boolean!): CameraControls!
-	setCameraZoom(id: ID!, facing: CameraFacing!, zoomPercent: Int!): CameraControls!
+	requestCameraKeyFrame(id: ID!): Boolean!
+	setCameraFacing(id: ID!, facing: CameraFacing!): CameraControls!
+	setCameraTorch(id: ID!, enabled: Boolean!): CameraControls!
+	setCameraZoom(id: ID!, zoomPercent: Int!): CameraControls!
 	startHardwareSession(type: HardwareType!): HardwareSession!
 	stopHardwareSession(id: ID!): Boolean!
 }
 
 extend type Query {
-	cameraControls(id: ID!, facing: CameraFacing!): CameraControls!
+	cameraControls(id: ID!): CameraControls!
 	hardwareSessions: [HardwareSession!]!
 }
 

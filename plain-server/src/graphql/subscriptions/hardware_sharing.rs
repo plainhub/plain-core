@@ -43,9 +43,20 @@ enum HardwareSessionCloseReason {
     Revoked,
 }
 
-#[derive(SimpleObject, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(SimpleObject)]
 struct CameraControls {
+    facing: CameraFacing,
+    available_facings: Vec<CameraFacing>,
+    min_zoom_percent: i32,
+    max_zoom_percent: i32,
+    zoom_percent: i32,
+    torch_available: bool,
+    torch: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LensState {
     min_zoom_percent: i32,
     max_zoom_percent: i32,
     zoom_percent: i32,
@@ -60,14 +71,17 @@ struct HardwareSession {
     r#type: HardwareType,
     status: HardwareSessionStatus,
     close_reason: Option<HardwareSessionCloseReason>,
-    camera_facing: Option<CameraFacing>,
-    available_camera_facings: Vec<CameraFacing>,
 }
 
 impl From<Session> for HardwareSession {
     fn from(value: Session) -> Self {
         let (status, close_reason) = match value.status {
             Status::Ready => (HardwareSessionStatus::Ready, None),
+            Status::Active
+                if value.kind == HardwareType::Camera && value.camera_facing.is_none() =>
+            {
+                (HardwareSessionStatus::Ready, None)
+            }
             Status::Active => (HardwareSessionStatus::Active, None),
             Status::Closed(reason) => (
                 HardwareSessionStatus::Closed,
@@ -85,8 +99,6 @@ impl From<Session> for HardwareSession {
             r#type: value.kind,
             status,
             close_reason,
-            camera_facing: value.camera_facing,
-            available_camera_facings: value.available_camera_facings,
         }
     }
 }
@@ -142,39 +154,79 @@ fn owner(ctx: &Context<'_>, state: &ServerState) -> Result<Option<Owner>> {
     }
 }
 
+enum CameraAction {
+    Read,
+    Zoom(i32),
+    Torch(bool),
+    Switch(CameraFacing),
+    KeyFrame,
+}
+
 async fn camera_command<T: serde::de::DeserializeOwned>(
     ctx: &Context<'_>,
     id: ID,
-    facing: CameraFacing,
-    method: &'static str,
-    zoom: Option<i32>,
-    torch: Option<bool>,
-) -> Result<T> {
+    action: CameraAction,
+) -> Result<(CameraFacing, Vec<CameraFacing>, T)> {
     let state = ctx.data::<ServerState>()?;
     let owner = Owner::from_request(ctx, state)?;
-    if !state
-        .hardware_sharing
-        .snapshot(Some(&owner.id))
-        .iter()
-        .any(|session| {
-            session.id == id.as_str()
-                && session.status == Status::Active
-                && session.kind == HardwareType::Camera
-                && session.camera_facing == Some(facing)
-        })
-    {
-        return Err(NoPermission.into());
-    }
+    let sharing = &state.hardware_sharing;
+    let unavailable = || Error::new("Camera is unavailable");
+    // Don't queue controls for the old lens behind a pending switch.
+    let _write;
+    let _read;
+    let session = if let CameraAction::Switch(next) = action {
+        _write = sharing.camera_commands.write().await;
+        sharing
+            .set_camera_facing(id.as_str(), &owner.id, next)
+            .await
+            .map_err(|_| unavailable())?
+    } else {
+        _read = sharing
+            .camera_commands
+            .try_read()
+            .map_err(|_| unavailable())?;
+        sharing
+            .snapshot(Some(&owner.id))
+            .into_iter()
+            .find(|s| {
+                s.id == id.as_str() && s.kind == HardwareType::Camera && s.status == Status::Active
+            })
+            .ok_or(NoPermission)?
+    };
+    let facing = session.camera_facing.ok_or_else(unavailable)?;
     let mut params =
         plain_libs::serde_json::json!({"id":id.as_str(),"front":facing == CameraFacing::Front});
-    if let Some(value) = zoom {
-        params["zoomPercent"] = value.into();
-    }
-    if let Some(value) = torch {
-        params["torch"] = value.into();
-    }
+    let method = match action {
+        CameraAction::Read | CameraAction::Switch(_) => "systemCameraControls",
+        CameraAction::Zoom(zoom) => {
+            if zoom <= 0 {
+                return Err(Error::new("Invalid zoom"));
+            }
+            params["zoomPercent"] = zoom.into();
+            "systemSetCameraZoom"
+        }
+        CameraAction::Torch(enabled) => {
+            params["torch"] = enabled.into();
+            "systemSetCameraTorch"
+        }
+        CameraAction::KeyFrame => "systemRequestCameraKeyFrame",
+    };
     let reply = state.host.call(method, params).await.map_err(Error::new)?;
-    plain_libs::serde_json::from_value(reply).map_err(Error::from)
+    let result = plain_libs::serde_json::from_value(reply).map_err(Error::from)?;
+    Ok((facing, session.available_camera_facings, result))
+}
+
+async fn camera_state(ctx: &Context<'_>, id: ID, action: CameraAction) -> Result<CameraControls> {
+    let (facing, available_facings, lens) = camera_command::<LensState>(ctx, id, action).await?;
+    Ok(CameraControls {
+        facing,
+        available_facings,
+        min_zoom_percent: lens.min_zoom_percent,
+        max_zoom_percent: lens.max_zoom_percent,
+        zoom_percent: lens.zoom_percent,
+        torch_available: lens.torch_available,
+        torch: lens.torch,
+    })
 }
 
 #[derive(Default)]
@@ -182,13 +234,8 @@ pub struct HardwareSharingQuery;
 
 #[Object]
 impl HardwareSharingQuery {
-    async fn camera_controls(
-        &self,
-        ctx: &Context<'_>,
-        id: ID,
-        facing: CameraFacing,
-    ) -> Result<CameraControls> {
-        camera_command(ctx, id, facing, "systemCameraControls", None, None).await
+    async fn camera_controls(&self, ctx: &Context<'_>, id: ID) -> Result<CameraControls> {
+        camera_state(ctx, id, CameraAction::Read).await
     }
 
     async fn hardware_sessions(&self, ctx: &Context<'_>) -> Result<Vec<HardwareSession>> {
@@ -247,40 +294,23 @@ impl HardwareSharingMutation {
         &self,
         ctx: &Context<'_>,
         id: ID,
-        facing: CameraFacing,
         zoom_percent: i32,
     ) -> Result<CameraControls> {
-        if zoom_percent <= 0 {
-            return Err(Error::new("Invalid zoom"));
-        }
-        camera_command(
-            ctx,
-            id,
-            facing,
-            "systemSetCameraZoom",
-            Some(zoom_percent),
-            None,
-        )
-        .await
+        camera_state(ctx, id, CameraAction::Zoom(zoom_percent)).await
     }
 
     async fn set_camera_torch(
         &self,
         ctx: &Context<'_>,
         id: ID,
-        facing: CameraFacing,
         enabled: bool,
     ) -> Result<CameraControls> {
-        camera_command(ctx, id, facing, "systemSetCameraTorch", None, Some(enabled)).await
+        camera_state(ctx, id, CameraAction::Torch(enabled)).await
     }
 
-    async fn request_camera_key_frame(
-        &self,
-        ctx: &Context<'_>,
-        id: ID,
-        facing: CameraFacing,
-    ) -> Result<bool> {
-        camera_command(ctx, id, facing, "systemRequestCameraKeyFrame", None, None).await
+    async fn request_camera_key_frame(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {
+        let (_, _, accepted) = camera_command(ctx, id, CameraAction::KeyFrame).await?;
+        Ok(accepted)
     }
 
     async fn set_camera_facing(
@@ -288,15 +318,8 @@ impl HardwareSharingMutation {
         ctx: &Context<'_>,
         id: ID,
         facing: CameraFacing,
-    ) -> Result<HardwareSession> {
-        let state = ctx.data::<ServerState>()?;
-        let owner = Owner::from_request(ctx, state)?;
-        state
-            .hardware_sharing
-            .set_camera_facing(id.as_str(), &owner.id, facing)
-            .await
-            .map(Into::into)
-            .map_err(|_| Error::new("Camera is unavailable"))
+    ) -> Result<CameraControls> {
+        camera_state(ctx, id, CameraAction::Switch(facing)).await
     }
 
     async fn stop_hardware_session(&self, ctx: &Context<'_>, id: ID) -> Result<bool> {

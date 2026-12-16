@@ -1,1 +1,0 @@
-import{ga as e,vi as t}from"./chunk-full-app-CJv0n_1n.js";import{Ot as n,et as r,j as i,z as a}from"./chunk-framework-C1eB7PNr.js";import{a as o}from"./chunk-media-DM7tRGGm.js";var s=a({__name:`VideosSidebar`,setup(a){return(a,s)=>{let c=o;return r(),i(c,{type:n(e).VIDEO,gql:n(t)},null,8,[`type`,`gql`])}}});export{s as default};

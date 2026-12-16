@@ -1,0 +1,1 @@
+import{A as e,N as t,et as n,vt as r}from"./chunk-framework-C3Q4n2MY.js";var i={viewBox:`0 0 24 24`,width:`1.2em`,height:`1.2em`};function a(r,a){return n(),t(`svg`,i,[...a[0]||=[e(`path`,{fill:`none`,stroke:`currentColor`,"stroke-linecap":`round`,"stroke-linejoin":`round`,"stroke-width":`2`,d:`M5 12h14m-7-7v14`},null,-1)]])}var o=r({name:`lucide-plus`,render:a});export{o as t};
