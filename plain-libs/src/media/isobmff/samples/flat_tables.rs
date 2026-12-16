@@ -9,25 +9,25 @@ pub(super) fn atom(out: &mut Vec<u8>, kind: &[u8; 4], bytes: &[u8]) {
     out.extend(kind);
     out.extend(bytes);
 }
-fn words(out: &mut Vec<u8>, values: &[u32]) {
+pub(super) fn words(out: &mut Vec<u8>, values: &[u32]) {
     for value in values {
         out.extend(value.to_be_bytes());
     }
 }
-fn table(out: &mut Vec<u8>, kind: &[u8; 4], version: u32, count: usize, entries: Vec<u8>) {
+pub(super) fn table(out: &mut Vec<u8>, kind: &[u8; 4], version: u32, count: usize, entries: Vec<u8>) {
     let mut data = Vec::with_capacity(8 + entries.len());
     words(&mut data, &[version << 24, count as u32]);
     data.extend(entries);
     atom(out, kind, &data);
 }
-fn push_timing(rows: &mut Vec<(u32, u32)>, value: u32) {
+pub(super) fn push_timing(rows: &mut Vec<(u32, u32)>, value: u32) {
     if let Some(last) = rows.last_mut().filter(|row| row.1 == value) {
         last.0 += 1;
     } else {
         rows.push((1, value));
     }
 }
-fn timing(out: &mut Vec<u8>, kind: &[u8; 4], version: u32, rows: &[(u32, u32)]) {
+pub(super) fn timing(out: &mut Vec<u8>, kind: &[u8; 4], version: u32, rows: &[(u32, u32)]) {
     let mut bytes = Vec::new();
     for &(count, value) in rows {
         words(&mut bytes, &[count, value]);
@@ -128,7 +128,7 @@ impl Index {
         Some((out, last_presentation.max(clock)))
     }
 }
-fn duration(data: &[u8], pos: usize, ticks: u64) -> Option<Vec<u8>> {
+pub(super) fn duration(data: &[u8], pos: usize, ticks: u64) -> Option<Vec<u8>> {
     let mut data = data.to_vec();
     match data.first()? {
         0 => data
@@ -141,7 +141,7 @@ fn duration(data: &[u8], pos: usize, ticks: u64) -> Option<Vec<u8>> {
     }
     Some(data)
 }
-fn replace(data: &[u8], changes: &[(&[u8; 4], Vec<u8>)]) -> Option<Vec<u8>> {
+pub(super) fn replace(data: &[u8], changes: &[(&[u8; 4], Vec<u8>)]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for a in atoms(data)? {
         let bytes = changes

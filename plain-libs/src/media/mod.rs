@@ -22,4 +22,5 @@ pub mod thumbnail_limits;
 pub mod thumbnails;
 mod transport_stream;
 pub use transport_stream::transport_stream_layout;
+mod video_coding;
 pub mod video_info;

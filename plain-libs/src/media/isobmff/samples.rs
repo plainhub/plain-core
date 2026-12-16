@@ -8,10 +8,13 @@ mod fragment_run;
 mod fragments;
 pub use flat::flatten_fragments;
 pub(super) mod hevc;
+mod mobile;
 mod reader;
 mod sizes;
 mod tables;
 mod timing;
+mod transcode;
+pub use transcode::{convert_3gp, transcode_browser_video};
 
 pub struct VideoTrack {
     pub sample_entry: [u8; 4],

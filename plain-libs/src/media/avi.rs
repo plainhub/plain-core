@@ -19,6 +19,7 @@ struct Main {
 #[derive(Default)]
 struct Track {
     kind: [u8; 4],
+    codec: Option<[u8; 4]>,
     flags: u32,
     scale: u32,
     rate: u32,
@@ -37,6 +38,7 @@ impl Track {
 }
 struct Parsed {
     video: VideoInfo,
+    codec: Option<[u8; 4]>,
     duration: Option<i64>,
 }
 fn track<R: Read + Seek>(
@@ -71,6 +73,7 @@ fn track<R: Read + Seek>(
         if number(&format, 0)? < 40 {
             return None;
         }
+        result.codec = Some(format[16..20].try_into().ok()?);
         let width = number(&format, 4)? as i32;
         let height = number(&format, 8)? as i32;
         if width > 0 {
@@ -176,6 +179,7 @@ fn parse(reader: &mut (impl Read + Seek), details: bool) -> Option<Parsed> {
                     / 1000) as i64
             })
         });
+    let codec = video_track.as_ref().and_then(|track| track.codec);
     if let Some(track) = video_track {
         result.width = if track.width > 0 {
             track.width
@@ -201,8 +205,13 @@ fn parse(reader: &mut (impl Read + Seek), details: bool) -> Option<Parsed> {
         .unwrap_or_default();
     Some(Parsed {
         video: result,
+        codec,
         duration,
     })
+}
+pub(super) fn codec(reader: &mut (impl Read + Seek)) -> Option<String> {
+    let tag = parse(reader, true)?.codec?;
+    String::from_utf8(tag.to_vec()).ok()
 }
 pub(super) fn video(reader: &mut (impl Read + Seek)) -> Option<VideoInfo> {
     let result = parse(reader, true)?.video;

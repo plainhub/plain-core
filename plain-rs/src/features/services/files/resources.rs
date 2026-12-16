@@ -48,18 +48,12 @@ pub async fn read(
     }
     if operation == "probe" {
         let input = path.to_owned();
-        let tracks = tokio::task::spawn_blocking(move || {
-            plain_libs::media::isobmff::tracks(Path::new(&input))
+        let codec = tokio::task::spawn_blocking(move || {
+            plain_libs::media::video_info::first_video_codec(Path::new(&input))
         })
         .await
         .map_err(|error| error.to_string())?;
-        if let Some(tracks) = tracks {
-            return Ok(Value::String(tracks.first_video_codec.unwrap_or_default()));
-        }
-        if cfg!(any(target_os = "android", target_os = "ios")) {
-            return Ok(Value::String(String::new()));
-        }
-        return native(operation, path, params).await;
+        return Ok(Value::String(codec.unwrap_or_default()));
     }
     if cfg!(any(target_os = "android", target_os = "ios")) {
         return host
@@ -117,18 +111,6 @@ async fn native(operation: &str, path: &str, params: Value) -> Result<Value, Str
             })
             .await
             .map_err(|error| error.to_string())?
-        }
-        "probe" => {
-            #[cfg(feature = "runtime-media")]
-            {
-                Ok(Value::String(
-                    crate::features::services::files::videos_preview::probe_video_codec(path).await,
-                ))
-            }
-            #[cfg(not(feature = "runtime-media"))]
-            {
-                Ok(Value::String(String::new()))
-            }
         }
         _ => Err(format!(
             "Unsupported native resource primitive: {operation}"

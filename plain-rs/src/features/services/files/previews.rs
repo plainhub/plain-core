@@ -21,11 +21,10 @@ pub async fn convert(
     conversion: Conversion,
     path: &str,
 ) -> plain_libs::anyhow::Result<Option<Temporary>> {
-    let output = Temporary(
-        state
-            .directory
-            .join(format!(".resource_{}", plain_libs::utils::uuid::Uuid::new_v4())),
-    );
+    let output = Temporary(state.directory.join(format!(
+        ".resource_{}",
+        plain_libs::utils::uuid::Uuid::new_v4()
+    )));
     let converted = match conversion {
         Conversion::Video3gp => convert_3gp(state, path, &output.0).await?,
         Conversion::PackageIcon | Conversion::Png => {
@@ -54,12 +53,7 @@ async fn convert_3gp(
     output: &std::path::Path,
 ) -> plain_libs::anyhow::Result<bool> {
     #[cfg(target_os = "android")]
-    let available = crate::infrastructure::platform::android::media::supports_3gp_conversion();
-    #[cfg(target_os = "ios")]
-    let available = false;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let available = crate::features::services::files::browser::ffmpeg_available();
-    if !available {
+    if !crate::infrastructure::platform::android::media::supports_3gp_conversion() {
         return Ok(false);
     }
     let mime =
@@ -87,32 +81,30 @@ async fn convert_3gp(
     }
     #[cfg(not(target_os = "android"))]
     {
-        let input = Temporary(
-            state
-                .cache
-                .root()
-                .join(format!(".resource_input_{}", plain_libs::utils::uuid::Uuid::new_v4())),
-        );
+        use tokio::io::AsyncWriteExt;
+        let directory = state.cache.root().to_owned();
         let mut reader = state
             .resources
             .read_native(path, state.stop.clone())
             .await
             .map_err(|status| plain_libs::anyhow::anyhow!("Video source returned {status}"))?;
-        use tokio::io::AsyncWriteExt;
-        let mut file = tokio::fs::File::create(&input.0).await?;
-        while let Some(chunk) = reader.read().await.map_err(plain_libs::anyhow::Error::msg)? {
-            file.write_all(&chunk).await?;
-        }
-        file.flush().await?;
-        drop(file);
-        #[cfg(feature = "runtime-media")]
+        let mut input = tokio::fs::File::from_std(plain_libs::temporary::tempfile_in(&directory)?);
+        while let Some(chunk) = reader
+            .read()
+            .await
+            .map_err(plain_libs::anyhow::Error::msg)?
         {
-            crate::features::services::files::videos_preview::encode_3gp(&input.0, output).await
+            input.write_all(&chunk).await?;
         }
-        #[cfg(not(feature = "runtime-media"))]
-        {
-            let _ = (input, output);
-            Ok(false)
-        }
+        input.flush().await?;
+        let input = input.into_std().await;
+        let mut file = std::fs::File::create_new(output)?;
+        super::browser::media_task(move |cancel| {
+            Ok(plain_libs::media::isobmff::convert_3gp(
+                input, &mut file, &directory, cancel,
+            )?)
+        })
+        .await
+        .map_err(plain_libs::anyhow::Error::msg)
     }
 }

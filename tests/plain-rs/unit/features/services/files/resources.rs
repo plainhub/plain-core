@@ -73,3 +73,37 @@ async fn opaque_mime_queries_use_the_existing_resource_primitive_on_every_platfo
     assert_eq!(lookup.await.unwrap().unwrap(), json!("video/3gpp"));
     assert!(requests.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn probe_reads_avi_video_fourcc_in_process() {
+    fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        [id.as_slice(), &(data.len() as u32).to_le_bytes(), data].concat()
+    }
+    let mut stream = [0; 56];
+    stream[..4].copy_from_slice(b"vids");
+    let mut format = [0; 40];
+    format[..4].copy_from_slice(&40u32.to_le_bytes());
+    format[16..20].copy_from_slice(b"MJPG");
+    let track = chunk(
+        b"LIST",
+        &[
+            &b"strl"[..],
+            &chunk(b"strh", &stream),
+            &chunk(b"strf", &format),
+        ]
+        .concat(),
+    );
+    let header = chunk(
+        b"LIST",
+        &[&b"hdrl"[..], &chunk(b"avih", &[0; 56]), &track].concat(),
+    );
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let path = dir.path().join("probe.avi");
+    std::fs::write(&path, chunk(b"RIFF", &[&b"AVI "[..], &header].concat())).unwrap();
+    assert_eq!(
+        read(&Host::default(), "probe", path.to_str().unwrap(), json!({}))
+            .await
+            .unwrap(),
+        json!("MJPG")
+    );
+}

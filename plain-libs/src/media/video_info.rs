@@ -47,6 +47,13 @@ pub fn normalize_taken_at(raw: &str) -> Option<String> {
         })
 }
 
+pub fn first_video_codec(path: &std::path::Path) -> Option<String> {
+    if let Some(tracks) = super::isobmff::tracks(path) {
+        return tracks.first_video_codec;
+    }
+    super::avi::codec(&mut std::fs::File::open(path).ok()?)
+}
+
 pub fn read(reader: &mut (impl Read + Seek)) -> Option<VideoInfo> {
     reader.seek(SeekFrom::Start(0)).ok()?;
     let mut signature = [0; 4];
@@ -63,3 +70,7 @@ pub fn read(reader: &mut (impl Read + Seek)) -> Option<VideoInfo> {
         super::isobmff::video_reader(reader).or_else(|| super::transport_stream::video(reader))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/plain-libs/unit/media/video_info.rs"]
+mod tests;

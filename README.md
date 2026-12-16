@@ -228,7 +228,7 @@ sudo systemctl enable --now plainapp
 `plainapp install` configures the password and `/etc/systemd/system/plainapp.service`.
 The unit runs `/usr/local/bin/plainapp run`; copy the binary and enable the service as shown above.
 Listeners require a configured password.
-PlainApp handles mDNS discovery directly. FFmpeg and ffprobe are optional tools for video conversion and codec probing.
+PlainApp handles mDNS discovery directly. Video probing and conversion run in process.
 
 <details>
 <summary>Web UI</summary>

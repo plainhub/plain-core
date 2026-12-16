@@ -40,7 +40,7 @@ description = "Shared Plain protocol, crypto, persistence and domain primitives"
 
 "image-metadata" = ["library", "plain-libs/image"]
 "runtime" = ["ai-image-search", "plain-libs/websocket", "dep:undoc", "ble", "graphql", "services", "phone", "trash", "feeds", "tls", "linux-system", "dep:parking_lot", "dep:futures-util", "dep:rustls", "plain-libs/zip", "dep:tokio-rustls", "plain-libs/disk-metrics", "plain-libs/system-metrics", "tokio/net", "tokio/rt-multi-thread", "tokio/fs", "tokio/sync", "tokio/time", "tokio/macros", "plain-libs/apk", "plain-libs/dlna", "plain-libs/phone-batch", "plain-libs/watch", "dep:objc2", "dep:objc2-foundation", "dep:block2", "plain-libs/windows-video", "plain-libs/apple-video"]
-"runtime-media" = ["runtime", "media", "plain-libs/native-watch", "tokio/process"]
+"runtime-media" = ["runtime", "media", "plain-libs/native-watch"]
 
 "ai-image-search" = ["plain-libs/image-search-inference"]
 "media" = ["image-metadata", "plain-libs/thumbnails"]

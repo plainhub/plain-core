@@ -99,34 +99,19 @@ impl Runtime {
                     })
                     .await;
                 }
-                #[cfg(all(
-                    feature = "runtime-media",
-                    not(any(
-                        target_os = "android",
-                        target_os = "macos",
-                        target_os = "ios",
-                        target_os = "windows"
-                    ))
-                ))]
+                #[cfg(not(any(
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )))]
                 {
-                    crate::features::services::files::videos_preview::transcode_browser_video(
-                        &input, &output.0,
-                    )
+                    media_task(move |canceled| {
+                        Ok(isobmff::transcode_browser_video(
+                            &input, &output.0, canceled,
+                        )?)
+                    })
                     .await
-                    .map_err(|error| error.to_string())
-                }
-                #[cfg(all(
-                    not(feature = "runtime-media"),
-                    not(any(
-                        target_os = "android",
-                        target_os = "macos",
-                        target_os = "ios",
-                        target_os = "windows"
-                    ))
-                ))]
-                {
-                    let _ = (input, output);
-                    Err("Video encoder unavailable".into())
                 }
             },
         )
@@ -238,45 +223,9 @@ fn cache_path(root: &Path, path: &str, source: &Source, operation: Operation) ->
 fn transcode_available() -> bool {
     #[cfg(target_os = "android")]
     let transcode = crate::infrastructure::platform::android::media::can_transcode();
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+    #[cfg(not(target_os = "android"))]
     let transcode = true;
-    #[cfg(not(any(
-        target_os = "android",
-        target_os = "ios",
-        target_os = "macos",
-        target_os = "windows"
-    )))]
-    let transcode = ffmpeg_available();
     transcode
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(crate) fn ffmpeg_available() -> bool {
-    cfg!(feature = "runtime-media")
-        && std::env::var_os("PATH").is_some_and(|paths| {
-            std::env::split_paths(&paths).any(|path| {
-                let file = path.join(if cfg!(windows) {
-                    "ffmpeg.exe"
-                } else {
-                    "ffmpeg"
-                });
-                let Ok(metadata) = file.metadata() else {
-                    return false;
-                };
-                if !metadata.is_file() {
-                    return false;
-                }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    metadata.permissions().mode() & 0o111 != 0
-                }
-                #[cfg(not(unix))]
-                {
-                    true
-                }
-            })
-        })
 }
 
 #[cfg(target_os = "android")]
@@ -307,7 +256,7 @@ pub async fn encode_android_file(
     }
 }
 
-async fn media_task<F>(encode: F) -> Result<bool, String>
+pub(super) async fn media_task<F>(encode: F) -> Result<bool, String>
 where
     F: FnOnce(&std::sync::atomic::AtomicBool) -> plain_libs::anyhow::Result<bool> + Send + 'static,
 {

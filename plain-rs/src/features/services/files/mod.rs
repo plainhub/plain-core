@@ -83,8 +83,6 @@ pub mod provider_query;
 pub mod references;
 pub mod remote_cache;
 pub mod upload_chunks;
-#[cfg(feature = "runtime-media")]
-pub mod videos_preview;
 pub mod zip_entries;
 
 pub mod catalog_scan;

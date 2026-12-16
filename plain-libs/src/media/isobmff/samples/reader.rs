@@ -21,7 +21,7 @@ impl VideoTrack {
         })
     }
 
-    fn read(
+    pub(super) fn read(
         reader: &mut (impl Read + Seek),
         describe: fn(&[u8]) -> Option<Option<avc::Config>>,
     ) -> io::Result<Self> {
