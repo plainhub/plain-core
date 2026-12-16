@@ -432,6 +432,24 @@ async fn screen_transports_authenticated_media_and_controls_separately_from_subs
     })
     .await
     .unwrap();
+    // Overrun the screen queue without yielding. A fresh frame must still
+    // decrypt on this same connection, with the next wire sequence.
+    for _ in 0..300 {
+        bridge.publish_binary("SCREEN_MIRROR_VIDEO", vec![0]).unwrap();
+    }
+    screen.send(ClientMessage::Ping(vec![9].into())).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match screen.next().await.unwrap().unwrap() {
+                ClientMessage::Pong(_) => bridge.publish_binary("SCREEN_MIRROR_VIDEO", vec![9]).unwrap(),
+                ClientMessage::Binary(bytes) => {
+                    let plain = screen_stream.decode(&bytes, &key).unwrap();
+                    if wire::decode_raw(&plain).unwrap().1 == [9] { break; }
+                }
+                other => panic!("Unexpected message after backlog: {other:?}"),
+            }
+        }
+    }).await.unwrap();
     let control = screen_stream
         .encode(
             br#"{"type":"screenMirrorControl","input":{"action":"HOME"}}"#,

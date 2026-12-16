@@ -41,7 +41,7 @@ impl Default for Runtime {
             native_sockets: Arc::default(),
             connections: Mutex::default(),
             unauthenticated: Mutex::default(),
-            screen_events: tokio::sync::broadcast::channel(256).0,
+            screen_events: tokio::sync::broadcast::channel(32).0,
         }
     }
 }
@@ -483,7 +483,19 @@ async fn run(
                 continue;
             },
             event = receiver.recv(), if registered => {
-                let event = match event { Ok(event) => event, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { let _ = socket.send(close(1013,SubscriptionErrorCode::SlowClient.as_str())).await; break; }, Err(_) => break };
+                let event = match event {
+                    Ok(event) => event,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) if channel == Channel::Screen => {
+                        // Skip stale media before encryption. The video frame gap triggers IDR recovery.
+                        receiver = receiver.resubscribe();
+                        continue;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = socket.send(close(1013, SubscriptionErrorCode::SlowClient.as_str())).await;
+                        break;
+                    }
+                    Err(_) => break,
+                };
                 let Some(event) = channel.public_event(event, &params.cid) else { continue; };
                 if !enabled(&state) { break; }
                 // Same key the inbound frames used: the shell holds no session.
