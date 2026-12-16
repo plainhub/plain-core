@@ -102,7 +102,6 @@ impl Recv {
         stream: &mut store::Ptr,
         counts: &mut Counts,
     ) -> Result<(), RecvHeaderBlockError<Option<frame::Headers>>> {
-        tracing::trace!("opening stream; init_window={}", self.init_window_sz);
         let is_initial = stream.state.recv_open(&frame)?;
         if is_initial && !stream.is_counted {
             if frame.stream_id() > self.last_processed_id {
@@ -135,7 +134,7 @@ impl Recv {
             }
         }
         if frame.is_over_size() {
-            tracing::debug!(
+            log::debug!(
                 "stream error REQUEST_HEADER_FIELDS_TOO_LARGE -- \
                  recv_headers: frame is over size; stream={:?}",
                 stream.id
@@ -182,7 +181,6 @@ impl Recv {
             let message = counts
                 .peer()
                 .convert_poll_message(pseudo, fields, stream_id)?;
-            tracing::trace!("Received informational response: stream_id={:?}", stream_id);
             stream
                 .pending_recv
                 .push_back(&mut self.buffer, Event::InformationalHeaders(message));
@@ -207,10 +205,6 @@ impl Recv {
             match stream.pending_recv.pop_front(&mut self.buffer) {
                 Some(Event::Headers(Client(response))) => return Poll::Ready(Ok(response)),
                 Some(Event::InformationalHeaders(_)) => {
-                    tracing::trace!(
-                        "Skipping informational response in poll_response - should be consumed via poll_informational; stream_id={:?}",
-                        stream.id
-                    );
                     continue;
                 }
                 Some(_) => panic!("poll_response called after response returned"),
@@ -246,11 +240,6 @@ impl Recv {
         Ok(())
     }
     pub fn release_connection_capacity(&mut self, capacity: WindowSize, task: &mut Option<Waker>) {
-        tracing::trace!(
-            "release_connection_capacity; size={}, connection in_flight_data={}",
-            capacity,
-            self.in_flight_data,
-        );
         self.in_flight_data -= capacity;
         let _res = self.flow.assign_capacity(capacity);
         debug_assert!(_res.is_ok());
@@ -266,7 +255,6 @@ impl Recv {
         stream: &mut store::Ptr,
         task: &mut Option<Waker>,
     ) -> Result<(), UserError> {
-        tracing::trace!("release_capacity; size={}", capacity);
         if capacity > stream.in_flight_recv_data {
             return Err(UserError::ReleaseCapacityTooBig);
         }
@@ -290,11 +278,6 @@ impl Recv {
     ) {
         debug_assert_eq!(stream.ref_count, 0);
         if stream.in_flight_recv_data != 0 {
-            tracing::trace!(
-                "auto-release closed stream ({:?}) capacity: {:?}",
-                stream.id,
-                stream.in_flight_recv_data,
-            );
             self.release_connection_capacity(stream.in_flight_recv_data, task);
             stream.in_flight_recv_data = 0;
         }
@@ -305,12 +288,6 @@ impl Recv {
         target: WindowSize,
         task: &mut Option<Waker>,
     ) -> Result<(), Reason> {
-        tracing::trace!(
-            "set_target_connection_window; target={}; available={}, reserved={}",
-            target,
-            self.flow.available(),
-            self.in_flight_data,
-        );
         let current = self
             .flow
             .available()
@@ -339,11 +316,9 @@ impl Recv {
         if let Some(target) = settings.initial_window_size() {
             let old_sz = self.init_window_sz;
             self.init_window_sz = target;
-            tracing::trace!("update_initial_window_size; new={}; old={}", target, old_sz,);
             match target.cmp(&old_sz) {
                 Ordering::Less => {
                     let dec = old_sz - target;
-                    tracing::trace!("decrementing all windows; dec={}", dec);
                     store.try_for_each(|mut stream| {
                         stream
                             .recv_flow
@@ -354,7 +329,6 @@ impl Recv {
                 }
                 Ordering::Greater => {
                     let inc = target - old_sz;
-                    tracing::trace!("incrementing all windows; inc={}", inc);
                     store.try_for_each(|mut stream| {
                         stream
                             .recv_flow
@@ -387,17 +361,7 @@ impl Recv {
             proto_err ! (conn : "unexpected DATA frame; stream={:?}" , stream . id);
             return Err(Error::library_go_away(Reason::PROTOCOL_ERROR));
         }
-        tracing::trace!(
-            "recv_data; size={}; connection={}; stream={}",
-            sz,
-            self.flow.window_size(),
-            stream.recv_flow.window_size()
-        );
         if is_ignoring_frame {
-            tracing::trace!(
-                "recv_data; frame ignored on locally reset {:?} for some time",
-                stream.id,
-            );
             return self.ignore_data(sz);
         }
         self.consume_connection_window(sz)?;
@@ -419,10 +383,6 @@ impl Recv {
             }
         }
         if !stream.is_recv {
-            tracing::trace!(
-                "recv_data; frame ignored on stream release {:?} for some time",
-                stream.id,
-            );
             self.release_connection_capacity(sz, &mut None);
             return Ok(());
         }
@@ -433,11 +393,6 @@ impl Recv {
         stream.in_flight_recv_data += sz;
         let padding = (frame.flow_controlled_len() - frame.payload().len()) as WindowSize;
         if padding > 0 {
-            tracing::trace!(
-                "recv_data; auto-releasing padding of {:?} for {:?}",
-                padding,
-                stream.id,
-            );
             let _res = self.release_capacity(padding, stream, &mut None);
             debug_assert!(_res.is_ok());
         }
@@ -460,7 +415,7 @@ impl Recv {
     }
     pub fn consume_connection_window(&mut self, sz: WindowSize) -> Result<(), Error> {
         if self.flow.window_size() < sz {
-            tracing::debug!(
+            log::debug!(
                 "connection error FLOW_CONTROL_ERROR -- window_size ({:?}) < sz ({:?});",
                 self.flow.window_size(),
                 sz,
@@ -478,7 +433,7 @@ impl Recv {
     ) -> Result<(), Error> {
         stream.state.reserve_remote()?;
         if frame.is_over_size() {
-            tracing::debug!(
+            log::debug!(
                 "stream error PROTOCOL_ERROR -- recv_push_promise: \
                  headers frame is over size; promised_id={:?};",
                 frame.promised_id(),
@@ -495,7 +450,7 @@ impl Recv {
             use PushPromiseHeaderError::*;
             match e {
                 NotSafeAndCacheable => {
-                    proto_err ! (stream : "recv_push_promise: method {} is not safe and cacheable; promised_id={:?}" , req . method () , promised_id ,)
+                    proto_err ! (stream : "recv_push_promise: method is not safe and cacheable; promised_id={:?}" , promised_id ,)
                 }
                 InvalidContentLength(e) => {
                     proto_err ! (stream : "recv_push_promise; promised request has invalid content-length {:?}; promised_id={:?}" , e , promised_id ,)
@@ -514,7 +469,7 @@ impl Recv {
     pub fn ensure_not_idle(&self, id: StreamId) -> Result<(), Reason> {
         if let Ok(next) = self.next_stream_id {
             if id >= next {
-                tracing::debug!(
+                log::debug!(
                     "stream ID implicitly closed, PROTOCOL_ERROR; stream={:?}",
                     id
                 );
@@ -533,7 +488,7 @@ impl Recv {
             if counts.can_inc_num_remote_reset_streams() {
                 counts.inc_num_remote_reset_streams();
             } else {
-                tracing::warn!(
+                log::warn!(
                     "recv_reset; remotely-reset pending-accept streams reached limit ({:?})",
                     counts.max_remote_reset_streams(),
                 );
@@ -626,13 +581,7 @@ impl Recv {
         }
         if counts.can_inc_num_reset_streams() {
             counts.inc_num_reset_streams();
-            tracing::trace!("enqueue_reset_expiration; added {:?}", stream.id);
             self.pending_reset_expired.push(stream);
-        } else {
-            tracing::trace!(
-                "enqueue_reset_expiration; dropped {:?}, over max_concurrent_reset_streams",
-                stream.id
-            );
         }
     }
     pub fn send_pending_refusal<T, B>(
@@ -679,9 +628,7 @@ impl Recv {
     }
     fn clear_stream_window_update_queue(&mut self, store: &mut Store, counts: &mut Counts) {
         while let Some(stream) = self.pending_window_updates.pop(store) {
-            counts.transition(stream, |_, stream| {
-                tracing::trace!("clear_stream_window_update_queue; stream={:?}", stream.id);
-            })
+            counts.transition(stream, |_, _| {})
         }
     }
     fn clear_all_reset_streams(&mut self, store: &mut Store, counts: &mut Counts) {
@@ -752,7 +699,6 @@ impl Recv {
                 None => return Ok(BufferStatus::Complete),
             };
             counts.transition(stream, |_, stream| {
-                tracing::trace!("pending_window_updates -- pop; stream={:?}", stream.id);
                 debug_assert!(!stream.is_pending_window_update);
                 if !stream.state.is_recv_streaming() {
                     return;

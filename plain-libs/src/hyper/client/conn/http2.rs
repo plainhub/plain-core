@@ -89,7 +89,6 @@ where
                     Err(_canceled) => panic!("dispatch dropped without returning error"),
                 },
                 Err(_req) => {
-                    debug!("connection was not ready");
                     Err(crate::hyper::Error::new_canceled().with("connection was not ready"))
                 }
             }
@@ -108,7 +107,6 @@ where
                     Err(_) => panic!("dispatch dropped without returning error"),
                 },
                 Err(req) => {
-                    debug!("connection was not ready");
                     let error =
                         crate::hyper::Error::new_canceled().with("connection was not ready");
                     Err(TrySendError {
@@ -281,7 +279,6 @@ where
     {
         let opts = self.clone();
         async move {
-            trace!("client handshake HTTP/2");
             let (tx, rx) = dispatch::channel();
             let h2 = proto::h2::client::handshake(io, rx, &opts.h2_builder, opts.exec, opts.timer)
                 .await?;

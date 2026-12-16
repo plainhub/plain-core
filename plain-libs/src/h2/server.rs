@@ -10,12 +10,10 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 use std::{fmt, io};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tracing::instrument::{Instrument, Instrumented};
 #[must_use = "futures do nothing unless polled"]
 pub struct Handshake<T, B: Buf = Bytes> {
     builder: Builder,
     state: Handshaking<T, B>,
-    span: tracing::Span,
 }
 #[must_use = "streams do nothing unless polled"]
 pub struct Connection<T, B: Buf> {
@@ -37,8 +35,8 @@ pub struct SendResponse<B: Buf> {
     inner: proto::StreamRef<B>,
 }
 enum Handshaking<T, B: Buf> {
-    Flushing(Instrumented<Flush<T, Prioritized<B>>>),
-    ReadingPreface(Instrumented<ReadPreface<T, Prioritized<B>>>),
+    Flushing(Flush<T, Prioritized<B>>),
+    ReadingPreface(ReadPreface<T, Prioritized<B>>),
     Done,
 }
 struct Flush<T, B> {
@@ -63,8 +61,6 @@ where
     B: Buf,
 {
     fn handshake2(io: T, builder: Builder) -> Handshake<T, B> {
-        let span = tracing::trace_span!("server_handshake");
-        let entered = span.enter();
         let mut codec = Codec::new(io);
         if let Some(max) = builder.settings.max_frame_size() {
             codec.set_max_recv_frame_size(max as usize);
@@ -76,12 +72,10 @@ where
             .buffer(builder.settings.clone().into())
             .expect("invalid SETTINGS frame");
         let state =
-            Handshaking::Flushing(Flush::new(codec).instrument(tracing::trace_span!("flush")));
-        drop(entered);
+            Handshaking::Flushing(Flush::new(codec));
         Handshake {
             builder,
             state,
-            span,
         }
     }
     pub async fn accept(
@@ -97,7 +91,6 @@ where
             return Poll::Ready(None);
         }
         if let Some(inner) = self.connection.next_incoming() {
-            tracing::trace!("received incoming");
             let (head, _) = inner.take_request().into_parts();
             let body = RecvStream::new(FlowControl::new(inner.clone_to_opaque()));
             let request = Request::from_parts(head, body);
@@ -289,24 +282,19 @@ where
 {
     type Output = Result<Connection<T, B>, crate::h2::Error>;
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let span = self.span.clone();
-        let _e = span.enter();
-        tracing::trace ! (state = ? self . state);
         loop {
             match &mut self.state {
                 Handshaking::Flushing(flush) => {
                     let codec = match Pin::new(flush).poll(cx)? {
                         Poll::Pending => {
-                            tracing::trace ! (flush . poll = % "Pending");
                             return Poll::Pending;
                         }
                         Poll::Ready(flushed) => {
-                            tracing::trace ! (flush . poll = % "Ready");
                             flushed
                         }
                     };
                     self.state = Handshaking::ReadingPreface(
-                        ReadPreface::new(codec).instrument(tracing::trace_span!("read_preface")),
+                        ReadPreface::new(codec),
                     );
                 }
                 Handshaking::ReadingPreface(read) => {
@@ -331,7 +319,6 @@ where
                                 .resolve(self.builder.initial_target_connection_window_size),
                         },
                     );
-                    tracing::trace!("connection established!");
                     let mut c = Connection { connection };
                     if let Some(sz) = self.builder.initial_target_connection_window_size {
                         c.set_target_window_size(sz);
@@ -377,7 +364,6 @@ impl Peer {
 }
 impl proto::Peer for Peer {
     type Poll = Request<()>;
-    const NAME: &'static str = "Server";
     fn r#dyn() -> proto::DynPeer {
         proto::DynPeer::Server
     }
@@ -388,7 +374,7 @@ impl proto::Peer for Peer {
     ) -> Result<Self::Poll, Error> {
         use crate::http::{Version, uri};
         let mut b = Request::builder();
-        macro_rules! malformed { ($($arg : tt) *) => { { tracing::debug ! ($($arg) *) ; return Err (Error::library_reset (stream_id , Reason::PROTOCOL_ERROR)) ; } } }
+        macro_rules! malformed { ($($arg : tt) *) => { { log::debug ! ($($arg) *) ; return Err (Error::library_reset (stream_id , Reason::PROTOCOL_ERROR)) ; } } }
         b = b.version(Version::HTTP_2);
         let is_connect;
         if let Some(method) = pseudo.method {
@@ -410,13 +396,9 @@ impl proto::Peer for Peer {
         }
         let mut parts = uri::Parts::default();
         if let Some(authority) = pseudo.authority {
-            let maybe_authority = uri::Authority::from_maybe_shared(authority.clone().into_inner());
-            parts.authority = Some(maybe_authority.or_else(|why| {
-                malformed!(
-                    "malformed headers: malformed authority ({:?}): {}",
-                    authority,
-                    why,
-                )
+            let maybe_authority = uri::Authority::from_maybe_shared(authority.into_inner());
+            parts.authority = Some(maybe_authority.or_else(|_| {
+                malformed!("malformed headers: malformed authority")
             })?);
         }
         if let Some(scheme) = pseudo.scheme {
@@ -424,12 +406,8 @@ impl proto::Peer for Peer {
                 malformed!("malformed headers: :scheme in CONNECT");
             }
             let maybe_scheme = scheme.parse();
-            let scheme = maybe_scheme.or_else(|why| {
-                malformed!(
-                    "malformed headers: malformed scheme ({:?}): {}",
-                    scheme,
-                    why,
-                )
+            let scheme = maybe_scheme.or_else(|_| {
+                malformed!("malformed headers: malformed scheme")
             })?;
             if parts.authority.is_some() {
                 parts.scheme = Some(scheme);
@@ -444,9 +422,9 @@ impl proto::Peer for Peer {
             if path.is_empty() {
                 malformed!("malformed headers: missing path");
             }
-            let maybe_path = uri::PathAndQuery::from_maybe_shared(path.clone().into_inner());
-            parts.path_and_query = Some(maybe_path.or_else(|why| {
-                malformed!("malformed headers: malformed path ({:?}): {}", path, why,)
+            let maybe_path = uri::PathAndQuery::from_maybe_shared(path.into_inner());
+            parts.path_and_query = Some(maybe_path.or_else(|_| {
+                malformed!("malformed headers: malformed path")
             })?);
         } else if is_connect && has_protocol {
             malformed!("malformed headers: missing path in extended CONNECT");

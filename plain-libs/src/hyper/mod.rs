@@ -3,8 +3,6 @@ pub use crate::http::{HeaderMap, Method, Request, Response, StatusCode, Uri, Ver
 pub use crate::hyper::error::{Error, Result};
 #[macro_use]
 mod cfg;
-#[macro_use]
-mod trace;
 pub mod body;
 mod common;
 mod error;

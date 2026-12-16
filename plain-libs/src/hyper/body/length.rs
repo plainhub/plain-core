@@ -27,7 +27,7 @@ impl DecodedLength {
         if len <= MAX_LEN {
             Ok(DecodedLength(len))
         } else {
-            warn!("content-length bigger than maximum: {} > {}", len, MAX_LEN);
+            log::warn!("content-length bigger than maximum");
             Err(crate::hyper::error::Parse::TooLarge)
         }
     }

@@ -54,43 +54,19 @@ impl FlowControl {
         if val > MAX_WINDOW_SIZE as i32 {
             return Err(Reason::FLOW_CONTROL_ERROR);
         }
-        tracing::trace!(
-            "inc_window; sz={}; old={}; new={}",
-            sz,
-            self.window_size,
-            val
-        );
         self.window_size = Window(val);
         Ok(())
     }
     pub fn dec_send_window(&mut self, sz: WindowSize) -> Result<(), Reason> {
-        tracing::trace!(
-            "dec_window; sz={}; window={}, available={}",
-            sz,
-            self.window_size,
-            self.available
-        );
         self.window_size.decrease_by(sz)?;
         Ok(())
     }
     pub fn dec_recv_window(&mut self, sz: WindowSize) -> Result<(), Reason> {
-        tracing::trace!(
-            "dec_recv_window; sz={}; window={}, available={}",
-            sz,
-            self.window_size,
-            self.available
-        );
         self.window_size.decrease_by(sz)?;
         self.available.decrease_by(sz)?;
         Ok(())
     }
     pub fn send_data(&mut self, sz: WindowSize) -> Result<(), Reason> {
-        tracing::trace!(
-            "send_data; sz={}; window={}; available={}",
-            sz,
-            self.window_size,
-            self.available
-        );
         if sz > 0 {
             assert!(self.window_size.0 >= sz as i32);
             self.window_size.decrease_by(sz)?;

@@ -134,7 +134,6 @@ where
                 }
             }
         }
-        trace!("poll_loop yielding (self = {:p})", self);
         task::yield_now(cx).map(|never| match never {})
     }
     fn poll_read(&mut self, cx: &mut Context<'_>) -> Poll<crate::hyper::Result<()>> {
@@ -152,7 +151,6 @@ where
                             return Poll::Pending;
                         }
                         Poll::Ready(Err(_canceled)) => {
-                            trace!("body receiver dropped before eof, draining or closing");
                             self.conn.poll_drain_or_close_read(cx);
                             continue;
                         }
@@ -167,7 +165,6 @@ where
                                     }
                                     Err(_canceled) => {
                                         if self.conn.can_read_body() {
-                                            trace!("body receiver dropped before eof, closing");
                                             self.conn.close_read();
                                         }
                                     }
@@ -181,13 +178,12 @@ where
                                     }
                                     Err(_canceled) => {
                                         if self.conn.can_read_body() {
-                                            trace!("body receiver dropped before eof, closing");
                                             self.conn.close_read();
                                         }
                                     }
                                 }
                             } else {
-                                error!("unexpected frame");
+                                log::error!("unexpected frame");
                             }
                         }
                         Poll::Ready(None) => {}
@@ -199,7 +195,6 @@ where
                             body.send_error(crate::hyper::Error::new_body(e));
                         }
                     }
-                } else {
                 }
             } else {
                 return self.conn.poll_read_keep_alive(cx);
@@ -207,9 +202,7 @@ where
         }
     }
     fn poll_read_head(&mut self, cx: &mut Context<'_>) -> Poll<crate::hyper::Result<()>> {
-        if let Ok(()) = ready!(self.dispatch.poll_ready(cx)) {
-        } else {
-            trace!("dispatch no longer receiving messages");
+        if ready!(self.dispatch.poll_ready(cx)).is_err() {
             self.close();
             return Poll::Ready(Ok(()));
         }
@@ -237,7 +230,6 @@ where
                 Poll::Ready(Ok(()))
             }
             Some(Err(err)) => {
-                debug!("read_head error: {}", err);
                 self.dispatch.recv_msg(Err(err))?;
                 self.close();
                 Poll::Ready(Ok(()))
@@ -286,10 +278,6 @@ where
                 {
                     debug_assert!(!*clear_body, "opt guard defaults to keeping body");
                     if !self.conn.can_write_body() {
-                        trace!(
-                            "no more write body allowed, user body is_end_stream = {}",
-                            body.is_end_stream(),
-                        );
                         *clear_body = true;
                         continue;
                     }
@@ -305,14 +293,12 @@ where
                             if eos {
                                 *clear_body = true;
                                 if chunk.remaining() == 0 {
-                                    trace!("discarding empty chunk");
                                     self.conn.end_body()?;
                                 } else {
                                     self.conn.write_body_and_end(chunk);
                                 }
                             } else {
                                 if chunk.remaining() == 0 {
-                                    trace!("discarding empty chunk");
                                     continue;
                                 }
                                 self.conn.write_body(chunk);
@@ -322,8 +308,6 @@ where
                             self.conn.write_trailers(
                                 frame.into_trailers().unwrap_or_else(|_| unreachable!()),
                             );
-                        } else {
-                            trace!("discarding unknown frame");
                         }
                     } else {
                         *clear_body = true;
@@ -341,7 +325,6 @@ where
     }
     fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<crate::hyper::Result<()>> {
         self.conn.poll_flush(cx).map_err(|err| {
-            debug!("error writing: {}", err);
             crate::hyper::Error::new_body_write(err)
         })
     }
@@ -422,4 +405,4 @@ impl Drop for SenderDropGuard {
     }
 }
 cfg_server! { impl < S , B > Server < S , B > where S : HttpService < B >, { pub (crate) fn new (service : S) -> Server < S , B > { Server { in_flight : Box::pin (None) , service , } } pub (crate) fn into_service (self) -> S { self . service } } impl < S : HttpService < B >, B > Unpin for Server < S , B > { } impl < S , Bs > Dispatch for Server < S , IncomingBody > where S : HttpService < IncomingBody , ResBody = Bs >, S::Error : Into < Box < dyn StdError + Send + Sync >>, Bs : Body , { type PollItem = MessageHead < crate::http::StatusCode >; type PollBody = Bs ; type PollError = S::Error ; type RecvItem = RequestHead ; fn poll_msg (mut self : Pin <& mut Self >, cx : & mut Context <'_ >,) -> Poll < Option < Result < (Self::PollItem , Self::PollBody) , Self::PollError >>> { let mut this = self . as_mut () ; let ret = if let Some (fut) = & mut this . in_flight . as_mut () . as_pin_mut () { let resp = ready ! (fut . as_mut () . poll (cx) ?) ; let (parts , body) = resp . into_parts () ; let head = MessageHead { version : parts . version , subject : parts . status , headers : parts . headers , extensions : parts . extensions , } ; Poll::Ready (Some (Ok ((head , body)))) } else { unreachable ! ("poll_msg shouldn't be called if no inflight") ; } ; this . in_flight . set (None) ; ret } fn recv_msg (& mut self , msg : crate::hyper::Result < (Self::RecvItem , IncomingBody) >) -> crate::hyper::Result < () > { let (msg , body) = msg ?; let mut req = Request::new (body) ; * req . method_mut () = msg . subject . 0 ; * req . uri_mut () = msg . subject . 1 ; * req . headers_mut () = msg . headers ; * req . version_mut () = msg . version ; * req . extensions_mut () = msg . extensions ; let fut = self . service . call (req) ; self . in_flight . set (Some (fut)) ; Ok (()) } fn poll_ready (& mut self , _cx : & mut Context <'_ >) -> Poll < Result < () , () >> { if self . in_flight . is_some () { Poll::Pending } else { Poll::Ready (Ok (())) } } fn should_poll (& self) -> bool { self . in_flight . is_some () } } }
-cfg_client! { use std::convert::Infallible ; impl < B > Client < B > { pub (crate) fn new (rx : ClientRx < B >) -> Client < B > { Client { callback : None , rx , rx_closed : false , } } } impl < B > Dispatch for Client < B > where B : Body , { type PollItem = RequestHead ; type PollBody = B ; type PollError = Infallible ; type RecvItem = crate::hyper::proto::ResponseHead ; fn poll_msg (mut self : Pin <& mut Self >, cx : & mut Context <'_ >,) -> Poll < Option < Result < (Self::PollItem , Self::PollBody) , Infallible >>> { let mut this = self . as_mut () ; debug_assert ! (! this . rx_closed) ; match this . rx . poll_recv (cx) { Poll::Ready (Some ((req , mut cb))) => { match cb . poll_canceled (cx) { Poll::Ready (()) => { trace ! ("request canceled") ; Poll::Ready (None) } Poll::Pending => { let (parts , body) = req . into_parts () ; let head = RequestHead { version : parts . version , subject : crate::hyper::proto::RequestLine (parts . method , parts . uri) , headers : parts . headers , extensions : parts . extensions , } ; this . callback = Some (cb) ; Poll::Ready (Some (Ok ((head , body)))) } } } Poll::Ready (None) => { trace ! ("client tx closed") ; this . rx_closed = true ; Poll::Ready (None) } Poll::Pending => Poll::Pending , } } fn recv_msg (& mut self , msg : crate::hyper::Result < (Self::RecvItem , IncomingBody) >) -> crate::hyper::Result < () > { match msg { Ok ((msg , body)) => { if let Some (cb) = self . callback . take () { let res = msg . into_response (body) ; cb . send (Ok (res)) ; Ok (()) } else { Err (crate::hyper::Error::new_unexpected_message ()) } } Err (err) => { if let Some (cb) = self . callback . take () { cb . send (Err (TrySendError { error : err , message : None , })) ; Ok (()) } else if ! self . rx_closed { self . rx . close () ; if let Some ((req , cb)) = self . rx . try_recv () { trace ! ("canceling queued request with connection error: {}" , err) ; cb . send (Err (TrySendError { error : crate::hyper::Error::new_canceled () . with (err) , message : Some (req) , })) ; Ok (()) } else { Err (err) } } else { Err (err) } } } } fn poll_ready (& mut self , cx : & mut Context <'_ >) -> Poll < Result < () , () >> { match & mut self . callback { Some (cb) => match cb . poll_canceled (cx) { Poll::Ready (()) => { trace ! ("callback receiver has dropped") ; Poll::Ready (Err (())) } Poll::Pending => Poll::Ready (Ok (())) , } , None => Poll::Ready (Err (())) , } } fn should_poll (& self) -> bool { self . callback . is_none () } } }
+cfg_client! { use std::convert::Infallible ; impl < B > Client < B > { pub (crate) fn new (rx : ClientRx < B >) -> Client < B > { Client { callback : None , rx , rx_closed : false , } } } impl < B > Dispatch for Client < B > where B : Body , { type PollItem = RequestHead ; type PollBody = B ; type PollError = Infallible ; type RecvItem = crate::hyper::proto::ResponseHead ; fn poll_msg (mut self : Pin <& mut Self >, cx : & mut Context <'_ >,) -> Poll < Option < Result < (Self::PollItem , Self::PollBody) , Infallible >>> { let mut this = self . as_mut () ; debug_assert ! (! this . rx_closed) ; match this . rx . poll_recv (cx) { Poll::Ready (Some ((req , mut cb))) => { match cb . poll_canceled (cx) { Poll::Ready (()) => {  Poll::Ready (None) } Poll::Pending => { let (parts , body) = req . into_parts () ; let head = RequestHead { version : parts . version , subject : crate::hyper::proto::RequestLine (parts . method , parts . uri) , headers : parts . headers , extensions : parts . extensions , } ; this . callback = Some (cb) ; Poll::Ready (Some (Ok ((head , body)))) } } } Poll::Ready (None) => {  this . rx_closed = true ; Poll::Ready (None) } Poll::Pending => Poll::Pending , } } fn recv_msg (& mut self , msg : crate::hyper::Result < (Self::RecvItem , IncomingBody) >) -> crate::hyper::Result < () > { match msg { Ok ((msg , body)) => { if let Some (cb) = self . callback . take () { let res = msg . into_response (body) ; cb . send (Ok (res)) ; Ok (()) } else { Err (crate::hyper::Error::new_unexpected_message ()) } } Err (err) => { if let Some (cb) = self . callback . take () { cb . send (Err (TrySendError { error : err , message : None , })) ; Ok (()) } else if ! self . rx_closed { self . rx . close () ; if let Some ((req , cb)) = self . rx . try_recv () {  cb . send (Err (TrySendError { error : crate::hyper::Error::new_canceled () . with (err) , message : Some (req) , })) ; Ok (()) } else { Err (err) } } else { Err (err) } } } } fn poll_ready (& mut self , cx : & mut Context <'_ >) -> Poll < Result < () , () >> { match & mut self . callback { Some (cb) => match cb . poll_canceled (cx) { Poll::Ready (()) => {  Poll::Ready (Err (())) } Poll::Pending => Poll::Ready (Ok (())) , } , None => Poll::Ready (Err (())) , } } fn should_poll (& self) -> bool { self . callback . is_none () } } }

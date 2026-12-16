@@ -30,7 +30,6 @@ where
     ping_pong: PingPong,
     settings: Settings,
     streams: Streams<B, P>,
-    span: tracing::Span,
     _phantom: PhantomData<P>,
 }
 struct DynConnection<'a, B: Buf = Bytes> {
@@ -105,8 +104,6 @@ where
             }
         }
         let streams = Streams::new(streams_config(&config));
-        let span = tracing::debug_span ! (parent : None , "Connection" , peer = % P::NAME);
-        span.follows_from(tracing::Span::current());
         Connection {
             codec,
             inner: ConnectionInner {
@@ -116,7 +113,6 @@ where
                 ping_pong: PingPong::new(),
                 settings: Settings::new(config.settings),
                 streams,
-                span,
                 _phantom: PhantomData,
             },
         }
@@ -131,9 +127,6 @@ where
         self.inner.settings.send_settings(settings)
     }
     fn poll_ready(&mut self, cx: &mut Context) -> Poll<Result<(), Error>> {
-        let _e = self.inner.span.enter();
-        let span = tracing::trace_span!("poll_ready");
-        let _e = span.enter();
         ready!(self.inner.ping_pong.send_pending_pong(cx, &mut self.codec))?;
         ready!(self.inner.ping_pong.send_pending_ping(cx, &mut self.codec))?;
         ready!(
@@ -177,12 +170,7 @@ where
         self.inner.ping_pong.take_user_pings()
     }
     pub fn poll(&mut self, cx: &mut Context) -> Poll<Result<(), Error>> {
-        let span = self.inner.span.clone();
-        let _e = span.enter();
-        let span = tracing::trace_span!("poll");
-        let _e = span.enter();
         loop {
-            tracing::trace ! (connection . state = ? self . inner . state);
             match self.inner.state {
                 State::Open => {
                     let result = match self.poll2(cx) {
@@ -202,7 +190,6 @@ where
                     self.inner.as_dyn().handle_poll2_result(result)?
                 }
                 State::Closing(reason, initiator) => {
-                    tracing::trace!("connection closing after flush");
                     ready!(self.codec.shutdown(cx))?;
                     self.inner.state = State::Closed(reason, initiator);
                 }
@@ -314,11 +301,9 @@ where
             }
             Err(Error::Reset(id, reason, initiator)) => {
                 if initiator == Initiator::Remote {
-                    tracing::trace!(?id, ?reason, ?initiator, "stream reset");
                     return Ok(());
                 }
                 debug_assert_eq!(initiator, Initiator::Library);
-                tracing::trace!(?id, ?reason, ?initiator, "stream error");
                 match self.streams.send_reset(id, reason) {
                     Ok(()) => (),
                     Err(crate::h2::proto::error::GoAway { debug_data, reason }) => {
@@ -328,7 +313,7 @@ where
                 Ok(())
             }
             Err(Error::Io(kind, inner)) => {
-                tracing::debug ! (error = ? kind , "Connection::poll; IO error");
+                log::debug!("HTTP/2 connection I/O error: {:?}", kind);
                 let e = Error::Io(kind, inner);
                 self.streams.handle_error(e.clone());
                 if self.streams.is_buffer_empty()
@@ -346,13 +331,12 @@ where
     }
     fn handle_go_away(&mut self, reason: Reason, debug_data: Bytes, initiator: Initiator) {
         let e = Error::GoAway(debug_data.clone(), reason, initiator);
-        tracing::debug ! (error = ? e , "Connection::poll; connection error");
+        log::debug!("HTTP/2 connection error");
         if self
             .go_away
             .going_away()
             .map_or(false, |frame| frame.reason() == reason)
         {
-            tracing::trace!("    -> already going away");
             *self.state = State::Closing(reason, initiator);
             return;
         }
@@ -363,32 +347,25 @@ where
         use crate::h2::frame::Frame::*;
         match frame {
             Some(Headers(frame)) => {
-                tracing::trace!(?frame, "recv HEADERS");
                 self.streams.recv_headers(frame)?;
             }
             Some(Data(frame)) => {
-                tracing::trace!(?frame, "recv DATA");
                 self.streams.recv_data(frame)?;
             }
             Some(Reset(frame)) => {
-                tracing::trace!(?frame, "recv RST_STREAM");
                 self.streams.recv_reset(frame)?;
             }
             Some(PushPromise(frame)) => {
-                tracing::trace!(?frame, "recv PUSH_PROMISE");
                 self.streams.recv_push_promise(frame)?;
             }
             Some(Settings(frame)) => {
-                tracing::trace!(?frame, "recv SETTINGS");
                 return Ok(ReceivedFrame::Settings(frame));
             }
             Some(GoAway(frame)) => {
-                tracing::trace!(?frame, "recv GOAWAY");
                 self.streams.recv_go_away(&frame)?;
                 *self.error = Some(frame);
             }
             Some(Ping(frame)) => {
-                tracing::trace!(?frame, "recv PING");
                 let status = self.ping_pong.recv_ping(frame);
                 if status.is_shutdown() {
                     assert!(
@@ -400,14 +377,10 @@ where
                 }
             }
             Some(WindowUpdate(frame)) => {
-                tracing::trace!(?frame, "recv WINDOW_UPDATE");
                 self.streams.recv_window_update(frame)?;
             }
-            Some(Priority(frame)) => {
-                tracing::trace!(?frame, "recv PRIORITY");
-            }
+            Some(Priority(_)) => {}
             None => {
-                tracing::trace!("codec closed");
                 self.streams.recv_eof(false).expect("mutex poisoned");
                 return Ok(ReceivedFrame::Done);
             }

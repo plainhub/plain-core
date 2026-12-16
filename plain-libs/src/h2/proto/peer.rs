@@ -5,7 +5,6 @@ use crate::http::{HeaderMap, Request, Response};
 use std::fmt;
 pub(crate) trait Peer {
     type Poll: fmt::Debug;
-    const NAME: &'static str;
     fn r#dyn() -> Dyn;
     fn convert_poll_message(
         pseudo: Pseudo,

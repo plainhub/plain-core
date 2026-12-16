@@ -252,7 +252,6 @@ where
                         return Poll::Pending;
                     }
                 }
-                trace!("send_when canceled");
                 this.when.as_mut().cancel();
                 Poll::Ready(())
             }

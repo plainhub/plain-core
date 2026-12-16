@@ -11,7 +11,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{self, Poll, ready};
 use std::time::{Duration, Instant};
-use tracing::{debug, trace};
 pub struct Pool<T, K: Key> {
     inner: Option<Arc<Mutex<PoolInner<T, K>>>>,
 }
@@ -99,7 +98,6 @@ impl<T: Poolable, K: Key> Pool<T, K> {
                     };
                     Some(connecting)
                 } else {
-                    trace!("HTTP/2 connecting already in progress for {:?}", key);
                     None
                 };
             }
@@ -137,7 +135,6 @@ impl<T: Poolable, K: Key> Pool<T, K> {
         }
     }
     fn reuse(&self, key: &K, value: T) -> Pooled<T, K> {
-        debug!("reuse idle connection for {:?}", key);
         let mut pool_ref = WeakOpt::none();
         if !value.can_share() {
             if let Some(ref enabled) = self.inner {
@@ -160,11 +157,9 @@ impl<'a, T: Poolable + 'a, K: Debug> IdlePopper<'a, T, K> {
     fn pop(self, expiration: &Expiration, now: Instant) -> Option<Idle<T>> {
         while let Some(entry) = self.list.pop() {
             if !entry.value.is_open() {
-                trace!("removing closed connection for {:?}", self.key);
                 continue;
             }
             if expiration.expires(entry.idle_at, now) {
-                trace!("removing expired connection for {:?}", self.key);
                 continue;
             }
             let value = match entry.value.reserve() {
@@ -193,10 +188,8 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
     }
     fn put(&mut self, key: K, value: T, __pool_ref: &Arc<Mutex<PoolInner<T, K>>>) {
         if value.can_share() && self.idle.contains_key(&key) {
-            trace!("put; existing idle HTTP/2 connection for {:?}", key);
             return;
         }
-        trace!("put; add idle connection for {:?}", key);
         let mut remove_waiters = false;
         let mut value = Some(value);
         if let Some(waiters) = self.waiters.get_mut(&key) {
@@ -223,7 +216,6 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
                         }
                     }
                 }
-                trace!("put; removing canceled waiter for {:?}", key);
             }
             remove_waiters = waiters.is_empty();
         }
@@ -236,10 +228,8 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
                     let now = self.now();
                     let idle_list = self.idle.entry(key.clone()).or_default();
                     if self.max_idle_per_host <= idle_list.len() {
-                        trace!("max idle per host for {:?}, dropping connection", key);
                         return;
                     }
-                    debug!("pooling idle connection for {:?}", key);
                     idle_list.push(Idle {
                         value,
                         idle_at: now,
@@ -247,7 +237,7 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
                 }
                 self.spawn_idle_interval(__pool_ref);
             }
-            None => trace!("put; found waiter for {:?}", key),
+            None => {},
         }
     }
     fn connected(&mut self, key: &K) {
@@ -301,14 +291,12 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
     fn clear_expired(&mut self) {
         let dur = self.timeout.expect("interval assumes timeout");
         let now = self.now();
-        self.idle.retain(|key, values| {
+        self.idle.retain(|_, values| {
             values.retain(|entry| {
                 if !entry.value.is_open() {
-                    trace!("idle interval evicting closed for {:?}", key);
                     return false;
                 }
                 if now.saturating_duration_since(entry.idle_at) > dur {
-                    trace!("idle interval evicting expired for {:?}", key);
                     return false;
                 }
                 true
@@ -365,8 +353,6 @@ impl<T: Poolable, K: Key> Drop for Pooled<T, K> {
                 if let Ok(mut inner) = pool.lock() {
                     inner.put(self.key.clone(), value, &pool);
                 }
-            } else if !value.can_share() {
-                trace!("pool dropped, dropping pooled ({:?})", self.key);
             }
         }
     }
@@ -439,7 +425,6 @@ impl<T: Poolable, K: Key> Checkout<T, K> {
             let expiration = Expiration::new(inner.timeout);
             let now = inner.now();
             let maybe_entry = inner.idle.get_mut(&self.key).and_then(|list| {
-                trace!("take? {:?}: expiration = {:?}", self.key, expiration.0);
                 {
                     let popper = IdlePopper {
                         key: &self.key,
@@ -459,7 +444,6 @@ impl<T: Poolable, K: Key> Checkout<T, K> {
             }
             if entry.is_none() && self.waiter.is_none() {
                 let (tx, mut rx) = oneshot::channel();
-                trace!("checkout waiting for idle connection: {:?}", self.key);
                 inner
                     .waiters
                     .entry(self.key.clone())
@@ -492,7 +476,6 @@ impl<T: Poolable, K: Key> Future for Checkout<T, K> {
 impl<T, K: Key> Drop for Checkout<T, K> {
     fn drop(&mut self) {
         if self.waiter.take().is_some() {
-            trace!("checkout dropped for {:?}", self.key);
             if let Some(Ok(mut inner)) = self.pool.inner.as_ref().map(|i| i.lock()) {
                 inner.clean_waiters(&self.key);
             }
@@ -552,11 +535,9 @@ impl<T: Poolable + 'static, K: Key> IdleTask<T, K> {
                 future::Either::Right(((), _)) => {
                     if let Some(inner) = self.pool.upgrade() {
                         if let Ok(mut inner) = inner.lock() {
-                            trace!("idle interval checking for expired");
                             inner.clear_expired();
                             if inner.idle.is_empty() {
                                 inner.idle_interval_ref = None;
-                                trace!("pool empty, canceling idle interval");
                                 return;
                             }
                         }
@@ -566,7 +547,6 @@ impl<T: Poolable + 'static, K: Key> IdleTask<T, K> {
                 }
             }
         }
-        trace!("pool closed, canceling idle interval");
         return;
     }
 }

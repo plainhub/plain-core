@@ -146,7 +146,6 @@ where
         }
     }
     pub(crate) fn graceful_shutdown(&mut self) {
-        trace!("graceful_shutdown");
         match &mut self.state {
             State::Handshaking { .. } => {
                 self.close_pending = true;
@@ -221,7 +220,6 @@ where
                 self.poll_ping(cx);
                 match ready!(self.conn.poll_accept(cx)) {
                     Some(Ok((req, mut respond))) => {
-                        trace!("incoming request");
                         let content_length = headers::content_length_parse_all(req.headers());
                         let ping = self
                             .ping
@@ -241,7 +239,7 @@ where
                             )
                         } else {
                             if content_length.map_or(false, |len| len != 0) {
-                                warn!("h2 connect request with non-zero body not supported");
+                                log::warn!("h2 connect request with non-zero body not supported");
                                 respond.send_reset(crate::h2::Reason::INTERNAL_ERROR);
                                 return Poll::Ready(Ok(()));
                             }
@@ -278,7 +276,6 @@ where
                         if let Some((ping, _)) = &self.ping {
                             ping.ensure_not_timed_out()?;
                         }
-                        trace!("incoming connection complete");
                         return Poll::Ready(Ok(()));
                     }
                 }
@@ -303,7 +300,6 @@ where
                     let _ = self.conn.set_initial_window_size(wnd);
                 }
                 Poll::Ready(ping::Ponged::KeepAliveTimedOut) => {
-                    debug!("keep-alive timed out, closing connection");
                     self.conn.abrupt_shutdown(crate::h2::Reason::NO_ERROR);
                 }
                 Poll::Pending => {}
@@ -342,7 +338,6 @@ macro_rules! reply {
         match $me.reply.send_response($res, $eos) {
             Ok(tx) => tx,
             Err(e) => {
-                debug!("send response error: {}", e);
                 $me.reply.send_reset(Reason::INTERNAL_ERROR);
                 return Poll::Ready(Err(crate::hyper::Error::new_h2(e)));
             }
@@ -374,7 +369,6 @@ where
                                 .poll_reset(cx)
                                 .map_err(crate::hyper::Error::new_h2)?
                             {
-                                debug!("stream received RST_STREAM: {:?}", reason);
                                 return Poll::Ready(Err(crate::hyper::Error::new_h2(
                                     reason.into(),
                                 )));
@@ -383,7 +377,7 @@ where
                         }
                         Poll::Ready(Err(e)) => {
                             let err = crate::hyper::Error::new_user_service(e);
-                            warn!("http2 service errored: {}", err);
+                            log::warn!("http2 service errored");
                             me.reply.send_reset(err.h2_reason());
                             return Poll::Ready(Err(err));
                         }
@@ -404,7 +398,7 @@ where
                             if headers::content_length_parse_all(res.headers())
                                 .map_or(false, |len| len != 0)
                             {
-                                warn!(
+                                log::warn!(
                                     "h2 successful response to CONNECT request with body not supported"
                                 );
                                 me.reply.send_reset(crate::h2::Reason::INTERNAL_ERROR);
@@ -415,7 +409,7 @@ where
                                 .remove(crate::http::header::CONTENT_LENGTH)
                                 .is_some()
                             {
-                                warn!(
+                                log::warn!(
                                     "successful response to CONNECT request disallows content-length header"
                                 );
                             }
@@ -465,8 +459,8 @@ where
     type Output = ();
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         self.poll2(cx).map(|res| {
-            if let Err(_e) = res {
-                debug!("stream error: {}", _e);
+            if res.is_err() {
+                log::debug!("HTTP/2 stream failed");
             }
         })
     }

@@ -53,7 +53,7 @@ impl Time {
         match dur {
             Dur::Default(Some(dur)) => match self {
                 Time::Empty => {
-                    warn!("timeout `{}` has default, but no timer set", name,);
+                    log::warn!("timeout `{}` has default, but no timer set", name,);
                     None
                 }
                 Time::Timer(..) => Some(dur),

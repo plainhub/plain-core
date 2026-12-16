@@ -33,7 +33,7 @@ macro_rules! header_name {
 macro_rules! header_value {
     ($bytes : expr) => {{ { unsafe { HeaderValue::from_maybe_shared_unchecked($bytes) } } }};
 }
-macro_rules! maybe_panic { ($($arg : tt) *) => ({ let _err = ($($arg) *) ; if cfg ! (debug_assertions) { panic ! ("{:?}" , _err) ; } else { error ! ("Internal Hyper error, please report {:?}" , _err) ; return Err (Parse::Internal) } }) }
+macro_rules! maybe_panic { ($($arg : tt) *) => ({ let _err = ($($arg) *) ; if cfg ! (debug_assertions) { panic ! ("{:?}" , _err) ; } else { log::error!("Internal HTTP header parsing error") ; return Err (Parse::Internal) } }) }
 pub(super) fn parse_headers<T>(
     bytes: &mut BytesMut,
     prev_len: Option<usize>,
@@ -45,7 +45,6 @@ where
     if bytes.is_empty() {
         return Ok(None);
     }
-    let _entered = trace_span!("parse_headers");
     if let Some(prev_len) = prev_len {
         if !is_complete_fast(bytes, prev_len) {
             return Ok(None);
@@ -77,7 +76,6 @@ pub(super) fn encode_headers<T>(
 where
     T: Http1Transaction,
 {
-    let _entered = trace_span!("encode_headers");
     T::encode(enc, dst)
 }
 pub(crate) enum Client {}
@@ -107,7 +105,6 @@ impl Http1Transaction for Server {
                 Some(cap) => smallvec ! [MaybeUninit::uninit () ; cap],
                 None => smallvec_inline ! [MaybeUninit::uninit () ; DEFAULT_MAX_HEADERS],
             };
-            trace!(bytes = buf.len(), "Request.parse");
             let mut req = crate::httparse::Request::new(&mut []);
             let bytes = buf.as_ref();
             match ctx.h1_parser_config.parse_request_with_uninit_headers(
@@ -116,7 +113,6 @@ impl Http1Transaction for Server {
                 &mut headers,
             ) {
                 Ok(crate::httparse::Status::Complete(parsed_len)) => {
-                    trace!("Request.parse Complete({})", parsed_len);
                     len = parsed_len;
                     let uri = req.path.expect("httparse completed");
                     if uri.len() > MAX_URI_LEN {
@@ -178,7 +174,6 @@ impl Http1Transaction for Server {
             match name {
                 header::TRANSFER_ENCODING => {
                     if !is_http_11 {
-                        debug!("HTTP/1.0 cannot have Transfer-Encoding header");
                         return Err(Parse::transfer_encoding_unexpected());
                     }
                     is_te = true;
@@ -201,10 +196,6 @@ impl Http1Transaction for Server {
                         .ok_or_else(Parse::content_length_invalid)?;
                     if let Some(prev) = con_len {
                         if prev != len {
-                            debug!(
-                                "multiple Content-Length headers with different values: [{}, {}]",
-                                prev, len,
-                            );
                             return Err(Parse::content_length_invalid());
                         }
                         continue;
@@ -233,7 +224,6 @@ impl Http1Transaction for Server {
             headers.append(name, value);
         }
         if is_te && !is_te_chunked {
-            debug!("request with transfer-encoding header, but not chunked, bad request");
             return Err(Parse::transfer_encoding_invalid());
         }
         if is_te && is_cl {
@@ -261,10 +251,6 @@ impl Http1Transaction for Server {
         mut msg: Encode<'_, Self::Outgoing>,
         dst: &mut Vec<u8>,
     ) -> crate::hyper::Result<Encoder> {
-        trace!(
-            "Server::encode status={:?}, body={:?}, req_method={:?}",
-            msg.head.subject, msg.body, msg.req_method
-        );
         let mut wrote_len = false;
         let (ret, is_last) = if msg.head.subject == StatusCode::SWITCHING_PROTOCOLS {
             (Ok(()), true)
@@ -272,7 +258,7 @@ impl Http1Transaction for Server {
             wrote_len = true;
             (Ok(()), true)
         } else if msg.head.subject.is_informational() {
-            warn!("response with 1xx status code not supported");
+            log::warn!("response with 1xx status code not supported");
             *msg.head = MessageHead::default();
             msg.head.subject = StatusCode::INTERNAL_SERVER_ERROR;
             msg.body = None;
@@ -297,7 +283,6 @@ impl Http1Transaction for Server {
                 Version::HTTP_10 => extend(dst, b"HTTP/1.0 "),
                 Version::HTTP_11 => extend(dst, b"HTTP/1.1 "),
                 Version::HTTP_2 => {
-                    debug!("response with HTTP2 version coerced to HTTP/1.1");
                     extend(dst, b"HTTP/1.1 ");
                 }
                 other => panic!("unexpected response version: {other:?}"),
@@ -352,7 +337,6 @@ impl Http1Transaction for Server {
             Kind::Parse(Parse::UriTooLong) => StatusCode::URI_TOO_LONG,
             _ => return None,
         };
-        debug!("sending automatic response ({}) for parse error", status);
         let msg = MessageHead {
             subject: status,
             ..Default::default()
@@ -536,7 +520,7 @@ impl Server {
             match *name {
                 header::CONTENT_LENGTH => {
                     if wrote_len && !is_name_written {
-                        warn!("unexpected content-length found, canceling");
+                        log::warn!("unexpected content-length found, canceling");
                         rewind(dst);
                         return Err(crate::hyper::Error::new_user_header());
                     }
@@ -570,10 +554,7 @@ impl Server {
                             if let Some(len) = headers::content_length_parse(&value) {
                                 if let Some(prev) = prev_con_len {
                                     if prev != len {
-                                        warn!(
-                                            "multiple Content-Length values found: [{}, {}]",
-                                            prev, len
-                                        );
+                                        log::warn!("multiple Content-Length values found");
                                         rewind(dst);
                                         return Err(crate::hyper::Error::new_user_header());
                                     }
@@ -593,7 +574,7 @@ impl Server {
                                     continue 'headers;
                                 }
                             } else {
-                                warn!("illegal Content-Length value: {:?}", value);
+                                log::warn!("illegal Content-Length value");
                                 rewind(dst);
                                 return Err(crate::hyper::Error::new_user_header());
                             }
@@ -603,10 +584,7 @@ impl Server {
                                 debug_assert_eq!(encoder, Encoder::length(0));
                             } else {
                                 if value.as_bytes() != b"0" {
-                                    warn!(
-                                        "content-length value found, but empty body provided: {:?}",
-                                        value
-                                    );
+                                    log::warn!("content-length value found, but empty body provided");
                                 }
                                 continue 'headers;
                             }
@@ -616,7 +594,7 @@ impl Server {
                 }
                 header::TRANSFER_ENCODING => {
                     if wrote_len && !is_name_written {
-                        warn!("unexpected transfer-encoding found, canceling");
+                        log::warn!("unexpected transfer-encoding found, canceling");
                         rewind(dst);
                         return Err(crate::hyper::Error::new_user_header());
                     }
@@ -755,10 +733,6 @@ impl Server {
             };
         }
         if !Server::can_have_body(msg.req_method.as_ref(), msg.head.subject) {
-            trace!(
-                "server body forced to 0; method={:?}, status={:?}",
-                msg.req_method, msg.head.subject
-            );
             encoder = Encoder::length(0);
         }
         if !wrote_date && msg.date_header {
@@ -817,7 +791,6 @@ impl Http1Transaction for Client {
                     Some(cap) => smallvec ! [MaybeUninit::uninit () ; cap],
                     None => smallvec_inline ! [MaybeUninit::uninit () ; DEFAULT_MAX_HEADERS],
                 };
-                trace!(bytes = buf.len(), "Response.parse");
                 let mut res = crate::httparse::Response::new(&mut []);
                 let bytes = buf.as_ref();
                 match ctx.h1_parser_config.parse_response_with_uninit_headers(
@@ -826,7 +799,6 @@ impl Http1Transaction for Client {
                     &mut headers,
                 ) {
                     Ok(crate::httparse::Status::Complete(len)) => {
-                        trace!("Response.parse Complete({})", len);
                         let status = StatusCode::from_u16(res.code.expect("httparse completed"))?;
                         let reason = {
                             let reason = res.reason.expect("httparse completed");
@@ -847,7 +819,6 @@ impl Http1Transaction for Client {
                     }
                     Ok(crate::httparse::Status::Partial) => return Ok(None),
                     Err(crate::httparse::Error::Version) if ctx.h09_responses => {
-                        trace!("Response.parse accepted HTTP/0.9 response");
                         (0, StatusCode::OK, None, Version::HTTP_09, 0)
                     }
                     Err(e) => return Err(e.into()),
@@ -922,10 +893,6 @@ impl Http1Transaction for Client {
         }
     }
     fn encode(msg: Encode<'_, Self::Outgoing>, dst: &mut Vec<u8>) -> crate::hyper::Result<Encoder> {
-        trace!(
-            "Client::encode method={:?}, body={:?}",
-            msg.head.subject.0, msg.body
-        );
         *msg.req_method = Some(msg.head.subject.0.clone());
         let body = Client::set_length(msg.head, msg.body);
         let init_cap = 30 + msg.head.headers.len() * AVERAGE_HEADER_SIZE;
@@ -937,7 +904,6 @@ impl Http1Transaction for Client {
             Version::HTTP_10 => extend(dst, b"HTTP/1.0"),
             Version::HTTP_11 => extend(dst, b"HTTP/1.1"),
             Version::HTTP_2 => {
-                debug!("request with HTTP2 version coerced to HTTP/1.1");
                 extend(dst, b"HTTP/1.1");
             }
             other => panic!("unexpected request version: {other:?}"),
@@ -976,7 +942,6 @@ impl Client {
                 return Ok(Some((DecodedLength::ZERO, true)));
             }
             100 | 102..=199 => {
-                trace!("ignoring informational response: {}", inc.subject.as_u16());
                 return Ok(None);
             }
             204 | 304 => return Ok(Some((DecodedLength::ZERO, false))),
@@ -991,28 +956,21 @@ impl Client {
                     return Ok(Some((DecodedLength::ZERO, true)));
                 }
             }
-            Some(_) => {}
-            None => {
-                trace!("Client::decoder is missing the Method");
-            }
+            _ => {}
         }
         if inc.headers.contains_key(header::TRANSFER_ENCODING) {
             if inc.version == Version::HTTP_10 {
-                debug!("HTTP/1.0 cannot have Transfer-Encoding header");
                 Err(Parse::transfer_encoding_unexpected())
             } else if headers::transfer_encoding_is_chunked(&inc.headers) {
                 Ok(Some((DecodedLength::CHUNKED, false)))
             } else {
-                trace!("not chunked, read till eof");
                 Ok(Some((DecodedLength::CLOSE_DELIMITED, false)))
             }
         } else if let Some(len) = headers::content_length_parse_all(&inc.headers) {
             Ok(Some((DecodedLength::checked_new(len)?, false)))
         } else if inc.headers.contains_key(header::CONTENT_LENGTH) {
-            debug!("illegal Content-Length header");
             Err(Parse::content_length_invalid())
         } else {
-            trace!("neither Transfer-Encoding nor Content-Length");
             Ok(Some((DecodedLength::CLOSE_DELIMITED, false)))
         }
     }
@@ -1028,9 +986,7 @@ impl Client {
         let existing_con_len = headers::content_length_parse_all(headers);
         let mut should_remove_con_len = false;
         if !can_chunked {
-            if headers.remove(header::TRANSFER_ENCODING).is_some() {
-                trace!("removing illegal transfer-encoding header");
-            }
+            headers.remove(header::TRANSFER_ENCODING);
             return if let Some(len) = existing_con_len {
                 Encoder::length(len)
             } else if let BodyLength::Known(len) = body {
@@ -1045,7 +1001,7 @@ impl Client {
                 if headers::is_chunked(te.iter()) {
                     Some(Encoder::chunked())
                 } else {
-                    warn!("user provided transfer-encoding does not end in 'chunked'");
+                    log::warn!("user provided transfer-encoding does not end in 'chunked'");
                     headers::add_chunked(te);
                     Some(Encoder::chunked())
                 }
@@ -1137,7 +1093,7 @@ fn set_content_length(headers: &mut HeaderMap, len: u64) -> Encoder {
         match headers.entry(header::CONTENT_LENGTH) {
             Entry::Occupied(mut cl) => {
                 debug_assert!(headers::content_length_parse_all_values(cl.iter()).is_none());
-                error!("user provided content-length header was invalid");
+                log::error!("user provided content-length header was invalid");
                 cl.insert(HeaderValue::from(len));
                 Encoder::length(len)
             }
@@ -1164,7 +1120,6 @@ fn record_header_indices(
     let bytes_ptr = bytes.as_ptr() as usize;
     for (header, indices) in headers.iter().zip(indices.iter_mut()) {
         if header.name.len() >= (1 << 16) {
-            debug!("header name larger than 64kb: {:?}", header.name);
             return Err(crate::hyper::error::Parse::TooLarge);
         }
         let name_start = header.name.as_ptr() as usize - bytes_ptr;

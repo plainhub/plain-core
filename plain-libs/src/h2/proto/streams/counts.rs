@@ -159,18 +159,6 @@ impl Counts {
         ret
     }
     pub fn transition_after(&mut self, mut stream: store::Ptr, is_reset_counted: bool) {
-        tracing::trace!(
-            "transition_after; stream={:?}; state={:?}; is_closed={:?}; \
-             pending_send_empty={:?}; buffered_send_data={}; \
-             num_recv={}; num_send={}",
-            stream.id,
-            stream.state,
-            stream.is_closed(),
-            stream.pending_send.is_empty(),
-            stream.buffered_send_data,
-            self.num_recv_streams,
-            self.num_send_streams
-        );
         if stream.is_closed() {
             if !stream.is_pending_reset_expiration() {
                 stream.unlink();
@@ -179,7 +167,6 @@ impl Counts {
                 }
             }
             if !stream.state.is_scheduled_reset() && stream.is_counted {
-                tracing::trace!("dec_num_streams; stream={:?}", stream.id);
                 self.dec_num_streams(&mut stream);
             }
         }

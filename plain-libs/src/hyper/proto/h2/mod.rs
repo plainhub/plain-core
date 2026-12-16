@@ -28,7 +28,7 @@ enum MessageKind {
 fn strip_connection_headers(headers: &mut HeaderMap, kind: MessageKind) {
     for header in &CONNECTION_HEADERS {
         if headers.remove(header).is_some() {
-            warn!("Connection header illegal in HTTP/2: {}", header.as_str());
+            log::warn!("Connection header illegal in HTTP/2");
         }
     }
     if matches!(kind, MessageKind::Request) {
@@ -36,17 +36,14 @@ fn strip_connection_headers(headers: &mut HeaderMap, kind: MessageKind) {
             .get(crate::http::header::TE)
             .map_or(false, |te_header| te_header != "trailers")
         {
-            warn!("TE headers not set to \"trailers\" are illegal in HTTP/2 requests");
+            log::warn!("TE headers not set to \"trailers\" are illegal in HTTP/2 requests");
             headers.remove(crate::http::header::TE);
         }
     } else if headers.remove(crate::http::header::TE).is_some() {
-        warn!("TE headers illegal in HTTP/2 responses");
+        log::warn!("TE headers illegal in HTTP/2 responses");
     }
     if let Some(header) = headers.remove(CONNECTION) {
-        warn!(
-            "Connection header illegal in HTTP/2: {}",
-            CONNECTION.as_str()
-        );
+        log::warn!("Connection header illegal in HTTP/2");
         if let Ok(header_contents) = header.to_str() {
             for name in header_contents.split(',') {
                 let name = name.trim();
@@ -90,7 +87,6 @@ where
                 .poll_reset(cx)
                 .map_err(crate::hyper::Error::new_body_write)?
             {
-                debug!("stream received RST_STREAM: {:?}", reason);
                 return Poll::Ready(Err(crate::hyper::Error::new_body_write(
                     crate::h2::Error::from(reason),
                 )));
@@ -126,7 +122,6 @@ where
                         let chunk = frame.into_data().unwrap_or_else(|_| unreachable!());
                         let is_eos = me.stream.is_end_stream();
                         let len = chunk.remaining();
-                        trace!("send body chunk: {} bytes, eos={}", len, is_eos);
                         if len == 0 {
                             let buf = SendBuf::Buf(chunk);
                             me.body_tx
@@ -148,8 +143,6 @@ where
                             .send_trailers(frame.into_trailers().unwrap_or_else(|_| unreachable!()))
                             .map_err(crate::hyper::Error::new_body_write)?;
                         return Poll::Ready(Ok(()));
-                    } else {
-                        trace!("discarding unknown frame");
                     }
                 }
                 Some(Err(e)) => return Poll::Ready(Err(me.body_tx.on_user_err(e))),
@@ -172,12 +165,10 @@ impl<B: Buf> SendStreamExt for SendStream<SendBuf<B>> {
         E: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         let err = crate::hyper::Error::new_user_body(err);
-        debug!("send body user stream error: {}", err);
         self.send_reset(err.h2_reason());
         err
     }
     fn send_eos_frame(&mut self) -> crate::hyper::Result<()> {
-        trace!("send body eos");
         self.send_data(SendBuf::None, true)
             .map_err(crate::hyper::Error::new_body_write)
     }

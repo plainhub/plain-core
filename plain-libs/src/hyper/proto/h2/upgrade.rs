@@ -113,7 +113,6 @@ where
             };
             match me.h2_tx.poll_reset(cx) {
                 Poll::Ready(Ok(reason)) => {
-                    trace!("stream received RST_STREAM: {:?}", reason);
                     return Poll::Ready(Err(crate::hyper::Error::new_body_write(
                         crate::h2::Error::from(reason),
                     )));

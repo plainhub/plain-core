@@ -88,7 +88,6 @@ impl Connected {
 
     pub fn poison(&self) {
         self.poisoned.poison();
-        tracing::debug ! (poison_pill = ? self . poisoned , "connection was poisoned. this connection will not be reused for subsequent requests");
     }
     pub(super) fn clone(&self) -> Connected {
         Connected {

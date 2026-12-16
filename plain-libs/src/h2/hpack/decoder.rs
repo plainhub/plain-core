@@ -82,13 +82,9 @@ impl Decoder {
         if let Some(size) = self.max_size_update.take() {
             self.last_max_update = size;
         }
-        let span = tracing::trace_span!("hpack::decode");
-        let _e = span.enter();
-        tracing::trace!("decode");
         while let Some(ty) = peek_u8(src) {
             match Representation::load(ty)? {
                 Indexed => {
-                    tracing::trace ! (rem = src . remaining () , kind = % "Indexed");
                     can_resize = false;
                     let entry = self.decode_indexed(src)?;
                     consume(src);
@@ -97,7 +93,6 @@ impl Decoder {
                     }
                 }
                 LiteralWithIndexing => {
-                    tracing::trace ! (rem = src . remaining () , kind = % "LiteralWithIndexing");
                     can_resize = false;
                     let entry = self.decode_literal(src, true)?;
                     self.table.insert(entry.clone());
@@ -107,7 +102,6 @@ impl Decoder {
                     }
                 }
                 LiteralWithoutIndexing => {
-                    tracing::trace ! (rem = src . remaining () , kind = % "LiteralWithoutIndexing");
                     can_resize = false;
                     let entry = self.decode_literal(src, false)?;
                     consume(src);
@@ -116,7 +110,6 @@ impl Decoder {
                     }
                 }
                 LiteralNeverIndexed => {
-                    tracing::trace ! (rem = src . remaining () , kind = % "LiteralNeverIndexed");
                     can_resize = false;
                     let entry = self.decode_literal(src, false)?;
                     consume(src);
@@ -125,7 +118,6 @@ impl Decoder {
                     }
                 }
                 SizeUpdate => {
-                    tracing::trace ! (rem = src . remaining () , kind = % "SizeUpdate");
                     if !can_resize {
                         return Err(DecoderError::InvalidMaxDynamicSize);
                     }
@@ -141,11 +133,6 @@ impl Decoder {
         if new_size > self.last_max_update {
             return Err(DecoderError::InvalidMaxDynamicSize);
         }
-        tracing::debug!(
-            from = self.table.size(),
-            to = new_size,
-            "Decoder changed max table size"
-        );
         self.table.set_max_size(new_size);
         Ok(())
     }
@@ -186,7 +173,6 @@ impl Decoder {
         };
         let len = decode_int(buf, 7)?;
         if len > buf.remaining() {
-            tracing::trace!(len, remaining = buf.remaining(), "decode_string underflow",);
             return Err(DecoderError::NeedMore(NeedMore::StringUnderflow));
         }
         let offset = (buf.position() - old_pos) as usize;
@@ -316,9 +302,6 @@ impl Table {
             size: 0,
             max_size,
         }
-    }
-    fn size(&self) -> usize {
-        self.size
     }
     pub fn get(&self, index: usize) -> Result<Header, DecoderError> {
         if index == 0 {

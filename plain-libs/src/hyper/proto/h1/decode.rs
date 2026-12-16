@@ -100,7 +100,6 @@ impl Decoder {
         cx: &mut Context<'_>,
         body: &mut R,
     ) -> Poll<Result<Frame<Bytes>, io::Error>> {
-        trace!("decode; state={:?}", self.kind);
         match &mut self.kind {
             Length(remaining) => {
                 if *remaining == 0 {
@@ -149,9 +148,7 @@ impl Decoder {
                         }
                     ))?;
                     if *state == ChunkedState::End {
-                        trace!("end of chunked");
                         if trailers_buf.is_some() {
-                            trace!("found possible trailers");
                             match decode_trailers(
                                 &mut trailers_buf.take().expect("Trailer is None"),
                                 *trailers_cnt,
@@ -258,7 +255,6 @@ impl ChunkedState {
         rdr: &mut R,
         size: &mut u64,
     ) -> Poll<Result<ChunkedState, io::Error>> {
-        trace!("Read chunk start");
         let radix = 16;
         match byte!(rdr, cx) {
             b @ b'0'..=b'9' => {
@@ -287,7 +283,6 @@ impl ChunkedState {
         rdr: &mut R,
         size: &mut u64,
     ) -> Poll<Result<ChunkedState, io::Error>> {
-        trace!("Read chunk hex size");
         let radix = 16;
         match byte!(rdr, cx) {
             b @ b'0'..=b'9' => {
@@ -318,7 +313,6 @@ impl ChunkedState {
         cx: &mut Context<'_>,
         rdr: &mut R,
     ) -> Poll<Result<ChunkedState, io::Error>> {
-        trace!("read_size_lws");
         match byte!(rdr, cx) {
             b'\t' | b' ' => Poll::Ready(Ok(ChunkedState::SizeLws)),
             b';' => Poll::Ready(Ok(ChunkedState::Extension)),
@@ -334,7 +328,6 @@ impl ChunkedState {
         rdr: &mut R,
         extensions_cnt: &mut u64,
     ) -> Poll<Result<ChunkedState, io::Error>> {
-        trace!("read_extension");
         match byte!(rdr, cx) {
             b'\r' => Poll::Ready(Ok(ChunkedState::SizeLf)),
             b'\n' => Poll::Ready(Err(io::Error::new(
@@ -359,13 +352,11 @@ impl ChunkedState {
         rdr: &mut R,
         size: u64,
     ) -> Poll<Result<ChunkedState, io::Error>> {
-        trace!("Chunk size is {:?}", size);
         match byte!(rdr, cx) {
             b'\n' => {
                 if size == 0 {
                     Poll::Ready(Ok(ChunkedState::EndCr))
                 } else {
-                    debug!("incoming chunked header: {0:#X} ({0} bytes)", size);
                     Poll::Ready(Ok(ChunkedState::Body))
                 }
             }
@@ -381,7 +372,6 @@ impl ChunkedState {
         rem: &mut u64,
         buf: &mut Option<Bytes>,
     ) -> Poll<Result<ChunkedState, io::Error>> {
-        trace!("Chunked read, remaining={:?}", rem);
         let to_read = usize::try_from(*rem).unwrap_or(usize::MAX);
         let slice = ready!(rdr.read_mem(cx, to_read))?;
         let count = slice.len();
@@ -430,7 +420,6 @@ impl ChunkedState {
         trailers_buf: &mut Option<BytesMut>,
         h1_max_header_size: usize,
     ) -> Poll<Result<ChunkedState, io::Error>> {
-        trace!("read_trailer");
         let byte = byte!(rdr, cx);
         put_u8!(
             trailers_buf.as_mut().expect("trailers_buf is None"),

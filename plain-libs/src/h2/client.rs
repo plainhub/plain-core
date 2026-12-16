@@ -3,7 +3,7 @@ use crate::h2::ext::Protocol;
 use crate::h2::frame::{Headers, Pseudo, Reason, Settings, StreamId};
 use crate::h2::proto::{self, Error};
 use crate::h2::{FlowControl, PingPong, RecvStream, SendStream};
-use crate::http::{HeaderMap, Method, Request, Response, Version, uri};
+use crate::http::{HeaderMap, Request, Response, Version, uri};
 use bytes::{Buf, Bytes};
 use std::fmt;
 use std::future::Future;
@@ -11,7 +11,6 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tracing::Instrument;
 pub struct SendRequest<B: Buf> {
     inner: proto::Streams<B, Peer>,
     pending: Option<proto::OpaqueStreamRef>,
@@ -192,17 +191,14 @@ where
     let builder = Builder::new();
     builder
         .handshake(io)
-        .instrument(tracing::trace_span!("client_handshake"))
         .await
 }
 async fn bind_connection<T>(io: &mut T) -> Result<(), crate::h2::Error>
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    tracing::debug!("binding client connection");
     let msg: &'static [u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     io.write_all(msg).await.map_err(crate::h2::Error::from_io)?;
-    tracing::debug!("client connection bound");
     Ok(())
 }
 impl<T, B> Connection<T, B>
@@ -278,7 +274,6 @@ where
             && had_streams_or_refs
             && !self.inner.has_streams_or_other_references()
         {
-            tracing::trace!("last stream closed during poll, wake again");
             cx.waker().wake_by_ref();
         }
         result
@@ -320,7 +315,6 @@ impl Peer {
             },
             _,
         ) = request.into_parts();
-        let is_connect = method == Method::CONNECT;
         let mut pseudo = Pseudo::request(method, uri, protocol);
         if pseudo.scheme.is_none() {
             if pseudo.authority.is_none() {
@@ -329,7 +323,6 @@ impl Peer {
                 } else {
                     pseudo.set_scheme(uri::Scheme::HTTP);
                 }
-            } else if !is_connect {
             }
         }
         let mut frame = Headers::new(id, pseudo, headers);
@@ -341,7 +334,6 @@ impl Peer {
 }
 impl proto::Peer for Peer {
     type Poll = Response<()>;
-    const NAME: &'static str = "Client";
     fn r#dyn() -> proto::DynPeer {
         proto::DynPeer::Client
     }

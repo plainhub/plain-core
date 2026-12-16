@@ -81,7 +81,6 @@ impl State {
                     Open {
                         local: AwaitingHeaders,
                         remote: if frame.is_informational() {
-                            tracing::trace!("skipping 1xx response headers");
                             AwaitingHeaders
                         } else {
                             Streaming
@@ -94,7 +93,6 @@ impl State {
                 if eos {
                     Closed(Cause::EndStream)
                 } else if frame.is_informational() {
-                    tracing::trace!("skipping 1xx response headers");
                     ReservedRemote
                 } else {
                     HalfClosedLocal(Streaming)
@@ -110,7 +108,6 @@ impl State {
                     Open {
                         local,
                         remote: if frame.is_informational() {
-                            tracing::trace!("skipping 1xx response headers");
                             AwaitingHeaders
                         } else {
                             Streaming
@@ -122,7 +119,6 @@ impl State {
                 if eos {
                     Closed(Cause::EndStream)
                 } else if frame.is_informational() {
-                    tracing::trace!("skipping 1xx response headers");
                     HalfClosedLocal(AwaitingHeaders)
                 } else {
                     HalfClosedLocal(Streaming)
@@ -150,12 +146,10 @@ impl State {
     pub fn recv_close(&mut self) -> Result<(), Error> {
         match self.inner {
             Open { local, .. } => {
-                tracing::trace!("recv_close: Open => HalfClosedRemote({:?})", local);
                 self.inner = HalfClosedRemote(local);
                 Ok(())
             }
             HalfClosedLocal(..) => {
-                tracing::trace!("recv_close: HalfClosedLocal => Closed");
                 self.inner = Closed(Cause::EndStream);
                 Ok(())
             }
@@ -169,13 +163,7 @@ impl State {
         let recv_end_stream = self.is_recv_end_stream();
         match self.inner {
             Closed(..) if !queued => {}
-            ref state => {
-                tracing::trace!(
-                    "recv_reset; frame={:?}; state={:?}; queued={:?}",
-                    frame,
-                    state,
-                    queued
-                );
+            _ => {
                 let error = Error::remote_reset(frame.stream_id(), frame.reason());
                 self.inner = Closed(if recv_end_stream {
                     Cause::ErrorAfterEndStream(error)
@@ -189,7 +177,6 @@ impl State {
         match self.inner {
             Closed(..) => {}
             _ => {
-                tracing::trace!("handle_error; err={:?}", err);
                 self.inner = Closed(Cause::Error(err.clone()));
             }
         }
@@ -197,8 +184,7 @@ impl State {
     pub fn recv_eof(&mut self) {
         match self.inner {
             Closed(..) => {}
-            ref state => {
-                tracing::trace!("recv_eof; state={:?}", state);
+            _ => {
                 self.inner = Closed(Cause::Error(
                     io::Error::new(
                         io::ErrorKind::BrokenPipe,
@@ -212,11 +198,9 @@ impl State {
     pub fn send_close(&mut self) {
         match self.inner {
             Open { remote, .. } => {
-                tracing::trace!("send_close: Open => HalfClosedLocal({:?})", remote);
                 self.inner = HalfClosedLocal(remote);
             }
             HalfClosedRemote(..) => {
-                tracing::trace!("send_close: HalfClosedRemote => Closed");
                 self.inner = Closed(Cause::EndStream);
             }
             ref state => panic!("send_close: unexpected state {:?}", state),

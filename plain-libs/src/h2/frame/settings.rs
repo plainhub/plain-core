@@ -100,7 +100,7 @@ impl Settings {
             return Ok(Settings::ack());
         }
         if payload.len() % 6 != 0 {
-            tracing::debug!("invalid settings payload length; len={:?}", payload.len());
+            log::debug!("invalid settings payload length; len={:?}", payload.len());
             return Err(Error::InvalidPayloadAckSettings);
         }
         let mut settings = Settings::default();
@@ -159,10 +159,8 @@ impl Settings {
     pub fn encode(&self, dst: &mut BytesMut) {
         let head = Head::new(Kind::Settings, self.flags.into(), StreamId::zero());
         let payload_len = self.payload_len();
-        tracing::trace!("encoding SETTINGS; len={}", payload_len);
         head.encode(payload_len, dst);
         self.for_each(|setting| {
-            tracing::trace!("encoding setting; val={:?}", setting);
             setting.encode(dst)
         });
     }

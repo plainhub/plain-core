@@ -139,25 +139,21 @@ where
                     on_informational: parse_ctx.on_informational,
                 },
             )? {
-                debug!("parsed {} headers", msg.head.headers.len());
                 self.partial_len = None;
                 return Poll::Ready(Ok(msg));
             } else {
                 let max = self.read_buf_strategy.max();
                 let curr_len = self.read_buf.len();
                 if curr_len >= max {
-                    debug!("max_buf_size ({}) reached, closing", max);
                     return Poll::Ready(Err(crate::hyper::Error::new_too_large()));
                 }
                 if curr_len > 0 {
-                    trace!("partial headers; {} bytes so far", curr_len);
                     self.partial_len = Some(curr_len);
                 } else {
                     self.partial_len = None;
                 }
             }
             if ready!(self.poll_read_from_io(cx)).map_err(crate::hyper::Error::new_io)? == 0 {
-                trace!("parse eof");
                 return Poll::Ready(Err(crate::hyper::Error::new_incomplete()));
             }
         }
@@ -178,7 +174,6 @@ where
         match Pin::new(&mut self.io).poll_read(cx, buf.unfilled()) {
             Poll::Ready(Ok(_)) => {
                 let n = buf.filled().len();
-                trace!("received {} bytes", n);
                 unsafe {
                     self.read_buf.advance_mut(n);
                 }
@@ -215,14 +210,9 @@ where
                     ready!(Pin::new(&mut self.io).poll_write_vectored(cx, &iovs[..len]))?
                 };
                 self.write_buf.advance(n);
-                debug!("flushed {} bytes", n);
                 if self.write_buf.remaining() == 0 {
                     break;
                 } else if n == 0 {
-                    trace!(
-                        "write returned zero, but {} bytes remaining",
-                        self.write_buf.remaining()
-                    );
                     return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
                 }
             }
@@ -232,16 +222,11 @@ where
     fn poll_flush_flattened(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         loop {
             let n = ready!(Pin::new(&mut self.io).poll_write(cx, self.write_buf.headers.chunk()))?;
-            debug!("flushed {} bytes", n);
             self.write_buf.headers.advance(n);
             if self.write_buf.headers.remaining() == 0 {
                 self.write_buf.headers.reset();
                 break;
             } else if n == 0 {
-                trace!(
-                    "write returned zero, but {} bytes remaining",
-                    self.write_buf.remaining()
-                );
                 return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
             }
         }
@@ -420,11 +405,6 @@ where
             WriteStrategy::Flatten => {
                 let head = self.headers_mut();
                 head.maybe_unshift(buf.remaining());
-                trace!(
-                    self.len = head.remaining(),
-                    buf.len = buf.remaining(),
-                    "buffer.flatten"
-                );
                 loop {
                     let adv = {
                         let slice = buf.chunk();
@@ -438,11 +418,6 @@ where
                 }
             }
             WriteStrategy::Queue => {
-                trace!(
-                    self.len = self.remaining(),
-                    buf.len = buf.remaining(),
-                    "buffer.queue"
-                );
                 self.queue.push(buf.into());
             }
         }

@@ -15,7 +15,6 @@ use std::future::poll_fn;
 use std::pin::Pin;
 use std::task::{self, Poll};
 use std::time::Duration;
-use tracing::{debug, trace, warn};
 type BoxSendFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub struct Client<C, B> {
     config: Config,
@@ -98,7 +97,7 @@ where
     {
         let body = B::default();
         if !body.is_end_stream() {
-            warn!("default Body used for get() does not return true for is_end_stream");
+            log::warn!("default Body used for get() does not return true for is_end_stream");
         }
         let mut req = Request::new(body);
         *req.uri_mut() = uri;
@@ -110,7 +109,7 @@ where
             Version::HTTP_11 => (),
             Version::HTTP_10 => {
                 if is_http_connect {
-                    warn!("CONNECT is not allowed for HTTP/1.0");
+                    log::warn!("CONNECT is not allowed for HTTP/1.0");
                     return ResponseFuture::new(future::err(e!(UserUnsupportedRequestMethod)));
                 }
             }
@@ -143,10 +142,6 @@ where
                     if !self.config.retry_canceled_requests || !connection_reused {
                         return Err(error);
                     }
-                    trace!(
-                        "unstarted request canceled, trying again (reason={:?})",
-                        error
-                    );
                     *req.uri_mut() = uri.clone();
                     req
                 }
@@ -167,7 +162,7 @@ where
         }
         if pooled.is_http1() {
             if req.version() == Version::HTTP_2 {
-                warn!("Connection is HTTP/1, but request requires HTTP/2");
+                log::warn!("Connection is HTTP/1, but request requires HTTP/2");
                 return Err(TrySendError::Nope(
                     e!(UserUnsupportedVersion).with_connect_info(pooled.conn_info.clone()),
                 ));
@@ -236,10 +231,6 @@ where
                     if !self.config.retry_canceled_requests {
                         return Err(e!(Connect, reason));
                     }
-                    trace!(
-                        "unstarted request canceled, trying again (reason={:?})",
-                        reason,
-                    );
                     continue;
                 }
             };
@@ -262,9 +253,7 @@ where
             Either::Left((Ok(checked_out), connecting)) => {
                 if connecting.started() {
                     let bg = connecting
-                        .map_err(|err| {
-                            trace!("background connect error: {}", err);
-                        })
+                        .map_err(|_| log::debug!("Background connection failed"))
                         .map(|_pooled| {});
                     self.exec.execute(bg);
                 }
@@ -314,7 +303,7 @@ where
                 }
             };
             let dst = domain_as_uri(pool_key);
-            Either::Left (connector . connect (super::connect::sealed::Internal , dst) . map_err (| src | e ! (Connect , src)) . and_then (move | io | { let connected = io . connected () ; let connecting = if connected . alpn == Alpn::H2 && ! is_ver_h2 { match connecting . alpn_h2 (& pool) { Some (lock) => { trace ! ("ALPN negotiated h2, updating pool") ; lock } None => { let canceled = e ! (Canceled , "ALPN upgraded to HTTP/2") ; return Either::Right (future::err (canceled)) ; } } } else { connecting } ; let is_h2 = is_ver_h2 || connected . alpn == Alpn::H2 ; Either::Left (Box::pin (async move { let tx = if is_h2 { { let (mut tx , conn) = h2_builder . handshake (io) . await . map_err (Error::tx) ? ; trace ! ("http2 handshake complete, spawning background dispatcher task") ; executor . execute (conn . map_err (| e | debug ! ("client connection error: {}" , e)) . map (| _ | ()) ,) ; tx . ready () . await . map_err (Error::tx) ? ; PoolTx::Http2 (tx) } } else { { let (mut tx , conn) = h1_builder . handshake (io) . await . map_err (crate::hyper_util::client::legacy::client::Error::tx) ? ; trace ! ("http1 handshake complete, spawning background dispatcher task") ; let (err_tx , err_rx) = tokio::sync::oneshot::channel () ; executor . execute (conn . with_upgrades () . map_err (| e | { debug ! ("client connection error: {:?}" , e) ; trace ! ("sending connection error to error channel") ; let _ = err_tx . send (e) ; }) . map (| _ | ()) ,) ; trace ! ("waiting for connection to be ready") ; match tx . ready () . await { Ok (_) => { trace ! ("connection is ready") ; drop (err_rx) ; PoolTx::Http1 (tx) } Err (e) if e . is_closed () => { trace ! ("connection channel closed, checking for connection error") ; match err_rx . await { Ok (err) => { trace ! ("received connection error: {:?}" , err) ; return Err (crate::hyper_util::client::legacy::client::Error::tx (err)) ; } Err (_) => { trace ! ("error channel closed, returning the vague ChannelClosed error") ; return Err (crate::hyper_util::client::legacy::client::Error::tx (e)) ; } } } Err (e) => { trace ! ("connection readiness failed: {:?}" , e) ; return Err (crate::hyper_util::client::legacy::client::Error::tx (e)) ; } } } } ; Ok (pool . pooled (connecting , PoolClient { conn_info : connected , tx } ,)) })) }) ,)
+            Either::Left (connector . connect (super::connect::sealed::Internal , dst) . map_err (| src | e ! (Connect , src)) . and_then (move | io | { let connected = io . connected () ; let connecting = if connected . alpn == Alpn::H2 && ! is_ver_h2 { match connecting . alpn_h2 (& pool) { Some (lock) => {  lock } None => { let canceled = e ! (Canceled , "ALPN upgraded to HTTP/2") ; return Either::Right (future::err (canceled)) ; } } } else { connecting } ; let is_h2 = is_ver_h2 || connected . alpn == Alpn::H2 ; Either::Left (Box::pin (async move { let tx = if is_h2 { { let (mut tx , conn) = h2_builder . handshake (io) . await . map_err (Error::tx) ? ;  executor . execute (conn . map_err (| _ | log::debug!("HTTP/2 connection failed")) . map (| _ | ()) ,) ; tx . ready () . await . map_err (Error::tx) ? ; PoolTx::Http2 (tx) } } else { { let (mut tx , conn) = h1_builder . handshake (io) . await . map_err (crate::hyper_util::client::legacy::client::Error::tx) ? ;  let (err_tx , err_rx) = tokio::sync::oneshot::channel () ; executor . execute (conn . with_upgrades () . map_err (| e | {   let _ = err_tx . send (e) ; }) . map (| _ | ()) ,) ;  match tx . ready () . await { Ok (_) => {  drop (err_rx) ; PoolTx::Http1 (tx) } Err (e) if e . is_closed () => {  match err_rx . await { Ok (err) => {  return Err (crate::hyper_util::client::legacy::client::Error::tx (err)) ; } Err (_) => {  return Err (crate::hyper_util::client::legacy::client::Error::tx (e)) ; } } } Err (e) => {  return Err (crate::hyper_util::client::legacy::client::Error::tx (e)) ; } } } } ; Ok (pool . pooled (connecting , PoolClient { conn_info : connected , tx } ,)) })) }) ,)
         })
     }
 }
@@ -379,7 +368,7 @@ impl ResponseFuture {
         }
     }
     fn error_version(ver: Version) -> Self {
-        warn!("Request has unsupported version \"{:?}\"", ver);
+        log::warn!("Request has unsupported version \"{:?}\"", ver);
         ResponseFuture::new(Box::pin(future::err(e!(UserUnsupportedVersion))))
     }
 }
@@ -503,7 +492,7 @@ fn absolute_form(uri: &mut Uri) {
 fn authority_form(uri: &mut Uri) {
     if let Some(path) = uri.path_and_query() {
         if path != "/" {
-            warn!("HTTP/1.1 CONNECT request stripping path: {:?}", path);
+            log::warn!("HTTP/1.1 CONNECT request contained a path");
         }
     }
     *uri = match uri.authority() {
@@ -535,7 +524,6 @@ fn extract_domain(uri: &mut Uri, is_http_connect: bool) -> Result<PoolKey, Error
             Ok((scheme, auth.clone()))
         }
         _ => {
-            debug!("Client requires absolute-form URIs, received: {:?}", uri);
             Err(e!(UserAbsoluteUriRequired))
         }
     }

@@ -100,14 +100,12 @@ impl Encoder {
         debug_assert!(len > 0, "encode() called with empty buf");
         let kind = match &mut self.kind {
             Kind::Chunked(_) => {
-                trace!("encoding chunked {}B", len);
                 let buf = ChunkSize::new(len)
                     .chain(msg)
                     .chain(b"\r\n" as &'static [u8]);
                 BufKind::Chunked(buf)
             }
             Kind::Length(remaining) => {
-                trace!("sized write, len = {}", len);
                 if len as u64 > *remaining {
                     let limit = *remaining as usize;
                     *remaining = 0;
@@ -118,7 +116,6 @@ impl Encoder {
                 }
             }
             Kind::CloseDelimited => {
-                trace!("close delimited write {}B", len);
                 BufKind::Exact(msg)
             }
         };
@@ -129,7 +126,6 @@ impl Encoder {
         trailers: HeaderMap,
         title_case_headers: bool,
     ) -> Option<EncodedBuf<B>> {
-        trace!("encoding trailers");
         match &self.kind {
             Kind::Chunked(Some(allowed_trailer_fields)) => {
                 let allowed_set: HashSet<&HeaderName> = allowed_trailer_fields.iter().collect();
@@ -143,11 +139,7 @@ impl Encoder {
                     if allowed_set.contains(name) {
                         if is_valid_trailer_field(name) {
                             allowed_trailers.append(name, value);
-                        } else {
-                            debug!("trailer field is not valid: {}", &name);
                         }
-                    } else {
-                        debug!("trailer header name not found in trailer header: {}", &name);
                     }
                 }
                 let mut buf = Vec::new();
@@ -164,11 +156,9 @@ impl Encoder {
                 })
             }
             Kind::Chunked(None) => {
-                debug!("attempted to encode trailers, but the trailer header is not set");
                 None
             }
             _ => {
-                debug!("attempted to encode trailers for non-chunked response");
                 None
             }
         }
@@ -181,7 +171,6 @@ impl Encoder {
         debug_assert!(len > 0, "encode() called with empty buf");
         match self.kind {
             Kind::Chunked(_) => {
-                trace!("encoding chunked {}B", len);
                 let buf = ChunkSize::new(len)
                     .chain(msg)
                     .chain(b"\r\n0\r\n\r\n" as &'static [u8]);
@@ -190,7 +179,6 @@ impl Encoder {
             }
             Kind::Length(remaining) => {
                 use std::cmp::Ordering;
-                trace!("sized write, len = {}", len);
                 match (len as u64).cmp(&remaining) {
                     Ordering::Equal => {
                         dst.buffer(msg);
@@ -207,7 +195,6 @@ impl Encoder {
                 }
             }
             Kind::CloseDelimited => {
-                trace!("close delimited write {}B", len);
                 dst.buffer(msg);
                 false
             }

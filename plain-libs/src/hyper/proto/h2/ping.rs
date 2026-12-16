@@ -185,7 +185,6 @@ impl Ponger {
                     .expect("pong received implies ping_sent_at");
                 locked.ping_sent_at = None;
                 let rtt = now - start;
-                trace!("recv pong");
                 if let Some(ka) = &mut self.keep_alive {
                     locked.update_last_read_at();
                     ka.maybe_schedule(is_idle, &locked);
@@ -194,7 +193,6 @@ impl Ponger {
                 if let Some(bdp) = &mut self.bdp {
                     let bytes = locked.bytes.expect("bdp enabled implies bytes");
                     locked.bytes = Some(0);
-                    trace!("received BDP ack; bytes = {}, rtt = {:?}", bytes, rtt);
                     let update = bdp.calculate(bytes, rtt);
                     locked.next_bdp_at = Some(now + bdp.ping_delay);
                     if let Some(update) = update {
@@ -202,9 +200,7 @@ impl Ponger {
                     }
                 }
             }
-            Poll::Ready(Err(_e)) => {
-                debug!("pong error: {}", _e);
-            }
+            Poll::Ready(Err(_e)) => log::debug!("HTTP/2 ping failed"),
             Poll::Pending => {
                 if let Some(ka) = &mut self.keep_alive {
                     if let Err(KeepAliveTimedOut) = ka.maybe_timeout(cx) {
@@ -226,11 +222,8 @@ impl Shared {
         match self.ping_pong.send_ping(Ping::opaque()) {
             Ok(()) => {
                 self.ping_sent_at = Some(self.timer.now());
-                trace!("sent ping");
             }
-            Err(_err) => {
-                debug!("error sending ping: {}", _err);
-            }
+            Err(_err) => log::debug!("HTTP/2 ping failed"),
         }
     }
     fn is_ping_sent(&self) -> bool {
@@ -259,7 +252,6 @@ impl Bdp {
             self.rtt += (rtt - self.rtt) * 0.125;
         }
         let bw = (bytes as f64) / (self.rtt * 1.5);
-        trace!("current bandwidth = {:.1}B/s", bw);
         if bw < self.max_bandwidth {
             self.stabilize_delay();
             return None;
@@ -268,7 +260,6 @@ impl Bdp {
         }
         if bytes >= self.bdp as usize * 2 / 3 {
             self.bdp = (bytes * 2).min(BDP_LIMIT) as WindowSize;
-            trace!("BDP increased to {}", self.bdp);
             self.stable_count = 0;
             self.ping_delay /= 2;
             Some(self.bdp)
@@ -327,10 +318,8 @@ impl KeepAlive {
                     return;
                 }
                 if !self.while_idle && is_idle {
-                    trace!("keep-alive no need to ping when idle and while_idle=false");
                     return;
                 }
-                trace!("keep-alive interval ({:?}) reached", self.interval);
                 shared.send_ping();
                 self.state = KeepAliveState::PingSent;
                 let timeout = self.timer.now() + self.timeout;
@@ -345,7 +334,6 @@ impl KeepAlive {
                 if Pin::new(&mut self.sleep).poll(cx).is_pending() {
                     return Ok(());
                 }
-                trace!("keep-alive timeout ({:?}) reached", self.timeout);
                 Err(KeepAliveTimedOut)
             }
             KeepAliveState::Init | KeepAliveState::Scheduled(..) => Ok(()),

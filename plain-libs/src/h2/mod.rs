@@ -1,4 +1,4 @@
-macro_rules! proto_err { (conn : $($msg : tt) +) => { tracing::debug ! ("connection error PROTOCOL_ERROR -- {};" , format_args ! ($($msg) +)) } ; (stream : $($msg : tt) +) => { tracing::debug ! ("stream error PROTOCOL_ERROR -- {};" , format_args ! ($($msg) +)) } ; }
+macro_rules! proto_err { (conn : $($msg : tt) +) => { log::debug ! ("connection error PROTOCOL_ERROR -- {};" , format_args ! ($($msg) +)) } ; (stream : $($msg : tt) +) => { log::debug ! ("stream error PROTOCOL_ERROR -- {};" , format_args ! ($($msg) +)) } ; }
 macro_rules! ready {
     ($e : expr) => {
         match $e {

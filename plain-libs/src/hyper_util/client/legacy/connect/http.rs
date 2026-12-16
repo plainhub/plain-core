@@ -16,7 +16,6 @@ use std::task::{self, Poll, ready};
 use std::time::Duration;
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::Sleep;
-use tracing::{debug, trace, warn};
 #[derive(Clone)]
 pub struct HttpConnector<R = GaiResolver> {
     config: Arc<Config>,
@@ -285,12 +284,6 @@ where
     }
 }
 fn get_host_port<'u>(config: &Config, dst: &'u Uri) -> Result<(&'u str, u16), ConnectError> {
-    trace!(
-        "Http::connect; scheme={:?}, host={:?}, port={:?}",
-        dst.scheme(),
-        dst.host(),
-        dst.port(),
-    );
     if config.enforce_http {
         if dst.scheme() != Some(&Scheme::HTTP) {
             return Err(ConnectError {
@@ -353,7 +346,7 @@ where
         let c = ConnectingTcp::new(addrs, config);
         let sock = c.connect().await?;
         if let Err(e) = sock.set_nodelay(config.nodelay) {
-            warn!("tcp set_nodelay error: {}", e);
+            log::warn!("tcp set_nodelay error: {}", e);
         }
         Ok(TokioIo::new(sock))
     }
@@ -515,14 +508,11 @@ impl ConnectingTcpRemote {
     async fn connect(&mut self, config: &Config) -> Result<TcpStream, ConnectError> {
         let mut err = None;
         for addr in &mut self.addrs {
-            debug!("connecting to {}", addr);
             match connect(&addr, config, self.connect_timeout)?.await {
                 Ok(tcp) => {
-                    debug!("connected to {}", addr);
                     return Ok(tcp);
                 }
                 Err(mut e) => {
-                    trace!("connect error for {}: {:?}", addr, e);
                     e.addr = Some(addr);
                     if err.is_none() {
                         err = Some(e);
@@ -578,7 +568,7 @@ fn connect(
         .map_err(ConnectError::m("tcp set_nonblocking error"))?;
     if let Some(tcp_keepalive) = &config.tcp_keepalive_config.into_tcpkeepalive() {
         if let Err(e) = socket.set_tcp_keepalive(tcp_keepalive) {
-            warn!("tcp set_keepalive error: {}", e);
+            log::warn!("tcp set_keepalive error: {}", e);
         }
     }
     #[cfg(any(
@@ -631,7 +621,7 @@ fn connect(
     #[cfg(any(target_os = "android", target_os = "fuchsia", target_os = "linux"))]
     if let Some(tcp_user_timeout) = &config.tcp_user_timeout {
         if let Err(e) = socket.set_tcp_user_timeout(Some(*tcp_user_timeout)) {
-            warn!("tcp set_tcp_user_timeout error: {}", e);
+            log::warn!("tcp set_tcp_user_timeout error: {}", e);
         }
     }
     bind_local_address(
@@ -644,17 +634,17 @@ fn connect(
     let socket = TcpSocket::from_std_stream(socket.into());
     if config.reuse_address {
         if let Err(e) = socket.set_reuseaddr(true) {
-            warn!("tcp set_reuse_address error: {}", e);
+            log::warn!("tcp set_reuse_address error: {}", e);
         }
     }
     if let Some(size) = config.send_buffer_size {
         if let Err(e) = socket.set_send_buffer_size(size.try_into().unwrap_or(u32::MAX)) {
-            warn!("tcp set_buffer_size error: {}", e);
+            log::warn!("tcp set_buffer_size error: {}", e);
         }
     }
     if let Some(size) = config.recv_buffer_size {
         if let Err(e) = socket.set_recv_buffer_size(size.try_into().unwrap_or(u32::MAX)) {
-            warn!("tcp set_recv_buffer_size error: {}", e);
+            log::warn!("tcp set_recv_buffer_size error: {}", e);
         }
     }
     let connect = socket.connect(*addr);

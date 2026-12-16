@@ -79,11 +79,6 @@ where
         let me = &mut *me;
         me.actions.recv.next_incoming(&mut me.store).map(|key| {
             let stream = &mut me.store.resolve(key);
-            tracing::trace!(
-                "next_incoming; id={:?}, state={:?}",
-                stream.id,
-                stream.state
-            );
             me.refs += 1;
             if stream.state.is_remote_reset() {
                 me.counts.dec_num_remote_reset_streams();
@@ -329,11 +324,6 @@ impl Inner {
     ) -> Result<(), Error> {
         let id = frame.stream_id();
         if id > self.actions.recv.max_stream_id() {
-            tracing::trace!(
-                "id ({:?}) > max_stream_id ({:?}), ignoring HEADERS",
-                id,
-                self.actions.recv.max_stream_id()
-            );
             return Ok(());
         }
         let key = match self.store.find_entry(id) {
@@ -341,7 +331,7 @@ impl Inner {
             Entry::Vacant(e) => {
                 if !peer.is_server() {
                     if self.actions.may_have_forgotten_stream(peer, id) {
-                        tracing::debug!(
+                        log::debug!(
                             "recv_headers for old stream={:?}, sending STREAM_CLOSED",
                             id,
                         );
@@ -371,13 +361,12 @@ impl Inner {
             return Err(Error::library_go_away(Reason::PROTOCOL_ERROR));
         }
         if stream.state.is_local_error() {
-            tracing::trace!("recv_headers; ignoring trailers on {:?}", stream.id);
             return Ok(());
         }
         let actions = &mut self.actions;
         let mut send_buffer = send_buffer.inner.lock().unwrap();
         let send_buffer = &mut *send_buffer;
-        self . counts . transition (stream , | counts , stream | { tracing::trace ! ("recv_headers; stream={:?}; state={:?}" , stream . id , stream . state) ; let res = if stream . state . is_recv_headers () { match actions . recv . recv_headers (frame , stream , counts) { Ok (()) => Ok (()) , Err (RecvHeaderBlockError::Oversize (resp)) => { if let Some (resp) = resp { let sent = actions . send . send_headers (resp , send_buffer , stream , counts , & mut actions . task) ; debug_assert ! (sent . is_ok () , "oversize response should not fail") ; actions . send . schedule_implicit_reset (stream , Reason::PROTOCOL_ERROR , counts , & mut actions . task) ; actions . recv . enqueue_reset_expiration (stream , counts) ; Ok (()) } else { Err (Error::library_reset (stream . id , Reason::PROTOCOL_ERROR)) } } , Err (RecvHeaderBlockError::State (err)) => Err (err) , } } else { if ! frame . is_end_stream () { proto_err ! (stream : "recv_headers: trailers frame was not EOS; stream={:?}" , stream . id) ; return Err (Error::library_reset (stream . id , Reason::PROTOCOL_ERROR)) ; } actions . recv . recv_trailers (frame , stream) } ; actions . reset_on_recv_stream_err (send_buffer , stream , counts , res) })
+        self . counts . transition (stream , | counts , stream | {  let res = if stream . state . is_recv_headers () { match actions . recv . recv_headers (frame , stream , counts) { Ok (()) => Ok (()) , Err (RecvHeaderBlockError::Oversize (resp)) => { if let Some (resp) = resp { let sent = actions . send . send_headers (resp , send_buffer , stream , counts , & mut actions . task) ; debug_assert ! (sent . is_ok () , "oversize response should not fail") ; actions . send . schedule_implicit_reset (stream , Reason::PROTOCOL_ERROR , counts , & mut actions . task) ; actions . recv . enqueue_reset_expiration (stream , counts) ; Ok (()) } else { Err (Error::library_reset (stream . id , Reason::PROTOCOL_ERROR)) } } , Err (RecvHeaderBlockError::State (err)) => Err (err) , } } else { if ! frame . is_end_stream () { proto_err ! (stream : "recv_headers: trailers frame was not EOS; stream={:?}" , stream . id) ; return Err (Error::library_reset (stream . id , Reason::PROTOCOL_ERROR)) ; } actions . recv . recv_trailers (frame , stream) } ; actions . reset_on_recv_stream_err (send_buffer , stream , counts , res) })
     }
     fn recv_data<B>(
         &mut self,
@@ -390,11 +379,6 @@ impl Inner {
             Some(stream) => stream,
             None => {
                 if id > self.actions.recv.max_stream_id() {
-                    tracing::trace!(
-                        "id ({:?}) > max_stream_id ({:?}), ignoring DATA",
-                        id,
-                        self.actions.recv.max_stream_id()
-                    );
                     let sz = frame.flow_controlled_len();
                     assert!(sz <= super::MAX_WINDOW_SIZE as usize);
                     let sz = sz as WindowSize;
@@ -402,7 +386,7 @@ impl Inner {
                     return Ok(());
                 }
                 if self.actions.may_have_forgotten_stream(peer, id) {
-                    tracing::debug!("recv_data for old stream={:?}, sending STREAM_CLOSED", id,);
+                    log::debug!("recv_data for old stream={:?}, sending STREAM_CLOSED", id,);
                     let sz = frame.flow_controlled_len();
                     assert!(sz <= super::MAX_WINDOW_SIZE as usize);
                     let sz = sz as WindowSize;
@@ -423,7 +407,7 @@ impl Inner {
             let mut res = actions.recv.recv_data(frame, stream);
             if res.is_ok() && !is_end_stream {
                 res = counts.record_data_frame(payload_len).map_err(|_| {
-                    tracing::debug!("too many small DATA frames");
+                    log::debug!("too many small DATA frames");
                     Error::library_go_away_data(Reason::ENHANCE_YOUR_CALM, "too_many_data_frames")
                 });
             }
@@ -446,11 +430,6 @@ impl Inner {
             return Err(Error::library_go_away(Reason::PROTOCOL_ERROR));
         }
         if id > self.actions.recv.max_stream_id() {
-            tracing::trace!(
-                "id ({:?}) > max_stream_id ({:?}), ignoring RST_STREAM",
-                id,
-                self.actions.recv.max_stream_id()
-            );
             return Ok(());
         }
         let stream = match self.store.find_mut(&id) {
@@ -569,11 +548,6 @@ impl Inner {
         let parent_key = match self.store.find_mut(&id) {
             Some(stream) => {
                 if id > self.actions.recv.max_stream_id() {
-                    tracing::trace!(
-                        "id ({:?}) > max_stream_id ({:?}), ignoring PUSH_PROMISE",
-                        id,
-                        self.actions.recv.max_stream_id()
-                    );
                     return Ok(());
                 }
                 if !stream.state.ensure_recv_open()? {
@@ -650,7 +624,6 @@ impl Inner {
                 .into(),
             );
         }
-        tracing::trace!("Streams::recv_eof");
         self.store.for_each(|stream| {
             counts.transition(stream, |counts, stream| {
                 actions.recv.recv_eof(stream);
@@ -748,7 +721,6 @@ where
         me.actions.send.ensure_next_stream_id()?;
         if let Some(pending) = pending {
             let mut stream = me.store.resolve(pending.key);
-            tracing::trace!("poll_pending_open; stream = {:?}", stream.is_pending_open);
             if stream.is_pending_open {
                 stream.wait_send(cx);
                 return Poll::Pending;
@@ -1038,7 +1010,6 @@ fn drop_stream_ref(inner: &Mutex<Inner>, key: store::Key) {
         Ok(inner) => inner,
         Err(_) => {
             if ::std::thread::panicking() {
-                tracing::trace!("StreamRef::drop; mutex poisoned");
                 return;
             } else {
                 panic!("StreamRef::drop; mutex poisoned");
@@ -1048,7 +1019,6 @@ fn drop_stream_ref(inner: &Mutex<Inner>, key: store::Key) {
     let me = &mut *me;
     me.refs -= 1;
     let mut stream = me.store.resolve(key);
-    tracing::trace!("drop_stream_ref; stream={:?}", stream);
     stream.ref_dec();
     let actions = &mut me.actions;
     if stream.ref_count == 0 && stream.is_closed() {
@@ -1111,7 +1081,7 @@ impl Actions {
                 if counts.can_inc_num_local_error_resets() {
                     counts.inc_num_local_error_resets();
                 } else {
-                    tracing::warn!(
+                    log::warn!(
                         "locally-reset streams reached limit ({:?})",
                         counts.max_local_error_resets().unwrap(),
                     );
@@ -1151,7 +1121,7 @@ impl Actions {
                 stream.notify_recv();
                 Ok(())
             } else {
-                tracing::warn!(
+                log::warn!(
                     "reset_on_recv_stream_err; locally-reset streams reached limit ({:?})",
                     counts.max_local_error_resets().unwrap(),
                 );

@@ -37,7 +37,6 @@ impl Prioritize {
             .expect("invalid initial window size");
         let _res = flow.assign_capacity(config.remote_init_window_sz);
         debug_assert!(_res.is_ok());
-        tracing::trace!("Prioritize::new; flow={:?}", flow);
         Prioritize {
             pending_send: store::Queue::new(),
             pending_capacity: store::Queue::new(),
@@ -58,14 +57,11 @@ impl Prioritize {
         stream: &mut store::Ptr,
         task: &mut Option<Waker>,
     ) {
-        let span = tracing::trace_span ! ("Prioritize::queue_frame" , ? stream . id);
-        let _e = span.enter();
         stream.pending_send.push_back(buffer, frame);
         self.schedule_send(stream, task);
     }
     pub fn schedule_send(&mut self, stream: &mut store::Ptr, task: &mut Option<Waker>) {
         if stream.is_send_ready() {
-            tracing::trace ! (? stream . id , "schedule_send");
             self.pending_send.push(stream);
             if let Some(task) = task.take() {
                 task.wake();
@@ -99,10 +95,6 @@ impl Prioritize {
             }
         }
         stream.buffered_send_data += sz as usize;
-        let span =
-            tracing::trace_span!("send_data", sz, requested = stream.requested_send_capacity);
-        let _e = span.enter();
-        tracing::trace!(buffered = stream.buffered_send_data);
         if (stream.requested_send_capacity as usize) < stream.buffered_send_data {
             stream.requested_send_capacity =
                 cmp::min(stream.buffered_send_data, WindowSize::MAX as usize) as WindowSize;
@@ -112,7 +104,6 @@ impl Prioritize {
             stream.state.send_close();
             self.reserve_capacity(0, stream, counts);
         }
-        tracing::trace ! (available = % stream . send_flow . available () , buffered = stream . buffered_send_data ,);
         if stream.send_flow.available() > 0 || stream.buffered_send_data == 0 {
             self.queue_frame(frame.into(), buffer, stream, task);
         } else {
@@ -126,8 +117,6 @@ impl Prioritize {
         stream: &mut store::Ptr,
         counts: &mut Counts,
     ) {
-        let span = tracing::trace_span ! ("reserve_capacity" , ? stream . id , requested = capacity , effective = (capacity as usize) + stream . buffered_send_data , curr = stream . requested_send_capacity);
-        let _e = span.enter();
         let capacity = (capacity as usize) + stream.buffered_send_data;
         match capacity.cmp(&(stream.requested_send_capacity as usize)) {
             Ordering::Equal => {}
@@ -156,8 +145,6 @@ impl Prioritize {
         inc: WindowSize,
         stream: &mut store::Ptr,
     ) -> Result<(), Reason> {
-        let span = tracing::trace_span ! ("recv_stream_window_update" , ? stream . id , ? stream . state , inc , flow = ? stream . send_flow);
-        let _e = span.enter();
         if stream.state.is_send_closed() && stream.buffered_send_data == 0 {
             return Ok(());
         }
@@ -195,12 +182,8 @@ impl Prioritize {
         }
     }
     pub fn clear_pending_capacity(&mut self, store: &mut Store, counts: &mut Counts) {
-        let span = tracing::trace_span!("clear_pending_capacity");
-        let _e = span.enter();
         while let Some(stream) = self.pending_capacity.pop(store) {
-            counts.transition(stream, |_, stream| {
-                tracing::trace ! (? stream . id , "clear_pending_capacity");
-            })
+            counts.transition(stream, |_, _| {})
         }
     }
     pub fn assign_connection_capacity<R>(
@@ -211,8 +194,6 @@ impl Prioritize {
     ) where
         R: Resolve,
     {
-        let span = tracing::trace_span!("assign_connection_capacity", inc);
-        let _e = span.enter();
         let _res = self.flow.assign_capacity(inc);
         debug_assert!(_res.is_ok());
         while self.flow.available() > 0 {
@@ -238,9 +219,6 @@ impl Prioritize {
             total_requested - stream.send_flow.available().as_size(),
             stream.send_flow.window_size() - stream.send_flow.available().as_size(),
         );
-        let span = tracing::trace_span ! ("try_assign_capacity" , ? stream . id);
-        let _e = span.enter();
-        tracing::trace ! (requested = total_requested , additional , buffered = stream . buffered_send_data , window = stream . send_flow . window_size () , conn = % self . flow . available ());
         if additional == 0 {
             return;
         }
@@ -250,12 +228,10 @@ impl Prioritize {
         let conn_available = self.flow.available().as_size();
         if conn_available > 0 {
             let assign = cmp::min(conn_available, additional);
-            tracing::trace!(capacity = assign, "assigning");
             stream.assign_capacity(assign, self.max_buffer_size);
             let _res = self.flow.claim_capacity(assign);
             debug_assert!(_res.is_ok());
         }
-        tracing::trace ! (available = % stream . send_flow . available () , requested = stream . requested_send_capacity , buffered = stream . buffered_send_data , has_unavailable = % stream . send_flow . has_unavailable ());
         if stream.send_flow.available() < stream.requested_send_capacity as usize
             && stream.send_flow.has_unavailable()
         {
@@ -278,7 +254,6 @@ impl Prioritize {
     {
         self.reclaim_frame(buffer, store, dst);
         let max_frame_len = dst.max_send_frame_size();
-        tracing::trace!("buffer_pending");
         loop {
             if !dst.has_send_capacity() {
                 return Ok(BufferStatus::CodecFull);
@@ -289,7 +264,6 @@ impl Prioritize {
             }
             match self.pop_frame(buffer, store, max_frame_len, counts) {
                 Some(frame) => {
-                    tracing::trace!(?frame, "writing");
                     debug_assert_eq!(self.in_flight_data_frame, InFlightData::Nothing);
                     if let Frame::Data(ref frame) = frame {
                         self.in_flight_data_frame = InFlightData::DataFrame(frame.payload().stream);
@@ -323,8 +297,6 @@ impl Prioritize {
     where
         B: Buf,
     {
-        let span = tracing::trace_span!("try_reclaim_frame");
-        let _e = span.enter();
         if let Some(frame) = dst.take_last_data_frame() {
             self.reclaim_frame_inner(buffer, store, frame)
         } else {
@@ -340,17 +312,11 @@ impl Prioritize {
     where
         B: Buf,
     {
-        tracing::trace!(
-            ?frame,
-            sz = frame.payload().inner.get_ref().remaining(),
-            "reclaimed"
-        );
         let mut eos = false;
         let key = frame.payload().stream;
         match mem::replace(&mut self.in_flight_data_frame, InFlightData::Nothing) {
             InFlightData::Nothing => panic!("wasn't expecting a frame to reclaim"),
             InFlightData::Drop => {
-                tracing::trace!("not reclaiming frame for canceled stream");
                 return false;
             }
             InFlightData::DataFrame(k) => {
@@ -384,11 +350,7 @@ impl Prioritize {
         }
     }
     pub fn clear_queue<B>(&mut self, buffer: &mut Buffer<Frame<B>>, stream: &mut store::Ptr) {
-        let span = tracing::trace_span ! ("clear_queue" , ? stream . id);
-        let _e = span.enter();
-        while let Some(frame) = stream.pending_send.pop_front(buffer) {
-            tracing::trace!(?frame, "dropping");
-        }
+        while stream.pending_send.pop_front(buffer).is_some() {}
         stream.buffered_send_data = 0;
         stream.requested_send_capacity = 0;
         if let InFlightData::DataFrame(key) = self.in_flight_data_frame {
@@ -422,15 +384,10 @@ impl Prioritize {
     where
         B: Buf,
     {
-        let span = tracing::trace_span!("pop_frame");
-        let _e = span.enter();
         loop {
             match self.pending_send.pop(store) {
                 Some(mut stream) => {
-                    let span = tracing::trace_span ! ("popped" , ? stream . id , ? stream . state);
-                    let _e = span.enter();
                     let is_pending_reset = stream.is_pending_reset_expiration();
-                    tracing::trace!(is_pending_reset);
                     let frame = match stream.pending_send.pop_front(buffer) {
                         Some(Frame::Data(mut frame)) => {
                             if let Some(reason) = stream.state.get_scheduled_reset() {
@@ -444,9 +401,7 @@ impl Prioritize {
                             }
                             let stream_capacity = stream.send_flow.available();
                             let sz = frame.payload().remaining();
-                            tracing::trace ! (sz , eos = frame . is_end_stream () , window = % stream_capacity , available = % stream . send_flow . available () , requested = stream . requested_send_capacity , buffered = stream . buffered_send_data , "data frame");
                             if sz > 0 && stream_capacity == 0 {
-                                tracing::trace!("stream capacity is 0");
                                 stream.pending_send.push_front(buffer, frame.into());
                                 continue;
                             }
@@ -458,14 +413,12 @@ impl Prioritize {
                                 stream.pending_send.push_front(buffer, frame.into());
                                 continue;
                             }
-                            tracing::trace!(len, "sending data frame");
-                            tracing::trace_span!("updating stream flow").in_scope(|| {
+                            {
                                 stream.send_data(len, self.max_buffer_size);
                                 let _res = self.flow.assign_capacity(len);
                                 debug_assert!(_res.is_ok());
-                            });
-                            let (eos, len) = tracing::trace_span!("updating connection flow")
-                                .in_scope(|| {
+                            };
+                            let (eos, len) = {
                                     let _res = self.flow.send_data(len);
                                     debug_assert!(_res.is_ok());
                                     let eos = frame.is_end_stream();
@@ -474,7 +427,7 @@ impl Prioritize {
                                         frame.set_end_stream(false);
                                     }
                                     (eos, len)
-                                });
+                                };
                             Frame::Data(frame.map(|buf| Prioritized {
                                 inner: buf.take(len),
                                 end_of_stream: eos,
@@ -507,14 +460,12 @@ impl Prioritize {
                                 let frame = frame::Reset::new(stream.id, reason);
                                 Frame::Reset(frame)
                             } else {
-                                tracing::trace!("removing dangling stream from pending_send");
                                 debug_assert!(stream.state.is_closed());
                                 counts.transition_after(stream, is_pending_reset);
                                 continue;
                             }
                         }
                     };
-                    tracing::trace!("pop_frame; frame={:?}", frame);
                     if cfg!(debug_assertions) && stream.state.is_idle() {
                         debug_assert!(stream.id > self.last_opened_id);
                         self.last_opened_id = stream.id;
@@ -534,10 +485,8 @@ impl Prioritize {
         store: &'s mut Store,
         counts: &mut Counts,
     ) -> Option<store::Ptr<'s>> {
-        tracing::trace!("schedule_pending_open");
         if counts.can_inc_num_send_streams() {
             if let Some(mut stream) = self.pending_open.pop(store) {
-                tracing::trace!("schedule_pending_open; stream={:?}", stream.id);
                 counts.inc_num_send_streams(&mut stream);
                 stream.notify_send();
                 return Some(stream);

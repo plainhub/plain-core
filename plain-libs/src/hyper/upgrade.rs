@@ -134,11 +134,9 @@ impl fmt::Debug for OnUpgrade {
 }
 impl Pending {
     pub(super) fn fulfill(self, upgraded: Upgraded) {
-        trace!("pending upgrade fulfill");
         let _ = self.tx.send(Ok(upgraded));
     }
     pub(super) fn manual(self) {
-        trace!("pending upgrade handled manually");
         let _ = self
             .tx
             .send(Err(crate::hyper::Error::new_user_manual_upgrade()));

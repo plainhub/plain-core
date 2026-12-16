@@ -83,17 +83,13 @@ fn decode_frame(
     partial_inout: &mut Option<Partial>,
     mut bytes: BytesMut,
 ) -> Result<Option<Frame>, Error> {
-    let span = tracing::trace_span!("FramedRead::decode_frame", offset = bytes.len());
-    let _e = span.enter();
-    tracing::trace!("decoding frame from {}B", bytes.len());
     let head = frame::Head::parse(&bytes);
     if partial_inout.is_some() && head.kind() != Kind::Continuation {
         proto_err ! (conn : "expected CONTINUATION, got {:?}" , head . kind ());
         return Err(Error::library_go_away(Reason::PROTOCOL_ERROR));
     }
     let kind = head.kind();
-    tracing::trace ! (frame . kind = ? kind);
-    macro_rules! header_block { ($frame : ident , $head : ident , $bytes : ident) => ({ $bytes . advance (frame::HEADER_LEN) ; let (mut frame , mut payload) = match frame::$frame::load ($head , $bytes) { Ok (res) => res , Err (frame::Error::InvalidDependencyId) => { proto_err ! (stream : "invalid HEADERS dependency ID") ; return Err (Error::library_reset ($head . stream_id () , Reason::PROTOCOL_ERROR)) ; } , Err (e) => { proto_err ! (conn : "failed to load frame; err={:?}" , e) ; return Err (Error::library_go_away (Reason::PROTOCOL_ERROR)) ; } } ; let is_end_headers = frame . is_end_headers () ; match frame . load_hpack (& mut payload , max_header_list_size , hpack) { Ok (_) => { } , Err (frame::Error::Hpack (hpack::DecoderError::NeedMore (_))) if ! is_end_headers => { } , Err (frame::Error::MalformedMessage) => { let id = $head . stream_id () ; proto_err ! (stream : "malformed header block; stream={:?}" , id) ; return Err (Error::library_reset (id , Reason::PROTOCOL_ERROR)) ; } , Err (frame::Error::HeaderListWayTooLarge) => { proto_err ! (conn : "decoded header list size over abuse limit") ; return Err (Error::library_go_away_data (Reason::ENHANCE_YOUR_CALM , "header_list_way_too_large" ,)) ; } , Err (e) => { proto_err ! (conn : "failed HPACK decoding; err={:?}" , e) ; return Err (Error::library_go_away (Reason::PROTOCOL_ERROR)) ; } } if is_end_headers { frame . into () } else { tracing::trace ! ("loaded partial header block") ; * partial_inout = Some (Partial { frame : Continuable::$frame (frame) , buf : payload , continuation_frames_count : 0 , }) ; return Ok (None) ; } }) ; }
+    macro_rules! header_block { ($frame : ident , $head : ident , $bytes : ident) => ({ $bytes . advance (frame::HEADER_LEN) ; let (mut frame , mut payload) = match frame::$frame::load ($head , $bytes) { Ok (res) => res , Err (frame::Error::InvalidDependencyId) => { proto_err ! (stream : "invalid HEADERS dependency ID") ; return Err (Error::library_reset ($head . stream_id () , Reason::PROTOCOL_ERROR)) ; } , Err (e) => { proto_err ! (conn : "failed to load frame; err={:?}" , e) ; return Err (Error::library_go_away (Reason::PROTOCOL_ERROR)) ; } } ; let is_end_headers = frame . is_end_headers () ; match frame . load_hpack (& mut payload , max_header_list_size , hpack) { Ok (_) => { } , Err (frame::Error::Hpack (hpack::DecoderError::NeedMore (_))) if ! is_end_headers => { } , Err (frame::Error::MalformedMessage) => { let id = $head . stream_id () ; proto_err ! (stream : "malformed header block; stream={:?}" , id) ; return Err (Error::library_reset (id , Reason::PROTOCOL_ERROR)) ; } , Err (frame::Error::HeaderListWayTooLarge) => { proto_err ! (conn : "decoded header list size over abuse limit") ; return Err (Error::library_go_away_data (Reason::ENHANCE_YOUR_CALM , "header_list_way_too_large" ,)) ; } , Err (e) => { proto_err ! (conn : "failed HPACK decoding; err={:?}" , e) ; return Err (Error::library_go_away (Reason::PROTOCOL_ERROR)) ; } } if is_end_headers { frame . into () } else {  * partial_inout = Some (Partial { frame : Continuable::$frame (frame) , buf : payload , continuation_frames_count : 0 , }) ; return Ok (None) ; } }) ; }
     let frame = match kind {
         Kind::Settings => {
             let res = frame::Settings::load(head, &bytes[frame::HEADER_LEN..]);
@@ -182,7 +178,7 @@ fn decode_frame(
             } else {
                 let cnt = partial.continuation_frames_count + 1;
                 if cnt > max_continuation_frames {
-                    tracing::debug!("too_many_continuations, max = {}", max_continuation_frames);
+                    log::debug!("too_many_continuations, max = {}", max_continuation_frames);
                     return Err(Error::library_go_away_data(
                         Reason::ENHANCE_YOUR_CALM,
                         "too_many_continuations",
@@ -244,16 +240,12 @@ where
 {
     type Item = Result<Frame, Error>;
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let span = tracing::trace_span!("FramedRead::poll_next");
-        let _e = span.enter();
         loop {
-            tracing::trace!("poll");
             let bytes = match ready!(Pin::new(&mut self.inner).poll_next(cx)) {
                 Some(Ok(bytes)) => bytes,
                 Some(Err(e)) => return Poll::Ready(Some(Err(map_err(e)))),
                 None => return Poll::Ready(None),
             };
-            tracing::trace!(read.bytes = bytes.len());
             let Self {
                 ref mut hpack,
                 max_header_list_size,
@@ -268,7 +260,6 @@ where
                 partial,
                 bytes,
             )? {
-                tracing::debug!(?frame, "received");
                 return Poll::Ready(Some(Ok(frame)));
             }
         }

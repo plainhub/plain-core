@@ -50,11 +50,11 @@ impl Send {
             || fields.contains_key("keep-alive")
             || fields.contains_key("proxy-connection")
         {
-            tracing::debug!("illegal connection-specific headers found");
+            log::debug!("illegal connection-specific headers found");
             return Err(UserError::MalformedHeaders);
         } else if let Some(te) = fields.get(crate::http::header::TE) {
             if te != "trailers" {
-                tracing::debug!("illegal connection-specific headers found");
+                log::debug!("illegal connection-specific headers found");
                 return Err(UserError::MalformedHeaders);
             }
         }
@@ -68,11 +68,6 @@ impl Send {
         counts: &mut Counts,
         task: &mut Option<Waker>,
     ) -> Result<(), UserError> {
-        tracing::trace!(
-            "send_headers; frame={:?}; init_window={:?}",
-            frame,
-            self.init_window_sz
-        );
         Self::check_headers(frame.fields())?;
         let end_stream = frame.is_end_stream();
         stream.state.send_open(end_stream)?;
@@ -102,41 +97,17 @@ impl Send {
         let is_reset = stream.state.is_reset();
         let is_closed = stream.state.is_closed();
         let is_empty = stream.pending_send.is_empty();
-        let stream_id = stream.id;
-        tracing::trace!(
-            "send_reset(..., reason={:?}, initiator={:?}, stream={:?}, ..., \
-             is_reset={:?}; is_closed={:?}; pending_send.is_empty={:?}; \
-             state={:?} \
-             ",
-            reason,
-            initiator,
-            stream_id,
-            is_reset,
-            is_closed,
-            is_empty,
-            stream.state
-        );
         if is_reset {
-            tracing::trace!(
-                " -> not sending RST_STREAM ({:?} is already reset)",
-                stream_id
-            );
             return;
         }
         stream.set_reset(reason, initiator);
         if is_closed && is_empty {
-            tracing::trace!(
-                " -> not sending explicit RST_STREAM ({:?} was closed \
-                 and send queue was flushed)",
-                stream_id
-            );
             return;
         }
         if !stream.is_pending_open {
             self.prioritize.clear_queue(buffer, stream);
         }
         let frame = frame::Reset::new(stream.id, reason);
-        tracing::trace!("send_reset -- queueing; frame={:?}", frame);
         self.prioritize
             .queue_frame(frame.into(), buffer, stream, task);
         self.prioritize.reclaim_all_capacity(stream, counts);
@@ -182,7 +153,6 @@ impl Send {
             return Err(UserError::UnexpectedFrameType);
         }
         stream.state.send_close();
-        tracing::trace!("send_trailers -- queuing; frame={:?}", frame);
         self.prioritize
             .queue_frame(frame.into(), buffer, stream, task);
         self.prioritize.reserve_capacity(0, stream, counts);
@@ -275,7 +245,7 @@ impl Send {
         task: &mut Option<Waker>,
     ) -> Result<(), Reason> {
         if let Err(e) = self.prioritize.recv_stream_window_update(sz, stream) {
-            tracing::debug!("recv_stream_window_update !!; err={:?}", e);
+            log::debug!("recv_stream_window_update !!; err={:?}", e);
             self.send_reset(
                 Reason::FLOW_CONTROL_ERROR,
                 Initiator::Library,
@@ -322,48 +292,26 @@ impl Send {
             match val.cmp(&old_val) {
                 Ordering::Less => {
                     let dec = old_val - val;
-                    tracing::trace!("decrementing all windows; dec={}", dec);
                     let mut total_reclaimed = 0;
                     store.try_for_each(|mut stream| {
                         let stream = &mut *stream;
                         if stream.state.is_send_closed() && stream.buffered_send_data == 0 {
-                            tracing::trace!(
-                                "skipping send-closed stream; id={:?}; flow={:?}",
-                                stream.id,
-                                stream.send_flow
-                            );
                             return Ok(());
                         }
-                        tracing::trace!(
-                            "decrementing stream window; id={:?}; decr={}; flow={:?}",
-                            stream.id,
-                            dec,
-                            stream.send_flow
-                        );
                         stream
                             .send_flow
                             .dec_send_window(dec)
                             .map_err(proto::Error::library_go_away)?;
                         let window_size = stream.send_flow.window_size();
                         let available = stream.send_flow.available().as_size();
-                        let reclaimed = if available > window_size {
+                        if available > window_size {
                             let reclaim = available - window_size;
                             stream
                                 .send_flow
                                 .claim_capacity(reclaim)
                                 .map_err(proto::Error::library_go_away)?;
                             total_reclaimed += reclaim;
-                            reclaim
-                        } else {
-                            0
-                        };
-                        tracing::trace!(
-                            "decremented stream window; id={:?}; decr={}; reclaimed={}; flow={:?}",
-                            stream.id,
-                            dec,
-                            reclaimed,
-                            stream.send_flow
-                        );
+                        }
                         Ok::<_, proto::Error>(())
                     })?;
                     self.prioritize

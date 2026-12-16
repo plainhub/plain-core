@@ -192,7 +192,6 @@ where
                 this.conn.set_initial_window_size(wnd)?;
             }
             Poll::Ready(ping::Ponged::KeepAliveTimedOut) => {
-                debug!("connection keep-alive timed out");
                 return Poll::Ready(Ok(()));
             }
             Poll::Pending => {}
@@ -216,9 +215,7 @@ where
         if polled.is_ready() {
             *this.is_terminated = true;
         }
-        polled.map_err(|_e| {
-            debug ! (error = % _e , "connection error");
-        })
+        polled.map_err(|_| log::debug!("HTTP/2 client failed"))
     }
 }
 impl<T, B> FusedFuture for ConnMapErr<T, B>
@@ -260,7 +257,6 @@ where
             return Poll::Ready(());
         }
         if !this.drop_rx.is_terminated() && Pin::new(&mut this.drop_rx).poll_next(cx).is_ready() {
-            trace!("send_request dropped, starting conn shutdown");
             drop(this.cancel_tx.take().expect("ConnTask Future polled twice"));
         }
         Poll::Pending
@@ -339,7 +335,6 @@ where
         let cancel_result = this.cancel_rx.as_mut().map(|rx| Pin::new(rx).poll(cx));
         match cancel_result {
             Some(Poll::Ready(Ok(()))) => {
-                debug!("client request body send canceled, resetting stream");
                 this.pipe.as_mut().send_reset(crate::h2::Reason::CANCEL);
                 drop(this.conn_drop_ref.take().expect("Future polled twice"));
                 drop(this.ping.take().expect("Future polled twice"));
@@ -352,8 +347,8 @@ where
         }
         match Pin::new(&mut this.pipe).poll(cx) {
             Poll::Ready(result) => {
-                if let Err(_e) = result {
-                    debug!("client request body error: {}", _e);
+                if result.is_err() {
+                    log::debug!("HTTP/2 stream failed");
                 }
                 drop(this.conn_drop_ref.take().expect("Future polled twice"));
                 drop(this.ping.take().expect("Future polled twice"));
@@ -438,7 +433,7 @@ where
                 let content_length = headers::content_length_parse_all(res.headers());
                 if let (Some(mut send_stream), StatusCode::OK) = (send_stream, res.status()) {
                     if content_length.map_or(false, |len| len != 0) {
-                        warn!("h2 connect response with non-zero body not supported");
+                        log::warn!("h2 connect response with non-zero body not supported");
                         send_stream.send_reset(crate::h2::Reason::INTERNAL_ERROR);
                         return Poll::Ready(Err((
                             crate::hyper::Error::new_h2(crate::h2::Reason::INTERNAL_ERROR.into()),
@@ -464,7 +459,6 @@ where
             }
             Err(err) => {
                 ping.ensure_not_timed_out().map_err(|e| (e, None))?;
-                debug!("client response error: {}", err);
                 Poll::Ready(Err((crate::hyper::Error::new_h2(err), None::<Request<B>>)))
             }
         }
@@ -486,7 +480,6 @@ where
                 Err(err) => {
                     self.ping.ensure_not_timed_out()?;
                     return if err.reason() == Some(crate::h2::Reason::NO_ERROR) {
-                        trace!("connection gracefully shutdown");
                         Poll::Ready(Ok(Dispatched::Shutdown))
                     } else {
                         Poll::Ready(Err(crate::hyper::Error::new_h2(err)))
@@ -500,7 +493,6 @@ where
             match self.req_rx.poll_recv(cx) {
                 Poll::Ready(Some((req, cb))) => {
                     if cb.is_canceled() {
-                        trace!("request callback is canceled");
                         continue;
                     }
                     let (head, body) = req.into_parts();
@@ -517,7 +509,6 @@ where
                         && headers::content_length_parse_all(req.headers())
                             .map_or(false, |len| len != 0)
                     {
-                        debug!("h2 connect request with non-zero body not supported");
                         cb.send(Err(TrySendError {
                             error: crate::hyper::Error::new_user_invalid_connect(),
                             message: None,
@@ -530,7 +521,6 @@ where
                     let (fut, body_tx) = match self.h2_tx.send_request(req, !is_connect && eos) {
                         Ok(ok) => ok,
                         Err(err) => {
-                            debug!("client send request error: {}", err);
                             cb.send(Err(TrySendError {
                                 error: crate::hyper::Error::new_h2(err),
                                 message: None,
@@ -563,13 +553,11 @@ where
                     self.poll_pipe(f, cx);
                 }
                 Poll::Ready(None) => {
-                    trace!("client::dispatch::Sender dropped");
                     return Poll::Ready(Ok(Dispatched::Shutdown));
                 }
                 Poll::Pending => match ready!(Pin::new(&mut self.conn_eof).poll(cx)) {
                     Ok(never) => match never {},
                     Err(_conn_is_eof) => {
-                        trace!("connection task is closed, closing dispatch task");
                         return Poll::Ready(Ok(Dispatched::Shutdown));
                     }
                 },
