@@ -408,7 +408,6 @@ impl OffsetFormat {
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub enum SecondsFormat {
     Secs,
     Millis,

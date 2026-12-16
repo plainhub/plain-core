@@ -3,7 +3,6 @@ use crate::chrono::naive::{NaiveDate, NaiveDateTime, NaiveTime};
 use crate::chrono::offset::{FixedOffset, MappedLocalTime, Offset, TimeZone};
 use crate::chrono::{DateTime, Datelike, TimeDelta, Timelike, Weekday};
 #[derive(Clone, PartialEq, Eq, Debug, Default, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub struct Parsed {
     pub year: Option<i32>,
     pub year_div_100: Option<i32>,

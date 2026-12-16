@@ -1,4 +1,4 @@
-use crate::chrono::{Month, ParseMonthError, ParseWeekdayError, Weekday};
+use crate::chrono::{ParseWeekdayError, Weekday};
 use core::fmt;
 use core::str::FromStr;
 use std::error::Error;
@@ -10,7 +10,6 @@ pub(crate) mod scan;
 pub mod strftime;
 pub use formatting::SecondsFormat;
 pub(crate) use formatting::write_hundreds;
-pub(crate) use formatting::write_rfc2822;
 pub(crate) use formatting::write_rfc3339;
 pub use formatting::{DelayedFormat, format, format_item};
 pub(crate) use parse::parse_rfc3339;
@@ -20,7 +19,6 @@ pub use strftime::StrftimeItems;
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Void {}
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub enum Pad {
     None,
     Zero,
@@ -28,7 +26,6 @@ pub enum Pad {
 }
 #[non_exhaustive]
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub enum Numeric {
     Year,
     YearDiv100,
@@ -64,7 +61,6 @@ impl fmt::Debug for InternalNumeric {
 }
 #[non_exhaustive]
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub enum Fixed {
     ShortMonthName,
     LongMonthName,
@@ -88,12 +84,10 @@ pub enum Fixed {
     Internal(InternalFixed),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub struct InternalFixed {
     val: InternalInternal,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 enum InternalInternal {
     TimezoneOffsetPermissive,
     Nanosecond3NoDot,
@@ -101,7 +95,6 @@ enum InternalInternal {
     Nanosecond9NoDot,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub struct OffsetFormat {
     pub precision: OffsetPrecision,
     pub colons: Colons,
@@ -109,7 +102,6 @@ pub struct OffsetFormat {
     pub padding: Pad,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub enum OffsetPrecision {
     Hours,
     Minutes,
@@ -119,7 +111,6 @@ pub enum OffsetPrecision {
     OptionalMinutesAndSeconds,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub enum Colons {
     None,
     Colon,
@@ -164,7 +155,6 @@ impl Item<'_> {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Copy, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub struct ParseError(ParseErrorKind);
 impl ParseError {
     pub const fn kind(&self) -> ParseErrorKind {
@@ -172,7 +162,6 @@ impl ParseError {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Copy, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub enum ParseErrorKind {
     OutOfRange,
     Impossible,
@@ -217,30 +206,6 @@ impl FromStr for Weekday {
             Ok(w)
         } else {
             Err(ParseWeekdayError { _dummy: () })
-        }
-    }
-}
-impl FromStr for Month {
-    type Err = ParseMonthError;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if let Ok(("", w)) = scan::short_or_long_month0(s) {
-            match w {
-                0 => Ok(Month::January),
-                1 => Ok(Month::February),
-                2 => Ok(Month::March),
-                3 => Ok(Month::April),
-                4 => Ok(Month::May),
-                5 => Ok(Month::June),
-                6 => Ok(Month::July),
-                7 => Ok(Month::August),
-                8 => Ok(Month::September),
-                9 => Ok(Month::October),
-                10 => Ok(Month::November),
-                11 => Ok(Month::December),
-                _ => Err(ParseMonthError { _dummy: () }),
-            }
-        } else {
-            Err(ParseMonthError { _dummy: () })
         }
     }
 }

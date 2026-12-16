@@ -1,4 +1,4 @@
-use crate::chrono::{IsoWeek, Month, Weekday};
+use crate::chrono::{IsoWeek, Weekday};
 pub trait Datelike: Sized {
     fn year(&self) -> i32;
     #[inline]
@@ -40,11 +40,6 @@ pub trait Datelike: Sized {
         let div_100 = year / 100;
         ndays += ((year * 1461) >> 2) - div_100 + (div_100 >> 2);
         ndays + self.ordinal() as i32
-    }
-    fn num_days_in_month(&self) -> u8 {
-        use num_traits::FromPrimitive;
-        let month = Month::from_u32(self.month()).unwrap();
-        month.num_days(self.year()).unwrap()
     }
 }
 pub trait Timelike: Sized {

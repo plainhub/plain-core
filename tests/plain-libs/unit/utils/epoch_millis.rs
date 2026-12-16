@@ -89,10 +89,6 @@ impl TimeZone for Transition {
         }
     }
 
-    fn offset_from_local_date(&self, local: &NaiveDate) -> LocalResult<FixedOffset> {
-        self.offset_from_local_datetime(&local.and_hms_opt(0, 0, 0).unwrap())
-    }
-
     fn offset_from_local_datetime(&self, local: &NaiveDateTime) -> LocalResult<FixedOffset> {
         let before = *local - TimeDelta::seconds(i64::from(self.before.local_minus_utc()));
         let after = *local - TimeDelta::seconds(i64::from(self.after.local_minus_utc()));
@@ -102,10 +98,6 @@ impl TimeZone for Transition {
             (false, true) => LocalResult::Single(self.after),
             (false, false) => LocalResult::None,
         }
-    }
-
-    fn offset_from_utc_date(&self, utc: &NaiveDate) -> FixedOffset {
-        self.offset_from_utc_datetime(&utc.and_hms_opt(0, 0, 0).unwrap())
     }
 
     fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> FixedOffset {

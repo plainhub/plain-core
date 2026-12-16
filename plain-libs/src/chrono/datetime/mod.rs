@@ -1,12 +1,11 @@
-use crate::chrono::Date;
-use crate::chrono::format::{DelayedFormat, SecondsFormat, write_rfc2822, write_rfc3339};
+use crate::chrono::format::{DelayedFormat, SecondsFormat, write_rfc3339};
 use crate::chrono::format::{
     Fixed, Item, ParseError, ParseResult, Parsed, StrftimeItems, parse, parse_and_remainder,
     parse_rfc3339,
 };
 use crate::chrono::naive::{Days, IsoWeek, NaiveDate, NaiveDateTime, NaiveTime};
-use crate::chrono::offset::{FixedOffset, LocalResult, Offset, TimeZone, Utc};
-use crate::chrono::{Datelike, Months, TimeDelta, Timelike, Weekday};
+use crate::chrono::offset::{FixedOffset, Offset, TimeZone, Utc};
+use crate::chrono::{Datelike, TimeDelta, Timelike, Weekday};
 use crate::chrono::{expect, try_opt};
 use core::borrow::Borrow;
 use core::cmp::Ordering;
@@ -15,7 +14,7 @@ use core::ops::{Add, AddAssign, Sub, SubAssign};
 use core::time::Duration;
 use core::{fmt, hash, str};
 use std::time::{SystemTime, UNIX_EPOCH};
-pub(super) mod serde;
+mod serde;
 #[derive(Clone)]
 pub struct DateTime<Tz: TimeZone> {
     datetime: NaiveDateTime,
@@ -38,11 +37,6 @@ impl<Tz: TimeZone> DateTime<Tz> {
         DateTime { datetime, offset }
     }
 
-    #[inline]
-    #[must_use]
-    pub fn date(&self) -> Date<Tz> {
-        Date::from_utc(self.naive_local().date(), self.offset.clone())
-    }
     #[inline]
     #[must_use]
     pub fn date_naive(&self) -> NaiveDate {
@@ -129,26 +123,12 @@ impl<Tz: TimeZone> DateTime<Tz> {
         let tz = self.timezone();
         Some(tz.from_utc_datetime(&datetime))
     }
-    #[must_use]
-    pub fn checked_add_months(self, months: Months) -> Option<DateTime<Tz>> {
-        self.overflowing_naive_local()
-            .checked_add_months(months)?
-            .and_local_timezone(Tz::from_offset(&self.offset))
-            .single()
-    }
     #[inline]
     #[must_use]
     pub fn checked_sub_signed(self, rhs: TimeDelta) -> Option<DateTime<Tz>> {
         let datetime = self.datetime.checked_sub_signed(rhs)?;
         let tz = self.timezone();
         Some(tz.from_utc_datetime(&datetime))
-    }
-    #[must_use]
-    pub fn checked_sub_months(self, months: Months) -> Option<DateTime<Tz>> {
-        self.overflowing_naive_local()
-            .checked_sub_months(months)?
-            .and_local_timezone(Tz::from_offset(&self.offset))
-            .single()
     }
     #[must_use]
     pub fn checked_add_days(self, days: Days) -> Option<Self> {
@@ -545,14 +525,6 @@ impl<Tz: TimeZone> Add<FixedOffset> for DateTime<Tz> {
         self
     }
 }
-impl<Tz: TimeZone> Add<Months> for DateTime<Tz> {
-    type Output = DateTime<Tz>;
-    #[track_caller]
-    fn add(self, rhs: Months) -> Self::Output {
-        self.checked_add_months(rhs)
-            .expect("`DateTime + Months` out of range")
-    }
-}
 impl<Tz: TimeZone> Sub<TimeDelta> for DateTime<Tz> {
     type Output = DateTime<Tz>;
     #[inline]
@@ -604,14 +576,6 @@ impl<Tz: TimeZone> Sub<FixedOffset> for DateTime<Tz> {
             .checked_sub_offset(rhs)
             .expect("`DateTime - FixedOffset` overflowed");
         self
-    }
-}
-impl<Tz: TimeZone> Sub<Months> for DateTime<Tz> {
-    type Output = DateTime<Tz>;
-    #[track_caller]
-    fn sub(self, rhs: Months) -> Self::Output {
-        self.checked_sub_months(rhs)
-            .expect("`DateTime - Months` out of range")
     }
 }
 impl<Tz: TimeZone> Sub<DateTime<Tz>> for DateTime<Tz> {
@@ -697,7 +661,6 @@ impl<Tz: TimeZone> From<DateTime<Tz>> for SystemTime {
 }
 #[cfg(all(
     target_arch = "wasm32",
-    all(),
     not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
 ))]
 impl From<js_sys::Date> for DateTime<Utc> {
@@ -707,7 +670,6 @@ impl From<js_sys::Date> for DateTime<Utc> {
 }
 #[cfg(all(
     target_arch = "wasm32",
-    all(),
     not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
 ))]
 impl From<&js_sys::Date> for DateTime<Utc> {
@@ -717,7 +679,6 @@ impl From<&js_sys::Date> for DateTime<Utc> {
 }
 #[cfg(all(
     target_arch = "wasm32",
-    all(),
     not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
 ))]
 impl From<DateTime<Utc>> for js_sys::Date {
@@ -726,4 +687,4 @@ impl From<DateTime<Utc>> for js_sys::Date {
         js_sys::Date::new(&js_millis)
     }
 }
-pub(crate) const UNIX_EPOCH_DAY: i64 = 719_163;
+const UNIX_EPOCH_DAY: i64 = 719_163;

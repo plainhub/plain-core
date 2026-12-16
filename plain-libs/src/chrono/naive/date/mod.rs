@@ -1,16 +1,13 @@
 use super::internals::{Mdf, YearFlags};
-use crate::chrono::datetime::UNIX_EPOCH_DAY;
 use crate::chrono::format::DelayedFormat;
 use crate::chrono::format::{
     Item, Numeric, Pad, ParseError, ParseResult, Parsed, StrftimeItems, parse, parse_and_remainder,
     write_hundreds,
 };
-use crate::chrono::month::Months;
-use crate::chrono::naive::{Days, IsoWeek, NaiveDateTime, NaiveTime, NaiveWeek};
+use crate::chrono::naive::{Days, IsoWeek, NaiveDateTime, NaiveTime};
 use crate::chrono::{Datelike, TimeDelta, Weekday};
 use crate::chrono::{expect, try_opt};
 use core::borrow::Borrow;
-use core::iter::FusedIterator;
 use core::num::NonZeroI32;
 use core::ops::{Add, AddAssign, Sub, SubAssign};
 use core::{fmt, str};
@@ -126,40 +123,6 @@ impl NaiveDate {
         let mut parsed = Parsed::new();
         let remainder = parse_and_remainder(&mut parsed, s, StrftimeItems::new(fmt))?;
         parsed.to_naive_date().map(|d| (d, remainder))
-    }
-    #[must_use]
-    pub const fn checked_add_months(self, months: Months) -> Option<Self> {
-        if months.0 == 0 {
-            return Some(self);
-        }
-        match months.0 <= i32::MAX as u32 {
-            true => self.diff_months(months.0 as i32),
-            false => None,
-        }
-    }
-    #[must_use]
-    pub const fn checked_sub_months(self, months: Months) -> Option<Self> {
-        if months.0 == 0 {
-            return Some(self);
-        }
-        match months.0 <= i32::MAX as u32 {
-            true => self.diff_months(-(months.0 as i32)),
-            false => None,
-        }
-    }
-    const fn diff_months(self, months: i32) -> Option<Self> {
-        let months = try_opt!((self.year() * 12 + self.month() as i32 - 1).checked_add(months));
-        let year = months.div_euclid(12);
-        let month = months.rem_euclid(12) as u32 + 1;
-        let flags = YearFlags::from_year(year);
-        let feb_days = if flags.ndays() == 366 { 29 } else { 28 };
-        let days = [31, feb_days, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-        let day_max = days[(month - 1) as usize];
-        let mut day = self.day();
-        if day > day_max {
-            day = day_max;
-        };
-        NaiveDate::from_ymd_opt(year, month, day)
     }
     #[must_use]
     pub const fn checked_add_days(self, days: Days) -> Option<Self> {
@@ -366,10 +329,6 @@ impl NaiveDate {
         self.format_with_items(StrftimeItems::new(fmt))
     }
 
-    #[inline]
-    pub const fn week(&self, start: Weekday) -> NaiveWeek {
-        NaiveWeek::new(*self, start)
-    }
     pub const fn leap_year(&self) -> bool {
         self.yof() & (0b1000) == 0
     }
@@ -533,22 +492,6 @@ impl AddAssign<TimeDelta> for NaiveDate {
         *self = self.add(rhs);
     }
 }
-impl Add<Months> for NaiveDate {
-    type Output = NaiveDate;
-    #[track_caller]
-    fn add(self, months: Months) -> Self::Output {
-        self.checked_add_months(months)
-            .expect("`NaiveDate + Months` out of range")
-    }
-}
-impl Sub<Months> for NaiveDate {
-    type Output = NaiveDate;
-    #[track_caller]
-    fn sub(self, months: Months) -> Self::Output {
-        self.checked_sub_months(months)
-            .expect("`NaiveDate - Months` out of range")
-    }
-}
 impl Add<Days> for NaiveDate {
     type Output = NaiveDate;
     #[track_caller]
@@ -593,56 +536,6 @@ impl From<NaiveDateTime> for NaiveDate {
         naive_datetime.date()
     }
 }
-#[derive(Debug, Copy, Clone, Hash, PartialEq, PartialOrd, Eq, Ord)]
-pub struct NaiveDateDaysIterator {
-    value: NaiveDate,
-}
-impl Iterator for NaiveDateDaysIterator {
-    type Item = NaiveDate;
-    fn next(&mut self) -> Option<Self::Item> {
-        let current = self.value;
-        self.value = current.succ_opt()?;
-        Some(current)
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let exact_size = NaiveDate::MAX.signed_duration_since(self.value).num_days();
-        (exact_size as usize, Some(exact_size as usize))
-    }
-}
-impl ExactSizeIterator for NaiveDateDaysIterator {}
-impl DoubleEndedIterator for NaiveDateDaysIterator {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let current = self.value;
-        self.value = current.pred_opt()?;
-        Some(current)
-    }
-}
-impl FusedIterator for NaiveDateDaysIterator {}
-#[derive(Debug, Copy, Clone, Hash, PartialEq, PartialOrd, Eq, Ord)]
-pub struct NaiveDateWeeksIterator {
-    value: NaiveDate,
-}
-impl Iterator for NaiveDateWeeksIterator {
-    type Item = NaiveDate;
-    fn next(&mut self) -> Option<Self::Item> {
-        let current = self.value;
-        self.value = current.checked_add_days(Days::new(7))?;
-        Some(current)
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let exact_size = NaiveDate::MAX.signed_duration_since(self.value).num_weeks();
-        (exact_size as usize, Some(exact_size as usize))
-    }
-}
-impl ExactSizeIterator for NaiveDateWeeksIterator {}
-impl DoubleEndedIterator for NaiveDateWeeksIterator {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let current = self.value;
-        self.value = current.checked_sub_days(Days::new(7))?;
-        Some(current)
-    }
-}
-impl FusedIterator for NaiveDateWeeksIterator {}
 impl fmt::Debug for NaiveDate {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         use core::fmt::Write;
@@ -733,45 +626,3 @@ const YEAR_DELTAS: &[u8; 401] = &[
     90, 90, 90, 90, 91, 91, 91, 91, 92, 92, 92, 92, 93, 93, 93, 93, 94, 94, 94, 94, 95, 95, 95, 95,
     96, 96, 96, 96, 97, 97, 97, 97,
 ];
-mod serde {
-    use super::NaiveDate;
-    use core::fmt;
-    use serde::{de, ser};
-    impl ser::Serialize for NaiveDate {
-        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-        where
-            S: ser::Serializer,
-        {
-            struct FormatWrapped<'a, D: 'a> {
-                inner: &'a D,
-            }
-            impl<D: fmt::Debug> fmt::Display for FormatWrapped<'_, D> {
-                fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                    self.inner.fmt(f)
-                }
-            }
-            serializer.collect_str(&FormatWrapped { inner: &self })
-        }
-    }
-    struct NaiveDateVisitor;
-    impl de::Visitor<'_> for NaiveDateVisitor {
-        type Value = NaiveDate;
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a formatted date string")
-        }
-        fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            value.parse().map_err(E::custom)
-        }
-    }
-    impl<'de> de::Deserialize<'de> for NaiveDate {
-        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-        where
-            D: de::Deserializer<'de>,
-        {
-            deserializer.deserialize_str(NaiveDateVisitor)
-        }
-    }
-}

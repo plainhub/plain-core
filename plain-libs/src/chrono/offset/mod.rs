@@ -1,7 +1,6 @@
-use crate::chrono::Weekday;
 use crate::chrono::format::{ParseResult, Parsed, StrftimeItems, parse};
-use crate::chrono::naive::{NaiveDate, NaiveDateTime, NaiveTime};
-use crate::chrono::{Date, DateTime};
+use crate::chrono::naive::{NaiveDate, NaiveDateTime};
+use crate::chrono::DateTime;
 use core::fmt;
 pub(crate) mod fixed;
 pub use self::fixed::FixedOffset;
@@ -9,7 +8,6 @@ pub(crate) mod utc;
 pub use self::utc::Utc;
 pub type MappedLocalTime<T> = LocalResult<T>;
 #[derive(Clone, PartialEq, Debug, Copy, Eq, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub enum LocalResult<T> {
     Single(T),
     Ambiguous(T, T),
@@ -60,76 +58,6 @@ impl<T> MappedLocalTime<T> {
         }
     }
 }
-impl<Tz: TimeZone> MappedLocalTime<Date<Tz>> {
-    #[inline]
-    #[must_use]
-    pub fn and_time(self, time: NaiveTime) -> MappedLocalTime<DateTime<Tz>> {
-        match self {
-            MappedLocalTime::Single(d) => d
-                .and_time(time)
-                .map_or(MappedLocalTime::None, MappedLocalTime::Single),
-            _ => MappedLocalTime::None,
-        }
-    }
-    #[inline]
-    #[must_use]
-    pub fn and_hms_opt(self, hour: u32, min: u32, sec: u32) -> MappedLocalTime<DateTime<Tz>> {
-        match self {
-            MappedLocalTime::Single(d) => d
-                .and_hms_opt(hour, min, sec)
-                .map_or(MappedLocalTime::None, MappedLocalTime::Single),
-            _ => MappedLocalTime::None,
-        }
-    }
-    #[inline]
-    #[must_use]
-    pub fn and_hms_milli_opt(
-        self,
-        hour: u32,
-        min: u32,
-        sec: u32,
-        milli: u32,
-    ) -> MappedLocalTime<DateTime<Tz>> {
-        match self {
-            MappedLocalTime::Single(d) => d
-                .and_hms_milli_opt(hour, min, sec, milli)
-                .map_or(MappedLocalTime::None, MappedLocalTime::Single),
-            _ => MappedLocalTime::None,
-        }
-    }
-    #[inline]
-    #[must_use]
-    pub fn and_hms_micro_opt(
-        self,
-        hour: u32,
-        min: u32,
-        sec: u32,
-        micro: u32,
-    ) -> MappedLocalTime<DateTime<Tz>> {
-        match self {
-            MappedLocalTime::Single(d) => d
-                .and_hms_micro_opt(hour, min, sec, micro)
-                .map_or(MappedLocalTime::None, MappedLocalTime::Single),
-            _ => MappedLocalTime::None,
-        }
-    }
-    #[inline]
-    #[must_use]
-    pub fn and_hms_nano_opt(
-        self,
-        hour: u32,
-        min: u32,
-        sec: u32,
-        nano: u32,
-    ) -> MappedLocalTime<DateTime<Tz>> {
-        match self {
-            MappedLocalTime::Single(d) => d
-                .and_hms_nano_opt(hour, min, sec, nano)
-                .map_or(MappedLocalTime::None, MappedLocalTime::Single),
-            _ => MappedLocalTime::None,
-        }
-    }
-}
 impl<T: fmt::Debug> MappedLocalTime<T> {
     #[must_use]
     #[track_caller]
@@ -160,33 +88,6 @@ pub trait TimeZone: Sized + Clone {
         match NaiveDate::from_ymd_opt(year, month, day).and_then(|d| d.and_hms_opt(hour, min, sec))
         {
             Some(dt) => self.from_local_datetime(&dt),
-            None => MappedLocalTime::None,
-        }
-    }
-    fn ymd(&self, year: i32, month: u32, day: u32) -> Date<Self> {
-        self.ymd_opt(year, month, day).unwrap()
-    }
-    fn ymd_opt(&self, year: i32, month: u32, day: u32) -> MappedLocalTime<Date<Self>> {
-        match NaiveDate::from_ymd_opt(year, month, day) {
-            Some(d) => self.from_local_date(&d),
-            None => MappedLocalTime::None,
-        }
-    }
-    fn yo(&self, year: i32, ordinal: u32) -> Date<Self> {
-        self.yo_opt(year, ordinal).unwrap()
-    }
-    fn yo_opt(&self, year: i32, ordinal: u32) -> MappedLocalTime<Date<Self>> {
-        match NaiveDate::from_yo_opt(year, ordinal) {
-            Some(d) => self.from_local_date(&d),
-            None => MappedLocalTime::None,
-        }
-    }
-    fn isoywd(&self, year: i32, week: u32, weekday: Weekday) -> Date<Self> {
-        self.isoywd_opt(year, week, weekday).unwrap()
-    }
-    fn isoywd_opt(&self, year: i32, week: u32, weekday: Weekday) -> MappedLocalTime<Date<Self>> {
-        match NaiveDate::from_isoywd_opt(year, week, weekday) {
-            Some(d) => self.from_local_date(&d),
             None => MappedLocalTime::None,
         }
     }
@@ -223,12 +124,7 @@ pub trait TimeZone: Sized + Clone {
         parsed.to_datetime_with_timezone(self)
     }
     fn from_offset(offset: &Self::Offset) -> Self;
-    fn offset_from_local_date(&self, local: &NaiveDate) -> MappedLocalTime<Self::Offset>;
     fn offset_from_local_datetime(&self, local: &NaiveDateTime) -> MappedLocalTime<Self::Offset>;
-    fn from_local_date(&self, local: &NaiveDate) -> MappedLocalTime<Date<Self>> {
-        self.offset_from_local_date(local)
-            .map(|offset| Date::from_utc(*local, offset))
-    }
     fn from_local_datetime(&self, local: &NaiveDateTime) -> MappedLocalTime<DateTime<Self>> {
         self.offset_from_local_datetime(local).and_then(|off| {
             local
@@ -236,11 +132,7 @@ pub trait TimeZone: Sized + Clone {
                 .map(|dt| DateTime::from_naive_utc_and_offset(dt, off))
         })
     }
-    fn offset_from_utc_date(&self, utc: &NaiveDate) -> Self::Offset;
     fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> Self::Offset;
-    fn from_utc_date(&self, utc: &NaiveDate) -> Date<Self> {
-        Date::from_utc(*utc, self.offset_from_utc_date(utc))
-    }
     fn from_utc_datetime(&self, utc: &NaiveDateTime) -> DateTime<Self> {
         DateTime::from_naive_utc_and_offset(*utc, self.offset_from_utc_datetime(utc))
     }

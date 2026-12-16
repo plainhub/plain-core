@@ -13,7 +13,6 @@ const SECS_PER_HOUR: i64 = 3600;
 const SECS_PER_DAY: i64 = 86_400;
 const SECS_PER_WEEK: i64 = 604_800;
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub struct TimeDelta {
     secs: i64,
     nanos: i32,
@@ -383,7 +382,6 @@ impl fmt::Display for TimeDelta {
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub struct OutOfRangeError(());
 impl fmt::Display for OutOfRangeError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -401,19 +399,4 @@ impl Error for OutOfRangeError {
 #[inline]
 const fn div_mod_floor_64(this: i64, other: i64) -> (i64, i64) {
     (this.div_euclid(other), this.rem_euclid(other))
-}
-mod serde {
-    use super::TimeDelta;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
-    impl Serialize for TimeDelta {
-        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            <(i64, i32) as Serialize>::serialize(&(self.secs, self.nanos), serializer)
-        }
-    }
-    impl<'de> Deserialize<'de> for TimeDelta {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let (secs, nanos) = <(i64, i32) as Deserialize>::deserialize(deserializer)?;
-            TimeDelta::new(secs, nanos as u32).ok_or(Error::custom("TimeDelta out of bounds"))
-        }
-    }
 }

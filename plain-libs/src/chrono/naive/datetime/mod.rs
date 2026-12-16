@@ -7,7 +7,7 @@ use crate::chrono::naive::{Days, IsoWeek, NaiveDate, NaiveTime};
 use crate::chrono::offset::Utc;
 use crate::chrono::time_delta::NANOS_PER_SEC;
 use crate::chrono::{
-    DateTime, Datelike, FixedOffset, MappedLocalTime, Months, TimeDelta, TimeZone, Timelike,
+    DateTime, Datelike, FixedOffset, MappedLocalTime, TimeDelta, TimeZone, Timelike,
     Weekday, expect, try_opt,
 };
 use core::borrow::Borrow;
@@ -15,11 +15,9 @@ use core::fmt::Write;
 use core::ops::{Add, AddAssign, Sub, SubAssign};
 use core::time::Duration;
 use core::{fmt, str};
-pub(crate) mod serde;
 pub const MIN_DATETIME: NaiveDateTime = NaiveDateTime::MIN;
 pub const MAX_DATETIME: NaiveDateTime = NaiveDateTime::MAX;
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord, Copy, Clone)]
-#[cfg_attr(all(any(), all()), derive(arbitrary::Arbitrary))]
 pub struct NaiveDateTime {
     date: NaiveDate,
     time: NaiveTime,
@@ -124,13 +122,6 @@ impl NaiveDateTime {
         Some(NaiveDateTime { date, time })
     }
     #[must_use]
-    pub const fn checked_add_months(self, rhs: Months) -> Option<NaiveDateTime> {
-        Some(Self {
-            date: try_opt!(self.date.checked_add_months(rhs)),
-            time: self.time,
-        })
-    }
-    #[must_use]
     pub const fn checked_add_offset(self, rhs: FixedOffset) -> Option<NaiveDateTime> {
         let (time, days) = self.time.overflowing_add_offset(rhs);
         let date = match days {
@@ -165,13 +156,6 @@ impl NaiveDateTime {
         let remainder = try_opt!(TimeDelta::try_seconds(remainder));
         let date = try_opt!(self.date.checked_sub_signed(remainder));
         Some(NaiveDateTime { date, time })
-    }
-    #[must_use]
-    pub const fn checked_sub_months(self, rhs: Months) -> Option<NaiveDateTime> {
-        Some(Self {
-            date: try_opt!(self.date.checked_sub_months(rhs)),
-            time: self.time,
-        })
     }
     #[must_use]
     pub const fn checked_add_days(self, days: Days) -> Option<Self> {
@@ -398,14 +382,6 @@ impl Add<FixedOffset> for NaiveDateTime {
             .expect("`NaiveDateTime + FixedOffset` out of range")
     }
 }
-impl Add<Months> for NaiveDateTime {
-    type Output = NaiveDateTime;
-    #[track_caller]
-    fn add(self, rhs: Months) -> Self::Output {
-        self.checked_add_months(rhs)
-            .expect("`NaiveDateTime + Months` out of range")
-    }
-}
 impl Sub<TimeDelta> for NaiveDateTime {
     type Output = NaiveDateTime;
     #[inline]
@@ -447,14 +423,6 @@ impl Sub<FixedOffset> for NaiveDateTime {
     fn sub(self, rhs: FixedOffset) -> NaiveDateTime {
         self.checked_sub_offset(rhs)
             .expect("`NaiveDateTime - FixedOffset` out of range")
-    }
-}
-impl Sub<Months> for NaiveDateTime {
-    type Output = NaiveDateTime;
-    #[track_caller]
-    fn sub(self, rhs: Months) -> Self::Output {
-        self.checked_sub_months(rhs)
-            .expect("`NaiveDateTime - Months` out of range")
     }
 }
 impl Sub<NaiveDateTime> for NaiveDateTime {

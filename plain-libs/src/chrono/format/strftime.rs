@@ -2,7 +2,6 @@ use super::{BAD_FORMAT, ParseError};
 use super::{Fixed, InternalInternal, Item, Numeric, Pad};
 use super::{fixed, internal_fixed, num, num0, nums};
 #[derive(Clone, Debug)]
-#[cfg_attr(any(), derive(defmt::Format))]
 pub struct StrftimeItems<'a> {
     remainder: &'a str,
     queue: &'static [Item<'static>],
