@@ -1,0 +1,7 @@
+{
+  "name": "uuid",
+  "version": "1.26.1",
+  "repository": "https://github.com/uuid-rs/uuid",
+  "archive_sha256": "2ef6dac1e96601b4fb3acccccff2139741fcb757cb9a36089bf5be91cfb285ce",
+  "revision": "9f927126c89892ddfed6cd2f92df16852f3f9aa6"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "jni-sys",
+  "version": "0.4.1",
+  "repository": "https://github.com/jni-rs/jni-sys",
+  "archive_sha256": "c6377a88cb3910bee9b0fa88d4f42e1d2da8e79915598f65fb0c7ee14c878af2",
+  "revision": "65ea279041232aec345dbd9483b3956c788862aa"
+}

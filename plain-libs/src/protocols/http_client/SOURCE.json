@@ -1,0 +1,7 @@
+{
+  "name": "reqwest",
+  "version": "0.12.28",
+  "repository": "https://github.com/seanmonstar/reqwest",
+  "archive_sha256": "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147",
+  "revision": "ef2768a823b28bf00e23e218e034be035b08d770"
+}

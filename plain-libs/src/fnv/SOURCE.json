@@ -5,5 +5,6 @@
   "license": "MIT OR Apache-2.0",
   "retained": "Default FNV-1a Hasher and used map/set aliases; shared with existing HTTP header implementation",
   "removed": "custom key constructor, examples, unused aliases and upstream test utilities",
-  "registry_integrity": []
+  "revision": "4b4784ebfd3332dc61f0640764d6f1140e03a9ab",
+  "archive_sha256": "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 }

@@ -1,0 +1,7 @@
+{
+  "name": "walkdir",
+  "version": "2.5.0",
+  "repository": "https://github.com/BurntSushi/walkdir",
+  "archive_sha256": "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b",
+  "revision": "4f26be4d450910916ea11533b2efc52b9a6483bc"
+}

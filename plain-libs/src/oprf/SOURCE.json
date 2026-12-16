@@ -2,6 +2,7 @@
   "package": "voprf",
   "version": "0.5.0",
   "repository": "https://github.com/meta/voprf",
+  "revision": "f0531f0812387cd6be01923b21e2157399a9b295",
   "archive_sha256": "28f59c30c76e2fea54cdece6a054e2662feffa7ab19658a7887524265ee39470",
   "files": {
     "oprf.rs": "8a587fa5354b9bcd34d914ca9d19b2ac12d5f35447a69c92e59b5f6744b7b95e",

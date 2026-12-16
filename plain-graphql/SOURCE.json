@@ -1,0 +1,30 @@
+[
+  {
+    "name": "async-graphql",
+    "version": "8.0.0-rc.5",
+    "repository": "https://github.com/async-graphql/async-graphql",
+    "revision": "73de5f9032a5ef7bacc181e97d54be763c5e7374",
+    "archive_sha256": "34a42d615ca2f3557491397f6ed2169dd38fbce9bf5352a5a9f17216cdfeb40f"
+  },
+  {
+    "name": "async-graphql-parser",
+    "version": "8.0.0-rc.5",
+    "repository": "https://github.com/async-graphql/async-graphql",
+    "revision": "73de5f9032a5ef7bacc181e97d54be763c5e7374",
+    "archive_sha256": "3ae405016a111a09cd484a973024dcc139ac398a89cb1f4602bebab817298276"
+  },
+  {
+    "name": "async-graphql-value",
+    "version": "8.0.0-rc.5",
+    "repository": "https://github.com/async-graphql/async-graphql",
+    "revision": "73de5f9032a5ef7bacc181e97d54be763c5e7374",
+    "archive_sha256": "15eb1573843563b4518cc43001002512c206d119974b17476a3cbf62d9a1ae61"
+  },
+  {
+    "name": "async-graphql-derive",
+    "version": "8.0.0-rc.5",
+    "repository": "https://github.com/async-graphql/async-graphql",
+    "revision": "73de5f9032a5ef7bacc181e97d54be763c5e7374",
+    "archive_sha256": "cdaa2cb6cc70518033cf543e6b735ed03daa71c1ec81eac5ad09fa05e61faa9f"
+  }
+]

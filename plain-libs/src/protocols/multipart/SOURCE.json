@@ -1,0 +1,7 @@
+{
+  "name": "multer",
+  "version": "3.1.0",
+  "repository": "https://github.com/rwf2/multer",
+  "archive_sha256": "83e87776546dc87511aa5ee218730c92b666d7264ab6ed41f9d215af9cd5224b",
+  "revision": "09cc7300c9bb7b3bbb30776e87ce14d2bd85588f"
+}

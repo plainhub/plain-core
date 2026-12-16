@@ -1,0 +1,7 @@
+{
+  "name": "tower-http",
+  "version": "0.6.11",
+  "repository": "https://github.com/tower-rs/tower-http",
+  "archive_sha256": "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840",
+  "revision": "1d082ef7bdb6d80a2964698804a46c338b4c6a99"
+}

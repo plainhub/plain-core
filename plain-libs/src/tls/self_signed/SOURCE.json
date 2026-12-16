@@ -1,0 +1,7 @@
+{
+  "name": "rcgen",
+  "version": "0.13.2",
+  "repository": "https://github.com/rustls/rcgen",
+  "archive_sha256": "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2",
+  "revision": "447322c693d6ef6420ce61fdcdb6de516c04660a"
+}

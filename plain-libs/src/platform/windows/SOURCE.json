@@ -1,0 +1,7 @@
+{
+  "name": "windows",
+  "version": "0.57.0",
+  "repository": "https://github.com/microsoft/windows-rs",
+  "archive_sha256": "12342cb4d8e3b046f3d80effd474a7a02447231330ef77d71daa6fbc40681143",
+  "revision": "15947886be041bebd0fe670fd4e73f18d95100d0"
+}

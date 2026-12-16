@@ -2,6 +2,7 @@
   "package": "opaque-ke",
   "version": "4.1.0-pre.2",
   "repository": "https://github.com/meta/opaque-ke",
+  "revision": "bc588b149eccec77914e38dd29a6a17b47018bfa",
   "archive_sha256": "2c65d1dc9028caf5939b337f655a78dc1bbb5867686e5041cb36f5d5e8b5a9ce",
   "files": {
     "opaque.rs": "3a969e1b6e467d63b76a2742b05a019c64b0a3add865de69e280902a523c10a9",
