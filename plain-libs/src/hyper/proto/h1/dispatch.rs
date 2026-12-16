@@ -39,7 +39,14 @@ pub(crate) trait Dispatch {
     fn should_poll(&self) -> bool;
 }
 cfg_server! { use crate::hyper::service::HttpService ; pub (crate) struct Server < S : HttpService < B >, B > { in_flight : Pin < Box < Option < S::Future >>>, pub (crate) service : S , } }
-cfg_client! { pin_project_lite::pin_project ! { pub (crate) struct Client < B > { callback : Option < crate::hyper::client::dispatch::Callback < Request < B >, crate::http::Response < IncomingBody >>>, #[pin] rx : ClientRx < B >, rx_closed : bool , } } type ClientRx < B > = crate::hyper::client::dispatch::Receiver < Request < B >, crate::http::Response < IncomingBody >>; }
+cfg_client! {
+    pub(crate) struct Client<B> {
+        callback: Option<crate::hyper::client::dispatch::Callback<Request<B>, crate::http::Response<IncomingBody>>>,
+        rx: ClientRx<B>,
+        rx_closed: bool,
+    }
+    type ClientRx<B> = crate::hyper::client::dispatch::Receiver<Request<B>, crate::http::Response<IncomingBody>>;
+}
 impl<D, Bs, I, T> Dispatcher<D, Bs, I, T>
 where
     D: Dispatch<

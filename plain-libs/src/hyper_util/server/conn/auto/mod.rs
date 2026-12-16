@@ -11,7 +11,6 @@ use crate::hyper::{
 use crate::hyper::{rt::bounds::Http2ServerConnExec, server::conn::http2};
 use crate::hyper_util::common::rewind::Rewind;
 use bytes::Bytes;
-use pin_project_lite::pin_project;
 use std::marker::PhantomPinned;
 use std::mem::MaybeUninit;
 use std::pin::Pin;
@@ -132,7 +131,17 @@ where
         _pin: PhantomPinned,
     }
 }
-pin_project! { struct ReadVersion < I > { io : Option < I >, buf : [MaybeUninit < u8 >; 24] , filled : usize , version : Version , canceled : bool , #[pin] _pin : PhantomPinned , } }
+pin_project! {
+    struct ReadVersion<I> {
+        io: Option<I>,
+        buf: [MaybeUninit<u8>; 24],
+        filled: usize,
+        version: Version,
+        canceled: bool,
+        #[pin]
+        _pin: PhantomPinned,
+    }
+}
 impl<I> ReadVersion<I> {
     pub fn cancel(self: Pin<&mut Self>) {
         *self.project().canceled = true;
@@ -171,7 +180,16 @@ where
         )))
     }
 }
-pin_project! { #[must_use = "futures do nothing unless polled"] pub struct Connection <'a , I , S , E > where S : HttpService < Incoming >, { #[pin] state : ConnState <'a , I , S , E >, } }
+pin_project! {
+    #[must_use = "futures do nothing unless polled"]
+    pub struct Connection<'a, I, S, E>
+    where [
+        S: HttpService<Incoming>,
+    ] {
+        #[pin]
+        state: ConnState<'a, I, S, E>,
+    }
+}
 enum Cow<'a, T> {
     Borrowed(&'a T),
     Owned(T),
@@ -187,7 +205,28 @@ impl<T> std::ops::Deref for Cow<'_, T> {
 }
 type Http1Connection<I, S> = crate::hyper::server::conn::http1::Connection<Rewind<I>, S>;
 type Http2Connection<I, S, E> = crate::hyper::server::conn::http2::Connection<Rewind<I>, S, E>;
-pin_project! { #[project = ConnStateProj] enum ConnState <'a , I , S , E > where S : HttpService < Incoming >, { ReadVersion { #[pin] read_version : ReadVersion < I >, builder : Cow <'a , Builder < E >>, service : Option < S >, } , H1 { #[pin] conn : Http1Connection < I , S >, } , H2 { #[pin] conn : Http2Connection < I , S , E >, } , } }
+pin_project! {
+    #[project = ConnStateProj]
+    enum ConnState<'a, I, S, E>
+    where [
+        S: HttpService<Incoming>,
+    ] {
+        ReadVersion {
+            #[pin]
+            read_version: ReadVersion<I>,
+            builder: Cow<'a, Builder<E>>,
+            service: Option<S>,
+        },
+        H1 {
+            #[pin]
+            conn: Http1Connection<I, S>,
+        },
+        H2 {
+            #[pin]
+            conn: Http2Connection<I, S, E>,
+        },
+    }
+}
 impl<I, S, E, B> Connection<'_, I, S, E>
 where
     S: HttpService<Incoming, ResBody = B>,
@@ -268,10 +307,40 @@ where
         }
     }
 }
-pin_project! { #[must_use = "futures do nothing unless polled"] pub struct UpgradeableConnection <'a , I , S , E > where S : HttpService < Incoming >, { #[pin] state : UpgradeableConnState <'a , I , S , E >, } }
+pin_project! {
+    #[must_use = "futures do nothing unless polled"]
+    pub struct UpgradeableConnection<'a, I, S, E>
+    where [
+        S: HttpService<Incoming>,
+    ] {
+        #[pin]
+        state: UpgradeableConnState<'a, I, S, E>,
+    }
+}
 type Http1UpgradeableConnection<I, S> =
     crate::hyper::server::conn::http1::UpgradeableConnection<I, S>;
-pin_project! { #[project = UpgradeableConnStateProj] enum UpgradeableConnState <'a , I , S , E > where S : HttpService < Incoming >, { ReadVersion { #[pin] read_version : ReadVersion < I >, builder : Cow <'a , Builder < E >>, service : Option < S >, } , H1 { #[pin] conn : Http1UpgradeableConnection < Rewind < I >, S >, } , H2 { #[pin] conn : Http2Connection < I , S , E >, } , } }
+pin_project! {
+    #[project = UpgradeableConnStateProj]
+    enum UpgradeableConnState<'a, I, S, E>
+    where [
+        S: HttpService<Incoming>,
+    ] {
+        ReadVersion {
+            #[pin]
+            read_version: ReadVersion<I>,
+            builder: Cow<'a, Builder<E>>,
+            service: Option<S>,
+        },
+        H1 {
+            #[pin]
+            conn: Http1UpgradeableConnection<Rewind<I>, S>,
+        },
+        H2 {
+            #[pin]
+            conn: Http2Connection<I, S, E>,
+        },
+    }
+}
 impl<I, S, E, B> UpgradeableConnection<'_, I, S, E>
 where
     S: HttpService<Incoming, ResBody = B>,

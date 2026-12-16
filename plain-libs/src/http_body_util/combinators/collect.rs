@@ -1,12 +1,21 @@
 use crate::http_body::Body;
 use futures_core::ready;
-use pin_project_lite::pin_project;
 use std::{
     future::Future,
     pin::Pin,
     task::{Context, Poll},
 };
-pin_project! { pub struct Collect < T > where T : Body , T : ? Sized , { pub (crate) collected : Option < crate::http_body_util::Collected < T::Data >>, #[pin] pub (crate) body : T , } }
+pin_project! {
+    pub struct Collect<T>
+    where [
+        T: Body,
+        T: ?Sized,
+    ] {
+        pub(crate) collected: Option<crate::http_body_util::Collected<T::Data>>,
+        #[pin]
+        pub(crate) body: T,
+    }
+}
 impl<T: Body + ?Sized> Future for Collect<T> {
     type Output = Result<crate::http_body_util::Collected<T::Data>, T::Error>;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> std::task::Poll<Self::Output> {

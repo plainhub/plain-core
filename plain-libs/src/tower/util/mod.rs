@@ -3,14 +3,13 @@ mod map_err;
 mod map_future;
 mod map_request;
 mod map_response;
-mod oneshot;
 mod service_fn;
 pub use boxed_clone::BoxCloneService;
 pub use map_err::{MapErr, MapErrLayer};
 pub use map_future::{MapFuture, MapFutureLayer};
 pub use map_request::{MapRequest, MapRequestLayer};
 pub use map_response::{MapResponse, MapResponseLayer};
-pub use oneshot::Oneshot;
+pub use crate::hyper_util::service::Oneshot;
 pub use service_fn::{ServiceFn, service_fn};
 pub trait ServiceExt<Request>: crate::tower::Service<Request> {
     fn oneshot(self, req: Request) -> Oneshot<Self, Request>

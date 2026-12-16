@@ -1,9 +1,14 @@
-use pin_project_lite::pin_project;
 use std::{
     pin::Pin,
     task::{Context, Poll},
 };
-pin_project! { #[derive (Debug)] pub struct WithHyperIo < I > { #[pin] inner : I , } }
+pin_project! {
+    #[derive(Debug)]
+    pub struct WithHyperIo<I> {
+        #[pin]
+        inner: I,
+    }
+}
 impl<I> WithHyperIo<I> {
     pub fn new(inner: I) -> Self {
         Self { inner }

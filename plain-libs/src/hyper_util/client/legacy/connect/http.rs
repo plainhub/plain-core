@@ -3,7 +3,6 @@ use super::{Connected, Connection};
 use crate::http::uri::{Scheme, Uri};
 use crate::hyper_util::rt::TokioIo;
 use futures_util::future::Either;
-use pin_project_lite::pin_project;
 use socket2::TcpKeepalive;
 use std::error::Error as StdError;
 use std::fmt;
@@ -392,7 +391,14 @@ impl HttpInfo {
         self.local_addr
     }
 }
-pin_project! { #[must_use = "futures do nothing unless polled"] pub struct HttpConnecting < R > { #[pin] fut : BoxConnecting , _marker : PhantomData < R >, } }
+pin_project! {
+    #[must_use = "futures do nothing unless polled"]
+    pub struct HttpConnecting<R> {
+        #[pin]
+        fut: BoxConnecting,
+        _marker: PhantomData<R>,
+    }
+}
 type ConnectResult = Result<TokioIo<TcpStream>, ConnectError>;
 type BoxConnecting = Pin<Box<dyn Future<Output = ConnectResult> + Send>>;
 impl<R: Resolve> Future for HttpConnecting<R> {

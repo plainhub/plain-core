@@ -4,7 +4,6 @@ use crate::axum::{
     body::{Body, HttpBody},
     boxed::BoxedIntoRoute,
     handler::Handler,
-    util::try_downcast,
 };
 use crate::axum_core::{
     extract::Request,
@@ -127,7 +126,7 @@ where
         T::Response: IntoResponse,
         T::Future: Send + 'static,
     {
-        let service = match try_downcast::<Router<S>, _>(service) {
+        let service = match crate::axum_core::body::try_downcast::<Router<S>, _>(service) {
             Ok(_) => {
                 panic!(
                     "Invalid route: `Router::route_service` cannot be used with `Router`s. \

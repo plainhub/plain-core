@@ -1,13 +1,17 @@
 use crate::http::HeaderMap;
 use crate::http_body::{Body, Frame};
 use futures_core::ready;
-use pin_project_lite::pin_project;
 use std::{
     future::Future,
     pin::Pin,
     task::{Context, Poll},
 };
-pin_project! { pub struct WithTrailers < T , F > { #[pin] state : State < T , F >, } }
+pin_project! {
+    pub struct WithTrailers<T, F> {
+        #[pin]
+        state: State<T, F>,
+    }
+}
 impl<T, F> WithTrailers<T, F> {
     pub(crate) fn new(body: T, trailers: F) -> Self {
         Self {
@@ -18,7 +22,22 @@ impl<T, F> WithTrailers<T, F> {
         }
     }
 }
-pin_project! { #[project = StateProj] enum State < T , F > { PollBody { #[pin] body : T , trailers : Option < F >, } , PollTrailers { #[pin] trailers : F , prev_trailers : Option < HeaderMap >, } , Done , } }
+pin_project! {
+    #[project = StateProj]
+    enum State<T, F> {
+        PollBody {
+            #[pin]
+            body: T,
+            trailers: Option<F>,
+        },
+        PollTrailers {
+            #[pin]
+            trailers: F,
+            prev_trailers: Option<HeaderMap>,
+        },
+        Done,
+    }
+}
 impl<T, F> Body for WithTrailers<T, F>
 where
     T: Body,

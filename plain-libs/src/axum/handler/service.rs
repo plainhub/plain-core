@@ -76,8 +76,7 @@ where
         let req = req.map(Body::new);
         let handler = self.handler.clone();
         let future = Handler::call(handler, req, self.state.clone());
-        let future = future.map(Ok as _);
-        super::future::IntoServiceFuture::new(future)
+        future.map(Ok as _)
     }
 }
 const _: () = {

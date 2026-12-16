@@ -95,22 +95,13 @@ where
 {
     type Future = future::LayeredFuture<L::Service>;
     fn call(self, req: Request, state: S) -> Self::Future {
-        use futures_util::future::{FutureExt, Map};
+        use futures_util::future::FutureExt;
         let svc = self.handler.with_state(state);
         let svc = self.layer.layer(svc);
-        let future: Map<
-            _,
-            fn(
-                Result<
-                    <L::Service as Service<Request>>::Response,
-                    <L::Service as Service<Request>>::Error,
-                >,
-            ) -> _,
-        > = svc.oneshot(req).map(|result| match result {
+        svc.oneshot(req).map(|result| match result {
             Ok(res) => res.into_response(),
             Err(err) => match err {},
-        });
-        future::LayeredFuture::new(future)
+        })
     }
 }
 pub trait HandlerWithoutStateExt<T>: Handler<T, ()> {

@@ -67,7 +67,7 @@ where
 {
     type Response = AddExtension<S, ConnectInfo<C>>;
     type Error = Infallible;
-    type Future = ResponseFuture<S, C>;
+    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
     #[inline]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
@@ -75,10 +75,9 @@ where
     fn call(&mut self, target: T) -> Self::Future {
         let connect_info = ConnectInfo(C::connect_info(target));
         let svc = Extension(connect_info).layer(self.svc.clone());
-        ResponseFuture::new(ready(Ok(svc)))
+        ready(Ok(svc))
     }
 }
-opaque_future! { pub type ResponseFuture < S , C > = std::future::Ready < Result < AddExtension < S , ConnectInfo < C >>, Infallible >>; }
 #[derive(Clone, Copy, Debug)]
 pub struct ConnectInfo<T>(pub T);
 

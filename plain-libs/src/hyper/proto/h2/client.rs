@@ -20,7 +20,6 @@ use crate::hyper::upgrade::Upgraded;
 use crate::hyper::{Request, Response};
 use bytes::Bytes;
 use futures_core::{FusedFuture, FusedStream, Stream, ready};
-use pin_project_lite::pin_project;
 use std::{
     convert::Infallible,
     future::Future,
@@ -168,7 +167,17 @@ where
         marker: PhantomData,
     })
 }
-pin_project! { struct Conn < T , B > where B : Body , { #[pin] ponger : Ponger , #[pin] conn : Connection < Compat < T >, SendBuf << B as Body >::Data >>, } }
+pin_project! {
+    struct Conn<T, B>
+    where [
+        B: Body,
+    ] {
+        #[pin]
+        ponger: Ponger,
+        #[pin]
+        conn: Connection<Compat<T>, SendBuf<<B as Body>::Data>>,
+    }
+}
 impl<T, B> Conn<T, B>
 where
     B: Body,
@@ -199,7 +208,20 @@ where
         Pin::new(&mut this.conn).poll(cx)
     }
 }
-pin_project! { struct ConnMapErr < T , B > where B : Body , T : Read , T : Write , T : Unpin , { #[pin] conn : Either < Conn < T , B >, Connection < Compat < T >, SendBuf << B as Body >::Data >>>, #[pin] is_terminated : bool , } }
+pin_project! {
+    struct ConnMapErr<T, B>
+    where [
+        B: Body,
+        T: Read,
+        T: Write,
+        T: Unpin,
+    ] {
+        #[pin]
+        conn: Either<Conn<T, B>, Connection<Compat<T>, SendBuf<<B as Body>::Data>>>,
+        #[pin]
+        is_terminated: bool,
+    }
+}
 impl<T, B> Future for ConnMapErr<T, B>
 where
     B: Body,
@@ -227,7 +249,22 @@ where
         self.is_terminated
     }
 }
-pin_project! { pub struct ConnTask < T , B > where B : Body , T : Read , T : Write , T : Unpin , { #[pin] drop_rx : Receiver < Infallible >, #[pin] cancel_tx : Option < oneshot::Sender < Infallible >>, #[pin] conn : ConnMapErr < T , B >, } }
+pin_project! {
+    pub struct ConnTask<T, B>
+    where [
+        B: Body,
+        T: Read,
+        T: Write,
+        T: Unpin,
+    ] {
+        #[pin]
+        drop_rx: Receiver<Infallible>,
+        #[pin]
+        cancel_tx: Option<oneshot::Sender<Infallible>>,
+        #[pin]
+        conn: ConnMapErr<T, B>,
+    }
+}
 impl<T, B> ConnTask<T, B>
 where
     B: Body,
@@ -262,7 +299,31 @@ where
         Poll::Pending
     }
 }
-pin_project! { #[project = H2ClientFutureProject] pub enum H2ClientFuture < B , T , E > where B : crate::http_body::Body , B : 'static , B::Error : Into < Box < dyn std::error::Error + Send + Sync >>, T : Read , T : Write , T : Unpin , { Pipe { #[pin] pipe : PipeMap < B >, } , Send { #[pin] send_when : SendWhen < B , E >, } , Task { #[pin] task : ConnTask < T , B >, } , } }
+pin_project! {
+    #[project = H2ClientFutureProject]
+    pub enum H2ClientFuture<B, T, E>
+    where [
+        B: crate::http_body::Body,
+        B: 'static,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+        T: Read,
+        T: Write,
+        T: Unpin,
+    ] {
+        Pipe {
+            #[pin]
+            pipe: PipeMap<B>,
+        },
+        Send {
+            #[pin]
+            send_when: SendWhen<B, E>,
+        },
+        Task {
+            #[pin]
+            task: ConnTask<T, B>,
+        },
+    }
+}
 impl<B, T, E> Future for H2ClientFuture<B, T, E>
 where
     B: crate::http_body::Body + 'static,
@@ -323,7 +384,20 @@ where
         self.h2_tx.current_max_recv_streams()
     }
 }
-pin_project! { pub struct PipeMap < S > where S : Body , { #[pin] pipe : PipeToSendStream < S >, #[pin] conn_drop_ref : Option < Sender < Infallible >>, #[pin] ping : Option < Recorder >, cancel_rx : Option < oneshot::Receiver < () >>, } }
+pin_project! {
+    pub struct PipeMap<S>
+    where [
+        S: Body,
+    ] {
+        #[pin]
+        pipe: PipeToSendStream<S>,
+        #[pin]
+        conn_drop_ref: Option<Sender<Infallible>>,
+        #[pin]
+        ping: Option<Recorder>,
+        cancel_rx: Option<oneshot::Receiver<()>>,
+    }
+}
 impl<B> Future for PipeMap<B>
 where
     B: crate::http_body::Body,
@@ -407,7 +481,21 @@ where
         });
     }
 }
-pin_project! { pub (crate) struct ResponseFutMap < B , E > where B : Body , B : 'static , { #[pin] fut : ResponseFuture , ping : Option < Recorder >, #[pin] send_stream : Option < Option < SendStream < SendBuf << B as Body >::Data >>>>, exec : E , cancel_tx : Option < oneshot::Sender < () >>, } }
+pin_project! {
+    pub(crate) struct ResponseFutMap<B, E>
+    where [
+        B: Body,
+        B: 'static,
+    ] {
+        #[pin]
+        fut: ResponseFuture,
+        ping: Option<Recorder>,
+        #[pin]
+        send_stream: Option<Option<SendStream<SendBuf<<B as Body>::Data>>>>,
+        exec: E,
+        cancel_tx: Option<oneshot::Sender<()>>,
+    }
+}
 impl<B: Body + 'static, E> ResponseFutMap<B, E> {
     pub(crate) fn cancel(self: Pin<&mut Self>) {
         if let Some(cancel_tx) = self.project().cancel_tx.take() {

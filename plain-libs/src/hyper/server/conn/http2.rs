@@ -5,7 +5,6 @@ use crate::hyper::rt::{Read, Write};
 use crate::hyper::service::HttpService;
 use crate::hyper::{common::time::Time, rt::Timer};
 use futures_core::ready;
-use pin_project_lite::pin_project;
 use std::error::Error as StdError;
 use std::fmt;
 use std::future::Future;
@@ -13,7 +12,11 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
-pin_project! { #[must_use = "futures do nothing unless polled"] pub struct Connection < T , S , E > where S : HttpService < IncomingBody >, { conn : proto::h2::Server < T , S , S::ResBody , E >, } }
+#[must_use = "futures do nothing unless polled"]
+pub struct Connection<T, S: HttpService<IncomingBody>, E> {
+    conn: proto::h2::Server<T, S, S::ResBody, E>,
+}
+impl<T, S: HttpService<IncomingBody>, E> Unpin for Connection<T, S, E> {}
 #[derive(Clone, Debug)]
 pub struct Builder<E> {
     exec: E,

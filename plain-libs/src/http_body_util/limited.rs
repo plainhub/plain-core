@@ -1,11 +1,17 @@
 use crate::http_body::{Body, Frame, SizeHint};
 use bytes::Buf;
-use pin_project_lite::pin_project;
 use std::error::Error;
 use std::fmt;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-pin_project! { #[derive (Clone , Copy , Debug)] pub struct Limited < B > { remaining : usize , #[pin] inner : B , } }
+pin_project! {
+    #[derive(Clone, Copy, Debug)]
+    pub struct Limited<B> {
+        remaining: usize,
+        #[pin]
+        inner: B,
+    }
+}
 impl<B> Limited<B> {
     pub fn new(inner: B, limit: usize) -> Self {
         Self {

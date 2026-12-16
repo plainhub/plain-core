@@ -6,7 +6,7 @@ rust-version = "1.100.1"
 description = "Reusable cryptography, media, file, format and native components"
 
 [features]
-"http-runtime" = ["dep:smallvec", "dep:form_urlencoded", "dep:futures-sink", "dep:futures-util", "dep:pin-project-lite", "dep:rustls-pki-types", "dep:slab", "dep:socket2", "dep:percent-encoding", "dep:rustls", "dep:tokio-rustls", "dep:sha1", "tokio/net", "tokio/rt", "tokio/time", "tokio/macros", "tokio-rustls/tls12"]
+"http-runtime" = ["dep:smallvec", "dep:form_urlencoded", "dep:futures-sink", "dep:futures-util", "dep:rustls-pki-types", "dep:slab", "dep:socket2", "dep:percent-encoding", "dep:rustls", "dep:tokio-rustls", "dep:sha1", "tokio/net", "tokio/rt", "tokio/time", "tokio/macros", "tokio-rustls/tls12"]
 "auth" = ["dep:argon2", "dep:curve25519-dalek", "dep:subtle", "dep:rand_core", "dep:hkdf", "dep:zeroize", "dep:wasm-bindgen", "dep:getrandom_auth"]
 "kv" = ["sqlite"]
 "volumes" = []
@@ -63,7 +63,6 @@ form_urlencoded = { version = "=1.2.3", optional = true }
 futures-sink = { version = "=0.3.34", optional = true }
 futures-util = { version = "=0.3.34", default-features = false, features = ["std", "sink"], optional = true }
 libsqlite3-sys = { version = "=0.39.1", default-features = false, features = ["bundled", "min_sqlite_version_3_45_3"], optional = true }
-pin-project-lite = { version = "=0.2.17", optional = true }
 rustls-pki-types = { version = "=1.15.1", optional = true }
 slab = { version = "=0.4.12", optional = true }
 socket2 = { version = "=0.6.5", features = ["all"], optional = true }

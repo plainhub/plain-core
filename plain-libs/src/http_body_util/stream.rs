@@ -1,12 +1,17 @@
 use crate::http_body::{Body, Frame};
 use bytes::Buf;
 use futures_core::{ready, stream::Stream};
-use pin_project_lite::pin_project;
 use std::{
     pin::Pin,
     task::{Context, Poll},
 };
-pin_project! { #[derive (Clone , Copy , Debug)] pub struct StreamBody < S > { #[pin] stream : S , } }
+pin_project! {
+    #[derive(Clone, Copy, Debug)]
+    pub struct StreamBody<S> {
+        #[pin]
+        stream: S,
+    }
+}
 impl<S> StreamBody<S> {
     pub fn new(stream: S) -> Self {
         Self { stream }
@@ -23,11 +28,7 @@ where
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
-        match self.project().stream.poll_next(cx) {
-            Poll::Ready(Some(result)) => Poll::Ready(Some(result)),
-            Poll::Ready(None) => Poll::Ready(None),
-            Poll::Pending => Poll::Pending,
-        }
+        self.project().stream.poll_next(cx)
     }
 }
 impl<S: Stream> Stream for StreamBody<S> {
@@ -39,7 +40,13 @@ impl<S: Stream> Stream for StreamBody<S> {
         self.stream.size_hint()
     }
 }
-pin_project! { #[derive (Clone , Copy , Debug)] pub struct BodyStream < B > { #[pin] body : B , } }
+pin_project! {
+    #[derive(Clone, Copy, Debug)]
+    pub struct BodyStream<B> {
+        #[pin]
+        body: B,
+    }
+}
 impl<B> BodyStream<B> {
     pub fn new(body: B) -> Self {
         Self { body }
@@ -71,7 +78,13 @@ where
         }
     }
 }
-pin_project! { #[derive (Clone , Copy , Debug)] pub struct BodyDataStream < B > { #[pin] body : B , } }
+pin_project! {
+    #[derive(Clone, Copy, Debug)]
+    pub struct BodyDataStream<B> {
+        #[pin]
+        body: B,
+    }
+}
 impl<B> BodyDataStream<B> {
     pub fn new(body: B) -> Self {
         Self { body }

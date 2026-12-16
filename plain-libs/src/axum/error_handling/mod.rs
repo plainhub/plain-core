@@ -117,10 +117,10 @@ where
                 Err(err) => Ok(f(err).await.into_response()),
             }
         });
-        future::HandleErrorFuture { future }
+        future
     }
 }
-macro_rules! impl_service { ($($ty : ident : $var : ident) ,* $(,) ?) => { impl < S , F , B , Res , Fut , $($ty ,) *> Service < Request < B >> for HandleError < S , F , ($($ty ,) *) > where S : Service < Request < B >> + Clone + Send + 'static , S::Response : IntoResponse + Send , S::Error : Send , S::Future : Send , F : FnOnce ($($ty) ,*, S::Error) -> Fut + Clone + Send + 'static , Fut : Future < Output = Res > + Send , Res : IntoResponse , $($ty : FromRequestParts < () > + Send ,) * B : Send + 'static , { type Response = Response ; type Error = Infallible ; type Future = future::HandleErrorFuture ; fn poll_ready (& mut self , _ : & mut Context <'_ >) -> Poll < Result < () , Self::Error >> { Poll::Ready (Ok (())) } fn call (& mut self , req : Request < B >) -> Self::Future { let f = self . f . clone () ; let clone = self . inner . clone () ; let inner = std::mem::replace (& mut self . inner , clone) ; let future = Box::pin (async move { let (mut parts , body) = req . into_parts () ; $(let $var = match $ty::from_request_parts (& mut parts , & ()) . await { Ok (value) => value , Err (rejection) => return Ok (rejection . into_response ()) , } ;) * let req = Request::from_parts (parts , body) ; match inner . oneshot (req) . await { Ok (res) => Ok (res . into_response ()) , Err (err) => Ok (f ($($var) ,*, err) . await . into_response ()) , } }) ; future::HandleErrorFuture { future } } } } }
+macro_rules! impl_service { ($($ty : ident : $var : ident) ,* $(,) ?) => { impl < S , F , B , Res , Fut , $($ty ,) *> Service < Request < B >> for HandleError < S , F , ($($ty ,) *) > where S : Service < Request < B >> + Clone + Send + 'static , S::Response : IntoResponse + Send , S::Error : Send , S::Future : Send , F : FnOnce ($($ty) ,*, S::Error) -> Fut + Clone + Send + 'static , Fut : Future < Output = Res > + Send , Res : IntoResponse , $($ty : FromRequestParts < () > + Send ,) * B : Send + 'static , { type Response = Response ; type Error = Infallible ; type Future = future::HandleErrorFuture ; fn poll_ready (& mut self , _ : & mut Context <'_ >) -> Poll < Result < () , Self::Error >> { Poll::Ready (Ok (())) } fn call (& mut self , req : Request < B >) -> Self::Future { let f = self . f . clone () ; let clone = self . inner . clone () ; let inner = std::mem::replace (& mut self . inner , clone) ; let future = Box::pin (async move { let (mut parts , body) = req . into_parts () ; $(let $var = match $ty::from_request_parts (& mut parts , & ()) . await { Ok (value) => value , Err (rejection) => return Ok (rejection . into_response ()) , } ;) * let req = Request::from_parts (parts , body) ; match inner . oneshot (req) . await { Ok (res) => Ok (res . into_response ()) , Err (err) => Ok (f ($($var) ,*, err) . await . into_response ()) , } }) ; future } } } }
 impl_service!(T1: t1);
 impl_service!(T1: t1, T2: t2);
 impl_service!(T1: t1, T2: t2, T3: t3);
@@ -143,18 +143,6 @@ impl_service!(
 );
 pub mod future {
     use crate::axum::response::Response;
-    use pin_project_lite::pin_project;
-    use std::{
-        convert::Infallible,
-        future::Future,
-        pin::Pin,
-        task::{Context, Poll},
-    };
-    pin_project! { pub struct HandleErrorFuture { #[pin] pub (super) future : Pin < Box < dyn Future < Output = Result < Response , Infallible >> + Send + 'static >>, } }
-    impl Future for HandleErrorFuture {
-        type Output = Result<Response, Infallible>;
-        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-            self.project().future.poll(cx)
-        }
-    }
+    use std::{convert::Infallible, pin::Pin};
+    pub type HandleErrorFuture = Pin<Box<dyn Future<Output = Result<Response, Infallible>> + Send>>;
 }

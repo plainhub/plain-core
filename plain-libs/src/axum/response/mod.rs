@@ -1,14 +1,12 @@
 use crate::axum_core::body::Body;
 use crate::http::{HeaderValue, StatusCode, header};
 mod redirect;
-pub mod sse;
 pub use self::redirect::Redirect;
 pub use crate::axum::Extension;
 pub use crate::axum::Json;
 pub use crate::axum_core::response::{
     AppendHeaders, ErrorResponse, IntoResponse, IntoResponseParts, Response, ResponseParts, Result,
 };
-pub use sse::Sse;
 #[derive(Clone, Copy, Debug)]
 #[must_use]
 pub struct Html<T>(pub T);

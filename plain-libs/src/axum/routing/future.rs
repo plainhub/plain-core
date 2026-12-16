@@ -1,4 +1,1 @@
-pub use super::{
-    into_make_service::IntoMakeServiceFuture,
-    route::{InfallibleRouteFuture, RouteFuture},
-};
+pub use super::route::{InfallibleRouteFuture, RouteFuture};

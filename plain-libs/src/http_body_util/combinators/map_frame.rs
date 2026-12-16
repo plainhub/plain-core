@@ -1,13 +1,19 @@
 use crate::http_body::{Body, Frame};
 use bytes::Buf;
-use pin_project_lite::pin_project;
 use std::{
     any::type_name,
     fmt,
     pin::Pin,
     task::{Context, Poll},
 };
-pin_project! { #[derive (Clone , Copy)] pub struct MapFrame < B , F > { #[pin] inner : B , f : F } }
+pin_project! {
+    #[derive(Clone, Copy)]
+    pub struct MapFrame<B, F> {
+        #[pin]
+        inner: B,
+        f: F,
+    }
+}
 impl<B, F> MapFrame<B, F> {
     #[inline]
     pub(crate) fn new(body: B, f: F) -> Self {

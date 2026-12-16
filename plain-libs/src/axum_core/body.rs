@@ -1,11 +1,10 @@
 use crate::axum_core::{BoxError, Error};
 use crate::http_body::{Body as _, Frame};
 use crate::http_body_util::BodyExt;
-use crate::sync_wrapper::SyncWrapper;
+use crate::http_body_util::StreamBody;
 use bytes::Bytes;
-use futures_util::TryStream;
 use futures_util::stream::Stream;
-use pin_project_lite::pin_project;
+use futures_util::{TryStream, TryStreamExt};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 type BoxBody = crate::http_body_util::combinators::UnsyncBoxBody<Bytes, Error>;
@@ -47,9 +46,11 @@ impl Body {
         S::Ok: Into<Bytes>,
         S::Error: Into<BoxError>,
     {
-        Self::new(StreamBody {
-            stream: SyncWrapper::new(stream),
-        })
+        Self::new(StreamBody::new(
+            stream
+                .map_ok(|chunk| Frame::data(chunk.into()))
+                .map_err(Error::new),
+        ))
     }
     pub fn into_data_stream(self) -> BodyDataStream {
         BodyDataStream { inner: self }
@@ -136,26 +137,5 @@ impl crate::http_body::Body for BodyDataStream {
     #[inline]
     fn size_hint(&self) -> crate::http_body::SizeHint {
         self.inner.size_hint()
-    }
-}
-pin_project! { struct StreamBody < S > { #[pin] stream : SyncWrapper < S >, } }
-impl<S> crate::http_body::Body for StreamBody<S>
-where
-    S: TryStream,
-    S::Ok: Into<Bytes>,
-    S::Error: Into<BoxError>,
-{
-    type Data = Bytes;
-    type Error = Error;
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
-        let stream = self.project().stream.get_pin_mut();
-        match futures_util::ready!(stream.try_poll_next(cx)) {
-            Some(Ok(chunk)) => Poll::Ready(Some(Ok(Frame::data(chunk.into())))),
-            Some(Err(err)) => Poll::Ready(Some(Err(Error::new(err)))),
-            None => Poll::Ready(None),
-        }
     }
 }

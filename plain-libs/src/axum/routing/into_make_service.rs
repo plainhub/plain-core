@@ -19,13 +19,12 @@ where
 {
     type Response = S;
     type Error = Infallible;
-    type Future = IntoMakeServiceFuture<S>;
+    type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
     #[inline]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }
     fn call(&mut self, _target: T) -> Self::Future {
-        IntoMakeServiceFuture::new(ready(Ok(self.svc.clone())))
+        ready(Ok(self.svc.clone()))
     }
 }
-opaque_future! { pub type IntoMakeServiceFuture < S > = std::future::Ready < Result < S , Infallible >>; }

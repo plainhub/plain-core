@@ -1,6 +1,5 @@
 pub use self::{with_hyper_io::WithHyperIo, with_tokio_io::WithTokioIo};
 use crate::hyper::rt::{Executor, Sleep, Timer};
-use pin_project_lite::pin_project;
 use std::{
     pin::Pin,
     task::{Context, Poll},
@@ -11,11 +10,23 @@ mod with_tokio_io;
 #[non_exhaustive]
 #[derive(Default, Debug, Clone)]
 pub struct TokioExecutor {}
-pin_project! { #[derive (Debug)] pub struct TokioIo < T > { #[pin] inner : T , } }
+pin_project! {
+    #[derive(Debug)]
+    pub struct TokioIo<T> {
+        #[pin]
+        inner: T,
+    }
+}
 #[non_exhaustive]
 #[derive(Default, Clone, Debug)]
 pub struct TokioTimer;
-pin_project! { #[derive (Debug)] struct TokioSleep { #[pin] inner : tokio::time::Sleep , } }
+pin_project! {
+    #[derive(Debug)]
+    struct TokioSleep {
+        #[pin]
+        inner: tokio::time::Sleep,
+    }
+}
 impl<Fut> Executor<Fut> for TokioExecutor
 where
     Fut: Future + Send + 'static,

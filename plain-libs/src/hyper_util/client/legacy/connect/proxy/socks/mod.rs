@@ -3,7 +3,6 @@ pub use v5::{SocksV5, SocksV5Error};
 mod v4;
 use crate::hyper::rt::Read;
 use bytes::{Buf, BytesMut};
-use pin_project_lite::pin_project;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 pub use v4::{SocksV4, SocksV4Error};
@@ -104,7 +103,14 @@ impl<C> From<SocksV5Error> for SocksError<C> {
         Self::V5(err)
     }
 }
-pin_project! { #[must_use = "futures do nothing unless polled"] pub struct Handshaking < F , T , E > { #[pin] fut : BoxHandshaking < T , E >, _marker : std::marker::PhantomData < F > } }
+pin_project! {
+    #[must_use = "futures do nothing unless polled"]
+    pub struct Handshaking<F, T, E> {
+        #[pin]
+        fut: BoxHandshaking<T, E>,
+        _marker: std::marker::PhantomData<F>,
+    }
+}
 type BoxHandshaking<T, E> = Pin<Box<dyn Future<Output = Result<T, SocksError<E>>> + Send>>;
 impl<F, T, E> Future for Handshaking<F, T, E>
 where

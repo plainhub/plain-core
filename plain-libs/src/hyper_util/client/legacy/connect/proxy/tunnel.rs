@@ -1,6 +1,5 @@
 use crate::http::{HeaderMap, HeaderValue, Uri};
 use crate::hyper::rt::{Read, Write};
-use pin_project_lite::pin_project;
 use std::error::Error as StdError;
 use std::marker::PhantomData;
 use std::pin::Pin;
@@ -28,7 +27,14 @@ pub enum TunnelError {
     TunnelUnexpectedEof,
     TunnelUnsuccessful,
 }
-pin_project! { #[must_use = "futures do nothing unless polled"] pub struct Tunneling < F , T > { #[pin] fut : BoxTunneling < T >, _marker : PhantomData < F >, } }
+pin_project! {
+    #[must_use = "futures do nothing unless polled"]
+    pub struct Tunneling<F, T> {
+        #[pin]
+        fut: BoxTunneling<T>,
+        _marker: PhantomData<F>,
+    }
+}
 type BoxTunneling<T> = Pin<Box<dyn Future<Output = Result<T, TunnelError>> + Send>>;
 impl<C> Tunnel<C> {
     pub fn new(proxy_dst: Uri, connector: C) -> Self {

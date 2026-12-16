@@ -1,11 +1,14 @@
 use crate::http_body::{Body, Frame, SizeHint};
 use bytes::{Buf, Bytes};
-use pin_project_lite::pin_project;
 use std::borrow::Cow;
 use std::convert::{Infallible, TryFrom};
 use std::pin::Pin;
 use std::task::{Context, Poll};
-pin_project! { #[derive (Clone , Copy , Debug)] pub struct Full < D > { data : Option < D >, } }
+#[derive(Clone, Copy, Debug)]
+pub struct Full<D> {
+    data: Option<D>,
+}
+impl<D> Unpin for Full<D> {}
 impl<D> Full<D>
 where
     D: Buf,

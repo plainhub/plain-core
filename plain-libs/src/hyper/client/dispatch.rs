@@ -1,7 +1,6 @@
 use crate::http::{Request, Response};
 use crate::http_body::Body;
 use crate::hyper::{body::Incoming, proto::h2::client::ResponseFutMap};
-use pin_project_lite::pin_project;
 use std::task::{Context, Poll};
 use std::{future::Future, pin::Pin};
 use tokio::sync::{mpsc, oneshot};
@@ -229,7 +228,18 @@ impl<T> TrySendError<T> {
         &self.error
     }
 }
-pin_project! { pub struct SendWhen < B , E > where B : Body , B : 'static , { #[pin] pub (crate) when : ResponseFutMap < B , E >, #[pin] pub (crate) call_back : Option < Callback < Request < B >, Response < Incoming >>>, } }
+pin_project! {
+    pub struct SendWhen<B, E>
+    where [
+        B: Body,
+        B: 'static,
+    ] {
+        #[pin]
+        pub(crate) when: ResponseFutMap<B, E>,
+        #[pin]
+        pub(crate) call_back: Option<Callback<Request<B>, Response<Incoming>>>,
+    }
+}
 impl<B, E> Future for SendWhen<B, E>
 where
     B: Body + 'static,

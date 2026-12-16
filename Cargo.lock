@@ -1178,7 +1178,6 @@ dependencies = [
  "p256",
  "pbkdf2",
  "percent-encoding",
- "pin-project-lite",
  "pkcs12",
  "pkcs5",
  "pkcs8",

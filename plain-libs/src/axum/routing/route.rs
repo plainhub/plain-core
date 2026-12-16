@@ -13,7 +13,6 @@ use crate::tower::{
     util::{BoxCloneService, MapErrLayer, MapResponseLayer, Oneshot},
 };
 use bytes::Bytes;
-use pin_project_lite::pin_project;
 use std::{
     convert::Infallible,
     fmt,
@@ -97,14 +96,18 @@ where
         RouteFuture::from_future(self.oneshot_inner(req)).not_top_level()
     }
 }
-pin_project! { pub struct RouteFuture < E > { #[pin] kind : RouteFutureKind < E >, strip_body : bool , allow_header : Option < Bytes >, top_level : bool , } }
-pin_project! { #[project = RouteFutureKindProj] enum RouteFutureKind < E > { Future { #[pin] future : Oneshot < BoxCloneService < Request , Response , E >, Request , >, } , Response { response : Option < Response >, } } }
+pub struct RouteFuture<E> {
+    future: Oneshot<BoxCloneService<Request, Response, E>, Request>,
+    strip_body: bool,
+    allow_header: Option<Bytes>,
+    top_level: bool,
+}
 impl<E> RouteFuture<E> {
     pub(crate) fn from_future(
         future: Oneshot<BoxCloneService<Request, Response, E>, Request>,
     ) -> Self {
         Self {
-            kind: RouteFutureKind::Future { future },
+            future,
             strip_body: false,
             allow_header: None,
             top_level: true,
@@ -127,21 +130,12 @@ impl<E> Future for RouteFuture<E> {
     type Output = Result<Response, E>;
     #[inline]
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = self.project();
-        let mut res = match this.kind.project() {
-            RouteFutureKindProj::Future { future } => match future.poll(cx) {
-                Poll::Ready(Ok(res)) => res,
-                Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
-                Poll::Pending => return Poll::Pending,
-            },
-            RouteFutureKindProj::Response { response } => {
-                response.take().expect("future polled after completion")
-            }
-        };
-        if *this.top_level {
-            set_allow_header(res.headers_mut(), this.allow_header);
+        let this = self.get_mut();
+        let mut res = futures_util::ready!(Pin::new(&mut this.future).poll(cx))?;
+        if this.top_level {
+            set_allow_header(res.headers_mut(), &mut this.allow_header);
             set_content_length(res.size_hint(), res.headers_mut());
-            if *this.strip_body {
+            if this.strip_body {
                 *res.body_mut() = Body::empty();
             }
         }
@@ -174,7 +168,9 @@ fn set_content_length(size_hint: crate::http_body::SizeHint, headers: &mut Heade
         headers.insert(CONTENT_LENGTH, header_value);
     }
 }
-pin_project! { pub struct InfallibleRouteFuture { #[pin] future : RouteFuture < Infallible >, } }
+pub struct InfallibleRouteFuture {
+    future: RouteFuture<Infallible>,
+}
 impl InfallibleRouteFuture {
     pub(crate) fn new(future: RouteFuture<Infallible>) -> Self {
         Self { future }
@@ -183,7 +179,7 @@ impl InfallibleRouteFuture {
 impl Future for InfallibleRouteFuture {
     type Output = Response;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        match futures_util::ready!(self.project().future.poll(cx)) {
+        match futures_util::ready!(Pin::new(&mut self.get_mut().future).poll(cx)) {
             Ok(response) => Poll::Ready(response),
             Err(err) => match err {},
         }

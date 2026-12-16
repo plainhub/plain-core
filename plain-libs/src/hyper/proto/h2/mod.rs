@@ -4,7 +4,6 @@ use crate::http::header::{CONNECTION, HeaderName, TRANSFER_ENCODING, UPGRADE};
 use crate::hyper::body::Body;
 use bytes::Buf;
 use futures_core::ready;
-use pin_project_lite::pin_project;
 use std::error::Error as StdError;
 use std::future::Future;
 use std::io::{Cursor, IoSlice};
@@ -52,7 +51,18 @@ fn strip_connection_headers(headers: &mut HeaderMap, kind: MessageKind) {
         }
     }
 }
-pin_project! { pub (crate) struct PipeToSendStream < S > where S : Body , { body_tx : SendStream < SendBuf < S::Data >>, data_done : bool , buffered_data : Option < Peeked < S::Data >>, #[pin] stream : S , } }
+pin_project! {
+    pub(crate) struct PipeToSendStream<S>
+    where [
+        S: Body,
+    ] {
+        body_tx: SendStream<SendBuf<S::Data>>,
+        data_done: bool,
+        buffered_data: Option<Peeked<S::Data>>,
+        #[pin]
+        stream: S,
+    }
+}
 struct Peeked<D> {
     data: D,
     is_eos: bool,

@@ -17,7 +17,6 @@ use crate::hyper::service::HttpService;
 use crate::hyper::upgrade::{OnUpgrade, Pending, Upgraded};
 use bytes::Bytes;
 use futures_core::ready;
-use pin_project_lite::pin_project;
 use std::error::Error as StdError;
 use std::future::Future;
 use std::pin::Pin;
@@ -66,7 +65,15 @@ impl Default for Config {
         }
     }
 }
-pin_project! { pub (crate) struct Server < T , S , B , E > where S : HttpService < IncomingBody >, B : Body , { exec : E , timer : Time , service : S , state : State < T , B >, date_header : bool , close_pending : bool } }
+pub(crate) struct Server<T, S: HttpService<IncomingBody>, B: Body, E> {
+    exec: E,
+    timer: Time,
+    service: S,
+    state: State<T, B>,
+    date_header: bool,
+    close_pending: bool,
+}
+impl<T, S: HttpService<IncomingBody>, B: Body, E> Unpin for Server<T, S, B, E> {}
 enum State<T, B>
 where
     B: Body,
@@ -307,8 +314,35 @@ where
         }
     }
 }
-pin_project! { pub struct H2Stream < F , B , E > where B : Body , { reply : SendResponse < SendBuf < B::Data >>, #[pin] state : H2StreamState < F , B >, date_header : bool , exec : E , } }
-pin_project! { #[project = H2StreamStateProj] enum H2StreamState < F , B > where B : Body , { Service { #[pin] fut : F , connect_parts : Option < ConnectParts >, } , Body { #[pin] pipe : PipeToSendStream < B >, } , } }
+pin_project! {
+    pub struct H2Stream<F, B, E>
+    where [
+        B: Body,
+    ] {
+        reply: SendResponse<SendBuf<B::Data>>,
+        #[pin]
+        state: H2StreamState<F, B>,
+        date_header: bool,
+        exec: E,
+    }
+}
+pin_project! {
+    #[project = H2StreamStateProj]
+    enum H2StreamState<F, B>
+    where [
+        B: Body,
+    ] {
+        Service {
+            #[pin]
+            fut: F,
+            connect_parts: Option<ConnectParts>,
+        },
+        Body {
+            #[pin]
+            pipe: PipeToSendStream<B>,
+        },
+    }
+}
 struct ConnectParts {
     pending: Pending,
     ping: Recorder,

@@ -8,7 +8,6 @@
     "futures-core",
     "futures-util",
     "make",
-    "pin-project-lite",
     "sync_wrapper",
     "tokio",
     "util"

@@ -1,3 +1,6 @@
+#[cfg(all(not(target_arch = "wasm32"), feature = "http-runtime"))]
+#[macro_use]
+mod pin_project;
 #[cfg(any(feature = "media", feature = "image-search-inference"))]
 mod binary16;
 pub mod aad;

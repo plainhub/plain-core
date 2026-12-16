@@ -1,52 +1,44 @@
-use pin_project_lite::pin_project;
 use std::pin::Pin;
-use std::task::{self, Poll};
+use std::task::{Context, Poll};
+
 pub(crate) trait Started: Future {
     fn started(&self) -> bool;
 }
-pub(crate) fn lazy<F, R>(func: F) -> Lazy<F, R>
-where
-    F: FnOnce() -> R,
-    R: Future + Unpin,
-{
-    Lazy {
-        inner: Inner::Init { func },
-    }
+
+pub(crate) fn lazy<F: FnOnce() -> R, R: Future + Unpin>(
+    func: F,
+) -> impl Started<Output = R::Output> {
+    Lazy::Init(Some(func))
 }
-pin_project! { pub (crate) struct Lazy < F , R > { #[pin] inner : Inner < F , R >, } }
-pin_project! { #[project = InnerProj] #[project_replace = InnerProjReplace] enum Inner < F , R > { Init { func : F } , Fut { #[pin] fut : R } , Empty , } }
-impl<F, R> Started for Lazy<F, R>
-where
-    F: FnOnce() -> R,
-    R: Future,
-{
+
+enum Lazy<F, R> {
+    Init(Option<F>),
+    Running(R),
+}
+
+impl<F, R: Unpin> Unpin for Lazy<F, R> {}
+
+impl<F: FnOnce() -> R, R: Future + Unpin> Started for Lazy<F, R> {
     fn started(&self) -> bool {
-        match self.inner {
-            Inner::Init { .. } => false,
-            Inner::Fut { .. } | Inner::Empty => true,
-        }
+        !matches!(self, Self::Init(Some(_)))
     }
 }
-impl<F, R> Future for Lazy<F, R>
-where
-    F: FnOnce() -> R,
-    R: Future,
-{
+
+impl<F: FnOnce() -> R, R: Future + Unpin> Future for Lazy<F, R> {
     type Output = R::Output;
-    fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
-        let mut this = self.project();
-        if let InnerProj::Fut { fut } = this.inner.as_mut().project() {
-            return fut.poll(cx);
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let state = self.get_mut();
+        if let Self::Init(func) = state {
+            *state = Self::Running(func.take().expect("lazy initializer already consumed")());
         }
-        match this.inner.as_mut().project_replace(Inner::Empty) {
-            InnerProjReplace::Init { func } => {
-                this.inner.set(Inner::Fut { fut: func() });
-                if let InnerProj::Fut { fut } = this.inner.project() {
-                    return fut.poll(cx);
-                }
-                unreachable!()
-            }
-            _ => unreachable!("lazy state wrong"),
-        }
+        let Self::Running(future) = state else {
+            unreachable!()
+        };
+        Pin::new(future).poll(cx)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/hyper_util/common/lazy.rs"]
+mod tests;

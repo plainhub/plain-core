@@ -23,7 +23,6 @@ where
 pub struct MapResponseLayer<F> {
     f: F,
 }
-opaque_future! { pub type MapResponseFuture < F , N > = MapOk < F , N >; }
 impl<S, F> MapResponse<S, F> {
     pub const fn new(inner: S, f: F) -> Self {
         MapResponse { f, inner }
@@ -39,14 +38,14 @@ where
 {
     type Response = Response;
     type Error = S::Error;
-    type Future = MapResponseFuture<S::Future, F>;
+    type Future = MapOk<S::Future, F>;
     #[inline]
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx)
     }
     #[inline]
     fn call(&mut self, request: Request) -> Self::Future {
-        MapResponseFuture::new(self.inner.call(request).map_ok(self.f.clone()))
+        self.inner.call(request).map_ok(self.f.clone())
     }
 }
 impl<F> MapResponseLayer<F> {

@@ -1,16 +1,51 @@
-use pin_project_lite::pin_project;
-use std::pin::Pin;
-use std::task::{Context, Poll, ready};
 use crate::tower::Service;
-pin_project! { #[project = OneshotProj] #[derive (Debug)] pub enum Oneshot < S : Service < Req >, Req > { NotReady { svc : S , req : Option < Req >, } , Called { #[pin] fut : S::Future , } , Done , } }
+use std::{fmt, pin::Pin, task::{Context, Poll, ready}};
+
+pin_project! {
+    #[derive(Debug)]
+    pub struct Oneshot<S, Req> where [S: Service<Req>] {
+        #[pin]
+        state: State<S, Req>,
+    }
+}
+
+pin_project! {
+    #[project = StateProj]
+    enum State<S, Req> where [S: Service<Req>] {
+        NotReady { svc: S, req: Option<Req> },
+        Called { #[pin] fut: S::Future },
+        Done,
+    }
+}
+
+impl<S, Req> fmt::Debug for State<S, Req>
+where
+    S: Service<Req> + fmt::Debug,
+    Req: fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            State::NotReady {
+                svc,
+                req: Some(req),
+            } => f
+                .debug_tuple("State::NotReady")
+                .field(svc)
+                .field(req)
+                .finish(),
+            State::NotReady { req: None, .. } => unreachable!(),
+            State::Called { .. } => f.debug_tuple("State::Called").field(&"S::Future").finish(),
+            State::Done => f.debug_tuple("State::Done").finish(),
+        }
+    }
+}
 impl<S, Req> Oneshot<S, Req>
 where
     S: Service<Req>,
 {
-    pub(crate) const fn new(svc: S, req: Req) -> Self {
-        Oneshot::NotReady {
-            svc,
-            req: Some(req),
+    pub const fn new(svc: S, req: Req) -> Self {
+        Oneshot {
+            state: State::NotReady { svc, req: Some(req) },
         }
     }
 }
@@ -19,22 +54,26 @@ where
     S: Service<Req>,
 {
     type Output = Result<S::Response, S::Error>;
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut this = self.project();
         loop {
-            let this = self.as_mut().project();
-            match this {
-                OneshotProj::NotReady { svc, req } => {
+            match this.state.as_mut().project() {
+                StateProj::NotReady { svc, req } => {
                     ready!(svc.poll_ready(cx))?;
-                    let fut = svc.call(req.take().expect("already called"));
-                    self.set(Oneshot::Called { fut });
+                    let f = svc.call(req.take().expect("already called"));
+                    this.state.set(State::Called { fut: f });
                 }
-                OneshotProj::Called { fut } => {
+                StateProj::Called { fut } => {
                     let res = ready!(fut.poll(cx))?;
-                    self.set(Oneshot::Done);
+                    this.state.set(State::Done);
                     return Poll::Ready(Ok(res));
                 }
-                OneshotProj::Done => panic!("polled after complete"),
+                StateProj::Done => panic!("polled after complete"),
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/hyper_util/service/oneshot.rs"]
+mod tests;

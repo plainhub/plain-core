@@ -23,7 +23,11 @@ type Http1Dispatcher<T, B, S> = proto::h1::Dispatcher<
     T,
     proto::ServerTransaction,
 >;
-pin_project_lite::pin_project! { #[must_use = "futures do nothing unless polled"] pub struct Connection < T , S > where S : HttpService < IncomingBody >, { conn : Http1Dispatcher < T , S::ResBody , S >, } }
+#[must_use = "futures do nothing unless polled"]
+pub struct Connection<T, S: HttpService<IncomingBody>> {
+    conn: Http1Dispatcher<T, S::ResBody, S>,
+}
+impl<T, S: HttpService<IncomingBody>> Unpin for Connection<T, S> {}
 #[derive(Clone, Debug)]
 pub struct Builder {
     h1_parser_config: ParserConfig,

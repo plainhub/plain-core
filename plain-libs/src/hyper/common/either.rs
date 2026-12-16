@@ -1,10 +1,21 @@
-use pin_project_lite::pin_project;
 use std::{
     future::Future,
     pin::Pin,
     task::{Context, Poll},
 };
-pin_project! { #[project = EitherProj] pub (crate) enum Either < F1 , F2 > { Left { #[pin] fut : F1 } , Right { #[pin] fut : F2 , } , } }
+pin_project! {
+    #[project = EitherProj]
+    pub(crate) enum Either<F1, F2> {
+        Left {
+            #[pin]
+            fut: F1,
+        },
+        Right {
+            #[pin]
+            fut: F2,
+        },
+    }
+}
 impl<F1, F2> Either<F1, F2> {
     pub(crate) fn left(fut: F1) -> Self {
         Either::Left { fut }
