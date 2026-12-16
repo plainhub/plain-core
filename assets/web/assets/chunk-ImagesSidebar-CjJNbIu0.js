@@ -1,0 +1,1 @@
+import{Gr as e,ga as t}from"./chunk-full-app-BDJe7436.js";import{Ot as n,et as r,j as i,z as a}from"./chunk-framework-C1eB7PNr.js";import{a as o}from"./chunk-media-zL3alAdJ.js";var s=a({__name:`ImagesSidebar`,setup(a){return(a,s)=>{let c=o;return r(),i(c,{type:n(t).IMAGE,gql:n(e)},null,8,[`type`,`gql`])}}});export{s as default};
