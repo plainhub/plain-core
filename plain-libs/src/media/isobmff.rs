@@ -404,7 +404,9 @@ mod samples;
 
 mod metadata_tracks;
 pub use metadata_tracks::remove_mebx_tracks;
-pub use samples::{VideoTrack, convert_3gp, flatten_fragments, transcode_browser_video};
+pub use samples::{
+    MAX_3GP_INPUT_BYTES, VideoTrack, convert_3gp, flatten_fragments, transcode_browser_video,
+};
 
 mod hevc_normalize;
 mod rewrite;

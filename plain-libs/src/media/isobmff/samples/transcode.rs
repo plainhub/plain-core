@@ -13,6 +13,38 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+pub const MAX_3GP_INPUT_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
+pub(super) const MAX_SECONDS: u64 = 600;
+
+pub(super) struct Media {
+    file: File,
+    pub(super) size: u64,
+}
+
+impl Write for Media {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > MAX_OUTPUT_BYTES - self.size {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let n = self.file.write(bytes)?;
+        self.size += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+fn duration_limit(header: &[u8]) -> io::Result<u64> {
+    let (scale, duration) = required(super::super::time_header(header))?;
+    let limit = MAX_SECONDS * u64::from(scale);
+    if duration > limit {
+        return Err(invalid());
+    }
+    Ok(limit)
+}
+
 fn movie(input: &mut File) -> io::Result<Vec<u8>> {
     let length = input.metadata()?.len();
     let mut offset = 0;
@@ -95,7 +127,7 @@ fn video_timing(track: &VideoTrack, source: &[u8], out: &mut Vec<u8>) -> Option<
 
 fn video(
     input: &mut File,
-    media: &mut File,
+    media: &mut Media,
     track: &VideoTrack,
     source: &[u8],
     entry: &super::super::Atom<'_>,
@@ -122,7 +154,7 @@ fn video(
     atom(&mut stsd, b"avc1", &avc);
     atom(&mut out, b"stsd", &stsd);
     required(video_timing(track, source, &mut out))?;
-    chunk(&mut out, media.stream_position()?, track.sample_count);
+    chunk(&mut out, media.size, track.sample_count);
     let mut sizes = Vec::new();
     words(&mut sizes, &[0, 0, track.sample_count]);
     let mut sync = Vec::new();
@@ -191,7 +223,7 @@ fn video(
 
 fn copy_track(
     input: &mut File,
-    media: &mut File,
+    media: &mut Media,
     track: &VideoTrack,
     source: &[u8],
     cancel: &AtomicBool,
@@ -206,7 +238,7 @@ fn copy_track(
             atom(&mut out, &field.kind, field.data)
         }
     }
-    chunk(&mut out, media.stream_position()?, index.sizes.count);
+    chunk(&mut out, media.size, index.sizes.count);
     let mut remaining = input.metadata()?.len();
     index.visit_ranges(1, |range| {
         remaining = required(remaining.checked_sub(range.end - range.start))?;
@@ -228,9 +260,6 @@ pub fn transcode_browser_video(
     let directory = output.parent().ok_or_else(invalid)?;
     let mut input = File::open(input)?;
     let track = VideoTrack::read_hevc(&mut input)?;
-    if track.sample_count > 600 * 240 || track.duration_ticks > 600 * u64::from(track.timescale) {
-        return Err(invalid());
-    }
     let mut file = File::options().write(true).open(output)?;
     convert(input, track, &mut file, directory, cancel)
 }
@@ -242,6 +271,9 @@ pub fn convert_3gp(
     cancel: &AtomicBool,
 ) -> io::Result<bool> {
     rewrite::check_canceled(cancel)?;
+    if input.metadata()?.len() > MAX_3GP_INPUT_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
     let track = VideoTrack::read(&mut input, mobile::describe)?;
     convert(input, track, output, directory, cancel)
 }
@@ -256,6 +288,12 @@ fn convert(
     if file.metadata()?.len() != 0 {
         return Err(invalid());
     }
+    if track.sample_count == 0
+        || track.sample_count > 2_000_000
+        || track.duration_ticks > MAX_SECONDS * u64::from(track.timescale)
+    {
+        return Err(invalid());
+    }
     if !track.fragments.is_empty() {
         let mut flat = crate::temporary::tempfile_in(directory)?;
         if !super::flatten_fragments(&mut input, &mut flat, cancel)? {
@@ -264,13 +302,15 @@ fn convert(
         input = flat;
         track = VideoTrack::read(&mut input, mobile::describe)?;
     }
-    if track.sample_count == 0 || track.sample_count > 2_000_000 {
-        return Err(invalid());
-    }
     let source = movie(&mut input)?;
-    let mut media = crate::temporary::tempfile_in(directory)?;
+    let mut media = Media {
+        file: crate::temporary::tempfile_in(directory)?,
+        size: 0,
+    };
     let mut moov = Vec::new();
-    atom(&mut moov, b"mvhd", required(child(&source, b"mvhd"))?);
+    let mvhd = required(child(&source, b"mvhd"))?;
+    duration_limit(mvhd)?;
+    atom(&mut moov, b"mvhd", mvhd);
     let mut encoded = false;
     for item in required(atoms(&source))?
         .iter()
@@ -292,6 +332,17 @@ fn convert(
             return Err(invalid());
         }
         let stbl = required(child(minf, b"stbl"))?;
+        let limit = duration_limit(required(child(mdia, b"mdhd"))?)?;
+        let timing = required(child(stbl, b"stts").and_then(|b| super::tables::table(b, 8)))?;
+        let mut remaining = limit;
+        for row in timing.chunks_exact(8) {
+            let n = u64::from(required(u32_at(row, 0))?);
+            let delta = u64::from(required(u32_at(row, 4))?);
+            if n == 0 || delta == 0 {
+                return Err(invalid());
+            }
+            remaining = required(remaining.checked_sub(n * delta))?;
+        }
         let stsd = required(child(stbl, b"stsd"))?;
         let entries = required(stsd.get(8..).and_then(atoms))?;
         if u32_at(stsd, 0) != Some(0)
@@ -338,10 +389,13 @@ fn convert(
     if !encoded {
         return Err(invalid());
     }
-    let size = media.stream_position()?;
+    let size = media.size;
     let mut prefix = Vec::new();
     atom(&mut prefix, b"ftyp", b"isom\0\0\x02\0isomiso2avc1mp41");
     let base = (prefix.len() + 8 + 16 + moov.len()) as u64;
+    if base + size > MAX_OUTPUT_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
     required(rewrite::shift_chunks(&mut moov, base, 0..=size))?;
     atom(&mut prefix, b"moov", &moov);
     rewrite::check_canceled(cancel)?;
@@ -349,8 +403,8 @@ fn convert(
     file.write_all(&prefix)?;
     file.write_all(b"\0\0\0\x01mdat")?;
     file.write_all(&(size + 16).to_be_bytes())?;
-    media.rewind()?;
-    rewrite::copy(&mut media, file, size, cancel)?;
+    media.file.rewind()?;
+    rewrite::copy(&mut media.file, file, size, cancel)?;
     Ok(true)
 }
 

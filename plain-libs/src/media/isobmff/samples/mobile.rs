@@ -4,7 +4,7 @@ use super::{
     flat_tables::{atom, duration, replace, table, timing, words},
     hevc, invalid, required,
     tables::Classic,
-    transcode::chunk,
+    transcode::{MAX_SECONDS, Media, chunk},
 };
 use crate::media::video_coding::Speech;
 use std::{
@@ -93,7 +93,7 @@ fn aac_description(out: &mut Vec<u8>, rate: u32) {
 
 pub(super) fn speech_track(
     input: &mut File,
-    media: &mut File,
+    media: &mut Media,
     video: &VideoTrack,
     track: &[u8],
     wide: bool,
@@ -107,7 +107,7 @@ pub(super) fn speech_track(
         return Err(invalid());
     }
     let index = required(child(minf, b"stbl").and_then(Classic::read))?;
-    let start = media.stream_position()?;
+    let start = media.size;
     let mut speech = Speech::new(wide);
     let mut sizes = Vec::new();
     let mut write = |bytes: &[u8]| {
@@ -128,7 +128,7 @@ pub(super) fn speech_track(
         input.seek(SeekFrom::Start(range.start))?;
         input.read_exact(data)?;
         pcm += speech.convert(data, &mut write)? as u64;
-        if pcm > u64::from(rate) * 86400 {
+        if pcm > u64::from(rate) * MAX_SECONDS {
             return Err(invalid());
         }
         Ok(())

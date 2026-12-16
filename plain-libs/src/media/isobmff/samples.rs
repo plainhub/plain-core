@@ -14,7 +14,7 @@ mod sizes;
 mod tables;
 mod timing;
 mod transcode;
-pub use transcode::{convert_3gp, transcode_browser_video};
+pub use transcode::{MAX_3GP_INPUT_BYTES, convert_3gp, transcode_browser_video};
 
 pub struct VideoTrack {
     pub sample_entry: [u8; 4],

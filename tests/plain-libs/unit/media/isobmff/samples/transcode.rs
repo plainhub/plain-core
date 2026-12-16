@@ -209,3 +209,66 @@ fn rejects_corrupt_3gp_speech_and_external_media_references_before_output() {
         assert_eq!(output.metadata().unwrap().len(), 0);
     }
 }
+#[test]
+fn oversized_and_overlong_mobile_inputs_leave_output_empty() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let mut original = Vec::new();
+    fixture("h263-amr-nb.3gp")
+        .read_to_end(&mut original)
+        .unwrap();
+    for oversized in [false, true] {
+        let mut input = crate::temporary::tempfile_in(dir.path()).unwrap();
+        let mut data = original.clone();
+        if oversized {
+            data.extend_from_slice(b"\0\0\0\0free");
+        } else {
+            let mdhd = data.windows(4).position(|s| s == b"mdhd").unwrap();
+            data[mdhd + 20..mdhd + 24].copy_from_slice(&600_001u32.to_be_bytes());
+        }
+        input.write_all(&data).unwrap();
+        if oversized {
+            input.set_len(512 * 1024 * 1024 + 1).unwrap();
+        }
+        let mut output = crate::temporary::tempfile_in(dir.path()).unwrap();
+        assert!(convert_3gp(input, &mut output, dir.path(), &false.into()).is_err());
+        assert_eq!(output.metadata().unwrap().len(), 0);
+    }
+}
+
+#[test]
+fn output_limit_rejects_an_overflowing_write_without_partial_data() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let file = crate::temporary::tempfile_in(dir.path()).unwrap();
+    let mut media = Media {
+        file,
+        size: MAX_OUTPUT_BYTES - 1,
+    };
+    assert_eq!(
+        media.write_all(&[1, 2]).unwrap_err().kind(),
+        io::ErrorKind::FileTooLarge
+    );
+    media.write_all(&[3]).unwrap();
+    assert_eq!(
+        media.write_all(&[4]).unwrap_err().kind(),
+        io::ErrorKind::FileTooLarge
+    );
+    assert_eq!(media.size, 1024 * 1024 * 1024);
+    assert_eq!(media.file.metadata().unwrap().len(), 1);
+}
+
+#[test]
+fn mobile_input_accepts_exactly_ten_minutes_and_512_mib() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let mut bytes = Vec::new();
+    fixture("h263-amr-nb.3gp").read_to_end(&mut bytes).unwrap();
+    let mvhd = bytes.windows(4).position(|b| b == b"mvhd").unwrap();
+    let scale = u32_at(&bytes, mvhd + 16).unwrap();
+    bytes[mvhd + 20..mvhd + 24].copy_from_slice(&(600 * scale).to_be_bytes());
+    bytes.extend_from_slice(b"\0\0\0\0free");
+    let mut input = crate::temporary::tempfile_in(dir.path()).unwrap();
+    input.write_all(&bytes).unwrap();
+    input.set_len(512 * 1024 * 1024).unwrap();
+    let mut output = crate::temporary::tempfile_in(dir.path()).unwrap();
+    assert!(convert_3gp(input, &mut output, dir.path(), &false.into()).unwrap());
+    assert!(output.metadata().unwrap().len() > 0);
+}
