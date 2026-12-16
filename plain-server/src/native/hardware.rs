@@ -17,7 +17,6 @@ use plain_rs::infrastructure::protocols::websocket::Stream;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-#[cfg(feature = "media")]
 pub enum CaptureFrame<'a> {
     Pcm(Vec<u8>),
     Video {
@@ -131,15 +130,52 @@ impl NativeHardware {
         .await
     }
 
-    #[cfg(feature = "media")]
     pub async fn receive_encoded(
         self,
         peer: &str,
         session: &str,
         kind: HardwareType,
         allow_hevc: bool,
-        mut write: impl FnMut(CaptureFrame<'_>) -> Result<(), String>,
+        write: impl FnMut(CaptureFrame<'_>) -> Result<(), String>,
         connected: oneshot::Sender<()>,
+    ) -> Result<()> {
+        self.receive_frames(peer, session, kind, allow_hevc, write, Some(connected))
+            .await
+    }
+
+    /// Stream length-prefixed AVC access units to a native decoder. Each big-endian
+    /// payload length is followed by one clockwise quarter-turn byte and the NALs.
+    /// Closing the consumer cancels the handshake or an in-flight frame immediately.
+    pub async fn receive_video_to(
+        self,
+        peer: &str,
+        session: &str,
+        output: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    ) -> Result<()> {
+        use tokio::io::AsyncReadExt;
+        let (mut reader, writer) = tokio::io::split(output);
+        let stream = self.receive_frames(
+            peer,
+            session,
+            HardwareType::Camera,
+            false,
+            VideoOutput(writer),
+            None,
+        );
+        tokio::select! {
+            _ = reader.read_u8() => Ok(()),
+            result = stream => result,
+        }
+    }
+
+    async fn receive_frames(
+        self,
+        peer: &str,
+        session: &str,
+        kind: HardwareType,
+        allow_hevc: bool,
+        mut output: impl CaptureOutput,
+        mut connected: Option<oneshot::Sender<()>>,
     ) -> Result<()> {
         use crate::http::websocket::hardware::{VIDEO_HEADER, VIDEO_HEVC, VIDEO_KEY, video_turns};
         ensure!(kind != HardwareType::Speaker, "Invalid capture session");
@@ -147,7 +183,6 @@ impl NativeHardware {
         let mut changed = self.state.db.peer_changes();
         let (route, mut socket, mut stream, hevc) =
             self.connect(peer, session, kind, allow_hevc).await?;
-        let mut connected = Some(connected);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
@@ -172,7 +207,7 @@ impl NativeHardware {
                     } else {
                         CaptureFrame::Pcm(frame)
                     };
-                    write(frame).map_err(plain_libs::anyhow::Error::msg)?;
+                    output.write(frame).await?;
                     if let Some(reply) = connected.take() {reply.send(()).map_err(|_|anyhow!("Capture canceled"))?;}
                     deadline = tokio::time::Instant::now()+Duration::from_secs(10);
                 }
@@ -181,3 +216,42 @@ impl NativeHardware {
         Ok(())
     }
 }
+
+trait CaptureOutput {
+    async fn write(&mut self, frame: CaptureFrame<'_>) -> Result<()>;
+}
+
+impl<F: FnMut(CaptureFrame<'_>) -> Result<(), String>> CaptureOutput for F {
+    async fn write(&mut self, frame: CaptureFrame<'_>) -> Result<()> {
+        self(frame).map_err(plain_libs::anyhow::Error::msg)
+    }
+}
+
+struct VideoOutput<W>(W);
+
+impl<W: tokio::io::AsyncWrite + Unpin> CaptureOutput for VideoOutput<W> {
+    async fn write(&mut self, frame: CaptureFrame<'_>) -> Result<()> {
+        let writer = &mut self.0;
+        use tokio::io::AsyncWriteExt;
+        let CaptureFrame::Video {
+            data,
+            turns,
+            hevc: false,
+            ..
+        } = frame
+        else {
+            return Err(anyhow!("Expected AVC video"));
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            writer.write_u32(data.len().try_into()?).await?;
+            writer.write_u8(turns).await?;
+            writer.write_all(data).await?;
+            Ok::<_, plain_libs::anyhow::Error>(())
+        })
+        .await?
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/plain-server/unit/native/hardware.rs"]
+mod tests;

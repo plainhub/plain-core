@@ -12,6 +12,7 @@ fn feature_names_match_preference_values() {
         (CallPhone, "CALL_PHONE"),
         (Cmd, "CMD"),
         (HardwareSharing, "HARDWARE_SHARING"),
+        (Camera, "CAMERA"),
     ] {
         let json = plain_libs::serde_json::to_value(feature).unwrap();
         assert_eq!(json, name);

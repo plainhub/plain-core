@@ -22,6 +22,7 @@ pub enum AppFeatureType {
     CallPhone,
     Cmd,
     HardwareSharing,
+    Camera,
 }
 
 #[cfg(test)]
