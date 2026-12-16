@@ -62,11 +62,17 @@ fn install_updates_existing_unit_to_the_actual_binary() {
     write_service(&path, "/opt/other/plainapp").unwrap();
     write_service(&path, BINARY_PATH).unwrap();
     let unit = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        unit.contains("[Service]\nType=simple\nUser=root\nExecStart=/usr/local/bin/plainapp run\n")
+    assert_eq!(
+        unit,
+        concat!(
+            "[Unit]\nDescription=PlainApp service\nAfter=network-online.target\n",
+            "Wants=network-online.target\n\n[Service]\nType=simple\nUser=root\n",
+            "ExecStart=/usr/local/bin/plainapp run\n",
+            "CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_BOOT CAP_SYSLOG\n",
+            "Restart=on-failure\nRestartSec=5\nLimitNOFILE=65536\n\n",
+            "[Install]\nWantedBy=multi-user.target\n"
+        )
     );
-    assert!(!unit.contains("/opt/other/plainapp"));
-    assert!(unit.contains("Restart=on-failure"));
 }
 
 #[test]
