@@ -185,6 +185,7 @@ impl NativeHardware {
             self.connect(peer, session, kind, allow_hevc).await?;
         let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
         let mut deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut pending = CaptureQueue::default();
         loop {
             tokio::select! {
                 biased;
@@ -192,10 +193,17 @@ impl NativeHardware {
                 _ = changed.changed() => route.check_current(&self.state)?,
                 _ = tokio::time::sleep_until(deadline) => return Err(anyhow!("Capture timed out")),
                 _ = heartbeat.tick() => super::sockets::send_peer(&route,&mut socket,&mut stream,&[]).await?,
-                incoming = socket.next() => {
+                // Prefer already-readable camera packets over decoding stale pictures.
+                // Never wait for another packet when a picture is ready.
+                incoming = socket.next(), if pending.can_read(kind) => {
                     let Some(Ok(Message::Binary(packet))) = incoming else { return Err(anyhow!("Device stopped capture")) };
                     let frame = stream.decode(&packet,&route.key).ok_or_else(||anyhow!("Invalid capture packet"))?;
                     ensure!(valid_capture(kind,&frame,hevc),"Invalid capture frame");
+                    pending.push(kind, frame);
+                    deadline = tokio::time::Instant::now()+Duration::from_secs(10);
+                }
+                _ = std::future::ready(()), if !pending.frames.is_empty() => {
+                    let frame = pending.pop();
                     let frame = if kind == HardwareType::Camera {
                         let flags = frame[1];
                         CaptureFrame::Video {
@@ -214,6 +222,44 @@ impl NativeHardware {
             }
         }
         Ok(())
+    }
+}
+
+// Look ahead through at most two 30 fps keyframe intervals. Authenticate every
+// packet in order, discarding dependent pictures only at a new random access point.
+#[derive(Default)]
+struct CaptureQueue {
+    frames: std::collections::VecDeque<Vec<u8>>,
+    bytes: usize,
+    reads_since_output: usize,
+}
+
+impl CaptureQueue {
+    fn can_read(&self, kind: HardwareType) -> bool {
+        self.frames.is_empty()
+            || (kind == HardwareType::Camera
+                && self.reads_since_output < 120
+                && self.frames.len() < 120
+                && self.bytes < 3 * 1024 * 1024)
+    }
+
+    fn push(&mut self, kind: HardwareType, frame: Vec<u8>) {
+        if kind == HardwareType::Camera
+            && frame[1] & crate::http::websocket::hardware::VIDEO_KEY != 0
+        {
+            self.frames.clear();
+            self.bytes = 0;
+        }
+        self.reads_since_output += 1;
+        self.bytes += frame.len();
+        self.frames.push_back(frame);
+    }
+
+    fn pop(&mut self) -> Vec<u8> {
+        let frame = self.frames.pop_front().unwrap();
+        self.reads_since_output = 0;
+        self.bytes -= frame.len();
+        frame
     }
 }
 
