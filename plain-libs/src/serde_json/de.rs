@@ -1,3 +1,4 @@
+use crate::forward_deserialize;
 use crate::serde_json::error::{Error, ErrorCode, Result};
 use crate::serde_json::number::Number;
 pub use crate::serde_json::read::IoRead;
@@ -10,7 +11,6 @@ use core::marker::PhantomData;
 use core::result;
 use core::str::FromStr;
 use serde::de::{self, Expected, Unexpected};
-use serde::forward_to_deserialize_any;
 pub struct Deserializer<R> {
     read: R,
     scratch: Vec<u8>,
@@ -1565,7 +1565,7 @@ where
     {
         self.de.deserialize_bytes(visitor)
     }
-    forward_to_deserialize_any! { char str string unit unit_struct seq tuple tuple_struct map struct identifier ignored_any }
+    forward_deserialize!(text unit containers ignored_any);
 }
 pub struct StreamDeserializer<'de, R, T> {
     de: Deserializer<R>,

@@ -1,0 +1,8 @@
+{
+  "name": "serde_core",
+  "version": "1.0.230",
+  "repository": "https://github.com/serde-rs/serde",
+  "revision": "0233d417233589e5429d6235cacdb93d738d543a",
+  "archive_sha256": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+  "scope": "Only the deserializer forwarding methods used by the JSON, URL, path and GraphQL readers. Trait identities remain shared with serde."
+}

@@ -1,9 +1,9 @@
+use crate::forward_deserialize;
 use super::{ErrorKind, PathDeserializationError};
 use crate::axum::util::PercentDecodedStr;
 use serde::{
     Deserializer,
     de::{self, DeserializeSeed, EnumAccess, Error, MapAccess, SeqAccess, VariantAccess, Visitor},
-    forward_to_deserialize_any,
 };
 use std::{any::type_name, sync::Arc};
 macro_rules! unsupported_type {
@@ -253,7 +253,7 @@ impl<'de> Deserializer<'de> for KeyDeserializer<'de> {
     {
         Err(PathDeserializationError::custom("Unexpected key type"))
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char bytes byte_buf option unit unit_struct seq tuple tuple_struct map newtype_struct struct enum ignored_any }
+    forward_deserialize!(bool numbers int128 bytes option newtype unit containers enum ignored_any);
 }
 macro_rules! parse_value {
     ($trait_fn : ident , $visit_fn : ident , $ty : literal) => {

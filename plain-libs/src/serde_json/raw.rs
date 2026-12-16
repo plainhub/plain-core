@@ -1,3 +1,4 @@
+use crate::forward_deserialize;
 use crate::serde_json::error::{Error, ErrorCode};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -9,7 +10,6 @@ use serde::de::{
     self, Deserialize, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess, Unexpected,
     Visitor,
 };
-use serde::forward_to_deserialize_any;
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 #[repr(transparent)]
 pub struct RawValue {
@@ -244,7 +244,7 @@ impl<'de> Deserializer<'de> for RawKeyDeserializer {
     {
         visitor.visit_borrowed_str(TOKEN)
     }
-    forward_to_deserialize_any! { bool u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 f32 f64 char str string seq bytes byte_buf map struct option unit newtype_struct ignored_any unit_struct tuple_struct tuple enum identifier }
+    forward_deserialize!(all);
 }
 pub struct OwnedRawDeserializer {
     pub raw_value: Option<String>,

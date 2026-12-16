@@ -1,11 +1,9 @@
 use crate::value::{ConstValue, Name};
+use plain_libs::forward_deserialize;
 use plain_libs::indexmap::IndexMap;
-use serde::{
-    de::{
-        self, Deserialize, DeserializeOwned, DeserializeSeed, EnumAccess, Error as DeError,
-        IntoDeserializer, MapAccess, SeqAccess, Unexpected, VariantAccess, Visitor,
-    },
-    forward_to_deserialize_any,
+use serde::de::{
+    self, Deserialize, DeserializeOwned, DeserializeSeed, EnumAccess, Error as DeError,
+    IntoDeserializer, MapAccess, SeqAccess, Unexpected, VariantAccess, Visitor,
 };
 use std::{fmt, vec};
 #[derive(Debug)]
@@ -108,7 +106,7 @@ impl<'de> de::Deserializer<'de> for ConstValue {
             ConstValue::Object(v) => visit_object(v, visitor),
         }
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit unit_struct seq tuple tuple_struct map struct identifier ignored_any }
+    forward_deserialize!(bool numbers int128 text bytes unit containers ignored_any);
     #[inline]
     fn deserialize_option<V>(self, visitor: V) -> Result<<V as Visitor<'de>>::Value, Self::Error>
     where
@@ -297,7 +295,7 @@ impl<'de> serde::Deserializer<'de> for SeqDeserializer {
             }
         }
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any }
+    forward_deserialize!(all);
 }
 impl<'de> SeqAccess<'de> for SeqDeserializer {
     type Error = DeserializerError;
@@ -373,7 +371,7 @@ impl<'de> serde::Deserializer<'de> for MapDeserializer {
     {
         visitor.visit_map(self)
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any }
+    forward_deserialize!(all);
 }
 struct MapKeyDeserializer {
     key: Name,
@@ -401,7 +399,7 @@ impl<'de> serde::Deserializer<'de> for MapKeyDeserializer {
             .into_deserializer()
             .deserialize_enum(name, variants, visitor)
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes byte_buf unit unit_struct seq tuple option newtype_struct tuple_struct map struct identifier ignored_any }
+    forward_deserialize!(bool numbers text bytes option newtype unit containers ignored_any);
 }
 struct NameDeserializer {
     value: Name,
@@ -421,7 +419,7 @@ impl<'de> de::Deserializer<'de> for NameDeserializer {
     {
         visitor.visit_string(self.value.to_string())
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple enum tuple_struct map struct identifier ignored_any }
+    forward_deserialize!(all);
 }
 #[inline]
 pub fn from_value<T: DeserializeOwned>(value: ConstValue) -> Result<T, DeserializerError> {

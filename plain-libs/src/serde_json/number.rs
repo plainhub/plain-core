@@ -1,9 +1,10 @@
+use crate::forward_deserialize;
 use crate::serde_json::de::ParserNumber;
 use crate::serde_json::error::Error;
 use core::fmt::{self, Debug, Display};
 use core::hash::{Hash, Hasher};
 use serde::de::{self, Unexpected, Visitor};
-use serde::{Deserialize, Deserializer, Serialize, Serializer, forward_to_deserialize_any};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Number {
     n: N,
@@ -42,33 +43,17 @@ impl Hash for N {
 }
 impl Number {
     pub fn is_i64(&self) -> bool {
-        match self.n {
-            N::PosInt(v) => v <= i64::MAX as u64,
-            N::NegInt(_) => true,
-            N::Float(_) => false,
-        }
+        self.as_i64().is_some()
     }
     pub fn is_u64(&self) -> bool {
-        match self.n {
-            N::PosInt(_) => true,
-            N::NegInt(_) | N::Float(_) => false,
-        }
+        matches!(self.n, N::PosInt(_))
     }
     pub fn is_f64(&self) -> bool {
-        match self.n {
-            N::Float(_) => true,
-            N::PosInt(_) | N::NegInt(_) => false,
-        }
+        matches!(self.n, N::Float(_))
     }
     pub fn as_i64(&self) -> Option<i64> {
         match self.n {
-            N::PosInt(n) => {
-                if n <= i64::MAX as u64 {
-                    Some(n as i64)
-                } else {
-                    None
-                }
-            }
+            N::PosInt(n) => i64::try_from(n).ok(),
             N::NegInt(n) => Some(n),
             N::Float(_) => None,
         }
@@ -88,7 +73,7 @@ impl Number {
     }
     pub fn from_f64(f: f64) -> Option<Number> {
         if f.is_finite() {
-            let n = { { N::Float(f) } };
+            let n = N::Float(f);
             Some(Number { n })
         } else {
             None
@@ -108,30 +93,13 @@ impl Number {
         }
     }
     pub fn from_i128(i: i128) -> Option<Number> {
-        let n = {
-            {
-                if let Ok(u) = u64::try_from(i) {
-                    N::PosInt(u)
-                } else if let Ok(i) = i64::try_from(i) {
-                    N::NegInt(i)
-                } else {
-                    return None;
-                }
-            }
-        };
-        Some(Number { n })
+        u64::try_from(i)
+            .ok()
+            .map(Self::from)
+            .or_else(|| i64::try_from(i).ok().map(Self::from))
     }
     pub fn from_u128(i: u128) -> Option<Number> {
-        let n = {
-            {
-                if let Ok(u) = u64::try_from(i) {
-                    N::PosInt(u)
-                } else {
-                    return None;
-                }
-            }
-        };
-        Some(Number { n })
+        u64::try_from(i).ok().map(Self::from)
     }
     pub(crate) fn as_f32(&self) -> Option<f32> {
         match self.n {
@@ -142,7 +110,7 @@ impl Number {
     }
     pub(crate) fn from_f32(f: f32) -> Option<Number> {
         if f.is_finite() {
-            let n = { { N::Float(f as f64) } };
+            let n = N::Float(f as f64);
             Some(Number { n })
         } else {
             None
@@ -217,59 +185,23 @@ impl<'de> Deserialize<'de> for Number {
         deserializer.deserialize_any(NumberVisitor)
     }
 }
-macro_rules! deserialize_any { (@ expand [$($num_string : tt) *]) => { #[cfg (not (any ()))] fn deserialize_any < V > (self , visitor : V) -> Result < V::Value , Error > where V : Visitor <'de >, { match self . n { N::PosInt (u) => visitor . visit_u64 (u) , N::NegInt (i) => visitor . visit_i64 (i) , N::Float (f) => visitor . visit_f64 (f) , } } #[cfg (any ())] fn deserialize_any < V > (self , visitor : V) -> Result < V::Value , Error > where V : Visitor <'de > { if let Some (u) = self . as_u64 () { return visitor . visit_u64 (u) ; } else if let Some (i) = self . as_i64 () { return visitor . visit_i64 (i) ; } else if let Some (u) = self . as_u128 () { return visitor . visit_u128 (u) ; } else if let Some (i) = self . as_i128 () { return visitor . visit_i128 (i) ; } else if let Some (f) = self . as_f64 () { if crate::zmij::Buffer::new () . format_finite (f) == self . n || f . to_string () == self . n { return visitor . visit_f64 (f) ; } } visitor . visit_map (NumberDeserializer { number : Some (self .$($num_string) *) , }) } } ; (owned) => { deserialize_any ! (@ expand [n]) ; } ; (ref) => { deserialize_any ! (@ expand [n . clone ()]) ; } ; }
 macro_rules! deserialize_number {
-    ($deserialize : ident => $visit : ident) => {
-        #[cfg(not(any()))]
-        fn $deserialize<V>(self, visitor: V) -> Result<V::Value, Error>
-        where
-            V: Visitor<'de>,
-        {
-            self.deserialize_any(visitor)
-        }
-        #[cfg(any())]
-        fn $deserialize<V>(self, visitor: V) -> Result<V::Value, Error>
-        where
-            V: de::Visitor<'de>,
-        {
-            visitor.$visit(tri!(self.n.parse().map_err(|_| invalid_number())))
+    ($ty:ty) => {
+        impl<'de> Deserializer<'de> for $ty {
+            type Error = Error;
+            fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+                match self.n {
+                    N::PosInt(n) => visitor.visit_u64(n),
+                    N::NegInt(n) => visitor.visit_i64(n),
+                    N::Float(n) => visitor.visit_f64(n),
+                }
+            }
+            forward_deserialize!(all);
         }
     };
 }
-impl<'de> Deserializer<'de> for Number {
-    type Error = Error;
-    deserialize_any!(owned);
-    deserialize_number ! (deserialize_i8 => visit_i8);
-    deserialize_number ! (deserialize_i16 => visit_i16);
-    deserialize_number ! (deserialize_i32 => visit_i32);
-    deserialize_number ! (deserialize_i64 => visit_i64);
-    deserialize_number ! (deserialize_i128 => visit_i128);
-    deserialize_number ! (deserialize_u8 => visit_u8);
-    deserialize_number ! (deserialize_u16 => visit_u16);
-    deserialize_number ! (deserialize_u32 => visit_u32);
-    deserialize_number ! (deserialize_u64 => visit_u64);
-    deserialize_number ! (deserialize_u128 => visit_u128);
-    deserialize_number ! (deserialize_f32 => visit_f32);
-    deserialize_number ! (deserialize_f64 => visit_f64);
-    forward_to_deserialize_any! { bool char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any }
-}
-impl<'de> Deserializer<'de> for &Number {
-    type Error = Error;
-    deserialize_any!(ref);
-    deserialize_number ! (deserialize_i8 => visit_i8);
-    deserialize_number ! (deserialize_i16 => visit_i16);
-    deserialize_number ! (deserialize_i32 => visit_i32);
-    deserialize_number ! (deserialize_i64 => visit_i64);
-    deserialize_number ! (deserialize_i128 => visit_i128);
-    deserialize_number ! (deserialize_u8 => visit_u8);
-    deserialize_number ! (deserialize_u16 => visit_u16);
-    deserialize_number ! (deserialize_u32 => visit_u32);
-    deserialize_number ! (deserialize_u64 => visit_u64);
-    deserialize_number ! (deserialize_u128 => visit_u128);
-    deserialize_number ! (deserialize_f32 => visit_f32);
-    deserialize_number ! (deserialize_f64 => visit_f64);
-    forward_to_deserialize_any! { bool char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any }
-}
+deserialize_number!(Number);
+deserialize_number!(&Number);
 impl From<ParserNumber> for Number {
     fn from(value: ParserNumber) -> Self {
         let n = match value {
@@ -280,10 +212,20 @@ impl From<ParserNumber> for Number {
         Number { n }
     }
 }
-macro_rules! impl_from_unsigned { ($($ty : ty) ,*) => { $(impl From <$ty > for Number { fn from (u : $ty) -> Self { let n = { #[cfg (not (any ()))] { N::PosInt (u as u64) } #[cfg (any ())] { crate::itoa::Buffer::new () . format (u) . to_owned () } } ; Number { n } } }) * } ; }
-macro_rules! impl_from_signed { ($($ty : ty) ,*) => { $(impl From <$ty > for Number { fn from (i : $ty) -> Self { let n = { #[cfg (not (any ()))] { if i < 0 { N::NegInt (i as i64) } else { N::PosInt (i as u64) } } #[cfg (any ())] { crate::itoa::Buffer::new () . format (i) . to_owned () } } ; Number { n } } }) * } ; }
-impl_from_unsigned!(u8, u16, u32, u64, usize);
-impl_from_signed!(i8, i16, i32, i64, isize);
+macro_rules! number_from_integer {
+    ($($ty:ty),+) => {$(
+        impl From<$ty> for Number {
+            fn from(value: $ty) -> Self {
+                let n = match u64::try_from(value) {
+                    Ok(n) => N::PosInt(n),
+                    Err(_) => N::NegInt(value as i64),
+                };
+                Number { n }
+            }
+        }
+    )+};
+}
+number_from_integer!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
 impl Number {
     #[cold]
     pub(crate) fn unexpected(&self) -> Unexpected {

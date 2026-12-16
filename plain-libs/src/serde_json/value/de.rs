@@ -1,3 +1,4 @@
+use crate::forward_deserialize;
 use crate::serde_json::error::{Error, ErrorCode};
 use crate::serde_json::map::Map;
 use crate::serde_json::number::Number;
@@ -13,7 +14,6 @@ use serde::de::{
     self, Deserialize, DeserializeSeed, Deserializer as _, EnumAccess, Expected, IntoDeserializer,
     MapAccess, SeqAccess, Unexpected, VariantAccess, Visitor,
 };
-use serde::forward_to_deserialize_any;
 impl<'de> Deserialize<'de> for Value {
     #[inline]
     fn deserialize<D>(deserializer: D) -> Result<Value, D::Error>
@@ -38,8 +38,9 @@ impl<'de> Deserialize<'de> for Value {
             where
                 E: serde::de::Error,
             {
-                let de = serde::de::value::I128Deserializer::new(value);
-                Number::deserialize(de).map(Value::Number)
+                Number::from_i128(value)
+                    .map(Value::Number)
+                    .ok_or_else(|| E::custom("JSON number out of range"))
             }
             #[inline]
             fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
@@ -49,8 +50,9 @@ impl<'de> Deserialize<'de> for Value {
             where
                 E: serde::de::Error,
             {
-                let de = serde::de::value::U128Deserializer::new(value);
-                Number::deserialize(de).map(Value::Number)
+                Number::from_u128(value)
+                    .map(Value::Number)
+                    .ok_or_else(|| E::custom("JSON number out of range"))
             }
             #[inline]
             fn visit_f64<E>(self, value: f64) -> Result<Value, E> {
@@ -130,29 +132,22 @@ impl FromStr for Map<String, Value> {
         crate::serde_json::from_str(s)
     }
 }
-macro_rules! deserialize_number {
-    ($method : ident) => {
-        #[cfg(not(any()))]
-        fn $method<V>(self, visitor: V) -> Result<V::Value, Error>
-        where
-            V: Visitor<'de>,
-        {
+macro_rules! deserialize_numbers {
+    () => {
+        deserialize_numbers!(
+            deserialize_i8, deserialize_i16, deserialize_i32, deserialize_i64, deserialize_i128,
+            deserialize_u8, deserialize_u16, deserialize_u32, deserialize_u64, deserialize_u128,
+            deserialize_f32, deserialize_f64
+        );
+    };
+    ($($method:ident),+) => {$(
+        fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
             match self {
                 Value::Number(n) => n.deserialize_any(visitor),
                 _ => Err(self.invalid_type(&visitor)),
             }
         }
-        #[cfg(any())]
-        fn $method<V>(self, visitor: V) -> Result<V::Value, Error>
-        where
-            V: Visitor<'de>,
-        {
-            match self {
-                Value::Number(n) => n.$method(visitor),
-                _ => self.deserialize_any(visitor),
-            }
-        }
-    };
+    )+};
 }
 fn visit_array<'de, V>(array: Vec<Value>, visitor: V) -> Result<V::Value, Error>
 where
@@ -227,7 +222,7 @@ impl<'de> serde::Deserializer<'de> for Map<String, Value> {
         drop(self);
         visitor.visit_unit()
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct identifier }
+    forward_deserialize!(bool numbers int128 text bytes option newtype unit containers);
 }
 impl<'de> serde::Deserializer<'de> for Value {
     type Error = Error;
@@ -245,18 +240,7 @@ impl<'de> serde::Deserializer<'de> for Value {
             Value::Object(v) => v.deserialize_any(visitor),
         }
     }
-    deserialize_number!(deserialize_i8);
-    deserialize_number!(deserialize_i16);
-    deserialize_number!(deserialize_i32);
-    deserialize_number!(deserialize_i64);
-    deserialize_number!(deserialize_i128);
-    deserialize_number!(deserialize_u8);
-    deserialize_number!(deserialize_u16);
-    deserialize_number!(deserialize_u32);
-    deserialize_number!(deserialize_u64);
-    deserialize_number!(deserialize_u128);
-    deserialize_number!(deserialize_f32);
-    deserialize_number!(deserialize_f64);
+    deserialize_numbers!();
     #[inline]
     fn deserialize_option<V>(self, visitor: V) -> Result<V::Value, Error>
     where
@@ -600,30 +584,6 @@ impl<'de> MapAccess<'de> for MapDeserializer {
         }
     }
 }
-macro_rules! deserialize_value_ref_number {
-    ($method : ident) => {
-        #[cfg(not(any()))]
-        fn $method<V>(self, visitor: V) -> Result<V::Value, Error>
-        where
-            V: Visitor<'de>,
-        {
-            match self {
-                Value::Number(n) => n.deserialize_any(visitor),
-                _ => Err(self.invalid_type(&visitor)),
-            }
-        }
-        #[cfg(any())]
-        fn $method<V>(self, visitor: V) -> Result<V::Value, Error>
-        where
-            V: Visitor<'de>,
-        {
-            match self {
-                Value::Number(n) => n.$method(visitor),
-                _ => self.deserialize_any(visitor),
-            }
-        }
-    };
-}
 fn visit_array_ref<'de, V>(array: &'de [Value], visitor: V) -> Result<V::Value, Error>
 where
     V: Visitor<'de>,
@@ -696,7 +656,7 @@ impl<'de> serde::Deserializer<'de> for &'de Map<String, Value> {
     {
         visitor.visit_unit()
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct identifier }
+    forward_deserialize!(bool numbers int128 text bytes option newtype unit containers);
 }
 impl<'de> serde::Deserializer<'de> for &'de Value {
     type Error = Error;
@@ -713,18 +673,7 @@ impl<'de> serde::Deserializer<'de> for &'de Value {
             Value::Object(v) => v.deserialize_any(visitor),
         }
     }
-    deserialize_value_ref_number!(deserialize_i8);
-    deserialize_value_ref_number!(deserialize_i16);
-    deserialize_value_ref_number!(deserialize_i32);
-    deserialize_value_ref_number!(deserialize_i64);
-    deserialize_number!(deserialize_i128);
-    deserialize_value_ref_number!(deserialize_u8);
-    deserialize_value_ref_number!(deserialize_u16);
-    deserialize_value_ref_number!(deserialize_u32);
-    deserialize_value_ref_number!(deserialize_u64);
-    deserialize_number!(deserialize_u128);
-    deserialize_value_ref_number!(deserialize_f32);
-    deserialize_value_ref_number!(deserialize_f64);
+    deserialize_numbers!();
     fn deserialize_option<V>(self, visitor: V) -> Result<V::Value, Error>
     where
         V: Visitor<'de>,
@@ -1142,7 +1091,7 @@ impl<'de> serde::Deserializer<'de> for MapKeyDeserializer<'de> {
             .into_deserializer()
             .deserialize_enum(name, variants, visitor)
     }
-    forward_to_deserialize_any! { char str string bytes byte_buf unit unit_struct seq tuple tuple_struct map struct identifier ignored_any }
+    forward_deserialize!(text bytes unit containers ignored_any);
 }
 struct KeyClassifier;
 enum KeyClass {
@@ -1232,7 +1181,7 @@ impl<'de> de::Deserializer<'de> for BorrowedCowStrDeserializer<'de> {
     {
         visitor.visit_enum(self)
     }
-    forward_to_deserialize_any! { bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map struct identifier ignored_any }
+    forward_deserialize!(bool numbers int128 text bytes option newtype unit containers ignored_any);
 }
 impl<'de> de::EnumAccess<'de> for BorrowedCowStrDeserializer<'de> {
     type Error = Error;

@@ -192,3 +192,46 @@ fn raw_json_keeps_one_complete_value_and_round_trips_nested_objects() {
     assert_eq!(from_str::<Value>(decoded.get()).unwrap(), value);
     assert!(value::RawValue::from_string("{} []".into()).is_err());
 }
+
+#[test]
+fn integer_visitors_preserve_json_limits_for_values_and_numbers() {
+    use serde::de::value::{Error, I128Deserializer, U128Deserializer};
+
+    fn check<'de>(
+        input: impl serde::Deserializer<'de, Error = Error> + Copy,
+        expected: Option<i128>,
+    ) {
+        let number = Number::deserialize(input);
+        let value = Value::deserialize(input);
+        if let Some(n) = expected {
+            let value = value.unwrap();
+            assert_eq!(value, Value::Number(number.unwrap()));
+            assert_eq!(i128::deserialize(&value).unwrap(), n);
+            assert_eq!(i128::deserialize(value).unwrap(), n);
+        } else {
+            assert_eq!(number.unwrap_err().to_string(), "JSON number out of range");
+            assert_eq!(value.unwrap_err().to_string(), "JSON number out of range");
+        }
+    }
+
+    for n in [
+        i128::MIN,
+        i64::MIN as i128 - 1,
+        i64::MIN as i128,
+        -1,
+        0,
+        i64::MAX as i128,
+        u64::MAX as i128,
+        u64::MAX as i128 + 1,
+        i128::MAX,
+    ] {
+        let representable = (i64::MIN as i128..=u64::MAX as i128).contains(&n);
+        check(I128Deserializer::new(n), representable.then_some(n));
+    }
+    for n in [0, u64::MAX as u128, u64::MAX as u128 + 1, u128::MAX] {
+        check(
+            U128Deserializer::new(n),
+            u64::try_from(n).ok().map(i128::from),
+        );
+    }
+}

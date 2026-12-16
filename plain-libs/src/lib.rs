@@ -195,6 +195,7 @@ pub mod rusqlite;
 mod ryu;
 
 pub mod serde_json;
+mod serde_support;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-runtime"))]
 mod serde_path_to_error;

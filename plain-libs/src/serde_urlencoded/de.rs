@@ -1,10 +1,10 @@
+use crate::forward_deserialize;
 use form_urlencoded::Parse as UrlEncodedParse;
 use form_urlencoded::parse;
 use serde::de::Error as de_Error;
 pub use serde::de::value::Error;
 use serde::de::value::MapDeserializer;
 use serde::de::{self, IntoDeserializer};
-use serde::forward_to_deserialize_any;
 use std::borrow::Cow;
 pub fn from_bytes<'de, T>(input: &'de [u8]) -> Result<T, Error>
 where
@@ -55,7 +55,7 @@ impl<'de> de::Deserializer<'de> for Deserializer<'de> {
         self.inner.end()?;
         visitor.visit_unit()
     }
-    forward_to_deserialize_any! { bool u8 u16 u32 u64 i8 i16 i32 i64 f32 f64 char str string option bytes byte_buf unit_struct newtype_struct tuple_struct struct identifier tuple enum ignored_any }
+    forward_deserialize!(bool numbers text bytes option newtype enum ignored_any);
 }
 struct PartIterator<'de>(UrlEncodedParse<'de>);
 impl<'de> Iterator for PartIterator<'de> {
@@ -110,7 +110,7 @@ impl<'de> de::Deserializer<'de> for Part<'de> {
     {
         visitor.visit_newtype_struct(self)
     }
-    forward_to_deserialize_any! { char str string unit bytes byte_buf unit_struct tuple_struct struct identifier tuple ignored_any seq map }
+    forward_deserialize!(text bytes unit containers ignored_any);
     forward_parsed_value! { bool => deserialize_bool , u8 => deserialize_u8 , u16 => deserialize_u16 , u32 => deserialize_u32 , u64 => deserialize_u64 , i8 => deserialize_i8 , i16 => deserialize_i16 , i32 => deserialize_i32 , i64 => deserialize_i64 , f32 => deserialize_f32 , f64 => deserialize_f64 , }
 }
 struct ValueEnumAccess<'de>(Cow<'de, str>);
