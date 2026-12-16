@@ -30,7 +30,7 @@ macro_rules! pin_project {
         {}
         $vis trait MustNotImplDrop {}
         #[expect(drop_bounds, reason = "A Drop implementation must cause a conflicting impl")]
-        impl<T: ?Sized + ::core::ops::Drop> MustNotImplDrop for T {}
+        impl<T: ?::core::marker::Sized + ::core::ops::Drop> MustNotImplDrop for T {}
         impl<$($arg)*> MustNotImplDrop for $name<$($arg)*> where $($bounds)* {}
     };
     (@struct [$(#[$attr:meta])* $vis:vis $name:ident] [$($arg:tt)*] [$($bounds:tt)*] {
