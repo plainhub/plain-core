@@ -125,6 +125,9 @@ pub(crate) fn hardware_host(state: &crate::server::ServerState) -> tokio::task::
                 Some("systemCapabilities") => {
                     json!(["HARDWARE_SPEAKER", "HARDWARE_MICROPHONE", "HARDWARE_CAMERA"])
                 }
+                Some("systemCameraControls") => json!({
+                    "maxZoomPercent":400, "zoomPercent":200, "torchAvailable":true, "torch":true
+                }),
                 _ => json!(null),
             };
             let _ = host.reply(generation, json!({"id":request["id"],"result":result}));

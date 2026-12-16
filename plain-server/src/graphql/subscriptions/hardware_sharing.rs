@@ -8,14 +8,10 @@ use futures_util::{
     stream::{self, BoxStream},
 };
 use plain_graphql::{Context, Enum, Error, ID, Object, Result, SimpleObject, Subscription};
-use plain_rs::{
-    features::{
-        access_error::AccessErrorCode::NoPermission,
-        services::hardware_sharing::{
-            self, CameraFacing, CloseReason, HardwareType, Session, Status,
-        },
-        services::sessions,
-    },
+use plain_rs::features::{
+    access_error::AccessErrorCode::NoPermission,
+    services::hardware_sharing::{self, CameraFacing, CloseReason, HardwareType, Session, Status},
+    services::sessions,
 };
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
@@ -45,6 +41,15 @@ enum HardwareSessionCloseReason {
     Stopped,
     Disconnected,
     Revoked,
+}
+
+#[derive(SimpleObject, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CameraControls {
+    max_zoom_percent: i32,
+    zoom_percent: i32,
+    torch_available: bool,
+    torch: bool,
 }
 
 #[derive(SimpleObject)]
@@ -191,6 +196,51 @@ impl HardwareSharingMutation {
                 hardware_sharing::Error::Busy => Error::new("Hardware is already in use"),
                 hardware_sharing::Error::Unavailable => Error::new("Hardware is unavailable"),
             })
+    }
+
+    // Omitted settings read the current lens without changing the capture request.
+    async fn set_camera_controls(
+        &self,
+        ctx: &Context<'_>,
+        id: ID,
+        facing: CameraFacing,
+        zoom_percent: Option<i32>,
+        torch: Option<bool>,
+        key_frame: Option<bool>,
+    ) -> Result<CameraControls> {
+        let state = ctx.data::<ServerState>()?;
+        let owner = Owner::from_request(ctx, state)?;
+        if !state
+            .hardware_sharing
+            .snapshot(Some(&owner.id))
+            .iter()
+            .any(|session| {
+                session.id == id.as_str()
+                    && session.status == Status::Active
+                    && session.kind == HardwareType::Camera
+                    && session.camera_facing == Some(facing)
+            })
+        {
+            return Err(NoPermission.into());
+        }
+        if zoom_percent.is_some_and(|value| value < 100) {
+            return Err(Error::new("Invalid zoom"));
+        }
+        let reply = state
+            .host
+            .call(
+                "systemCameraControls",
+                plain_libs::serde_json::json!({
+                    "id": id.as_str(),
+                    "front": facing == CameraFacing::Front,
+                    "zoomPercent": zoom_percent,
+                    "torch": torch,
+                    "keyFrame": key_frame.unwrap_or(false),
+                }),
+            )
+            .await
+            .map_err(Error::new)?;
+        plain_libs::serde_json::from_value(reply).map_err(Error::from)
     }
 
     async fn set_camera_facing(

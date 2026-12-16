@@ -160,9 +160,31 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
             let mut commands = sharing
                 .attach_camera(input, &id, vec![Back, Front])
                 .unwrap();
+            let controls = format!(
+                r#"mutation {{ setCameraControls(id: "{input}", facing: BACK, zoomPercent: 200, torch: true) {{ zoomPercent torch }} }}"#
+            );
+            assert!(!run(&controls, desktop.clone()).await.errors.is_empty());
             sharing.camera_frame(input, &id, Back).unwrap();
+            assert_eq!(
+                run(&controls, desktop.clone())
+                    .await
+                    .data
+                    .into_json()
+                    .unwrap()["setCameraControls"],
+                json!({"zoomPercent":200,"torch":true})
+            );
+            assert!(
+                !run(
+                    &controls.replace("zoomPercent: 200", "zoomPercent: 99"),
+                    desktop.clone()
+                )
+                .await
+                .errors
+                .is_empty()
+            );
             for denied in [&other, &local, &token_context] {
                 assert!(!run(&flip, denied.clone()).await.errors.is_empty());
+                assert!(!run(&controls, denied.clone()).await.errors.is_empty());
             }
             assert!(commands.try_recv().is_err());
             let mut events = sharing.subscribe();
@@ -177,6 +199,7 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
             command.reply.send(confirmed.clone()).unwrap();
             assert_eq!(events.try_recv().unwrap(), confirmed);
             let response = change.await.data.into_json().unwrap();
+            assert!(!run(&controls, desktop.clone()).await.errors.is_empty());
             assert_eq!(
                 response["setCameraFacing"],
                 json!({

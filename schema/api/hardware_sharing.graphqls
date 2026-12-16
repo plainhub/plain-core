@@ -1,3 +1,10 @@
+type CameraControls {
+	maxZoomPercent: Int!
+	zoomPercent: Int!
+	torchAvailable: Boolean!
+	torch: Boolean!
+}
+
 enum CameraFacing {
 	FRONT
 	BACK
@@ -33,6 +40,7 @@ enum HardwareType {
 }
 
 extend type Mutation {
+	setCameraControls(id: ID!, facing: CameraFacing!, zoomPercent: Int, torch: Boolean, keyFrame: Boolean): CameraControls!
 	setCameraFacing(id: ID!, facing: CameraFacing!): HardwareSession!
 	startHardwareSession(type: HardwareType!): HardwareSession!
 	stopHardwareSession(id: ID!): Boolean!
