@@ -3,7 +3,6 @@ mod entry;
 mod iter;
 mod mutable;
 pub mod raw_entry_v1;
-pub mod serde_seq;
 mod slice;
 pub use self::entry::{Entry, IndexedEntry};
 pub use self::iter::{
