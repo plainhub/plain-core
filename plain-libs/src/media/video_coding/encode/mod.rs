@@ -11,3 +11,4 @@ pub mod me;
 pub mod rate_control;
 pub use config::EncoderConfig;
 pub use encoder::Encoder;
+mod params;

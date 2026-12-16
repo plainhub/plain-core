@@ -4,7 +4,6 @@ mod residual;
 use crate::media::video_coding::avc::bits::BitWriter;
 use crate::media::video_coding::avc::frame::FrameBuf;
 use crate::media::video_coding::avc::nal::{NalHeader, NalUnit, NalUnitType};
-use crate::media::video_coding::avc::params::{Pps, Sps};
 use crate::media::video_coding::avc::tables::scan::chroma_qp;
 use crate::media::video_coding::encode::cabac_write::CabacEncoder;
 
@@ -29,20 +28,18 @@ pub(crate) enum CabacSliceKind {
 pub(crate) fn encode_i_slice_cabac(
     src: &FrameBuf,
     recon: &mut FrameBuf,
-    sps: &Sps,
-    pps: &Pps,
     idr_pic_id: u32,
     qp: u8,
 ) -> Vec<u8> {
-    let mb_w = sps.width_in_mbs as usize;
-    let mb_h = sps.height_in_mbs as usize;
+    let mb_w = src.coded_width / 16;
+    let mb_h = src.coded_height / 16;
     let total_mbs = mb_w * mb_h;
     let mut state = EncState::new(mb_w, mb_h);
     let mut w = BitWriter::with_capacity(total_mbs * 32);
-    write_i_slice_header(&mut w, sps, pps, idr_pic_id, qp);
+    write_i_slice_header(&mut w, idr_pic_id, qp);
     w.align_to_byte_ones();
     let mut cabac = CabacEncoder::new(2, 0, qp);
-    let qp_c = chroma_qp(qp, 0);
+    let qp_c = chroma_qp(qp);
     for mb_y in 0..mb_h {
         for mb_x in 0..mb_w {
             let mb_idx = mb_y * mb_w + mb_x;
@@ -50,7 +47,6 @@ pub(crate) fn encode_i_slice_cabac(
                 src,
                 recon,
                 &state,
-                pps,
                 mb_x,
                 mb_y,
                 qp,
@@ -65,7 +61,6 @@ pub(crate) fn encode_i_slice_cabac(
                 mb_y,
                 qp,
                 qp_c,
-                pps,
                 CabacSliceKind::I,
                 &cand,
             );
@@ -73,7 +68,7 @@ pub(crate) fn encode_i_slice_cabac(
         }
     }
     w.write_bytes(&cabac.into_bytes());
-    deblock_recon(recon, &state, pps, qp);
+    deblock_recon(recon, &state, qp);
     NalUnit {
         header: NalHeader {
             nal_ref_idc: 3,
@@ -87,22 +82,20 @@ pub(crate) fn encode_p_slice_cabac(
     src: &FrameBuf,
     ref_pic: &FrameBuf,
     recon: &mut FrameBuf,
-    sps: &Sps,
-    pps: &Pps,
     frame_num: u32,
     poc_lsb: u32,
     qp: u8,
 ) -> Vec<u8> {
-    let mb_w = sps.width_in_mbs as usize;
-    let mb_h = sps.height_in_mbs as usize;
+    let mb_w = src.coded_width / 16;
+    let mb_h = src.coded_height / 16;
     let total_mbs = mb_w * mb_h;
     let mut state = EncState::new(mb_w, mb_h);
     let pre_mvs = compute_deterministic_mvs(src, ref_pic, mb_w, mb_h, qp);
     let mut w = BitWriter::with_capacity(total_mbs * 24);
-    write_p_slice_header(&mut w, sps, pps, frame_num, poc_lsb, qp);
+    write_p_slice_header(&mut w, frame_num, poc_lsb, qp);
     w.align_to_byte_ones();
     let mut cabac = CabacEncoder::new(0, 0, qp);
-    let qp_c = chroma_qp(qp, 0);
+    let qp_c = chroma_qp(qp);
     let lambda = lambda_motion(qp);
     let src_stride = src.y_stride();
     for mb_y in 0..mb_h {
@@ -118,7 +111,6 @@ pub(crate) fn encode_p_slice_cabac(
                 src,
                 recon,
                 &state,
-                pps,
                 mb_x,
                 mb_y,
                 qp,
@@ -144,13 +136,12 @@ pub(crate) fn encode_p_slice_cabac(
                         mb_y,
                         qp,
                         qp_c,
-                        pps,
                         CabacSliceKind::P,
                         &intra,
                     );
                 } else {
                     encode_p16x16_mb_cabac(
-                        &mut cabac, recon, &mut state, mb_x, mb_y, qp, qp_c, pps, &prep,
+                        &mut cabac, recon, &mut state, mb_x, mb_y, qp, qp_c, &prep,
                     );
                 }
             }
@@ -158,7 +149,7 @@ pub(crate) fn encode_p_slice_cabac(
         }
     }
     w.write_bytes(&cabac.into_bytes());
-    deblock_recon(recon, &state, pps, qp);
+    deblock_recon(recon, &state, qp);
     let nal = NalUnit {
         header: NalHeader {
             nal_ref_idc: 2,
@@ -189,7 +180,6 @@ fn encode_p16x16_mb_cabac(
     mb_y: usize,
     qp: u8,
     qp_c: u8,
-    pps: &Pps,
     prep: &InterPPrep,
 ) {
     let mb_addr = mb_y * state.mb_w + mb_x;
@@ -209,7 +199,7 @@ fn encode_p16x16_mb_cabac(
     ];
     encode_mvd_comp_cabac(cabac, &mut state.mvd_l0, state.mb_w, mb_x, mb_y, mvd);
     encode_cbp_cabac(cabac, state, mb_x, mb_y, cbp_luma, cbp_chroma);
-    if pps.transform_8x8_mode_flag && cbp_luma != 0 {
+    if cbp_luma != 0 {
         encode_use_8x8_cabac(cabac, state, mb_x, mb_y, false);
     }
     if cbp_luma != 0 || cbp_chroma != 0 {

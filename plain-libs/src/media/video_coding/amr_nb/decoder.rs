@@ -1,11 +1,11 @@
 // Adapted from amr-nb 0.2.4 for decoding (see SOURCE.json).
+use super::super::speech::RxFrameType;
 use crate::media::video_coding::amr_nb::basic_op::{
     Flag, MAX_16, MIN_16, add, l_mac_energy, l_mult, l_shr, mult, round, shl,
 };
 use crate::media::video_coding::amr_nb::cnst::{
     CodecMode, L_FRAME, L_INTERPOL, L_SUBFR, M, MP1, Mode, PIT_MAX,
 };
-pub use crate::media::video_coding::amr_nb::dtx::RxFrameType;
 use crate::media::video_coding::amr_nb::dtx::{
     DtxDecDeps, DtxDecState, DtxState, build_cn_param, dtx_dec,
 };

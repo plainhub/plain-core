@@ -37,7 +37,6 @@ mod scan;
 mod sequence;
 mod short_header;
 mod sprite;
-mod sprite_piece;
 mod static_sprite;
 mod texture;
 mod video_packet;

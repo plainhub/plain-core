@@ -5,7 +5,6 @@ use super::residual::{
     encode_luma_4x4_blocks_cabac, encode_use_8x8_cabac, zigzag_scan_nz,
 };
 use crate::media::video_coding::avc::frame::FrameBuf;
-use crate::media::video_coding::avc::params::Pps;
 use crate::media::video_coding::avc::tables::scan::{BLOCK_4X4_XY, ZIGZAG_8X8};
 use crate::media::video_coding::encode::cabac_write::CabacEncoder;
 
@@ -22,8 +21,8 @@ use crate::media::video_coding::encode::mb::{
 };
 pub(crate) struct IntraCandidates {
     i16x16: Intra16x16Prep,
-    i4x4: Option<Intra4x4Prep>,
-    i8x8: Option<Intra8x8Prep>,
+    i4x4: Intra4x4Prep,
+    i8x8: Intra8x8Prep,
     i16_cost: u32,
     i4_cost: u32,
     i8_cost: u32,
@@ -33,7 +32,6 @@ impl IntraCandidates {
         src: &FrameBuf,
         recon: &FrameBuf,
         state: &EncState,
-        pps: &Pps,
         mb_x: usize,
         mb_y: usize,
         qp: u8,
@@ -49,17 +47,10 @@ impl IntraCandidates {
             }
         };
         let i16_cost = i16x16.luma_satd.saturating_add(i16_pen);
-        let (i4x4, i8x8, i4_cost, i8_cost) = {
-            let i4 = prepare_intra_4x4_mb(src, recon, state, mb_x, mb_y, qp);
-            let i8 = pps
-                .transform_8x8_mode_flag
-                .then(|| prepare_intra_8x8_mb(src, recon, state, mb_x, mb_y, qp));
-            let c4 = i4.total_cost.saturating_add(inxn_pen);
-            let c8 = i8
-                .as_ref()
-                .map_or(u32::MAX, |p8| p8.total_cost.saturating_add(inxn_pen));
-            (Some(i4), i8, c4, c8)
-        };
+        let i4x4 = prepare_intra_4x4_mb(src, recon, state, mb_x, mb_y, qp);
+        let i8x8 = prepare_intra_8x8_mb(src, recon, state, mb_x, mb_y, qp);
+        let i4_cost = i4x4.total_cost.saturating_add(inxn_pen);
+        let i8_cost = i8x8.total_cost.saturating_add(inxn_pen);
         Self {
             i16x16,
             i4x4,
@@ -81,14 +72,10 @@ pub(crate) fn encode_best_intra_mb_cabac(
     mb_y: usize,
     qp: u8,
     qp_c: u8,
-    pps: &Pps,
     slice_kind: CabacSliceKind,
     cand: &IntraCandidates,
 ) {
-    if let Some(ref p8) = cand.i8x8
-        && cand.i8_cost <= cand.i4_cost
-        && cand.i8_cost < cand.i16_cost
-    {
+    if cand.i8_cost <= cand.i4_cost && cand.i8_cost < cand.i16_cost {
         encode_i8x8_mb_cabac(
             cabac,
             recon,
@@ -97,12 +84,10 @@ pub(crate) fn encode_best_intra_mb_cabac(
             mb_y,
             qp_c,
             slice_kind,
-            p8,
+            &cand.i8x8,
             &cand.i16x16,
         );
-    } else if let Some(ref p4) = cand.i4x4
-        && cand.i4_cost < cand.i16_cost
-    {
+    } else if cand.i4_cost < cand.i16_cost {
         encode_i4x4_mb_cabac(
             cabac,
             recon,
@@ -110,9 +95,8 @@ pub(crate) fn encode_best_intra_mb_cabac(
             mb_x,
             mb_y,
             qp_c,
-            pps,
             slice_kind,
-            p4,
+            &cand.i4x4,
             &cand.i16x16,
         );
     } else {
@@ -283,7 +267,6 @@ fn encode_i4x4_mb_cabac(
     mb_x: usize,
     mb_y: usize,
     qp_c: u8,
-    pps: &Pps,
     slice_kind: CabacSliceKind,
     i4x4: &Intra4x4Prep,
     i16x16: &Intra16x16Prep,
@@ -297,9 +280,7 @@ fn encode_i4x4_mb_cabac(
     state.mb_is_direct[mb_addr] = false;
     state.cbf_luma_dc[mb_addr] = false;
     encode_i_nxn_mb_type_cabac(cabac, state, mb_x, mb_y, mb_addr, slice_kind);
-    if pps.transform_8x8_mode_flag {
-        encode_use_8x8_cabac(cabac, state, mb_x, mb_y, false);
-    }
+    encode_use_8x8_cabac(cabac, state, mb_x, mb_y, false);
     for (blk_idx, &(ox, oy)) in BLOCK_4X4_XY.iter().enumerate() {
         let mpm = intra_4x4_mpm(state, &i4x4.modes, mb_x, mb_y, ox, oy);
         encode_intra_nxn_mode_cabac(cabac, i4x4.modes[blk_idx], mpm);

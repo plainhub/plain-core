@@ -9,21 +9,6 @@ pub fn div_sdr(n: i64, d: i64) -> i64 {
         -((-n + (d - 1) / 2) / d)
     }
 }
-fn r_and_rho(s: i64) -> (i64, u32) {
-    let r = 16 / s;
-    let rho = r.trailing_zeros();
-    (r, rho)
-}
-fn next_pow2(n: i64) -> (i64, u32) {
-    debug_assert!(n >= 1);
-    let mut exp = 0u32;
-    let mut val = 1i64;
-    while val < n {
-        val <<= 1;
-        exp += 1;
-    }
-    (val, exp)
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WarpGeometry {
     pub points: u8,
@@ -31,16 +16,11 @@ pub struct WarpGeometry {
     pub w: i64,
     pub h: i64,
     pub p0: [i64; 2],
-    pub p1: [i64; 2],
-    pub p2: [i64; 2],
     pub v1: [i64; 2],
     pub v2: [i64; 2],
     pub r: i64,
-    pub rho: u32,
     pub w_prime: i64,
-    pub alpha: u32,
     pub h_prime: i64,
-    pub beta: u32,
 }
 impl WarpGeometry {
     pub fn decode(
@@ -71,9 +51,9 @@ impl WarpGeometry {
         } else {
             [0, 0]
         };
-        let (r, rho) = r_and_rho(s);
-        let (w_prime, alpha) = next_pow2(w);
-        let (h_prime, beta) = next_pow2(h);
+        let r = 16 / s;
+        let w_prime = (w as u64).next_power_of_two() as i64;
+        let h_prime = (h as u64).next_power_of_two() as i64;
         let mut v1 = [0i64, 0i64];
         let mut v2 = [0i64, 0i64];
         if points >= 2 {
@@ -100,16 +80,11 @@ impl WarpGeometry {
             w,
             h,
             p0,
-            p1,
-            p2,
             v1,
             v2,
             r,
-            rho,
             w_prime,
-            alpha,
             h_prime,
-            beta,
         }
     }
     pub fn is_translation(&self) -> bool {

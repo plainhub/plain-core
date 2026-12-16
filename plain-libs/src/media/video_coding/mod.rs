@@ -111,23 +111,19 @@ impl Converter {
                 let Some(f) = frames.pop_front() else {
                     return Ok(None);
                 };
-                if f.is_wide()
-                    || f.width() != width.next_multiple_of(16) as usize
+                if f.width() != width.next_multiple_of(16) as usize
                     || f.height() != height.next_multiple_of(16) as usize
                 {
                     return Err(invalid());
                 }
                 return self
                     .encoder
-                    .encode(FrameView::I420 {
+                    .encode(FrameView {
                         width: *width,
                         height: *height,
                         y: f.luma_samples(),
-                        y_stride: f.width(),
                         u: f.cb_samples(),
                         v: f.cr_samples(),
-                        u_stride: f.width() / 2,
-                        v_stride: f.width() / 2,
                     })
                     .map(Some)
                     .map_err(bad);
@@ -169,17 +165,13 @@ impl Converter {
                 _ => Err(invalid()),
             }
         };
-        let stride = width as usize;
         self.encoder
-            .encode(FrameView::I420 {
+            .encode(FrameView {
                 width,
                 height,
                 y: &plane(y)?,
-                y_stride: stride,
                 u: &chroma(u)?,
-                u_stride: stride / 2,
                 v: &chroma(v)?,
-                v_stride: stride / 2,
             })
             .map(Some)
             .map_err(bad)

@@ -16,12 +16,6 @@ impl DcComponent {
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-
-pub struct IntraDcDifferential {
-    pub size: u8,
-    pub differential: i32,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextureParseError {
     Truncated,
@@ -134,7 +128,7 @@ fn decode_differential(size: u8, additional: u32) -> i32 {
 pub fn decode_intra_dc(
     br: &mut BitReader<'_>,
     component: DcComponent,
-) -> Result<IntraDcDifferential, TextureParseError> {
+) -> Result<i32, TextureParseError> {
     let table = match component {
         DcComponent::Luminance => DC_SIZE_LUMINANCE,
         DcComponent::Chrominance => DC_SIZE_CHROMINANCE,
@@ -157,7 +151,7 @@ pub fn decode_intra_dc(
         }
         value
     };
-    Ok(IntraDcDifferential { size, differential })
+    Ok(differential)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 

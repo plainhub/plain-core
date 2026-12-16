@@ -1,5 +1,4 @@
 // Adapted from oxideav-mpeg4video 0.1.12 for decoding (see SOURCE.json).
-use crate::media::video_coding::mpeg4::sample::Sample;
 #[inline]
 pub const fn split_half_pel(mv: i32) -> (i32, bool) {
     let integer = mv >> 1;
@@ -7,18 +6,18 @@ pub const fn split_half_pel(mv: i32) -> (i32, bool) {
     (integer, fraction)
 }
 #[derive(Debug, Clone, Copy)]
-pub struct ReferenceVop<'a, S: Sample = u8> {
-    samples: &'a [S],
+pub struct ReferenceVop<'a> {
+    samples: &'a [u8],
     width: i32,
     height: i32,
     stride: i32,
 }
-impl<'a, S: Sample> ReferenceVop<'a, S> {
-    pub fn new(samples: &'a [S], width: usize, height: usize) -> Option<Self> {
+impl<'a> ReferenceVop<'a> {
+    pub fn new(samples: &'a [u8], width: usize, height: usize) -> Option<Self> {
         Self::with_stride(samples, width, height, width)
     }
     pub fn with_stride(
-        samples: &'a [S],
+        samples: &'a [u8],
         width: usize,
         height: usize,
         stride: usize,
@@ -45,14 +44,14 @@ impl<'a, S: Sample> ReferenceVop<'a, S> {
         })
     }
     #[inline]
-    pub fn fetch_clamped(&self, x: i32, y: i32) -> S {
+    pub fn fetch_clamped(&self, x: i32, y: i32) -> u8 {
         let cx = x.clamp(0, self.width - 1);
         let cy = y.clamp(0, self.height - 1);
         let idx = (cy as usize) * (self.stride as usize) + (cx as usize);
         self.samples[idx]
     }
     #[inline]
-    pub(crate) fn row_run(&self, x: i32, y: i32, len: usize) -> Option<&'a [S]> {
+    pub(crate) fn row_run(&self, x: i32, y: i32, len: usize) -> Option<&'a [u8]> {
         if x < 0 || y < 0 || y >= self.height || (x as usize) + len > self.width as usize {
             return None;
         }
@@ -67,14 +66,14 @@ impl<'a, S: Sample> ReferenceVop<'a, S> {
             && (y as usize) + h <= self.height as usize
     }
 }
-pub fn fetch_clamped_sample<S: Sample>(
-    vop: &ReferenceVop<'_, S>,
+pub fn fetch_clamped_sample(
+    vop: &ReferenceVop<'_>,
     int_x: i32,
     int_y: i32,
     half_x: bool,
     half_y: bool,
     rounding_control: u8,
-) -> S {
+) -> u8 {
     let a = vop.fetch_clamped(int_x, int_y);
     let b = if half_x {
         vop.fetch_clamped(int_x + 1, int_y)
@@ -94,14 +93,14 @@ pub fn fetch_clamped_sample<S: Sample>(
     let rc = u32::from(rounding_control & 1);
     match (half_x, half_y) {
         (false, false) => a,
-        (true, false) => S::average2(a, b, rc),
-        (false, true) => S::average2(a, c, rc),
-        (true, true) => S::average4(a, b, c, d, rc),
+        (true, false) => super::sample::average2(a, b, rc),
+        (false, true) => super::sample::average2(a, c, rc),
+        (true, true) => super::sample::average4(a, b, c, d, rc),
     }
 }
 
-pub fn interpolate_block<S: Sample>(
-    vop: &ReferenceVop<'_, S>,
+pub fn interpolate_block(
+    vop: &ReferenceVop<'_>,
     mv_x: i32,
     mv_y: i32,
     origin_x: i32,
@@ -109,8 +108,8 @@ pub fn interpolate_block<S: Sample>(
     block_w: usize,
     block_h: usize,
     vop_rounding_type: u8,
-) -> Vec<S> {
-    let mut out = vec![S::ZERO; block_w * block_h];
+) -> Vec<u8> {
+    let mut out = vec![0u8; block_w * block_h];
     interpolate_block_into(
         vop,
         mv_x,
@@ -125,8 +124,8 @@ pub fn interpolate_block<S: Sample>(
     out
 }
 
-pub fn interpolate_block_into<S: Sample>(
-    vop: &ReferenceVop<'_, S>,
+pub fn interpolate_block_into(
+    vop: &ReferenceVop<'_>,
     mv_x: i32,
     mv_y: i32,
     origin_x: i32,
@@ -134,7 +133,7 @@ pub fn interpolate_block_into<S: Sample>(
     block_w: usize,
     block_h: usize,
     vop_rounding_type: u8,
-    out: &mut [S],
+    out: &mut [u8],
 ) {
     assert!(
         out.len() >= block_w * block_h,
@@ -157,7 +156,7 @@ pub fn interpolate_block_into<S: Sample>(
                 (false, false) => dst.copy_from_slice(top),
                 (true, false) => {
                     for ((d, &a), &b) in dst.iter_mut().zip(top).zip(&top[1..]) {
-                        *d = S::average2(a, b, rc32);
+                        *d = super::sample::average2(a, b, rc32);
                     }
                 }
                 (false, true) => {
@@ -165,7 +164,7 @@ pub fn interpolate_block_into<S: Sample>(
                         .row_run(x0, y + 1, need_w)
                         .expect("row inside the plane");
                     for ((d, &a), &c) in dst.iter_mut().zip(top).zip(bot) {
-                        *d = S::average2(a, c, rc32);
+                        *d = super::sample::average2(a, c, rc32);
                     }
                 }
                 (true, true) => {
@@ -173,7 +172,7 @@ pub fn interpolate_block_into<S: Sample>(
                         .row_run(x0, y + 1, need_w)
                         .expect("row inside the plane");
                     for (i, d) in dst.iter_mut().enumerate() {
-                        *d = S::average4(top[i], top[i + 1], bot[i], bot[i + 1], rc32);
+                        *d = super::sample::average4(top[i], top[i + 1], bot[i], bot[i + 1], rc32);
                     }
                 }
             }

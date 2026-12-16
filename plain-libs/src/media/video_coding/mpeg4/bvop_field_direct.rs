@@ -1,7 +1,6 @@
 // Adapted from oxideav-mpeg4video 0.1.12 for decoding (see SOURCE.json).
 use crate::media::video_coding::mpeg4::interlaced_information::FieldReference;
 use crate::media::video_coding::mpeg4::motion::MotionVector;
-use crate::media::video_coding::mpeg4::sample::Sample;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColocatedFutureField {
     pub mv: MotionVector,
@@ -84,11 +83,11 @@ pub fn interlaced_direct_mvs(
     }
 }
 
-pub fn interlaced_direct_prediction<S: Sample>(
+pub fn interlaced_direct_prediction(
     mvs: InterlacedDirectMvs,
     forward_top_ref: FieldReference,
     forward_bottom_ref: FieldReference,
-    references: &crate::media::video_coding::mpeg4::bvop_field_motion::BVopFieldReferences<'_, S>,
+    references: &crate::media::video_coding::mpeg4::bvop_field_motion::BVopFieldReferences<'_>,
     mb_x: i32,
     mb_y: i32,
     rounding_type: u8,
@@ -102,14 +101,25 @@ pub fn interlaced_direct_prediction<S: Sample>(
     use crate::media::video_coding::mpeg4::reconstruct::{
         MACROBLOCK_CHROMA_SIDE, MACROBLOCK_LUMA_SIDE,
     };
-    let compensate =
-        |luma: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
-         cb: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
-         cr: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
-         mvs: FieldMotionVectors,
-         top_ref: bool,
-         bottom_ref: bool| match sample_mode {
-            FieldSampleMode::HalfSample => field_motion_compensate_one_reference(
+    let compensate = |luma: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
+                      cb: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
+                      cr: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
+                      mvs: FieldMotionVectors,
+                      top_ref: bool,
+                      bottom_ref: bool| match sample_mode {
+        FieldSampleMode::HalfSample => field_motion_compensate_one_reference(
+            luma,
+            cb,
+            cr,
+            mvs,
+            top_ref,
+            bottom_ref,
+            mb_x,
+            mb_y,
+            rounding_type,
+        ),
+        FieldSampleMode::QuarterSample { bits_per_pixel } => {
+            field_motion_compensate_one_reference_qpel(
                 luma,
                 cb,
                 cr,
@@ -119,22 +129,10 @@ pub fn interlaced_direct_prediction<S: Sample>(
                 mb_x,
                 mb_y,
                 rounding_type,
-            ),
-            FieldSampleMode::QuarterSample { bits_per_pixel } => {
-                field_motion_compensate_one_reference_qpel(
-                    luma,
-                    cb,
-                    cr,
-                    mvs,
-                    top_ref,
-                    bottom_ref,
-                    mb_x,
-                    mb_y,
-                    rounding_type,
-                    bits_per_pixel,
-                )
-            }
-        };
+                bits_per_pixel,
+            )
+        }
+    };
     let fwd = compensate(
         references.forward_luma,
         references.forward_cb,

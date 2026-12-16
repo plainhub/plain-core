@@ -17,7 +17,7 @@
     "revision": "8367c15b37672d3c664f3578af2038aee9da317e",
     "repository": "https://github.com/ml-rust/h264r",
     "license": "Apache-2.0",
-    "changes": "High profile I/P encoding only, no threading, SIMD, B slices, CAVLC or lookahead"
+    "changes": "Fixed High Profile I/P encoding with CABAC, 8-bit I420 and one length-prefixed NAL per sample"
   },
   {
     "name": "h264r-encoder",
@@ -27,7 +27,7 @@
     "revision": "8367c15b37672d3c664f3578af2038aee9da317e",
     "repository": "https://github.com/ml-rust/h264r",
     "license": "Apache-2.0",
-    "changes": "High profile I/P encoding only, no threading, SIMD, B slices, CAVLC or lookahead"
+    "changes": "Fixed High Profile I/P encoding with CABAC, 8-bit I420 and one length-prefixed NAL per sample"
   },
   {
     "name": "amr-nb",
@@ -37,7 +37,7 @@
     "revision": "0c4927a874685ea37a39c50f17dc5228514a0c37",
     "repository": "https://github.com/jj2218/amr-rs",
     "license": "Apache-2.0",
-    "changes": "Sequential frame decoding only, without registry, encoder or platform dispatch"
+    "changes": "Sequential AMR decode only with shared RFC 4867 parsing in speech.rs"
   },
   {
     "name": "amr-wb",
@@ -47,7 +47,7 @@
     "revision": "1434eb17aa5c1aeb7574f3ab190812215458e6b3",
     "repository": "https://github.com/jj2218/amr-rs",
     "license": "Apache-2.0",
-    "changes": "Sequential frame decoding only, without registry, encoder or platform dispatch"
+    "changes": "Sequential AMR decode only with shared RFC 4867 parsing in speech.rs"
   },
   {
     "name": "oxideav-mpeg4video",
@@ -57,7 +57,7 @@
     "revision": "a45209db6ed403bf24e0ee6d86c20df18f476896",
     "repository": "https://github.com/OxideAV/oxideav-mpeg4video",
     "license": "MIT",
-    "changes": "Sequential frame decoding only, without registry, encoder or platform dispatch"
+    "changes": "8-bit MPEG-4 Visual and short-header decode only, without the unused low-latency sprite parser"
   },
   {
     "name": "oxideav-aac",

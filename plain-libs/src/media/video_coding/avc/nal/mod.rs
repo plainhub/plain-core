@@ -1,6 +1,4 @@
 // Adapted from h264r-common 0.2.0 for in-process video conversion (see SOURCE.json).
-pub mod annexb;
-pub mod avcc;
 use crate::media::video_coding::avc::bits::insert_emulation_prevention;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -10,7 +10,6 @@ use crate::media::video_coding::mpeg4::motion::MotionVector;
 use crate::media::video_coding::mpeg4::reconstruct::{
     InterPredictionMacroblock, MACROBLOCK_CHROMA_SIDE, MACROBLOCK_LUMA_SIDE,
 };
-use crate::media::video_coding::mpeg4::sample::Sample;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldMvDeltas {
     pub top: MotionVector,
@@ -25,13 +24,13 @@ pub struct FieldReferenceFlags {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct BVopFieldReferences<'a, S: Sample = u8> {
-    pub forward_luma: &'a ReferenceVop<'a, S>,
-    pub forward_cb: &'a ReferenceVop<'a, S>,
-    pub forward_cr: &'a ReferenceVop<'a, S>,
-    pub backward_luma: &'a ReferenceVop<'a, S>,
-    pub backward_cb: &'a ReferenceVop<'a, S>,
-    pub backward_cr: &'a ReferenceVop<'a, S>,
+pub struct BVopFieldReferences<'a> {
+    pub forward_luma: &'a ReferenceVop<'a>,
+    pub forward_cb: &'a ReferenceVop<'a>,
+    pub forward_cr: &'a ReferenceVop<'a>,
+    pub backward_luma: &'a ReferenceVop<'a>,
+    pub backward_cb: &'a ReferenceVop<'a>,
+    pub backward_cr: &'a ReferenceVop<'a>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldSampleMode {
@@ -57,10 +56,10 @@ fn average_into(
     out
 }
 
-fn compensate_one<S: Sample>(
-    luma_ref: &ReferenceVop<'_, S>,
-    cb_ref: &ReferenceVop<'_, S>,
-    cr_ref: &ReferenceVop<'_, S>,
+fn compensate_one(
+    luma_ref: &ReferenceVop<'_>,
+    cb_ref: &ReferenceVop<'_>,
+    cr_ref: &ReferenceVop<'_>,
     mvs: FieldMotionVectors,
     top_field_ref: FieldReference,
     bottom_field_ref: FieldReference,
@@ -98,10 +97,10 @@ fn compensate_one<S: Sample>(
     }
 }
 
-pub fn field_forward_prediction<S: Sample>(
+pub fn field_forward_prediction(
     bank: &mut FieldPmvBank,
     deltas: FieldMvDeltas,
-    references: &BVopFieldReferences<'_, S>,
+    references: &BVopFieldReferences<'_>,
     refs: FieldReferenceFlags,
     mb_x: i32,
     mb_y: i32,
@@ -123,10 +122,10 @@ pub fn field_forward_prediction<S: Sample>(
     )
 }
 
-pub fn field_backward_prediction<S: Sample>(
+pub fn field_backward_prediction(
     bank: &mut FieldPmvBank,
     deltas: FieldMvDeltas,
-    references: &BVopFieldReferences<'_, S>,
+    references: &BVopFieldReferences<'_>,
     refs: FieldReferenceFlags,
     mb_x: i32,
     mb_y: i32,
@@ -148,10 +147,10 @@ pub fn field_backward_prediction<S: Sample>(
     )
 }
 
-pub fn field_bidirectional_prediction<S: Sample>(
+pub fn field_bidirectional_prediction(
     bank: &mut FieldPmvBank,
     mvd: [MotionVector; 4],
-    references: &BVopFieldReferences<'_, S>,
+    references: &BVopFieldReferences<'_>,
     refs: FieldReferenceFlags,
     mb_x: i32,
     mb_y: i32,

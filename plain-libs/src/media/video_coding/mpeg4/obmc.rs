@@ -83,33 +83,18 @@ impl ObmcNeighbourhood {
         }
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ObmcConfig {
-    pub enabled: bool,
-}
-impl ObmcConfig {
-    pub const fn enabled() -> Self {
-        Self { enabled: true }
-    }
-}
-pub fn obmc_predict_block<P, S>(
+pub fn obmc_predict_block<S>(
     current_mv: ObmcMv,
     neighbours: ObmcNeighbourhood,
-    cfg: ObmcConfig,
     mut sample: S,
-) -> [[P; 8]; 8]
+) -> [[u8; 8]; 8]
 where
-    P: crate::media::video_coding::mpeg4::sample::Sample,
-    S: FnMut(ObmcMv, usize, usize) -> P,
+    S: FnMut(ObmcMv, usize, usize) -> u8,
 {
-    let mut block = [[P::ZERO; 8]; 8];
+    let mut block = [[0u8; 8]; 8];
     for j in 0..8 {
         for i in 0..8 {
             let q = sample(current_mv, i, j);
-            if !cfg.enabled {
-                block[j][i] = q;
-                continue;
-            }
             let mv1 = neighbours.mv1_at(j, current_mv);
             let mv2 = neighbours.mv2_at(i, current_mv);
             let r = sample(mv1, i, j);
@@ -117,11 +102,8 @@ where
             let h0 = OBMC_H0[j][i] as u32;
             let h1 = OBMC_H1[j][i] as u32;
             let h2 = OBMC_H2[j][i] as u32;
-            let weighted = (q.working() as u32) * h0
-                + (r.working() as u32) * h1
-                + (s.working() as u32) * h2
-                + 4;
-            block[j][i] = P::narrow((weighted / 8) as i32);
+            let weighted = (q as u32) * h0 + (r as u32) * h1 + (s as u32) * h2 + 4;
+            block[j][i] = (weighted / 8) as u8;
         }
     }
     block

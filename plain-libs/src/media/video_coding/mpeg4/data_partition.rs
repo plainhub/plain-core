@@ -113,12 +113,10 @@ fn at_motion_marker(br: &BitReader<'_>) -> bool {
 fn decode_intra_dc_six(br: &mut BitReader<'_>) -> Result<[i32; 6], DataPartitionError> {
     let mut dc = [0i32; 6];
     for slot in dc.iter_mut().take(4) {
-        let d = decode_intra_dc(br, DcComponent::Luminance)?;
-        *slot = d.differential;
+        *slot = decode_intra_dc(br, DcComponent::Luminance)?;
     }
     for slot in dc.iter_mut().skip(4) {
-        let d = decode_intra_dc(br, DcComponent::Chrominance)?;
-        *slot = d.differential;
+        *slot = decode_intra_dc(br, DcComponent::Chrominance)?;
     }
     Ok(dc)
 }

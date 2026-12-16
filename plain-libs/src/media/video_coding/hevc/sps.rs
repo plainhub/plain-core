@@ -493,7 +493,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, DecodeError> {
         ));
     }
     r.read_bit()?;
-    let ptl = parse_profile_tier_level(&mut r, sps_max_sub_layers_minus1)?;
+    let profile_idc = parse_profile_tier_level(&mut r, sps_max_sub_layers_minus1)?;
     let sps_seq_parameter_set_id = r.read_ue()?;
     let chroma_format_idc = r.read_ue()?;
     if chroma_format_idc > 3 {
@@ -724,7 +724,7 @@ pub fn parse_sps(rbsp: &[u8]) -> Result<Sps, DecodeError> {
     let strong_intra_smoothing_enabled_flag = r.read_bit()? == 1;
     let range = match parse_vui_and_extensions(&mut r, sps_max_sub_layers_minus1) {
         Ok(range) => range,
-        Err(_) if ptl.general_profile_idc <= 3 => SpsRangeExtension::default(),
+        Err(_) if profile_idc <= 3 => SpsRangeExtension::default(),
         Err(e @ DecodeError::Unsupported(_)) => return Err(e),
         Err(_) => {
             return Err(DecodeError::Unsupported(

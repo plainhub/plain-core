@@ -8,7 +8,17 @@ mod gains;
 mod lpc;
 mod math;
 mod post;
-pub mod rfc4867;
 mod tables;
-pub use cnst::{Mode, SID_BITS};
-pub use decoder::{Decoder, MAX_SERIAL_SIZE, RxFrameType};
+pub use cnst::Mode;
+pub use decoder::Decoder;
+
+pub(super) static ORDER: [&[i16]; 8] = [
+    &tables::REORDERBITS_MR475,
+    &tables::REORDERBITS_MR515,
+    &tables::REORDERBITS_MR59,
+    &tables::REORDERBITS_MR67,
+    &tables::REORDERBITS_MR74,
+    &tables::REORDERBITS_MR795,
+    &tables::REORDERBITS_MR102,
+    &tables::REORDERBITS_MR122,
+];

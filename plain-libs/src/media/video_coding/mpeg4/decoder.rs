@@ -91,7 +91,6 @@ impl From<FrameDecodeError> for StreamDecodeError {
 }
 #[derive(Debug, Default)]
 pub struct Mpeg4VideoDecoder {
-    profile_level: u8,
     vol: Option<VolHeader>,
     sequence: SequenceDecoder,
     anchor_motion: Option<Vec<AnchorMbMotion>>,
@@ -177,11 +176,11 @@ impl Mpeg4VideoDecoder {
         let code = u32::from_be_bytes([unit[0], unit[1], unit[2], unit[3]]);
         match code {
             VISUAL_OBJECT_SEQUENCE_START_CODE => {
-                self.profile_level = parse_visual_object_sequence_header(unit)?;
+                parse_visual_object_sequence_header(unit)?;
             }
             VISUAL_OBJECT_SEQUENCE_END_CODE => {}
             VISUAL_OBJECT_START_CODE => {
-                let _ = parse_visual_object_header(unit)?;
+                parse_visual_object_header(unit)?;
             }
             VIDEO_OBJECT_START_CODE_MIN..=VIDEO_OBJECT_START_CODE_MAX => {
                 self.video_object_id = (code - VIDEO_OBJECT_START_CODE_MIN) as u8;
@@ -195,7 +194,7 @@ impl Mpeg4VideoDecoder {
                     return Err(StreamDecodeError::InvalidPicture);
                 }
                 self.layer = Some((self.video_object_id, layer_id));
-                let vol = parse_video_object_layer(unit, self.profile_level)?;
+                let vol = parse_video_object_layer(unit)?;
                 if vol.width == 0
                     || vol.height == 0
                     || u32::from(vol.width) * u32::from(vol.height) > 4096 * 2160
@@ -205,7 +204,6 @@ impl Mpeg4VideoDecoder {
                             || g.height == 0
                             || u32::from(g.width) * u32::from(g.height) > 4096 * 2160
                     })
-                    || vol.video_object_layer_shape != 0
                 {
                     return Err(StreamDecodeError::InvalidPicture);
                 }
@@ -297,12 +295,7 @@ impl Mpeg4VideoDecoder {
                 } else {
                     decode_i_vop_macroblocks(&mut br, &vol, &vop)?
                 };
-                out.extend(self.sequence.push_i_vop_depth(
-                    mb_width,
-                    mb_height,
-                    &mbs,
-                    u32::from(vol.bits_per_pixel),
-                )?);
+                out.extend(self.sequence.push_i_vop(mb_width, mb_height, &mbs)?);
                 self.anchor_motion = None;
             }
             VopCodingType::P => {

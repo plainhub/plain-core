@@ -1,12 +1,5 @@
 // Adapted from oxideav-mpeg4video 0.1.12 for decoding (see SOURCE.json).
 pub const RVLC_THRESHOLD: i64 = 90;
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RvlcStrategy {
-    Strategy1,
-    Strategy2,
-    Strategy3,
-    Strategy4,
-}
 #[derive(Debug, Clone)]
 pub struct RvlcArbitrationInput {
     pub total_mbs: usize,
@@ -20,7 +13,6 @@ pub struct RvlcArbitrationInput {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RvlcArbitration {
-    pub strategy: RvlcStrategy,
     pub keep_front: usize,
     pub keep_back: usize,
 }
@@ -48,24 +40,17 @@ impl RvlcArbitration {
         let n2 = input.backward_complete_mbs;
         let bits_overlap = l1 + l2 >= l;
         let mbs_overlap = n1 + n2 >= n;
-        let (strategy, raw_front, raw_back) = match (bits_overlap, mbs_overlap) {
+        let (raw_front, raw_back) = match (bits_overlap, mbs_overlap) {
             (false, false) => (
-                RvlcStrategy::Strategy1,
                 input.f_mb(l1 - RVLC_THRESHOLD) as i64,
                 input.b_mb(l2 - RVLC_THRESHOLD) as i64,
             ),
-            (false, true) => (
-                RvlcStrategy::Strategy2,
-                n as i64 - n2 as i64 - 1,
-                n as i64 - n1 as i64 - 1,
-            ),
+            (false, true) => (n as i64 - n2 as i64 - 1, n as i64 - n1 as i64 - 1),
             (true, false) => (
-                RvlcStrategy::Strategy3,
                 n as i64 - input.b_mb(l2) as i64,
                 n as i64 - input.f_mb(l1) as i64,
             ),
             (true, true) => (
-                RvlcStrategy::Strategy4,
                 (n as i64 - input.b_mb(l2) as i64).min(n as i64 - n2 as i64 - 1),
                 (n as i64 - input.f_mb(l1) as i64).min(n as i64 - n1 as i64 - 1),
             ),
@@ -77,7 +62,6 @@ impl RvlcArbitration {
             keep_front = n_i - keep_back;
         }
         RvlcArbitration {
-            strategy,
             keep_front: keep_front as usize,
             keep_back: keep_back as usize,
         }

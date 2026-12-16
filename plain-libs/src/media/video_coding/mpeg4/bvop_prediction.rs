@@ -2,7 +2,6 @@
 use crate::media::video_coding::mpeg4::half_sample::{ReferenceVop, interpolate_block_into};
 use crate::media::video_coding::mpeg4::motion::MotionVector;
 use crate::media::video_coding::mpeg4::quarter_sample::interpolate_block_qpel_into_any;
-use crate::media::video_coding::mpeg4::sample::Sample;
 pub const SUB_BLOCK_SIDE: usize = 8;
 pub const MB_SUB_BLOCKS: usize = 4;
 pub const MB_LUMA_SIDE: usize = 16;
@@ -24,7 +23,7 @@ pub struct BVopMvPair {
     pub forward: MotionVector,
     pub backward: MotionVector,
 }
-pub fn average_bidirectional_into<S: Sample>(a: &[S], b: &[S], out: &mut [S]) {
+pub fn average_bidirectional_into(a: &[u8], b: &[u8], out: &mut [u8]) {
     assert!(
         a.len() == b.len(),
         "average_bidirectional_into: a.len() ({}) != b.len() ({})",
@@ -38,18 +37,19 @@ pub fn average_bidirectional_into<S: Sample>(a: &[S], b: &[S], out: &mut [S]) {
         a.len(),
     );
     for (k, slot) in out.iter_mut().enumerate().take(a.len()) {
-        *slot = S::average2(a[k], b[k], 0);
+        *slot = super::sample::average2(a[k], b[k], 0);
     }
 }
 
-fn interpolate_sub_block<S: Sample>(
-    reference: &ReferenceVop<'_, S>,
+fn interpolate_luma(
+    side: usize,
+    reference: &ReferenceVop<'_>,
     mv: MotionVector,
     origin_x: i32,
     origin_y: i32,
     mode: BVopSampleMode,
     vop_rounding_type: u8,
-    out: &mut [S],
+    out: &mut [u8],
 ) {
     match mode {
         BVopSampleMode::HalfPel => {
@@ -59,8 +59,8 @@ fn interpolate_sub_block<S: Sample>(
                 mv.y,
                 origin_x,
                 origin_y,
-                SUB_BLOCK_SIDE,
-                SUB_BLOCK_SIDE,
+                side,
+                side,
                 vop_rounding_type,
                 out,
             );
@@ -72,8 +72,8 @@ fn interpolate_sub_block<S: Sample>(
                 mv.y,
                 origin_x,
                 origin_y,
-                SUB_BLOCK_SIDE,
-                SUB_BLOCK_SIDE,
+                side,
+                side,
                 vop_rounding_type,
                 bits_per_pixel,
                 out,
@@ -87,7 +87,7 @@ pub const SUB_BLOCK_OFFSETS: [(i32, i32); MB_SUB_BLOCKS] = [
     (0, SUB_BLOCK_SIDE as i32),                     // i = 2 — bottom-left
     (SUB_BLOCK_SIDE as i32, SUB_BLOCK_SIDE as i32), // i = 3 — bottom-right
 ];
-fn place_sub_block<S: Sample>(sub: &[S], sub_block_index: usize, mb_buf: &mut [S]) {
+fn place_sub_block(sub: &[u8], sub_block_index: usize, mb_buf: &mut [u8]) {
     let (dx, dy) = SUB_BLOCK_OFFSETS[sub_block_index];
     let dx = dx as usize;
     let dy = dy as usize;
@@ -98,16 +98,16 @@ fn place_sub_block<S: Sample>(sub: &[S], sub_block_index: usize, mb_buf: &mut [S
     }
 }
 
-pub fn generate_b_vop_luma_prediction_into<S: Sample>(
-    forward_ref: &ReferenceVop<'_, S>,
-    backward_ref: &ReferenceVop<'_, S>,
+pub fn generate_b_vop_luma_prediction_into(
+    forward_ref: &ReferenceVop<'_>,
+    backward_ref: &ReferenceVop<'_>,
     mvs: &[BVopMvPair; MB_SUB_BLOCKS],
     mb_origin_x: i32,
     mb_origin_y: i32,
     vop_rounding_type: u8,
     mode: BVopSampleMode,
     prediction_mode: BVopPredictionMode,
-    out: &mut [S],
+    out: &mut [u8],
 ) {
     assert!(
         out.len() >= MB_LUMA_PIXELS,
@@ -117,7 +117,8 @@ pub fn generate_b_vop_luma_prediction_into<S: Sample>(
     );
     match prediction_mode {
         BVopPredictionMode::ForwardOnly => {
-            interpolate_mb_block(
+            interpolate_luma(
+                MB_LUMA_SIDE,
                 forward_ref,
                 mvs[0].forward,
                 mb_origin_x,
@@ -128,7 +129,8 @@ pub fn generate_b_vop_luma_prediction_into<S: Sample>(
             );
         }
         BVopPredictionMode::BackwardOnly => {
-            interpolate_mb_block(
+            interpolate_luma(
+                MB_LUMA_SIDE,
                 backward_ref,
                 mvs[0].backward,
                 mb_origin_x,
@@ -139,9 +141,10 @@ pub fn generate_b_vop_luma_prediction_into<S: Sample>(
             );
         }
         BVopPredictionMode::Bidirectional => {
-            let mut buf_f = [S::ZERO; MB_LUMA_PIXELS];
-            let mut buf_b = [S::ZERO; MB_LUMA_PIXELS];
-            interpolate_mb_block(
+            let mut buf_f = [0u8; MB_LUMA_PIXELS];
+            let mut buf_b = [0u8; MB_LUMA_PIXELS];
+            interpolate_luma(
+                MB_LUMA_SIDE,
                 forward_ref,
                 mvs[0].forward,
                 mb_origin_x,
@@ -150,7 +153,8 @@ pub fn generate_b_vop_luma_prediction_into<S: Sample>(
                 vop_rounding_type,
                 &mut buf_f,
             );
-            interpolate_mb_block(
+            interpolate_luma(
+                MB_LUMA_SIDE,
                 backward_ref,
                 mvs[0].backward,
                 mb_origin_x,
@@ -162,14 +166,15 @@ pub fn generate_b_vop_luma_prediction_into<S: Sample>(
             average_bidirectional_into(&buf_f, &buf_b, &mut out[..MB_LUMA_PIXELS]);
         }
         BVopPredictionMode::Direct => {
-            let mut sub_buf_f = [S::ZERO; SUB_BLOCK_SIDE * SUB_BLOCK_SIDE];
-            let mut sub_buf_b = [S::ZERO; SUB_BLOCK_SIDE * SUB_BLOCK_SIDE];
-            let mut sub_buf_avg = [S::ZERO; SUB_BLOCK_SIDE * SUB_BLOCK_SIDE];
+            let mut sub_buf_f = [0u8; SUB_BLOCK_SIDE * SUB_BLOCK_SIDE];
+            let mut sub_buf_b = [0u8; SUB_BLOCK_SIDE * SUB_BLOCK_SIDE];
+            let mut sub_buf_avg = [0u8; SUB_BLOCK_SIDE * SUB_BLOCK_SIDE];
             for (i, &(dx, dy)) in SUB_BLOCK_OFFSETS.iter().enumerate() {
                 let origin_x = mb_origin_x + dx;
                 let origin_y = mb_origin_y + dy;
                 let pair = mvs[i];
-                interpolate_sub_block(
+                interpolate_luma(
+                    SUB_BLOCK_SIDE,
                     forward_ref,
                     pair.forward,
                     origin_x,
@@ -178,7 +183,8 @@ pub fn generate_b_vop_luma_prediction_into<S: Sample>(
                     vop_rounding_type,
                     &mut sub_buf_f,
                 );
-                interpolate_sub_block(
+                interpolate_luma(
+                    SUB_BLOCK_SIDE,
                     backward_ref,
                     pair.backward,
                     origin_x,
@@ -194,57 +200,17 @@ pub fn generate_b_vop_luma_prediction_into<S: Sample>(
     }
 }
 
-fn interpolate_mb_block<S: Sample>(
-    reference: &ReferenceVop<'_, S>,
-    mv: MotionVector,
-    origin_x: i32,
-    origin_y: i32,
-    mode: BVopSampleMode,
-    vop_rounding_type: u8,
-    out: &mut [S],
-) {
-    match mode {
-        BVopSampleMode::HalfPel => {
-            interpolate_block_into(
-                reference,
-                mv.x,
-                mv.y,
-                origin_x,
-                origin_y,
-                MB_LUMA_SIDE,
-                MB_LUMA_SIDE,
-                vop_rounding_type,
-                out,
-            );
-        }
-        BVopSampleMode::QuarterPel { bits_per_pixel } => {
-            interpolate_block_qpel_into_any(
-                reference,
-                mv.x,
-                mv.y,
-                origin_x,
-                origin_y,
-                MB_LUMA_SIDE,
-                MB_LUMA_SIDE,
-                vop_rounding_type,
-                bits_per_pixel,
-                out,
-            );
-        }
-    }
-}
-
-pub fn generate_b_vop_luma_prediction<S: Sample>(
-    forward_ref: &ReferenceVop<'_, S>,
-    backward_ref: &ReferenceVop<'_, S>,
+pub fn generate_b_vop_luma_prediction(
+    forward_ref: &ReferenceVop<'_>,
+    backward_ref: &ReferenceVop<'_>,
     mvs: &[BVopMvPair; MB_SUB_BLOCKS],
     mb_origin_x: i32,
     mb_origin_y: i32,
     vop_rounding_type: u8,
     mode: BVopSampleMode,
     prediction_mode: BVopPredictionMode,
-) -> Vec<S> {
-    let mut out = vec![S::ZERO; MB_LUMA_PIXELS];
+) -> Vec<u8> {
+    let mut out = vec![0u8; MB_LUMA_PIXELS];
     generate_b_vop_luma_prediction_into(
         forward_ref,
         backward_ref,
@@ -261,16 +227,16 @@ pub fn generate_b_vop_luma_prediction<S: Sample>(
 pub const CHROMA_BLOCK_SIDE: usize = 8;
 pub const CHROMA_BLOCK_PIXELS: usize = CHROMA_BLOCK_SIDE * CHROMA_BLOCK_SIDE;
 
-pub fn generate_b_vop_chroma_prediction_into<S: Sample>(
-    forward_chroma_ref: &ReferenceVop<'_, S>,
-    backward_chroma_ref: &ReferenceVop<'_, S>,
+pub fn generate_b_vop_chroma_prediction_into(
+    forward_chroma_ref: &ReferenceVop<'_>,
+    backward_chroma_ref: &ReferenceVop<'_>,
     forward_chroma_mv: MotionVector,
     backward_chroma_mv: MotionVector,
     chroma_mb_origin_x: i32,
     chroma_mb_origin_y: i32,
     vop_rounding_type: u8,
     prediction_mode: BVopPredictionMode,
-    out: &mut [S],
+    out: &mut [u8],
 ) {
     assert!(
         out.len() >= CHROMA_BLOCK_PIXELS,
@@ -278,8 +244,8 @@ pub fn generate_b_vop_chroma_prediction_into<S: Sample>(
         out.len(),
         CHROMA_BLOCK_PIXELS,
     );
-    let mut buf_f = [S::ZERO; CHROMA_BLOCK_PIXELS];
-    let mut buf_b = [S::ZERO; CHROMA_BLOCK_PIXELS];
+    let mut buf_f = [0u8; CHROMA_BLOCK_PIXELS];
+    let mut buf_b = [0u8; CHROMA_BLOCK_PIXELS];
     match prediction_mode {
         BVopPredictionMode::ForwardOnly => {
             interpolate_block_into(
@@ -335,17 +301,17 @@ pub fn generate_b_vop_chroma_prediction_into<S: Sample>(
     }
 }
 
-pub fn generate_b_vop_chroma_prediction<S: Sample>(
-    forward_chroma_ref: &ReferenceVop<'_, S>,
-    backward_chroma_ref: &ReferenceVop<'_, S>,
+pub fn generate_b_vop_chroma_prediction(
+    forward_chroma_ref: &ReferenceVop<'_>,
+    backward_chroma_ref: &ReferenceVop<'_>,
     forward_chroma_mv: MotionVector,
     backward_chroma_mv: MotionVector,
     chroma_mb_origin_x: i32,
     chroma_mb_origin_y: i32,
     vop_rounding_type: u8,
     prediction_mode: BVopPredictionMode,
-) -> Vec<S> {
-    let mut out = vec![S::ZERO; CHROMA_BLOCK_PIXELS];
+) -> Vec<u8> {
+    let mut out = vec![0u8; CHROMA_BLOCK_PIXELS];
     generate_b_vop_chroma_prediction_into(
         forward_chroma_ref,
         backward_chroma_ref,
@@ -360,13 +326,13 @@ pub fn generate_b_vop_chroma_prediction<S: Sample>(
     out
 }
 
-pub fn predict_b_vop_macroblock<S: Sample>(
-    forward_ref: &ReferenceVop<'_, S>,
-    backward_ref: &ReferenceVop<'_, S>,
-    forward_cb_ref: &ReferenceVop<'_, S>,
-    backward_cb_ref: &ReferenceVop<'_, S>,
-    forward_cr_ref: &ReferenceVop<'_, S>,
-    backward_cr_ref: &ReferenceVop<'_, S>,
+pub fn predict_b_vop_macroblock(
+    forward_ref: &ReferenceVop<'_>,
+    backward_ref: &ReferenceVop<'_>,
+    forward_cb_ref: &ReferenceVop<'_>,
+    backward_cb_ref: &ReferenceVop<'_>,
+    forward_cr_ref: &ReferenceVop<'_>,
+    backward_cr_ref: &ReferenceVop<'_>,
     mvs: &[BVopMvPair; MB_SUB_BLOCKS],
     forward_chroma_mv: MotionVector,
     backward_chroma_mv: MotionVector,
@@ -414,25 +380,25 @@ pub fn predict_b_vop_macroblock<S: Sample>(
     let mut out = InterPredictionMacroblock::zero();
     for y in 0..MACROBLOCK_LUMA_SIDE {
         for x in 0..MACROBLOCK_LUMA_SIDE {
-            out.luma[y][x] = luma_flat[y * MACROBLOCK_LUMA_SIDE + x].working();
+            out.luma[y][x] = i32::from(luma_flat[y * MACROBLOCK_LUMA_SIDE + x]);
         }
     }
     for y in 0..MACROBLOCK_CHROMA_SIDE {
         for x in 0..MACROBLOCK_CHROMA_SIDE {
-            out.cb[y][x] = cb_flat[y * MACROBLOCK_CHROMA_SIDE + x].working();
-            out.cr[y][x] = cr_flat[y * MACROBLOCK_CHROMA_SIDE + x].working();
+            out.cb[y][x] = i32::from(cb_flat[y * MACROBLOCK_CHROMA_SIDE + x]);
+            out.cr[y][x] = i32::from(cr_flat[y * MACROBLOCK_CHROMA_SIDE + x]);
         }
     }
     out
 }
 
-pub fn reconstruct_b_vop_macroblock<S: Sample>(
-    forward_ref: &ReferenceVop<'_, S>,
-    backward_ref: &ReferenceVop<'_, S>,
-    forward_cb_ref: &ReferenceVop<'_, S>,
-    backward_cb_ref: &ReferenceVop<'_, S>,
-    forward_cr_ref: &ReferenceVop<'_, S>,
-    backward_cr_ref: &ReferenceVop<'_, S>,
+pub fn reconstruct_b_vop_macroblock(
+    forward_ref: &ReferenceVop<'_>,
+    backward_ref: &ReferenceVop<'_>,
+    forward_cb_ref: &ReferenceVop<'_>,
+    backward_cb_ref: &ReferenceVop<'_>,
+    forward_cr_ref: &ReferenceVop<'_>,
+    backward_cr_ref: &ReferenceVop<'_>,
     mvs: &[BVopMvPair; MB_SUB_BLOCKS],
     forward_chroma_mv: MotionVector,
     backward_chroma_mv: MotionVector,

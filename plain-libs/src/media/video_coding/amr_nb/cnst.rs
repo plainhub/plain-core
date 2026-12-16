@@ -30,7 +30,6 @@ impl Mode {
         Mode::MR122,
     ];
 }
-pub const SID_BITS: usize = 35;
 
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

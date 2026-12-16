@@ -85,10 +85,6 @@ impl SourceFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ShortHeaderPicture {
-    pub temporal_reference: u8,
-    pub split_screen: bool,
-    pub document_camera: bool,
-    pub freeze_release: bool,
     pub source_format: SourceFormat,
     pub coding_type: VopCodingType,
     pub quant: u8,
@@ -174,16 +170,14 @@ pub fn parse_short_header_picture(
     if br.read_bits(SHORT_MARKER_BITS)? != SHORT_VIDEO_START_MARKER {
         return Err(ShortHeaderError::MissingStartMarker);
     }
-    let temporal_reference = br.read_bits(8)? as u8;
+    br.skip_bits(8)?; // temporal_reference
     if !br.read_bool()? {
         return Err(ShortHeaderError::BadFixedBits("marker_bit"));
     }
     if br.read_bool()? {
         return Err(ShortHeaderError::BadFixedBits("zero_bit"));
     }
-    let split_screen = br.read_bool()?;
-    let document_camera = br.read_bool()?;
-    let freeze_release = br.read_bool()?;
+    br.skip_bits(3)?; // split_screen, document_camera and freeze_release
     let sf = br.read_bits(3)?;
     let source_format =
         SourceFormat::from_code(sf).ok_or(ShortHeaderError::ReservedSourceFormat(sf))?;
@@ -206,10 +200,6 @@ pub fn parse_short_header_picture(
         br.skip_bits(8)?;
     }
     Ok(ShortHeaderPicture {
-        temporal_reference,
-        split_screen,
-        document_camera,
-        freeze_release,
         source_format,
         coding_type,
         quant,

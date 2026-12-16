@@ -92,12 +92,6 @@ pub fn vop_mb_dimensions(vol: &VolHeader) -> (usize, usize) {
         (vol.height as usize).div_ceil(16),
     )
 }
-fn check_vol_supported(vol: &VolHeader) -> Result<(), VopDecodeError> {
-    if vol.video_object_layer_shape != 0 {
-        return Err(VopDecodeError::Unsupported("non-rectangular shape"));
-    }
-    Ok(())
-}
 fn check_combined_syntax(vol: &VolHeader) -> Result<(), VopDecodeError> {
     if vol.data_partitioned {
         return Err(VopDecodeError::Unsupported("data_partitioned"));
@@ -146,9 +140,8 @@ fn video_packet_context(vol: &VolHeader, vop: &VopHeader) -> VideoPacketContext 
         fcode_bwd: vop.fcode_bwd,
         quant_precision: vol.quant_precision,
         time_increment_resolution: vol.time_increment_resolution,
-        video_object_layer_shape: vol.video_object_layer_shape,
         resync_marker_disable: vol.resync_marker_disable,
-        newpred_enable: vol.newpred_enable,
+        newpred_enable: vol.newpred.is_some(),
         reduced_resolution_vop_enable: vol.reduced_resolution_vop_enable,
         sprite_gmc: matches!(vol.sprite_enable, SpriteEnable::Gmc),
         no_of_sprite_warping_points: vol.no_of_sprite_warping_points.unwrap_or(0),
@@ -239,7 +232,6 @@ pub fn decode_i_vop_macroblocks(
     vol: &VolHeader,
     vop: &VopHeader,
 ) -> Result<Vec<ReconstructedMacroblock>, VopDecodeError> {
-    check_vol_supported(vol)?;
     check_combined_syntax(vol)?;
     if !matches!(vop.coding_type, VopCodingType::I) {
         return Err(VopDecodeError::Unsupported("not an I-VOP"));
@@ -381,7 +373,6 @@ fn decode_inter_mb_partitioned(
     })
 }
 fn check_dp_supported(vol: &VolHeader) -> Result<(), VopDecodeError> {
-    check_vol_supported(vol)?;
     if !vol.data_partitioned {
         return Err(VopDecodeError::Unsupported("not a data_partitioned VOL"));
     }
@@ -926,7 +917,6 @@ pub fn decode_p_vop_macroblocks(
     vol: &VolHeader,
     vop: &VopHeader,
 ) -> Result<Vec<PVopMbContent>, VopDecodeError> {
-    check_vol_supported(vol)?;
     check_combined_syntax(vol)?;
     if vol.interlaced && !vol.obmc_disable {
         return Err(VopDecodeError::Unsupported("obmc + interlaced"));
@@ -1043,7 +1033,6 @@ pub fn decode_b_vop_macroblocks(
     trd: i32,
     anchor_motion: Option<&[PvopMbMotion]>,
 ) -> Result<Vec<BVopMbTexturedDecode>, VopDecodeError> {
-    check_vol_supported(vol)?;
     check_progressive(vol)?;
     if !matches!(vop.coding_type, VopCodingType::B) {
         return Err(VopDecodeError::Unsupported("not a B-VOP"));
@@ -1203,7 +1192,6 @@ pub fn decode_b_vop_interlaced_macroblocks(
     VopDecodeError,
 > {
     use crate::media::video_coding::mpeg4::bvop_mv::BVopInterlacedTexturedDecode;
-    check_vol_supported(vol)?;
     if !vol.interlaced {
         return Err(VopDecodeError::Unsupported("not an interlaced VOL"));
     }
@@ -1345,7 +1333,6 @@ pub fn decode_s_gmc_vop_macroblocks(
     vol: &VolHeader,
     vop: &VopHeader,
 ) -> Result<(Vec<SGmcMbContent>, WarpGeometry), VopDecodeError> {
-    check_vol_supported(vol)?;
     check_combined_syntax(vol)?;
     if !matches!(vop.coding_type, VopCodingType::S) {
         return Err(VopDecodeError::Unsupported("not an S-VOP"));

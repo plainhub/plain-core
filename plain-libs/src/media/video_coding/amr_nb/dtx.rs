@@ -10,16 +10,7 @@ const DTX_HANG_CONST: i16 = 7;
 const DTX_MAX_EMPTY_THRESH: i16 = 50;
 const DTX_ELAPSED_FRAMES_THRESH: i16 = 24 + 7 - 1;
 const PN_INITIAL_SEED: i32 = 0x7081_6958;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(i32)]
-pub enum RxFrameType {
-    SpeechGood = 0,
-    SpeechBad,
-    SidFirst,
-    SidUpdate,
-    SidBad,
-    NoData,
-}
+pub(crate) use super::super::speech::RxFrameType;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(i32)]
 pub(crate) enum DtxState {

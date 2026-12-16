@@ -165,7 +165,7 @@ pub fn decode_intra_block_full(
 ) -> Result<IntraBlockDecode, BlockAssemblyError> {
     let component = block_component(i);
     let intra_dc = if use_intra_dc_vlc {
-        Some(decode_intra_dc(br, component)?.differential)
+        Some(decode_intra_dc(br, component)?)
     } else {
         None
     };

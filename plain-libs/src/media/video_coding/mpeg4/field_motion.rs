@@ -5,7 +5,6 @@ use crate::media::video_coding::mpeg4::quarter_sample::interpolate_block_qpel_fi
 use crate::media::video_coding::mpeg4::reconstruct::{
     InterPredictionMacroblock, MACROBLOCK_CHROMA_SIDE, MACROBLOCK_LUMA_SIDE,
 };
-use crate::media::video_coding::mpeg4::sample::Sample;
 #[inline]
 pub const fn div2_round(x: i32) -> i32 {
     (x >> 1) | (x & 1)
@@ -44,10 +43,10 @@ pub fn reconstruct_field_motion_vectors_wrapped(
     FieldMotionVectors { top, bottom }
 }
 
-pub fn mc<S: Sample>(
-    pred: &mut [S],
+pub fn mc(
+    pred: &mut [u8],
     pred_stride: usize,
-    reference: &ReferenceVop<'_, S>,
+    reference: &ReferenceVop<'_>,
     x: i32,
     y: i32,
     width: usize,
@@ -65,7 +64,7 @@ pub fn mc<S: Sample>(
     let half_x = (dx_halfpel & 1) != 0;
     let half_y = (dy_halfpel & y_incr) != 0;
     let y_incr_u = y_incr as usize;
-    let fetch = |xr: i32, yr: i32| -> i32 { reference.fetch_clamped(xr, yr).working() };
+    let fetch = |xr: i32, yr: i32| -> i32 { i32::from(reference.fetch_clamped(xr, yr)) };
     let need_w = width + usize::from(half_x);
     let (x0, y_first) = (x + dx, y + dy + ref_y0);
     let rows = height.div_ceil(y_incr_u);
@@ -87,7 +86,7 @@ pub fn mc<S: Sample>(
                 (false, false) => dst.copy_from_slice(&top[..width]),
                 (false, true) => {
                     for ((d, &a), &b) in dst.iter_mut().zip(top).zip(&top[1..]) {
-                        *d = S::average2(a, b, rc32);
+                        *d = super::sample::average2(a, b, rc32);
                     }
                 }
                 (true, false) => {
@@ -95,7 +94,7 @@ pub fn mc<S: Sample>(
                         .row_run(x0, y_ref + y_incr, need_w)
                         .expect("row inside the plane");
                     for ((d, &a), &c) in dst.iter_mut().zip(top).zip(bot) {
-                        *d = S::average2(a, c, rc32);
+                        *d = super::sample::average2(a, c, rc32);
                     }
                 }
                 (true, true) => {
@@ -103,7 +102,7 @@ pub fn mc<S: Sample>(
                         .row_run(x0, y_ref + y_incr, need_w)
                         .expect("row inside the plane");
                     for (i, d) in dst.iter_mut().enumerate() {
-                        *d = S::average4(top[i], top[i + 1], bot[i], bot[i + 1], rc32);
+                        *d = super::sample::average4(top[i], top[i + 1], bot[i], bot[i + 1], rc32);
                     }
                 }
             }
@@ -130,16 +129,16 @@ pub fn mc<S: Sample>(
                 (false, false) => fetch(x_ref, y_ref),
             };
             let dst_row = iy + pred_y0;
-            pred[dst_row * pred_stride + ix] = S::narrow(value);
+            pred[dst_row * pred_stride + ix] = value as u8;
         }
         iy += y_incr_u;
     }
 }
 
-pub fn field_motion_compensate_one_reference<S: Sample>(
-    luma_ref: &ReferenceVop<'_, S>,
-    cb_ref: &ReferenceVop<'_, S>,
-    cr_ref: &ReferenceVop<'_, S>,
+pub fn field_motion_compensate_one_reference(
+    luma_ref: &ReferenceVop<'_>,
+    cb_ref: &ReferenceVop<'_>,
+    cr_ref: &ReferenceVop<'_>,
     mvs: FieldMotionVectors,
     top_field_ref: bool,
     bottom_field_ref: bool,
@@ -149,9 +148,9 @@ pub fn field_motion_compensate_one_reference<S: Sample>(
 ) -> InterPredictionMacroblock {
     let top_ref_y0 = top_field_ref as i32;
     let bot_ref_y0 = bottom_field_ref as i32;
-    let mut luma = [S::ZERO; MACROBLOCK_LUMA_SIDE * MACROBLOCK_LUMA_SIDE];
-    let mut cb = [S::ZERO; MACROBLOCK_CHROMA_SIDE * MACROBLOCK_CHROMA_SIDE];
-    let mut cr = [S::ZERO; MACROBLOCK_CHROMA_SIDE * MACROBLOCK_CHROMA_SIDE];
+    let mut luma = [0u8; MACROBLOCK_LUMA_SIDE * MACROBLOCK_LUMA_SIDE];
+    let mut cb = [0u8; MACROBLOCK_CHROMA_SIDE * MACROBLOCK_CHROMA_SIDE];
+    let mut cr = [0u8; MACROBLOCK_CHROMA_SIDE * MACROBLOCK_CHROMA_SIDE];
     mc(
         &mut luma,
         MACROBLOCK_LUMA_SIDE,
@@ -223,13 +222,13 @@ pub fn field_motion_compensate_one_reference<S: Sample>(
     let mut out = InterPredictionMacroblock::zero();
     for row in 0..MACROBLOCK_LUMA_SIDE {
         for col in 0..MACROBLOCK_LUMA_SIDE {
-            out.luma[row][col] = luma[row * MACROBLOCK_LUMA_SIDE + col].working();
+            out.luma[row][col] = i32::from(luma[row * MACROBLOCK_LUMA_SIDE + col]);
         }
     }
     for row in 0..MACROBLOCK_CHROMA_SIDE {
         for col in 0..MACROBLOCK_CHROMA_SIDE {
-            out.cb[row][col] = cb[row * MACROBLOCK_CHROMA_SIDE + col].working();
-            out.cr[row][col] = cr[row * MACROBLOCK_CHROMA_SIDE + col].working();
+            out.cb[row][col] = i32::from(cb[row * MACROBLOCK_CHROMA_SIDE + col]);
+            out.cr[row][col] = i32::from(cr[row * MACROBLOCK_CHROMA_SIDE + col]);
         }
     }
     out
@@ -247,10 +246,10 @@ pub const fn field_chroma_dy_qpel(luma_field_mvy_qpel: i32) -> i32 {
     2 * div2_round(luma_field_mvy_qpel >> 2)
 }
 
-pub fn field_motion_compensate_one_reference_qpel<S: Sample>(
-    luma_ref: &ReferenceVop<'_, S>,
-    cb_ref: &ReferenceVop<'_, S>,
-    cr_ref: &ReferenceVop<'_, S>,
+pub fn field_motion_compensate_one_reference_qpel(
+    luma_ref: &ReferenceVop<'_>,
+    cb_ref: &ReferenceVop<'_>,
+    cr_ref: &ReferenceVop<'_>,
     mvs: FieldMotionVectors,
     top_field_ref: bool,
     bottom_field_ref: bool,
@@ -263,15 +262,15 @@ pub fn field_motion_compensate_one_reference_qpel<S: Sample>(
     let bot_ref_y0 = bottom_field_ref as i32;
     let half_h = MACROBLOCK_LUMA_SIDE / 2;
     let sub_w = MACROBLOCK_LUMA_SIDE / 2;
-    let mut top_field = [S::ZERO; MACROBLOCK_LUMA_SIDE * (MACROBLOCK_LUMA_SIDE / 2)];
-    let mut bot_field = [S::ZERO; MACROBLOCK_LUMA_SIDE * (MACROBLOCK_LUMA_SIDE / 2)];
+    let mut top_field = [0u8; MACROBLOCK_LUMA_SIDE * (MACROBLOCK_LUMA_SIDE / 2)];
+    let mut bot_field = [0u8; MACROBLOCK_LUMA_SIDE * (MACROBLOCK_LUMA_SIDE / 2)];
     for (field_buf, mv, ref_y0) in [
         (&mut top_field, mvs.top, top_ref_y0),
         (&mut bot_field, mvs.bottom, bot_ref_y0),
     ] {
         for sub in 0..2 {
             let x_off = sub * sub_w;
-            let mut sub_buf = [S::ZERO; (MACROBLOCK_LUMA_SIDE / 2) * (MACROBLOCK_LUMA_SIDE / 2)];
+            let mut sub_buf = [0u8; (MACROBLOCK_LUMA_SIDE / 2) * (MACROBLOCK_LUMA_SIDE / 2)];
             interpolate_block_qpel_field_into_any(
                 luma_ref,
                 mv.x,
@@ -297,8 +296,8 @@ pub fn field_motion_compensate_one_reference_qpel<S: Sample>(
     let bot_cy = field_chroma_dy_qpel(mvs.bottom.y);
     let cx = x / 2;
     let cy = y / 2;
-    let mut cb = [S::ZERO; MACROBLOCK_CHROMA_SIDE * MACROBLOCK_CHROMA_SIDE];
-    let mut cr = [S::ZERO; MACROBLOCK_CHROMA_SIDE * MACROBLOCK_CHROMA_SIDE];
+    let mut cb = [0u8; MACROBLOCK_CHROMA_SIDE * MACROBLOCK_CHROMA_SIDE];
+    let mut cr = [0u8; MACROBLOCK_CHROMA_SIDE * MACROBLOCK_CHROMA_SIDE];
     for (plane, reference) in [(&mut cb, cb_ref), (&mut cr, cr_ref)] {
         mc(
             plane,
@@ -334,14 +333,14 @@ pub fn field_motion_compensate_one_reference_qpel<S: Sample>(
     let mut out = InterPredictionMacroblock::zero();
     for r in 0..half_h {
         for col in 0..MACROBLOCK_LUMA_SIDE {
-            out.luma[2 * r][col] = top_field[r * MACROBLOCK_LUMA_SIDE + col].working();
-            out.luma[2 * r + 1][col] = bot_field[r * MACROBLOCK_LUMA_SIDE + col].working();
+            out.luma[2 * r][col] = i32::from(top_field[r * MACROBLOCK_LUMA_SIDE + col]);
+            out.luma[2 * r + 1][col] = i32::from(bot_field[r * MACROBLOCK_LUMA_SIDE + col]);
         }
     }
     for row in 0..MACROBLOCK_CHROMA_SIDE {
         for col in 0..MACROBLOCK_CHROMA_SIDE {
-            out.cb[row][col] = cb[row * MACROBLOCK_CHROMA_SIDE + col].working();
-            out.cr[row][col] = cr[row * MACROBLOCK_CHROMA_SIDE + col].working();
+            out.cb[row][col] = i32::from(cb[row * MACROBLOCK_CHROMA_SIDE + col]);
+            out.cr[row][col] = i32::from(cr[row * MACROBLOCK_CHROMA_SIDE + col]);
         }
     }
     out

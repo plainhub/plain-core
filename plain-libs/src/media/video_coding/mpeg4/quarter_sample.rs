@@ -1,48 +1,44 @@
 // Adapted from oxideav-mpeg4video 0.1.12 for decoding (see SOURCE.json).
 use crate::media::video_coding::mpeg4::half_sample::ReferenceVop;
-use crate::media::video_coding::mpeg4::sample::Sample;
 trait QpelSource {
-    type Px: Sample;
-    fn fetch(&self, x: i32, y: i32) -> Self::Px;
+    fn fetch(&self, x: i32, y: i32) -> u8;
     #[inline]
-    fn row_run(&self, _x: i32, _y: i32, _len: usize) -> Option<&[Self::Px]> {
+    fn row_run(&self, _x: i32, _y: i32, _len: usize) -> Option<&[u8]> {
         None
     }
 }
-impl<P: Sample> QpelSource for ReferenceVop<'_, P> {
-    type Px = P;
+impl QpelSource for ReferenceVop<'_> {
     #[inline]
-    fn fetch(&self, x: i32, y: i32) -> P {
+    fn fetch(&self, x: i32, y: i32) -> u8 {
         self.fetch_clamped(x, y)
     }
     #[inline]
-    fn row_run(&self, x: i32, y: i32, len: usize) -> Option<&[P]> {
+    fn row_run(&self, x: i32, y: i32, len: usize) -> Option<&[u8]> {
         ReferenceVop::row_run(self, x, y, len)
     }
 }
 #[derive(Debug, Clone, Copy)]
-pub struct FieldRefView<'a, 'b, P: Sample = u8> {
-    vop: &'b ReferenceVop<'a, P>,
+pub struct FieldRefView<'a, 'b> {
+    vop: &'b ReferenceVop<'a>,
     field_y0: i32,
 }
-impl<'a, 'b, P: Sample> FieldRefView<'a, 'b, P> {
+impl<'a, 'b> FieldRefView<'a, 'b> {
     #[inline]
-    pub fn new(vop: &'b ReferenceVop<'a, P>, field_y0: i32) -> Self {
+    pub fn new(vop: &'b ReferenceVop<'a>, field_y0: i32) -> Self {
         Self {
             vop,
             field_y0: field_y0 & 1,
         }
     }
 }
-impl<P: Sample> QpelSource for FieldRefView<'_, '_, P> {
-    type Px = P;
+impl QpelSource for FieldRefView<'_, '_> {
     #[inline]
-    fn fetch(&self, x: i32, y_field: i32) -> P {
+    fn fetch(&self, x: i32, y_field: i32) -> u8 {
         let frame_y = self.field_y0 + 2 * y_field;
         self.vop.fetch_clamped(x, frame_y)
     }
     #[inline]
-    fn row_run(&self, x: i32, y_field: i32, len: usize) -> Option<&[P]> {
+    fn row_run(&self, x: i32, y_field: i32, len: usize) -> Option<&[u8]> {
         self.vop.row_run(x, self.field_y0 + 2 * y_field, len)
     }
 }
@@ -58,28 +54,28 @@ pub const fn split_quarter_pel(mv: i32) -> (i32, u8) {
     (integer, qfrac)
 }
 #[inline]
-pub fn fir_8tap_clip_any<P: Sample>(s: &[P; 8], rounding_control: u8, bits_per_pixel: u32) -> P {
+pub fn fir_8tap_clip_any(s: &[u8; 8], rounding_control: u8, bits_per_pixel: u32) -> u8 {
     let rc = (rounding_control & 1) as i32;
     let c = QPEL_FIR_C;
-    let acc: i32 = c[0] * (s[3].working() + s[4].working())
-        + c[1] * (s[2].working() + s[5].working())
-        + c[2] * (s[1].working() + s[6].working())
-        + c[3] * (s[0].working() + s[7].working());
+    let acc: i32 = c[0] * (i32::from(s[3]) + i32::from(s[4]))
+        + c[1] * (i32::from(s[2]) + i32::from(s[5]))
+        + c[2] * (i32::from(s[1]) + i32::from(s[6]))
+        + c[3] * (i32::from(s[0]) + i32::from(s[7]));
     let v = (acc + 128 - rc) / 256;
     let max = (1i32 << bits_per_pixel) - 1;
-    P::narrow(v.clamp(0, max))
+    v.clamp(0, max) as u8
 }
 #[inline]
-fn horiz_taps<S: QpelSource>(vop: &S, int_x: i32, int_y: i32) -> [S::Px; 8] {
-    let mut out = [<S::Px as Sample>::ZERO; 8];
+fn horiz_taps<S: QpelSource>(vop: &S, int_x: i32, int_y: i32) -> [u8; 8] {
+    let mut out = [0u8; 8];
     for (k, dx) in (-3i32..=4).enumerate() {
         out[k] = vop.fetch(int_x + dx, int_y);
     }
     out
 }
 #[inline]
-fn vert_taps<S: QpelSource>(vop: &S, int_x: i32, int_y: i32) -> [S::Px; 8] {
-    let mut out = [<S::Px as Sample>::ZERO; 8];
+fn vert_taps<S: QpelSource>(vop: &S, int_x: i32, int_y: i32) -> [u8; 8] {
+    let mut out = [0u8; 8];
     for (k, dy) in (-3i32..=4).enumerate() {
         out[k] = vop.fetch(int_x, int_y + dy);
     }
@@ -92,7 +88,7 @@ fn half_pel_b_src<S: QpelSource>(
     int_y: i32,
     rounding_control: u8,
     bits_per_pixel: u32,
-) -> S::Px {
+) -> u8 {
     let taps = horiz_taps(vop, int_x, int_y);
     fir_8tap_clip_any(&taps, rounding_control, bits_per_pixel)
 }
@@ -103,7 +99,7 @@ fn half_pel_c_src<S: QpelSource>(
     int_y: i32,
     rounding_control: u8,
     bits_per_pixel: u32,
-) -> S::Px {
+) -> u8 {
     let taps = vert_taps(vop, int_x, int_y);
     fir_8tap_clip_any(&taps, rounding_control, bits_per_pixel)
 }
@@ -114,19 +110,19 @@ fn half_pel_d_src<S: QpelSource>(
     int_y: i32,
     rounding_control: u8,
     bits_per_pixel: u32,
-) -> S::Px {
-    let mut col = [<S::Px as Sample>::ZERO; 8];
+) -> u8 {
+    let mut col = [0u8; 8];
     for (k, dy) in (-3i32..=4).enumerate() {
         col[k] = half_pel_b_src(vop, int_x, int_y + dy, rounding_control, bits_per_pixel);
     }
     fir_8tap_clip_any(&col, rounding_control, bits_per_pixel)
 }
 #[inline]
-fn bilinear<P: Sample>(x: P, y: P, rounding_control: u8, bits_per_pixel: u32) -> P {
+fn bilinear(x: u8, y: u8, rounding_control: u8, bits_per_pixel: u32) -> u8 {
     let rc = i32::from(rounding_control & 1);
-    let v = (x.working() + y.working() + 1 - rc) / 2;
+    let v = (i32::from(x) + i32::from(y) + 1 - rc) / 2;
     let max = (1i32 << bits_per_pixel) - 1;
-    P::narrow(v.min(max))
+    v.min(max) as u8
 }
 #[inline]
 
@@ -138,7 +134,7 @@ fn interpolate_quarter_pixel_src<S: QpelSource>(
     qfrac_y: u8,
     rounding_control: u8,
     bits_per_pixel: u32,
-) -> S::Px {
+) -> u8 {
     let rc = rounding_control & 1;
     let bpp = bits_per_pixel;
     let qx = qfrac_x & 3;
@@ -219,8 +215,8 @@ fn interpolate_quarter_pixel_src<S: QpelSource>(
         _ => unreachable!("qfrac masked to 2 bits"),
     }
 }
-fn compute_k<S: QpelSource>(vop: &S, int_x: i32, int_y: i32, rc: u8, bpp: u32) -> S::Px {
-    let mut col = [<S::Px as Sample>::ZERO; 8];
+fn compute_k<S: QpelSource>(vop: &S, int_x: i32, int_y: i32, rc: u8, bpp: u32) -> u8 {
+    let mut col = [0u8; 8];
     for (k, dy) in (-3i32..=4).enumerate() {
         let a = vop.fetch(int_x, int_y + dy);
         let b = half_pel_b_src(vop, int_x, int_y + dy, rc, bpp);
@@ -228,8 +224,8 @@ fn compute_k<S: QpelSource>(vop: &S, int_x: i32, int_y: i32, rc: u8, bpp: u32) -
     }
     fir_8tap_clip_any(&col, rc, bpp)
 }
-fn compute_l<S: QpelSource>(vop: &S, int_x: i32, int_y: i32, rc: u8, bpp: u32) -> S::Px {
-    let mut col = [<S::Px as Sample>::ZERO; 8];
+fn compute_l<S: QpelSource>(vop: &S, int_x: i32, int_y: i32, rc: u8, bpp: u32) -> u8 {
+    let mut col = [0u8; 8];
     for (k, dy) in (-3i32..=4).enumerate() {
         let b = half_pel_b_src(vop, int_x, int_y + dy, rc, bpp);
         let a = vop.fetch(int_x + 1, int_y + dy);
@@ -237,14 +233,14 @@ fn compute_l<S: QpelSource>(vop: &S, int_x: i32, int_y: i32, rc: u8, bpp: u32) -
     }
     fir_8tap_clip_any(&col, rc, bpp)
 }
-struct MirroredRefBlock<P: Sample> {
-    data: Vec<P>,
+struct MirroredRefBlock {
+    data: Vec<u8>,
     w: i32,
     h: i32,
 }
-impl<P: Sample> MirroredRefBlock<P> {
-    fn read<S: QpelSource<Px = P>>(src: &S, x0: i32, y0: i32, w: usize, h: usize) -> Self {
-        let mut data = vec![P::ZERO; w * h];
+impl MirroredRefBlock {
+    fn read<S: QpelSource>(src: &S, x0: i32, y0: i32, w: usize, h: usize) -> Self {
+        let mut data = vec![0u8; w * h];
         for (j, row) in data.chunks_exact_mut(w).enumerate() {
             for (i, px) in row.iter_mut().enumerate() {
                 *px = src.fetch(x0 + i as i32, y0 + j as i32);
@@ -267,31 +263,30 @@ const fn mirror_index(t: i32, size: i32) -> i32 {
         t
     }
 }
-impl<P: Sample> QpelSource for MirroredRefBlock<P> {
-    type Px = P;
+impl QpelSource for MirroredRefBlock {
     #[inline]
-    fn fetch(&self, x: i32, y: i32) -> P {
+    fn fetch(&self, x: i32, y: i32) -> u8 {
         let mx = mirror_index(x, self.w);
         let my = mirror_index(y, self.h);
         self.data[(my * self.w + mx) as usize]
     }
 }
 #[inline]
-fn fir_rows<P: Sample>(
-    taps: &[&[P; CASCADE_MAX_SIDE]; 8],
+fn fir_rows(
+    taps: &[&[u8; CASCADE_MAX_SIDE]; 8],
     rounding_control: u8,
     bits_per_pixel: u32,
-    out: &mut [P; CASCADE_MAX_SIDE],
+    out: &mut [u8; CASCADE_MAX_SIDE],
 ) {
     let rc = i32::from(rounding_control & 1);
     let c = QPEL_FIR_C;
     let max = (1i32 << bits_per_pixel) - 1;
     for i in 0..CASCADE_MAX_SIDE {
-        let acc = c[0] * (taps[3][i].working() + taps[4][i].working())
-            + c[1] * (taps[2][i].working() + taps[5][i].working())
-            + c[2] * (taps[1][i].working() + taps[6][i].working())
-            + c[3] * (taps[0][i].working() + taps[7][i].working());
-        out[i] = P::narrow(((acc + 128 - rc) / 256).clamp(0, max));
+        let acc = c[0] * (i32::from(taps[3][i]) + i32::from(taps[4][i]))
+            + c[1] * (i32::from(taps[2][i]) + i32::from(taps[5][i]))
+            + c[2] * (i32::from(taps[1][i]) + i32::from(taps[6][i]))
+            + c[3] * (i32::from(taps[0][i]) + i32::from(taps[7][i]));
+        out[i] = ((acc + 128 - rc) / 256).clamp(0, max) as u8;
     }
 }
 const CASCADE_MAX_SIDE: usize = 16;
@@ -306,7 +301,7 @@ fn cascade_block<S: QpelSource>(
     qfy: u8,
     rc: u8,
     bpp: u32,
-    out: &mut [S::Px],
+    out: &mut [u8],
 ) {
     debug_assert!((1..=CASCADE_MAX_SIDE).contains(&w) && (1..=CASCADE_MAX_SIDE).contains(&h));
     if qfx & 3 == 0 && qfy & 3 == 0 {
@@ -324,8 +319,8 @@ fn cascade_block<S: QpelSource>(
         return;
     }
     let (w1, h1) = (w + 1, h + 1);
-    let mut stage = [[<S::Px as Sample>::ZERO; CASCADE_MAX_SIDE]; CASCADE_MAX_SIDE + 1];
-    let mut ext = [<S::Px as Sample>::ZERO; CASCADE_MAX_SIDE + 1 + 6];
+    let mut stage = [[0u8; CASCADE_MAX_SIDE]; CASCADE_MAX_SIDE + 1];
+    let mut ext = [0u8; CASCADE_MAX_SIDE + 1 + 6];
     for (r, stage_row) in stage.iter_mut().enumerate().take(h1) {
         let y = y0 + r as i32;
         match src.row_run(x0, y, w1) {
@@ -340,9 +335,9 @@ fn cascade_block<S: QpelSource>(
             ext[2 - k] = ext[3 + k];
             ext[3 + w1 + k] = ext[3 + w1 - 1 - k];
         }
-        let mut half = [<S::Px as Sample>::ZERO; CASCADE_MAX_SIDE];
+        let mut half = [0u8; CASCADE_MAX_SIDE];
         if qfx & 3 != 0 {
-            let taps: [&[S::Px; CASCADE_MAX_SIDE]; 8] = core::array::from_fn(|k| {
+            let taps: [&[u8; CASCADE_MAX_SIDE]; 8] = core::array::from_fn(|k| {
                 ext[k..k + CASCADE_MAX_SIDE]
                     .try_into()
                     .expect("sixteen samples")
@@ -370,10 +365,10 @@ fn cascade_block<S: QpelSource>(
             dst.copy_from_slice(&stage[j][..w]);
             continue;
         }
-        let rows: [&[S::Px; CASCADE_MAX_SIDE]; 8] = core::array::from_fn(|k| {
+        let rows: [&[u8; CASCADE_MAX_SIDE]; 8] = core::array::from_fn(|k| {
             &stage[mirror_index(j as i32 + k as i32 - 3, h1 as i32) as usize]
         });
-        let mut line = [<S::Px as Sample>::ZERO; CASCADE_MAX_SIDE];
+        let mut line = [0u8; CASCADE_MAX_SIDE];
         fir_rows(&rows, rc, bpp, &mut line);
         match qfy {
             1 => {
@@ -392,8 +387,8 @@ fn cascade_block<S: QpelSource>(
     }
 }
 
-pub fn interpolate_block_qpel_into_any<P: Sample>(
-    vop: &ReferenceVop<'_, P>,
+pub fn interpolate_block_qpel_into_any(
+    vop: &ReferenceVop<'_>,
     mv_x: i32,
     mv_y: i32,
     origin_x: i32,
@@ -402,7 +397,7 @@ pub fn interpolate_block_qpel_into_any<P: Sample>(
     block_h: usize,
     vop_rounding_type: u8,
     bits_per_pixel: u32,
-    out: &mut [P],
+    out: &mut [u8],
 ) {
     assert!(
         out.len() >= block_w * block_h,
@@ -451,8 +446,8 @@ pub fn interpolate_block_qpel_into_any<P: Sample>(
     }
 }
 
-pub fn interpolate_block_qpel_field_into_any<P: Sample>(
-    vop: &ReferenceVop<'_, P>,
+pub fn interpolate_block_qpel_field_into_any(
+    vop: &ReferenceVop<'_>,
     mv_x: i32,
     mv_y: i32,
     origin_x: i32,
@@ -462,7 +457,7 @@ pub fn interpolate_block_qpel_field_into_any<P: Sample>(
     ref_field_y0: i32,
     vop_rounding_type: u8,
     bits_per_pixel: u32,
-    out: &mut [P],
+    out: &mut [u8],
 ) {
     assert!(
         out.len() >= block_w * block_h,

@@ -7,8 +7,19 @@ mod dtx;
 mod excitation;
 mod gains;
 mod lpc;
-pub mod rfc4867;
 mod synthesis;
 mod tables;
-pub use cnst::{MAX_SERIAL_SIZE, Mode, RxFrameType, SID_BITS};
+pub use cnst::Mode;
 pub use decoder::Decoder;
+
+pub(super) static ORDER: [&[i16]; 9] = [
+    &tables::SORT_660,
+    &tables::SORT_885,
+    &tables::SORT_1265,
+    &tables::SORT_1425,
+    &tables::SORT_1585,
+    &tables::SORT_1825,
+    &tables::SORT_1985,
+    &tables::SORT_2305,
+    &tables::SORT_2385,
+];

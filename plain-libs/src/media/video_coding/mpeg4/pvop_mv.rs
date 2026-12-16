@@ -8,7 +8,6 @@ use crate::media::video_coding::mpeg4::motion::{
 use crate::media::video_coding::mpeg4::mv_predictor_grid::{
     LUMA_BLOCKS_PER_MB, MbMv, MbMvRecord, MvGrid, MvGridError,
 };
-use crate::media::video_coding::mpeg4::sample::Sample;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 
 pub enum PvopMbMotion {
@@ -163,8 +162,8 @@ impl MvDriver {
     }
 }
 
-fn interpolate_luma_block_into<S: Sample>(
-    reference: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
+fn interpolate_luma_block_into(
+    reference: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
     mv: MotionVector,
     origin_x: i32,
     origin_y: i32,
@@ -172,7 +171,7 @@ fn interpolate_luma_block_into<S: Sample>(
     h: usize,
     vop_rounding_type: u8,
     mode: crate::media::video_coding::mpeg4::bvop_prediction::BVopSampleMode,
-    out: &mut [S],
+    out: &mut [u8],
 ) {
     match mode {
         crate::media::video_coding::mpeg4::bvop_prediction::BVopSampleMode::HalfPel => {
@@ -207,18 +206,18 @@ fn interpolate_luma_block_into<S: Sample>(
     }
 }
 
-pub fn predict_luma_macroblock<S: Sample>(
+pub fn predict_luma_macroblock(
     motion: PvopMbMotion,
-    reference: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
+    reference: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
     mb_x: i32,
     mb_y: i32,
     vop_rounding_type: u8,
     mode: crate::media::video_coding::mpeg4::bvop_prediction::BVopSampleMode,
-) -> Option<Vec<S>> {
+) -> Option<Vec<u8>> {
     match motion {
         PvopMbMotion::Intra => None,
         PvopMbMotion::Skipped => {
-            let mut out = vec![S::ZERO; 256];
+            let mut out = vec![0u8; 256];
             interpolate_luma_block_into(
                 reference,
                 MotionVector { x: 0, y: 0 },
@@ -233,7 +232,7 @@ pub fn predict_luma_macroblock<S: Sample>(
             Some(out)
         }
         PvopMbMotion::OneMv(mv) => {
-            let mut out = vec![S::ZERO; 256];
+            let mut out = vec![0u8; 256];
             interpolate_luma_block_into(
                 reference,
                 mv,
@@ -248,8 +247,8 @@ pub fn predict_luma_macroblock<S: Sample>(
             Some(out)
         }
         PvopMbMotion::FourMv(mvs) => {
-            let mut out = vec![S::ZERO; 256];
-            let mut tile = vec![S::ZERO; 64];
+            let mut out = vec![0u8; 256];
+            let mut tile = vec![0u8; 64];
             for (i, mv) in mvs.iter().enumerate() {
                 let bx = mb_x + 8 * (i as i32 & 1);
                 let by = mb_y + 8 * (i as i32 >> 1);
@@ -298,14 +297,14 @@ pub fn chroma_mv_for_macroblock(
     }
 }
 
-pub fn predict_chroma_macroblock<S: Sample>(
+pub fn predict_chroma_macroblock(
     motion: PvopMbMotion,
-    reference: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
+    reference: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
     cmb_x: i32,
     cmb_y: i32,
     vop_rounding_type: u8,
     mode: crate::media::video_coding::mpeg4::bvop_prediction::BVopSampleMode,
-) -> Option<Vec<S>> {
+) -> Option<Vec<u8>> {
     let mv = chroma_mv_for_macroblock(motion, mode)?;
     Some(
         crate::media::video_coding::mpeg4::half_sample::interpolate_block(
@@ -321,11 +320,11 @@ pub fn predict_chroma_macroblock<S: Sample>(
     )
 }
 
-pub fn predict_inter_macroblock<S: Sample>(
+pub fn predict_inter_macroblock(
     motion: PvopMbMotion,
-    luma_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
-    cb_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
-    cr_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
+    luma_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
+    cb_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
+    cr_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
     mb_x: i32,
     mb_y: i32,
     vop_rounding_type: u8,
@@ -345,23 +344,23 @@ pub fn predict_inter_macroblock<S: Sample>(
     let mut out = InterPredictionMacroblock::zero();
     for y in 0..MACROBLOCK_LUMA_SIDE {
         for x in 0..MACROBLOCK_LUMA_SIDE {
-            out.luma[y][x] = luma_flat[y * MACROBLOCK_LUMA_SIDE + x].working();
+            out.luma[y][x] = i32::from(luma_flat[y * MACROBLOCK_LUMA_SIDE + x]);
         }
     }
     for y in 0..MACROBLOCK_CHROMA_SIDE {
         for x in 0..MACROBLOCK_CHROMA_SIDE {
-            out.cb[y][x] = cb_flat[y * MACROBLOCK_CHROMA_SIDE + x].working();
-            out.cr[y][x] = cr_flat[y * MACROBLOCK_CHROMA_SIDE + x].working();
+            out.cb[y][x] = i32::from(cb_flat[y * MACROBLOCK_CHROMA_SIDE + x]);
+            out.cr[y][x] = i32::from(cr_flat[y * MACROBLOCK_CHROMA_SIDE + x]);
         }
     }
     Some(out)
 }
 
-pub fn reconstruct_pvop_macroblock<S: Sample>(
+pub fn reconstruct_pvop_macroblock(
     motion: PvopMbMotion,
-    luma_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
-    cb_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
-    cr_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_, S>,
+    luma_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
+    cb_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
+    cr_ref: &crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'_>,
     residual: &crate::media::video_coding::mpeg4::block::InterMacroblock,
     mb_x: i32,
     mb_y: i32,

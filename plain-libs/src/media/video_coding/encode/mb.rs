@@ -8,7 +8,6 @@ use crate::media::video_coding::avc::inter::{mc_chroma, mc_luma};
 use crate::media::video_coding::avc::intra::chroma::{IntraChromaRef, predict_chroma_8x8};
 use crate::media::video_coding::avc::intra::pred16::{Intra16x16Ref, predict_16x16};
 use crate::media::video_coding::avc::intra::{Intra16x16Mode, IntraChromaMode};
-use crate::media::video_coding::avc::params::Pps;
 use crate::media::video_coding::avc::tables::scan::{
     BLOCK_4X4_XY, FLAT_SCALING_4X4, ZIGZAG_4X4, chroma_qp,
 };
@@ -526,11 +525,10 @@ pub(crate) fn recon_chroma_blocks(
         }
     }
 }
-pub(crate) fn deblock_recon(frame: &mut FrameBuf, state: &EncState, pps: &Pps, qp: u8) {
+pub(crate) fn deblock_recon(frame: &mut FrameBuf, state: &EncState, qp: u8) {
     let y_stride = frame.y_stride();
     let c_stride = frame.c_stride();
-    let qp_cb = chroma_qp(qp, pps.chroma_qp_index_offset);
-    let qp_cr = chroma_qp(qp, pps.second_chroma_qp_index_offset);
+    let qp_c = chroma_qp(qp);
     for mb_y in 0..state.mb_h {
         for mb_x in 0..state.mb_w {
             let mb_addr = mb_y * state.mb_w + mb_x;
@@ -555,7 +553,7 @@ pub(crate) fn deblock_recon(frame: &mut FrameBuf, state: &EncState, pps: &Pps, q
                             bx * 2,
                             by * 2,
                             bs,
-                            qp_cb,
+                            qp_c,
                             0,
                             0,
                         );
@@ -565,7 +563,7 @@ pub(crate) fn deblock_recon(frame: &mut FrameBuf, state: &EncState, pps: &Pps, q
                             bx * 2,
                             by * 2,
                             bs,
-                            qp_cr,
+                            qp_c,
                             0,
                             0,
                         );
@@ -593,7 +591,7 @@ pub(crate) fn deblock_recon(frame: &mut FrameBuf, state: &EncState, pps: &Pps, q
                             bx * 2,
                             by * 2,
                             bs,
-                            qp_cb,
+                            qp_c,
                             0,
                             0,
                         );
@@ -603,7 +601,7 @@ pub(crate) fn deblock_recon(frame: &mut FrameBuf, state: &EncState, pps: &Pps, q
                             bx * 2,
                             by * 2,
                             bs,
-                            qp_cr,
+                            qp_c,
                             0,
                             0,
                         );

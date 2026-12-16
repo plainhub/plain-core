@@ -59,7 +59,6 @@ pub struct VideoPacketContext {
     pub fcode_bwd: u8,
     pub quant_precision: u8,
     pub time_increment_resolution: u16,
-    pub video_object_layer_shape: u8,
     pub resync_marker_disable: bool,
     pub newpred_enable: bool,
     pub reduced_resolution_vop_enable: bool,
@@ -72,16 +71,7 @@ pub struct VideoPacketContext {
 pub struct VideoPacketHeader {
     pub macroblock_number: u32,
     pub quant_scale: u16,
-    pub header_extension_code: bool,
-    pub modulo_time_base: Option<u32>,
-    pub vop_time_increment: Option<u16>,
-    pub vop_coding_type: Option<VopCodingType>,
     pub intra_dc_vlc_thr: Option<u8>,
-    pub vop_fcode_forward: Option<u8>,
-    pub vop_fcode_backward: Option<u8>,
-    pub sprite_trajectory: Option<crate::media::video_coding::mpeg4::sprite::SpriteTrajectory>,
-    pub vop_id: Option<u16>,
-    pub vop_id_for_prediction: Option<u16>,
 }
 
 pub fn macroblock_number_bit_width(total_macroblocks: u32) -> u8 {
@@ -201,11 +191,6 @@ pub fn parse_video_packet_header(
     if ctx.resync_marker_disable {
         return Err(VideoPacketParseError::ResyncDisabled);
     }
-    if ctx.video_object_layer_shape != 0 {
-        return Err(VideoPacketParseError::UnsupportedBranch(
-            "non-rectangular shape",
-        ));
-    }
     if !(3..=9).contains(&ctx.quant_precision) {
         return Err(VideoPacketParseError::BadQuantPrecision(
             ctx.quant_precision,
@@ -225,99 +210,51 @@ pub fn parse_video_packet_header(
     if quant_scale == 0 {
         return Err(VideoPacketParseError::ForbiddenQuantScale);
     }
-    let header_extension_code = br.read_bool()?;
-    if !header_extension_code {
-        let (vop_id, vop_id_for_prediction) = parse_packet_newpred(br, ctx)?;
-        return Ok(VideoPacketHeader {
-            macroblock_number,
-            quant_scale,
-            header_extension_code: false,
-            modulo_time_base: None,
-            vop_time_increment: None,
-            vop_coding_type: None,
-            intra_dc_vlc_thr: None,
-            vop_fcode_forward: None,
-            vop_fcode_backward: None,
-            sprite_trajectory: None,
-            vop_id,
-            vop_id_for_prediction,
-        });
-    }
-    let mtb = read_modulo_time_base(br)?;
-    read_marker(br)?;
-    let bits = crate::media::video_coding::mpeg4::vop::vop_time_increment_bits(
-        ctx.time_increment_resolution,
-    ) as usize;
-    let vop_time_increment = br.read_bits(bits)? as u16;
-    read_marker(br)?;
-    let vop_coding_type = VopCodingType::from_bits(br.read_bits(2)?);
-    let intra_dc_vlc_thr = br.read_bits(3)? as u8;
-    let sprite_trajectory = if matches!(vop_coding_type, VopCodingType::S)
-        && ctx.sprite_gmc
-        && ctx.no_of_sprite_warping_points > 0
-    {
-        Some(
-            crate::media::video_coding::mpeg4::sprite::decode_sprite_trajectory(
-                br,
-                ctx.no_of_sprite_warping_points,
-            )
-            .map_err(|_| VideoPacketParseError::UnsupportedBranch("sprite_trajectory"))?,
-        )
-    } else {
-        None
-    };
-    if ctx.reduced_resolution_vop_enable
-        && matches!(vop_coding_type, VopCodingType::I | VopCodingType::P)
-        && br.read_bool()?
-    {
-        return Err(VideoPacketParseError::UnsupportedBranch(
-            "vop_reduced_resolution == 1 in video_packet_header extension",
-        ));
-    }
-    let vop_fcode_forward = if !matches!(vop_coding_type, VopCodingType::I) {
-        let v = br.read_bits(3)? as u8;
-        if v == 0 {
-            return Err(VideoPacketParseError::ForbiddenFcode);
+    let intra_dc_vlc_thr = if br.read_bool()? {
+        read_modulo_time_base(br)?;
+        read_marker(br)?;
+        let bits = crate::media::video_coding::mpeg4::vop::vop_time_increment_bits(
+            ctx.time_increment_resolution,
+        ) as usize;
+        br.skip_bits(bits)?;
+        read_marker(br)?;
+        let vop_coding_type = VopCodingType::from_bits(br.read_bits(2)?);
+        let intra_dc_vlc_thr = br.read_bits(3)? as u8;
+        if matches!(vop_coding_type, VopCodingType::S)
+            && ctx.sprite_gmc
+            && ctx.no_of_sprite_warping_points > 0
+        {
+            super::sprite::decode_sprite_trajectory(br, ctx.no_of_sprite_warping_points)
+                .map_err(|_| VideoPacketParseError::UnsupportedBranch("sprite_trajectory"))?;
         }
-        Some(v)
-    } else {
-        None
-    };
-    let vop_fcode_backward = if matches!(vop_coding_type, VopCodingType::B) {
-        let v = br.read_bits(3)? as u8;
-        if v == 0 {
-            return Err(VideoPacketParseError::ForbiddenFcode);
+        if ctx.reduced_resolution_vop_enable
+            && matches!(vop_coding_type, VopCodingType::I | VopCodingType::P)
+            && br.read_bool()?
+        {
+            return Err(VideoPacketParseError::UnsupportedBranch(
+                "vop_reduced_resolution == 1 in video_packet_header extension",
+            ));
         }
-        Some(v)
+        let fcodes = match vop_coding_type {
+            VopCodingType::I => 0,
+            VopCodingType::B => 2,
+            VopCodingType::P | VopCodingType::S => 1,
+        };
+        for _ in 0..fcodes {
+            if br.read_bits(3)? == 0 {
+                return Err(VideoPacketParseError::ForbiddenFcode);
+            }
+        }
+        Some(intra_dc_vlc_thr)
     } else {
         None
     };
-    let (vop_id, vop_id_for_prediction) = parse_packet_newpred(br, ctx)?;
+    if ctx.newpred_enable {
+        super::vop::parse_newpred_ids(br, ctx.time_increment_resolution)?;
+    }
     Ok(VideoPacketHeader {
         macroblock_number,
         quant_scale,
-        header_extension_code: true,
-        modulo_time_base: Some(mtb),
-        vop_time_increment: Some(vop_time_increment),
-        vop_coding_type: Some(vop_coding_type),
-        intra_dc_vlc_thr: Some(intra_dc_vlc_thr),
-        vop_fcode_forward,
-        vop_fcode_backward,
-        sprite_trajectory,
-        vop_id,
-        vop_id_for_prediction,
+        intra_dc_vlc_thr,
     })
-}
-fn parse_packet_newpred(
-    br: &mut BitReader<'_>,
-    ctx: &VideoPacketContext,
-) -> Result<(Option<u16>, Option<u16>), VideoPacketParseError> {
-    if !ctx.newpred_enable {
-        return Ok((None, None));
-    }
-    let (id, for_prediction) = crate::media::video_coding::mpeg4::vop::parse_newpred_ids(
-        br,
-        ctx.time_increment_resolution,
-    )?;
-    Ok((Some(id), for_prediction))
 }

@@ -6,7 +6,6 @@ pub mod frame;
 pub mod inter;
 pub mod intra;
 pub mod nal;
-pub mod params;
 
 pub mod tables;
 pub mod transform;

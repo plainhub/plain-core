@@ -12,7 +12,6 @@ use crate::media::video_coding::mpeg4::reconstruct::{
 use crate::media::video_coding::mpeg4::s_gmc_recon::{
     GmcReferencePlanes, gmc_prediction_macroblock,
 };
-use crate::media::video_coding::mpeg4::sample::Sample;
 use crate::media::video_coding::mpeg4::vop::VopCodingType;
 use crate::media::video_coding::mpeg4::warp::WarpGeometry;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,38 +52,6 @@ pub fn assemble_p_vop_frame(
     sample_mode: BVopSampleMode,
     bits_per_pixel: u32,
 ) -> Result<DecodedFrame, FrameDecodeError> {
-    if bits_per_pixel > 8 {
-        assemble_p_vop_frame_in::<u16>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            vop_rounding_type,
-            sample_mode,
-            bits_per_pixel,
-        )
-    } else {
-        assemble_p_vop_frame_in::<u8>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            vop_rounding_type,
-            sample_mode,
-            bits_per_pixel,
-        )
-    }
-}
-
-fn assemble_p_vop_frame_in<S: Sample>(
-    store: &FrameStore,
-    mb_width: usize,
-    mb_height: usize,
-    entries: &[PVopMbContent],
-    vop_rounding_type: u8,
-    sample_mode: BVopSampleMode,
-    bits_per_pixel: u32,
-) -> Result<DecodedFrame, FrameDecodeError> {
     let expected = mb_width * mb_height;
     if entries.len() != expected {
         return Err(FrameDecodeError::MacroblockCountMismatch {
@@ -96,14 +63,9 @@ fn assemble_p_vop_frame_in<S: Sample>(
         .p_vop_reference()
         .ok_or(FrameDecodeError::MissingReference)?;
     let [luma_ref, cb_ref, cr_ref] = reference
-        .references_as::<S>()
+        .references()
         .ok_or(FrameDecodeError::MissingReference)?;
-    let mut frame = DecodedFrame::with_bit_depth(
-        mb_width * 16,
-        mb_height * 16,
-        VopCodingType::P,
-        bits_per_pixel,
-    )?;
+    let mut frame = DecodedFrame::new(mb_width * 16, mb_height * 16, VopCodingType::P)?;
     assemble_macroblocks(&mut frame, entries.len(), mb_width, |idx| {
         let entry = &entries[idx];
         let mb_col = idx % mb_width;
@@ -243,39 +205,8 @@ pub fn assemble_p_vop_frame_obmc(
     vop_rounding_type: u8,
     bits_per_pixel: u32,
 ) -> Result<DecodedFrame, FrameDecodeError> {
-    if bits_per_pixel > 8 {
-        assemble_p_vop_frame_obmc_in::<u16>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            vop_rounding_type,
-            bits_per_pixel,
-        )
-    } else {
-        assemble_p_vop_frame_obmc_in::<u8>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            vop_rounding_type,
-            bits_per_pixel,
-        )
-    }
-}
-
-fn assemble_p_vop_frame_obmc_in<S: Sample>(
-    store: &FrameStore,
-    mb_width: usize,
-    mb_height: usize,
-    entries: &[PVopMbContent],
-    vop_rounding_type: u8,
-    bits_per_pixel: u32,
-) -> Result<DecodedFrame, FrameDecodeError> {
     use crate::media::video_coding::mpeg4::half_sample::{fetch_clamped_sample, split_half_pel};
-    use crate::media::video_coding::mpeg4::obmc::{
-        ObmcConfig, ObmcMv, ObmcNeighbourhood, obmc_predict_block,
-    };
+    use crate::media::video_coding::mpeg4::obmc::{ObmcMv, ObmcNeighbourhood, obmc_predict_block};
     use crate::media::video_coding::mpeg4::reconstruct::InterPredictionMacroblock;
     let expected = mb_width * mb_height;
     if entries.len() != expected {
@@ -288,17 +219,12 @@ fn assemble_p_vop_frame_obmc_in<S: Sample>(
         .p_vop_reference()
         .ok_or(FrameDecodeError::MissingReference)?;
     let [luma_ref, cb_ref, cr_ref] = reference
-        .references_as::<S>()
+        .references()
         .ok_or(FrameDecodeError::MissingReference)?;
     let field = obmc_block_field(entries, mb_width);
     let bw = 2 * mb_width;
     let bh = 2 * mb_height;
-    let mut frame = DecodedFrame::with_bit_depth(
-        mb_width * 16,
-        mb_height * 16,
-        VopCodingType::P,
-        bits_per_pixel,
-    )?;
+    let mut frame = DecodedFrame::new(mb_width * 16, mb_height * 16, VopCodingType::P)?;
     for (idx, entry) in entries.iter().enumerate() {
         let mb_col = idx % mb_width;
         let mb_row = idx / mb_width;
@@ -344,24 +270,23 @@ fn assemble_p_vop_frame_obmc_in<S: Sample>(
                     };
                     let origin_x = (bx * 8) as i32;
                     let origin_y = (by * 8) as i32;
-                    let block =
-                        obmc_predict_block(mv0, neighbours, ObmcConfig::enabled(), |mv, i, j| {
-                            let (ix, hx) = split_half_pel(mv.x);
-                            let (iy, hy) = split_half_pel(mv.y);
-                            fetch_clamped_sample(
-                                &luma_ref,
-                                origin_x + i as i32 + ix,
-                                origin_y + j as i32 + iy,
-                                hx,
-                                hy,
-                                vop_rounding_type,
-                            )
-                        });
+                    let block = obmc_predict_block(mv0, neighbours, |mv, i, j| {
+                        let (ix, hx) = split_half_pel(mv.x);
+                        let (iy, hy) = split_half_pel(mv.y);
+                        fetch_clamped_sample(
+                            &luma_ref,
+                            origin_x + i as i32 + ix,
+                            origin_y + j as i32 + iy,
+                            hx,
+                            hy,
+                            vop_rounding_type,
+                        )
+                    });
                     let col0 = 8 * (b & 1);
                     let row0 = 8 * (b >> 1);
                     for (j, row) in block.iter().enumerate() {
                         for (i, &px) in row.iter().enumerate() {
-                            pred.luma[row0 + j][col0 + i] = px.working();
+                            pred.luma[row0 + j][col0 + i] = i32::from(px);
                         }
                     }
                 }
@@ -388,8 +313,8 @@ fn assemble_p_vop_frame_obmc_in<S: Sample>(
                 .ok_or(FrameDecodeError::InterPredictionFailed { mb_col, mb_row })?;
                 for y in 0..8 {
                     for x in 0..8 {
-                        pred.cb[y][x] = cb[y * 8 + x].working();
-                        pred.cr[y][x] = cr[y * 8 + x].working();
+                        pred.cb[y][x] = i32::from(cb[y * 8 + x]);
+                        pred.cr[y][x] = i32::from(cr[y * 8 + x]);
                     }
                 }
                 reconstruct_inter_macroblock(&pred, residual, bits_per_pixel)
@@ -409,38 +334,6 @@ pub fn assemble_b_vop_frame(
     sample_mode: BVopSampleMode,
     bits_per_pixel: u32,
 ) -> Result<DecodedFrame, FrameDecodeError> {
-    if bits_per_pixel > 8 {
-        assemble_b_vop_frame_in::<u16>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            vop_rounding_type,
-            sample_mode,
-            bits_per_pixel,
-        )
-    } else {
-        assemble_b_vop_frame_in::<u8>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            vop_rounding_type,
-            sample_mode,
-            bits_per_pixel,
-        )
-    }
-}
-
-fn assemble_b_vop_frame_in<S: Sample>(
-    store: &FrameStore,
-    mb_width: usize,
-    mb_height: usize,
-    entries: &[BVopMbTexturedDecode],
-    vop_rounding_type: u8,
-    sample_mode: BVopSampleMode,
-    bits_per_pixel: u32,
-) -> Result<DecodedFrame, FrameDecodeError> {
     let expected = mb_width * mb_height;
     if entries.len() != expected {
         return Err(FrameDecodeError::MacroblockCountMismatch {
@@ -452,10 +345,10 @@ fn assemble_b_vop_frame_in<S: Sample>(
         .b_vop_references()
         .ok_or(FrameDecodeError::MissingReference)?;
     let [fwd_luma, fwd_cb, fwd_cr] = forward
-        .references_as::<S>()
+        .references()
         .ok_or(FrameDecodeError::MissingReference)?;
     let [bwd_luma, bwd_cb, bwd_cr] = backward
-        .references_as::<S>()
+        .references()
         .ok_or(FrameDecodeError::MissingReference)?;
     let anchors = BVopAnchorPlanes {
         forward_luma: &fwd_luma,
@@ -465,12 +358,7 @@ fn assemble_b_vop_frame_in<S: Sample>(
         forward_cr: &fwd_cr,
         backward_cr: &bwd_cr,
     };
-    let mut frame = DecodedFrame::with_bit_depth(
-        mb_width * 16,
-        mb_height * 16,
-        VopCodingType::B,
-        bits_per_pixel,
-    )?;
+    let mut frame = DecodedFrame::new(mb_width * 16, mb_height * 16, VopCodingType::B)?;
     assemble_macroblocks(&mut frame, entries.len(), mb_width, |idx| {
         let entry = &entries[idx];
         let mb_col = idx % mb_width;
@@ -498,41 +386,6 @@ pub fn assemble_b_vop_interlaced_frame(
     field_mode: crate::media::video_coding::mpeg4::bvop_field_motion::FieldSampleMode,
     bits_per_pixel: u32,
 ) -> Result<DecodedFrame, FrameDecodeError> {
-    if bits_per_pixel > 8 {
-        assemble_b_vop_interlaced_frame_in::<u16>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            vop_rounding_type,
-            progressive_mode,
-            field_mode,
-            bits_per_pixel,
-        )
-    } else {
-        assemble_b_vop_interlaced_frame_in::<u8>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            vop_rounding_type,
-            progressive_mode,
-            field_mode,
-            bits_per_pixel,
-        )
-    }
-}
-
-fn assemble_b_vop_interlaced_frame_in<S: Sample>(
-    store: &FrameStore,
-    mb_width: usize,
-    mb_height: usize,
-    entries: &[crate::media::video_coding::mpeg4::bvop_mv::BVopInterlacedTexturedDecode],
-    vop_rounding_type: u8,
-    progressive_mode: BVopSampleMode,
-    field_mode: crate::media::video_coding::mpeg4::bvop_field_motion::FieldSampleMode,
-    bits_per_pixel: u32,
-) -> Result<DecodedFrame, FrameDecodeError> {
     let expected = mb_width * mb_height;
     if entries.len() != expected {
         return Err(FrameDecodeError::MacroblockCountMismatch {
@@ -544,10 +397,10 @@ fn assemble_b_vop_interlaced_frame_in<S: Sample>(
         .b_vop_references()
         .ok_or(FrameDecodeError::MissingReference)?;
     let [fwd_luma, fwd_cb, fwd_cr] = forward
-        .references_as::<S>()
+        .references()
         .ok_or(FrameDecodeError::MissingReference)?;
     let [bwd_luma, bwd_cb, bwd_cr] = backward
-        .references_as::<S>()
+        .references()
         .ok_or(FrameDecodeError::MissingReference)?;
     let anchors = BVopAnchorPlanes {
         forward_luma: &fwd_luma,
@@ -565,12 +418,7 @@ fn assemble_b_vop_interlaced_frame_in<S: Sample>(
         backward_cb: &bwd_cb,
         backward_cr: &bwd_cr,
     };
-    let mut frame = DecodedFrame::with_bit_depth(
-        mb_width * 16,
-        mb_height * 16,
-        VopCodingType::B,
-        bits_per_pixel,
-    )?;
+    let mut frame = DecodedFrame::new(mb_width * 16, mb_height * 16, VopCodingType::B)?;
     for (idx, entry) in entries.iter().enumerate() {
         let mb_col = idx % mb_width;
         let mb_row = idx / mb_width;
@@ -619,41 +467,6 @@ pub fn assemble_s_gmc_vop_frame(
     sample_mode: BVopSampleMode,
     bits_per_pixel: u32,
 ) -> Result<DecodedFrame, FrameDecodeError> {
-    if bits_per_pixel > 8 {
-        assemble_s_gmc_vop_frame_in::<u16>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            geometry,
-            vop_rounding_type,
-            sample_mode,
-            bits_per_pixel,
-        )
-    } else {
-        assemble_s_gmc_vop_frame_in::<u8>(
-            store,
-            mb_width,
-            mb_height,
-            entries,
-            geometry,
-            vop_rounding_type,
-            sample_mode,
-            bits_per_pixel,
-        )
-    }
-}
-
-fn assemble_s_gmc_vop_frame_in<S: Sample>(
-    store: &FrameStore,
-    mb_width: usize,
-    mb_height: usize,
-    entries: &[SGmcMbContent],
-    geometry: &WarpGeometry,
-    vop_rounding_type: u8,
-    sample_mode: BVopSampleMode,
-    bits_per_pixel: u32,
-) -> Result<DecodedFrame, FrameDecodeError> {
     let expected = mb_width * mb_height;
     if entries.len() != expected {
         return Err(FrameDecodeError::MacroblockCountMismatch {
@@ -665,19 +478,14 @@ fn assemble_s_gmc_vop_frame_in<S: Sample>(
         .p_vop_reference()
         .ok_or(FrameDecodeError::MissingReference)?;
     let [luma_ref, cb_ref, cr_ref] = reference
-        .references_as::<S>()
+        .references()
         .ok_or(FrameDecodeError::MissingReference)?;
     let gmc_planes = GmcReferencePlanes {
         luma: luma_ref,
         cb: cb_ref,
         cr: cr_ref,
     };
-    let mut frame = DecodedFrame::with_bit_depth(
-        mb_width * 16,
-        mb_height * 16,
-        VopCodingType::S,
-        bits_per_pixel,
-    )?;
+    let mut frame = DecodedFrame::new(mb_width * 16, mb_height * 16, VopCodingType::S)?;
     for (idx, entry) in entries.iter().enumerate() {
         let mb_col = idx % mb_width;
         let mb_row = idx / mb_width;

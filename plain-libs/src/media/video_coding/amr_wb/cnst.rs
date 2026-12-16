@@ -54,19 +54,5 @@ impl Mode {
         Mode::MD2305,
         Mode::MD2385,
     ];
-    pub fn from_index(n: usize) -> Option<Mode> {
-        Self::ALL.get(n).copied()
-    }
 }
-pub const SID_BITS: usize = 35;
-#[repr(i16)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RxFrameType {
-    SpeechGood = 0,
-    SpeechLost,
-    SpeechBad,
-    SidFirst,
-    SidUpdate,
-    SidBad,
-    NoData,
-}
+pub(crate) use super::super::speech::RxFrameType;

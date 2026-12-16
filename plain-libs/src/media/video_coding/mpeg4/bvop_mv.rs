@@ -22,7 +22,6 @@ use crate::media::video_coding::mpeg4::motion::{
     DirectCoLocatedMv, DirectModeMv, DirectMvError, MotionVector, MotionVectorDelta,
     direct_mode_motion_vector, reconstruct_motion_vector,
 };
-use crate::media::video_coding::mpeg4::sample::Sample;
 use crate::media::video_coding::mpeg4::vol::VolHeader;
 use crate::media::video_coding::mpeg4::vop::VopCodingType;
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,18 +92,18 @@ pub struct BVopMbDecode {
 }
 #[derive(Debug, Clone, Copy)]
 
-pub struct BVopAnchorPlanes<'a, S: Sample = u8> {
-    pub forward_luma: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a, S>,
-    pub backward_luma: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a, S>,
-    pub forward_cb: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a, S>,
-    pub backward_cb: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a, S>,
-    pub forward_cr: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a, S>,
-    pub backward_cr: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a, S>,
+pub struct BVopAnchorPlanes<'a> {
+    pub forward_luma: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a>,
+    pub backward_luma: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a>,
+    pub forward_cb: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a>,
+    pub backward_cb: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a>,
+    pub forward_cr: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a>,
+    pub backward_cr: &'a crate::media::video_coding::mpeg4::half_sample::ReferenceVop<'a>,
 }
 impl BVopMbDecode {
-    pub fn reconstruct<S: Sample>(
+    pub fn reconstruct(
         &self,
-        anchors: &BVopAnchorPlanes<'_, S>,
+        anchors: &BVopAnchorPlanes<'_>,
         residual: &crate::media::video_coding::mpeg4::block::InterMacroblock,
         mb_origin_x: i32,
         mb_origin_y: i32,
@@ -191,9 +190,9 @@ pub struct BVopFieldMbDecode {
     pub bank_before: FieldPmvBank,
 }
 impl BVopFieldMbDecode {
-    pub fn reconstruct<S: Sample>(
+    pub fn reconstruct(
         &self,
-        references: &BVopFieldReferences<'_, S>,
+        references: &BVopFieldReferences<'_>,
         residual: &InterMacroblock,
         mb_origin_x: i32,
         mb_origin_y: i32,
@@ -275,9 +274,9 @@ pub struct BVopInterlacedDirectMbDecode {
     pub dbquant_delta: Option<i8>,
 }
 impl BVopInterlacedDirectMbDecode {
-    pub fn reconstruct<S: Sample>(
+    pub fn reconstruct(
         &self,
-        references: &BVopFieldReferences<'_, S>,
+        references: &BVopFieldReferences<'_>,
         residual: &InterMacroblock,
         mb_origin_x: i32,
         mb_origin_y: i32,
@@ -338,11 +337,11 @@ pub struct BVopInterlacedTexturedDecode {
     pub residual: InterMacroblock,
 }
 impl BVopInterlacedTexturedDecode {
-    pub fn reconstruct<S: Sample>(
+    pub fn reconstruct(
         &self,
-        progressive_anchors: &BVopAnchorPlanes<'_, S>,
+        progressive_anchors: &BVopAnchorPlanes<'_>,
         progressive_mode: crate::media::video_coding::mpeg4::bvop_prediction::BVopSampleMode,
-        field_references: &BVopFieldReferences<'_, S>,
+        field_references: &BVopFieldReferences<'_>,
         field_mode: FieldSampleMode,
         mb_origin_x: i32,
         mb_origin_y: i32,

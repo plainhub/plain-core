@@ -3,7 +3,6 @@ use crate::media::video_coding::mpeg4::half_sample::ReferenceVop;
 use crate::media::video_coding::mpeg4::reconstruct::{
     MACROBLOCK_CHROMA_SIDE, MACROBLOCK_LUMA_SIDE, ReconstructedMacroblock,
 };
-use crate::media::video_coding::mpeg4::sample::Sample;
 use crate::media::video_coding::mpeg4::vop::VopCodingType;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18,29 +17,14 @@ pub enum FrameStoreError {
         mb_width: usize,
         mb_height: usize,
     },
-    InvalidBitDepth {
-        bits_per_pixel: u32,
-    },
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Planes {
-    Narrow {
-        luma: Vec<u8>,
-        cb: Vec<u8>,
-        cr: Vec<u8>,
-    },
-    Wide {
-        luma: Vec<u16>,
-        cb: Vec<u16>,
-        cr: Vec<u16>,
-    },
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedFrame {
-    planes: Planes,
+    luma: Vec<u8>,
+    cb: Vec<u8>,
+    cr: Vec<u8>,
     width: usize,
     height: usize,
-    bits_per_pixel: u8,
     coding_type: VopCodingType,
 }
 impl DecodedFrame {
@@ -49,14 +33,17 @@ impl DecodedFrame {
         height: usize,
         coding_type: VopCodingType,
     ) -> Result<Self, FrameStoreError> {
-        Self::with_bit_depth(width, height, coding_type, 8)
+        let len = Self::plane_size(width, height)?;
+        Ok(Self {
+            width,
+            height,
+            coding_type,
+            luma: vec![128; len],
+            cb: vec![128; len / 4],
+            cr: vec![128; len / 4],
+        })
     }
-    pub fn with_bit_depth(
-        width: usize,
-        height: usize,
-        coding_type: VopCodingType,
-        bits_per_pixel: u32,
-    ) -> Result<Self, FrameStoreError> {
+    fn plane_size(width: usize, height: usize) -> Result<usize, FrameStoreError> {
         if width == 0
             || height == 0
             || !width.is_multiple_of(MACROBLOCK_LUMA_SIDE)
@@ -64,32 +51,9 @@ impl DecodedFrame {
         {
             return Err(FrameStoreError::InvalidDimensions { width, height });
         }
-        if !(4..=12).contains(&bits_per_pixel) {
-            return Err(FrameStoreError::InvalidBitDepth { bits_per_pixel });
-        }
-        let chroma = (width / 2) * (height / 2);
-        let grey = 1u16 << (bits_per_pixel - 1);
-        let planes = if bits_per_pixel <= 8 {
-            let grey = grey as u8;
-            Planes::Narrow {
-                luma: vec![grey; width * height],
-                cb: vec![grey; chroma],
-                cr: vec![grey; chroma],
-            }
-        } else {
-            Planes::Wide {
-                luma: vec![grey; width * height],
-                cb: vec![grey; chroma],
-                cr: vec![grey; chroma],
-            }
-        };
-        Ok(Self {
-            planes,
-            width,
-            height,
-            bits_per_pixel: bits_per_pixel as u8,
-            coding_type,
-        })
+        width
+            .checked_mul(height)
+            .ok_or(FrameStoreError::InvalidDimensions { width, height })
     }
     pub(crate) fn from_planes(
         width: usize,
@@ -99,13 +63,18 @@ impl DecodedFrame {
         cb: Vec<u8>,
         cr: Vec<u8>,
     ) -> Result<Self, FrameStoreError> {
-        let mut frame = Self::new(width, height, coding_type)?;
-        let chroma = (width / 2) * (height / 2);
-        if luma.len() != width * height || cb.len() != chroma || cr.len() != chroma {
+        let len = Self::plane_size(width, height)?;
+        if luma.len() != len || cb.len() != len / 4 || cr.len() != len / 4 {
             return Err(FrameStoreError::InvalidDimensions { width, height });
         }
-        frame.planes = Planes::Narrow { luma, cb, cr };
-        Ok(frame)
+        Ok(Self {
+            width,
+            height,
+            coding_type,
+            luma,
+            cb,
+            cr,
+        })
     }
     #[inline]
     pub const fn width(&self) -> usize {
@@ -127,44 +96,21 @@ impl DecodedFrame {
     pub const fn coding_type(&self) -> VopCodingType {
         self.coding_type
     }
-    #[inline]
-    pub const fn is_wide(&self) -> bool {
-        matches!(self.planes, Planes::Wide { .. })
-    }
-    #[inline]
     pub fn luma_samples(&self) -> &[u8] {
-        match &self.planes {
-            Planes::Narrow { luma, .. } => luma,
-            Planes::Wide { .. } => &[],
-        }
+        &self.luma
     }
-    #[inline]
     pub fn cb_samples(&self) -> &[u8] {
-        match &self.planes {
-            Planes::Narrow { cb, .. } => cb,
-            Planes::Wide { .. } => &[],
-        }
+        &self.cb
     }
-    #[inline]
     pub fn cr_samples(&self) -> &[u8] {
-        match &self.planes {
-            Planes::Narrow { cr, .. } => cr,
-            Planes::Wide { .. } => &[],
-        }
+        &self.cr
     }
-    fn plane_as<S: Sample>(&self, index: usize) -> Option<&[S]> {
-        match &self.planes {
-            Planes::Narrow { luma, cb, cr } => S::pick(Some([luma, cb, cr][index]), None),
-            Planes::Wide { luma, cb, cr } => S::pick(None, Some([luma, cb, cr][index])),
-        }
-    }
-
-    pub fn references_as<S: Sample>(&self) -> Option<[ReferenceVop<'_, S>; 3]> {
+    pub fn references(&self) -> Option<[ReferenceVop<'_>; 3]> {
         let (cw, ch) = (self.width / 2, self.height / 2);
         Some([
-            ReferenceVop::new(self.plane_as::<S>(0)?, self.width, self.height)?,
-            ReferenceVop::new(self.plane_as::<S>(1)?, cw, ch)?,
-            ReferenceVop::new(self.plane_as::<S>(2)?, cw, ch)?,
+            ReferenceVop::new(&self.luma, self.width, self.height)?,
+            ReferenceVop::new(&self.cb, cw, ch)?,
+            ReferenceVop::new(&self.cr, cw, ch)?,
         ])
     }
 
@@ -184,52 +130,32 @@ impl DecodedFrame {
                 mb_height: mb_h,
             });
         }
-        let max = (1i32 << self.bits_per_pixel) - 1;
         let width = self.width;
-        match &mut self.planes {
-            Planes::Narrow { luma, cb, cr } => {
-                blit_planes(luma, cb, cr, width, mb_col, mb_row, mb, max)
+        let (luma, cb, cr) = (&mut self.luma, &mut self.cb, &mut self.cr);
+        let luma_x0 = mb_col * MACROBLOCK_LUMA_SIDE;
+        let luma_y0 = mb_row * MACROBLOCK_LUMA_SIDE;
+        for (dy, row) in mb.luma.iter().enumerate() {
+            let base = (luma_y0 + dy) * width + luma_x0;
+            let dst = &mut luma[base..base + MACROBLOCK_LUMA_SIDE];
+            for (d, &sample) in dst.iter_mut().zip(row.iter()) {
+                *d = sample.clamp(0, 255) as u8;
             }
-            Planes::Wide { luma, cb, cr } => {
-                blit_planes(luma, cb, cr, width, mb_col, mb_row, mb, max)
+        }
+        let chroma_w = width / 2;
+        let chroma_x0 = mb_col * MACROBLOCK_CHROMA_SIDE;
+        let chroma_y0 = mb_row * MACROBLOCK_CHROMA_SIDE;
+        for (dy, (cb_row, cr_row)) in mb.cb.iter().zip(mb.cr.iter()).enumerate() {
+            let base = (chroma_y0 + dy) * chroma_w + chroma_x0;
+            let cb_dst = &mut cb[base..base + MACROBLOCK_CHROMA_SIDE];
+            for (d, &sample) in cb_dst.iter_mut().zip(cb_row.iter()) {
+                *d = sample.clamp(0, 255) as u8;
+            }
+            let cr_dst = &mut cr[base..base + MACROBLOCK_CHROMA_SIDE];
+            for (d, &sample) in cr_dst.iter_mut().zip(cr_row.iter()) {
+                *d = sample.clamp(0, 255) as u8;
             }
         }
         Ok(())
-    }
-}
-
-fn blit_planes<S: Sample>(
-    luma: &mut [S],
-    cb: &mut [S],
-    cr: &mut [S],
-    width: usize,
-    mb_col: usize,
-    mb_row: usize,
-    mb: &ReconstructedMacroblock,
-    max: i32,
-) {
-    let luma_x0 = mb_col * MACROBLOCK_LUMA_SIDE;
-    let luma_y0 = mb_row * MACROBLOCK_LUMA_SIDE;
-    for (dy, row) in mb.luma.iter().enumerate() {
-        let base = (luma_y0 + dy) * width + luma_x0;
-        let dst = &mut luma[base..base + MACROBLOCK_LUMA_SIDE];
-        for (d, &sample) in dst.iter_mut().zip(row.iter()) {
-            *d = S::narrow(sample.clamp(0, max));
-        }
-    }
-    let chroma_w = width / 2;
-    let chroma_x0 = mb_col * MACROBLOCK_CHROMA_SIDE;
-    let chroma_y0 = mb_row * MACROBLOCK_CHROMA_SIDE;
-    for (dy, (cb_row, cr_row)) in mb.cb.iter().zip(mb.cr.iter()).enumerate() {
-        let base = (chroma_y0 + dy) * chroma_w + chroma_x0;
-        let cb_dst = &mut cb[base..base + MACROBLOCK_CHROMA_SIDE];
-        for (d, &sample) in cb_dst.iter_mut().zip(cb_row.iter()) {
-            *d = S::narrow(sample.clamp(0, max));
-        }
-        let cr_dst = &mut cr[base..base + MACROBLOCK_CHROMA_SIDE];
-        for (d, &sample) in cr_dst.iter_mut().zip(cr_row.iter()) {
-            *d = S::narrow(sample.clamp(0, max));
-        }
     }
 }
 #[derive(Debug, Clone, Default)]

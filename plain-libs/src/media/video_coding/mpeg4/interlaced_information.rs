@@ -39,7 +39,6 @@ pub struct FieldPrediction {
 pub struct InterlacedInformation {
     pub dct_type: Option<DctType>,
     pub field_prediction: Option<FieldPrediction>,
-    pub field_prediction_guard_fired: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,33 +175,27 @@ pub fn parse_interlaced_information(
     } else {
         None
     };
-    let (field_prediction, guard_fired) = if field_prediction_present(ctx) {
-        let bit = br.read_bool()?;
-        if !bit {
-            (None, true)
+    let field_prediction = if field_prediction_present(ctx) && br.read_bool()? {
+        let forward = if forward_reference_pair_present(ctx) {
+            let top = FieldReference::from_bit(br.read_bool()?);
+            let bottom = FieldReference::from_bit(br.read_bool()?);
+            Some((top, bottom))
         } else {
-            let forward = if forward_reference_pair_present(ctx) {
-                let top = FieldReference::from_bit(br.read_bool()?);
-                let bottom = FieldReference::from_bit(br.read_bool()?);
-                Some((top, bottom))
-            } else {
-                None
-            };
-            let backward = if backward_reference_pair_present(ctx) {
-                let top = FieldReference::from_bit(br.read_bool()?);
-                let bottom = FieldReference::from_bit(br.read_bool()?);
-                Some((top, bottom))
-            } else {
-                None
-            };
-            (Some(FieldPrediction { forward, backward }), true)
-        }
+            None
+        };
+        let backward = if backward_reference_pair_present(ctx) {
+            let top = FieldReference::from_bit(br.read_bool()?);
+            let bottom = FieldReference::from_bit(br.read_bool()?);
+            Some((top, bottom))
+        } else {
+            None
+        };
+        Some(FieldPrediction { forward, backward })
     } else {
-        (None, false)
+        None
     };
     Ok(InterlacedInformation {
         dct_type,
         field_prediction,
-        field_prediction_guard_fired: guard_fired,
     })
 }

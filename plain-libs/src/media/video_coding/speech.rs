@@ -1,8 +1,88 @@
+use super::super::bits::Bits;
 use super::{
     aac::{Aac, SAMPLES},
-    amr_nb, amr_wb, bad, invalid,
+    amr_nb, amr_wb, invalid,
 };
 use std::io;
+
+// Shared RFC 4867 storage parsing adapted from amr-nb and amr-wb (see SOURCE.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RxFrameType {
+    SpeechGood,
+    SpeechLost,
+    SpeechBad,
+    SidFirst,
+    SidUpdate,
+    SidBad,
+    NoData,
+}
+
+fn read_frame<const N: usize>(
+    packet: &mut &[u8],
+    order: &[&[i16]],
+) -> io::Result<(RxFrameType, usize, [i16; N])> {
+    use RxFrameType::*;
+    let (&header, data) = packet.split_first().ok_or_else(invalid)?;
+    let ft = (header >> 3) & 15;
+    let good = header & 4 != 0;
+    let wide = order.len() == 9;
+    let mut bits = [0; N];
+    let mut reader = Bits::new(data);
+    let mut read = |n| {
+        reader.read(n).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "data ends inside a header or frame",
+            )
+        })
+    };
+    let (kind, mode, bytes) = if let Some(indices) = order.get(ft as usize) {
+        for &i in *indices {
+            bits[i as usize] = read(1)? as i16;
+        }
+        (
+            if good { SpeechGood } else { SpeechBad },
+            ft as usize,
+            indices.len().div_ceil(8),
+        )
+    } else if ft as usize == order.len() {
+        for bit in &mut bits[..35] {
+            *bit = read(1)? as i16;
+        }
+        let update = read(1)? != 0;
+        let mode = if wide {
+            read(4)?
+        } else {
+            read(3)?.reverse_bits() >> 29
+        };
+        let kind = if !good {
+            SidBad
+        } else if update {
+            SidUpdate
+        } else {
+            SidFirst
+        };
+        (kind, mode as usize, 5)
+    } else if ft == 15 {
+        (NoData, 0, 0)
+    } else if wide && ft == 14 {
+        (SpeechLost, 0, 0)
+    } else {
+        if !wide && (9..=11).contains(&ft) && data.len() < if ft == 9 { 6 } else { 5 } {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "data ends inside a header or frame",
+            ));
+        }
+        let codec = if wide { "AMR-WB" } else { "AMR" };
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("unsupported {codec} frame type {ft}"),
+        ));
+    };
+    *packet = &data[bytes..];
+    Ok((kind, mode, bits))
+}
 
 enum Decoder {
     Narrow(Box<amr_nb::Decoder>),
@@ -30,7 +110,7 @@ impl Speech {
     }
     pub fn convert(
         &mut self,
-        packet: &[u8],
+        mut packet: &[u8],
         mut write: impl FnMut(&[u8]) -> io::Result<()>,
     ) -> io::Result<usize> {
         let mut count = 0;
@@ -47,20 +127,26 @@ impl Speech {
             }
             Ok(())
         };
-        match &mut self.decoder {
-            Decoder::Narrow(decoder) => {
-                for frame in amr_nb::rfc4867::read_storage(packet) {
-                    let f = frame.map_err(bad)?;
+        while !packet.is_empty() {
+            match &mut self.decoder {
+                Decoder::Narrow(decoder) => {
+                    let (kind, mode, bits) = read_frame(&mut packet, &amr_nb::ORDER)?;
                     let mut pcm = [0; 160];
-                    decoder.decode(f.frame_type, f.mode, &f.bits, &mut pcm);
+                    decoder.decode(kind, amr_nb::Mode::ALL[mode], &bits, &mut pcm);
                     push(&pcm)?;
                 }
-            }
-            Decoder::Wide(decoder) => {
-                for frame in amr_wb::rfc4867::read_storage(packet) {
-                    let f = frame.map_err(bad)?;
+                Decoder::Wide(decoder) => {
+                    let (kind, mode, bits) = read_frame(&mut packet, &amr_wb::ORDER)?;
                     let mut pcm = [0; 320];
-                    decoder.decode(f.frame_type, f.mode, &f.bits, &mut pcm);
+                    decoder.decode(
+                        kind,
+                        amr_wb::Mode::ALL
+                            .get(mode)
+                            .copied()
+                            .unwrap_or(amr_wb::Mode::MD66),
+                        &bits,
+                        &mut pcm,
+                    );
                     push(&pcm)?;
                 }
             }
@@ -82,3 +168,7 @@ impl Speech {
         write(&self.encoder.encode(&[0; SAMPLES]))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/media/video_coding/speech.rs"]
+mod tests;

@@ -92,7 +92,6 @@ pub enum MacroblockParseError {
     InvalidMcbpc { window: u16 },
     InvalidCbpy { window: u8 },
     UnsupportedVopKind(VopCodingType),
-    UnsupportedShape(u8),
     InvalidInterlacedContext,
 }
 impl core::fmt::Display for MacroblockParseError {
@@ -107,12 +106,6 @@ impl core::fmt::Display for MacroblockParseError {
             }
             MacroblockParseError::UnsupportedVopKind(k) => {
                 write!(f, "macroblock parsing not yet wired for VOP type {k:?}")
-            }
-            MacroblockParseError::UnsupportedShape(s) => {
-                write!(
-                    f,
-                    "macroblock parsing requires rectangular shape (shape={s})"
-                )
             }
             MacroblockParseError::InvalidInterlacedContext => {
                 write!(
@@ -250,11 +243,6 @@ pub fn parse_macroblock_header(
     vop_coding_type: VopCodingType,
     vol: &VolHeader,
 ) -> Result<MacroblockHeader, MacroblockParseError> {
-    if vol.video_object_layer_shape != 0 {
-        return Err(MacroblockParseError::UnsupportedShape(
-            vol.video_object_layer_shape,
-        ));
-    }
     let is_s_gmc =
         vop_coding_type == VopCodingType::S && matches!(vol.sprite_enable, SpriteEnable::Gmc);
     let (mcbpc_table, vop_has_not_coded) = match vop_coding_type {

@@ -37,8 +37,6 @@ pub struct TimeCode {
 
 pub struct GovHeader {
     pub time_code: TimeCode,
-    pub closed_gov: bool,
-    pub broken_link: bool,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 
@@ -53,7 +51,6 @@ pub struct VopContext {
     pub scalability: bool,
     pub newpred_enable: bool,
     pub reduced_resolution_vop_enable: bool,
-    pub complexity_estimation_disable: bool,
     pub complexity_estimation: Option<crate::media::video_coding::mpeg4::vol::ComplexityEstimation>,
 }
 impl Default for VopContext {
@@ -69,7 +66,6 @@ impl Default for VopContext {
             scalability: false,
             newpred_enable: false,
             reduced_resolution_vop_enable: false,
-            complexity_estimation_disable: true,
             complexity_estimation: None,
         }
     }
@@ -85,9 +81,8 @@ impl VopContext {
             no_of_sprite_warping_points: vol.no_of_sprite_warping_points.unwrap_or(0),
             sprite_brightness_change: vol.sprite_brightness_change.unwrap_or(false),
             scalability: vol.scalability,
-            newpred_enable: vol.newpred_enable,
+            newpred_enable: vol.newpred.is_some(),
             reduced_resolution_vop_enable: vol.reduced_resolution_vop_enable,
-            complexity_estimation_disable: vol.complexity_estimation_disable,
             complexity_estimation: vol.complexity_estimation,
         }
     }
@@ -105,7 +100,6 @@ pub struct VopHeader {
     pub coding_type: VopCodingType,
     pub modulo_time_base: u32,
     pub time_increment: u16,
-    pub composed_ticks: u64,
     pub coded: bool,
     pub rounding_type: u8,
     pub intra_dc_vlc_thr: u8,
@@ -228,16 +222,13 @@ fn parse_group_of_vop_body(br: &mut BitReader<'_>) -> Result<GovHeader, VopParse
     let minutes = br.read_bits(6)? as u8;
     read_marker(br)?;
     let seconds = br.read_bits(6)? as u8;
-    let closed_gov = br.read_bool()?;
-    let broken_link = br.read_bool()?;
+    br.skip_bits(2)?; // closed_gov and broken_link
     Ok(GovHeader {
         time_code: TimeCode {
             hours,
             minutes,
             seconds,
         },
-        closed_gov,
-        broken_link,
     })
 }
 
@@ -272,15 +263,11 @@ fn parse_video_object_plane_body(
     let time_increment = br.read_bits(bits)? as u16;
     read_marker(br)?;
     let coded = br.read_bool()?;
-    let composed_ticks = u64::from(modulo_time_base)
-        .saturating_mul(u64::from(resolution))
-        .saturating_add(u64::from(time_increment));
     if !coded {
         return Ok(VopHeader {
             coding_type,
             modulo_time_base,
             time_increment,
-            composed_ticks,
             coded: false,
             rounding_type: 0,
             intra_dc_vlc_thr: 0,
@@ -336,19 +323,18 @@ fn parse_video_object_plane_body(
                 "low_latency_sprite_enable",
             ));
         }
-        let block = crate::media::video_coding::mpeg4::sprite_piece::parse_static_sprite_vop_block(
-            br,
-            ctx.no_of_sprite_warping_points,
-            ctx.sprite_brightness_change,
-            false,
-            |_, _| Ok(()),
-        )
-        .map_err(|_| VopParseError::Truncated)?;
+        let (warping_points, trajectory) =
+            super::sprite::decode_sprite_trajectory_static(br, ctx.no_of_sprite_warping_points)
+                .map_err(|_| VopParseError::Truncated)?;
+        let brightness_change = if ctx.sprite_brightness_change {
+            Some(decode_brightness_change_factor(br)?)
+        } else {
+            None
+        };
         return Ok(VopHeader {
             coding_type,
             modulo_time_base,
             time_increment,
-            composed_ticks,
             coded: true,
             rounding_type: 0,
             intra_dc_vlc_thr,
@@ -357,9 +343,9 @@ fn parse_video_object_plane_body(
             fcode_bwd: 0,
             sprite_trajectory: None,
             static_sprite: Some(StaticSpriteVop {
-                warping_points: block.warping_points,
-                trajectory: block.trajectory,
-                brightness_change: block.brightness_change,
+                warping_points,
+                trajectory,
+                brightness_change,
             }),
             top_field_first,
             alternate_vertical_scan,
@@ -408,7 +394,6 @@ fn parse_video_object_plane_body(
         coding_type,
         modulo_time_base,
         time_increment,
-        composed_ticks,
         coded: true,
         rounding_type,
         intra_dc_vlc_thr,
@@ -422,4 +407,46 @@ fn parse_video_object_plane_body(
         vop_id,
         vop_id_for_prediction,
     })
+}
+
+fn decode_brightness_change_factor(br: &mut BitReader<'_>) -> Result<i32, VopParseError> {
+    let mut ones = 0u32;
+    loop {
+        if ones == 4 {
+            break;
+        }
+        let bit = br.read_bits(1)?;
+        if bit == 0 {
+            break;
+        }
+        ones += 1;
+    }
+    match ones {
+        0 => decode_symmetric_band(br, 5, 1),
+        1 => decode_symmetric_band(br, 6, 17),
+        2 => decode_symmetric_band(br, 7, 49),
+        3 => {
+            let code = br.read_bits(9)? as i32;
+            Ok(113 + code)
+        }
+        4 => {
+            let code = br.read_bits(10)? as i32;
+            Ok(625 + code)
+        }
+        _ => Err(VopParseError::Truncated),
+    }
+}
+#[inline]
+fn decode_symmetric_band(
+    br: &mut BitReader<'_>,
+    n: usize,
+    base: i32,
+) -> Result<i32, VopParseError> {
+    let code = br.read_bits(n)? as i32;
+    let half = 1i32 << (n - 1);
+    if code >= half {
+        Ok(base + (code - half))
+    } else {
+        Ok(-(base + (half - 1 - code)))
+    }
 }

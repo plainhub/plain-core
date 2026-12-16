@@ -40,12 +40,9 @@ pub fn parse_dbquant(br: &mut BitReader<'_>) -> Result<(u8, i8), BVopMbParseErro
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 
 pub struct BVopMbHeader {
-    pub modb: u8,
     pub mb_type: BVopMbType,
     pub mb_type_present: bool,
     pub cbpb: Option<u8>,
-    pub mvdf_present: bool,
-    pub mvdb_present: bool,
     pub dbquant_delta: Option<i8>,
     pub interlaced_info: Option<InterlacedInformation>,
 }
@@ -55,7 +52,6 @@ pub enum BVopMbParseError {
     Truncated,
     InvalidMbType { window: u8 },
     NotBVop(VopCodingType),
-    UnsupportedShape(u8),
     UnsupportedChromaFormat(u8),
     Motion(MotionParseError),
 }
@@ -71,12 +67,6 @@ impl core::fmt::Display for BVopMbParseError {
             }
             BVopMbParseError::NotBVop(k) => {
                 write!(f, "B-VOP parser invoked on non-B VOP type ({k:?})")
-            }
-            BVopMbParseError::UnsupportedShape(s) => {
-                write!(
-                    f,
-                    "B-VOP macroblock parsing requires rectangular shape (shape={s})"
-                )
             }
             BVopMbParseError::UnsupportedChromaFormat(c) => {
                 write!(
@@ -107,15 +97,6 @@ const MB_TYPE_B4_TABLE: &[(u8, u8, BVopMbType)] = &[
     (0b001, 3, BVopMbType::Backward),
     (0b0001, 4, BVopMbType::Forward),
 ];
-fn decode_modb(br: &mut BitReader<'_>) -> Result<(u8, u8, bool, bool), BVopMbParseError> {
-    if br.read_bool()? {
-        Ok((1, 0b1, false, false))
-    } else if br.read_bool()? {
-        Ok((2, 0b01, true, false))
-    } else {
-        Ok((2, 0b00, true, true))
-    }
-}
 fn decode_mb_type(br: &mut BitReader<'_>) -> Result<BVopMbType, BVopMbParseError> {
     let rows: &[(u8, u8, BVopMbType)] = MB_TYPE_B4_TABLE;
     let remaining = br.remaining_bits().min(4);
@@ -144,19 +125,13 @@ pub fn parse_b_vop_mb_header(
     if vop_coding_type != VopCodingType::B {
         return Err(BVopMbParseError::NotBVop(vop_coding_type));
     }
-    if vol.video_object_layer_shape != 0 {
-        return Err(BVopMbParseError::UnsupportedShape(
-            vol.video_object_layer_shape,
-        ));
-    }
-    if let Some(ctrl) = vol.vol_control
-        && ctrl.chroma_format != 0b01
+    if let Some(format) = vol.chroma_format
+        && format != 0b01
     {
-        return Err(BVopMbParseError::UnsupportedChromaFormat(
-            ctrl.chroma_format,
-        ));
+        return Err(BVopMbParseError::UnsupportedChromaFormat(format));
     }
-    let (_modb_bits, modb, mb_type_present, cbpb_present) = decode_modb(br)?;
+    let mb_type_present = !br.read_bool()?;
+    let cbpb_present = mb_type_present && !br.read_bool()?;
     let mb_type = if mb_type_present {
         decode_mb_type(br)?
     } else {
@@ -181,12 +156,9 @@ pub fn parse_b_vop_mb_header(
         None
     };
     Ok(BVopMbHeader {
-        modb,
         mb_type,
         mb_type_present,
         cbpb,
-        mvdf_present: mb_type.has_forward_mv(),
-        mvdb_present: mb_type.has_backward_mv(),
         dbquant_delta,
         interlaced_info,
     })

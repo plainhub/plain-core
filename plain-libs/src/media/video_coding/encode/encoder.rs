@@ -1,13 +1,9 @@
 // Adapted from h264r-encoder 0.2.0 for in-process video conversion (see SOURCE.json).
+use super::params::{FRAME_BITS, POC_BITS};
 use crate::media::video_coding::avc::bits::BitWriter;
 use crate::media::video_coding::avc::deblock::BlockDeblockInfo;
 use crate::media::video_coding::avc::error::{Error, Result};
 use crate::media::video_coding::avc::frame::{FrameBuf, FrameView};
-use crate::media::video_coding::avc::nal::annexb::write_length_prefixed;
-use crate::media::video_coding::avc::nal::avcc::AvccConfig;
-use crate::media::video_coding::avc::nal::{NalHeader, NalUnit, NalUnitType};
-use crate::media::video_coding::avc::params::sps::CropRect;
-use crate::media::video_coding::avc::params::{Pps, ScalingLists, Sps, Vui};
 use crate::media::video_coding::encode::config::EncoderConfig;
 use crate::media::video_coding::encode::cost::satd_16x16;
 use crate::media::video_coding::encode::me::search_16x16;
@@ -15,10 +11,6 @@ use crate::media::video_coding::encode::rate_control::RateController;
 #[derive(Debug)]
 pub struct Encoder {
     config: EncoderConfig,
-    sps: Sps,
-    pps: Pps,
-    sps_nal: Vec<u8>,
-    pps_nal: Vec<u8>,
     rc: RateController,
     frame_index: u64,
     frame_num: u32,
@@ -28,89 +20,9 @@ pub struct Encoder {
 impl Encoder {
     pub fn new(config: EncoderConfig) -> Result<Self> {
         config.validate()?;
-        let max_num_ref_frames = 2;
-        let log2_max_pic_order_cnt_lsb_minus4 = 2;
-        let bitstream_restriction = Some((0, 2));
-        let (profile_idc, constraint_flags) = (100, 0);
-        let width_in_mbs = config.width.div_ceil(16);
-        let height_in_mbs = config.height.div_ceil(16);
-        let coded_w = width_in_mbs * 16;
-        let coded_h = height_in_mbs * 16;
-        let crop = CropRect {
-            left: 0,
-            right: coded_w - config.width,
-            top: 0,
-            bottom: coded_h - config.height,
-        };
-        let vui = Vui::from_color_and_timing(
-            crate::media::video_coding::avc::frame::ColorFacts::BT709,
-            Some((config.fps_den, config.fps_num.saturating_mul(2), false)),
-            bitstream_restriction,
-        );
-        let sps = Sps {
-            profile_idc,
-            constraint_flags,
-            level_idc: config.level_idc(),
-            id: 0,
-            log2_max_frame_num_minus4: 0,
-            pic_order_cnt_type: 0,
-            log2_max_pic_order_cnt_lsb_minus4,
-            delta_pic_order_always_zero_flag: false,
-            offset_for_non_ref_pic: 0,
-            offset_for_top_to_bottom_field: 0,
-            offset_for_ref_frame: Vec::new(),
-            max_num_ref_frames,
-            gaps_in_frame_num_allowed: false,
-            width_in_mbs,
-            height_in_mbs,
-            direct_8x8_inference_flag: true,
-            crop,
-            scaling_matrix_present: false,
-            scaling_lists: ScalingLists::flat(),
-            vui: Some(vui),
-        };
-        let pps = Pps {
-            id: 0,
-            sps_id: 0,
-            entropy_coding_mode_flag: true,
-            pic_order_present_flag: false,
-            num_ref_idx_l0_default_active_minus1: 0,
-            num_ref_idx_l1_default_active_minus1: 0,
-            weighted_pred_flag: false,
-            weighted_bipred_idc: 0,
-            pic_init_qp_minus26: 0,
-            pic_init_qs_minus26: 0,
-            chroma_qp_index_offset: 0,
-            deblocking_filter_control_present_flag: true,
-            constrained_intra_pred_flag: false,
-            redundant_pic_cnt_present_flag: false,
-            transform_8x8_mode_flag: true,
-            second_chroma_qp_index_offset: 0,
-            scaling_lists: None,
-        };
-        let sps_nal = NalUnit {
-            header: NalHeader {
-                nal_ref_idc: 3,
-                nal_unit_type: NalUnitType::Sps,
-            },
-            rbsp: sps.write_rbsp(),
-        }
-        .to_raw_bytes();
-        let pps_nal = NalUnit {
-            header: NalHeader {
-                nal_ref_idc: 3,
-                nal_unit_type: NalUnitType::Pps,
-            },
-            rbsp: pps.write_rbsp(),
-        }
-        .to_raw_bytes();
         let rc = RateController::default();
         Ok(Self {
             config,
-            sps,
-            pps,
-            sps_nal,
-            pps_nal,
             rc,
             frame_index: 0,
             frame_num: 0,
@@ -119,21 +31,13 @@ impl Encoder {
         })
     }
     pub fn config_record(&self) -> Result<Vec<u8>> {
-        let cfg = AvccConfig {
-            profile_idc: self.sps.profile_idc,
-            profile_compatibility: self.sps.constraint_flags,
-            level_idc: self.sps.level_idc,
-            length_size: 4,
-            sps_nals: vec![self.sps_nal.clone()],
-            pps_nals: vec![self.pps_nal.clone()],
-        };
-        cfg.write()
+        super::params::config_record(&self.config)
     }
     pub fn encode(&mut self, frame: FrameView<'_>) -> Result<(Vec<u8>, bool)> {
-        if frame.width() != self.config.width || frame.height() != self.config.height {
+        if frame.width != self.config.width || frame.height != self.config.height {
             return Err(Error::InvalidFrame {
                 field: "dimensions",
-                value: frame.width() as usize,
+                value: frame.width as usize,
                 reason: "frame dimensions do not match EncoderConfig",
             });
         }
@@ -142,7 +46,7 @@ impl Encoder {
         if is_idr {
             self.frame_num = 0;
         }
-        let poc_lsb = (self.frame_num * 2) % self.sps.max_pic_order_cnt_lsb();
+        let poc_lsb = (self.frame_num * 2) % (1 << POC_BITS);
         let frame_satd = estimate_frame_satd(src, self.ref_frame.as_ref());
         let qp = self.rc.choose_qp(frame_satd, is_idr);
         let mut recon = FrameBuf::new(self.config.width, self.config.height)?;
@@ -150,8 +54,6 @@ impl Encoder {
             let nal = crate::media::video_coding::encode::cabac_mb::encode_i_slice_cabac(
                 src,
                 &mut recon,
-                &self.sps,
-                &self.pps,
                 self.idr_pic_id,
                 qp,
             );
@@ -166,17 +68,22 @@ impl Encoder {
                 src,
                 ref_pic,
                 &mut recon,
-                &self.sps,
-                &self.pps,
                 self.frame_num,
                 poc_lsb,
                 qp,
             )
         };
-        let data = write_length_prefixed(&[&slice_nal], 4)?;
+        let len = u32::try_from(slice_nal.len()).map_err(|_| Error::InvalidValue {
+            field: "nal_length",
+            value: slice_nal.len() as i64,
+            reason: "exceeds length_size capacity",
+        })?;
+        let mut data = Vec::with_capacity(4 + slice_nal.len());
+        data.extend_from_slice(&len.to_be_bytes());
+        data.extend_from_slice(&slice_nal);
 
         self.frame_index += 1;
-        self.frame_num = (self.frame_num + 1) % self.sps.max_frame_num();
+        self.frame_num = (self.frame_num + 1) % (1 << FRAME_BITS);
         self.ref_frame = Some(recon);
         Ok((data, is_idr))
     }
@@ -339,46 +246,31 @@ impl EncState {
         ]
     }
 }
-pub(crate) fn write_i_slice_header(
-    w: &mut BitWriter,
-    sps: &Sps,
-    pps: &Pps,
-    idr_pic_id: u32,
-    qp: u8,
-) {
+pub(crate) fn write_i_slice_header(w: &mut BitWriter, idr_pic_id: u32, qp: u8) {
     w.write_ue(0); // first_mb_in_slice
     w.write_ue(2); // slice_type = I
-    w.write_ue(u32::from(pps.id));
-    w.write_bits(0, sps.log2_max_frame_num_minus4 + 4); // frame_num = 0
+    w.write_ue(0);
+    w.write_bits(0, FRAME_BITS); // frame_num = 0
     w.write_ue(idr_pic_id);
-    w.write_bits(0, sps.log2_max_pic_order_cnt_lsb_minus4 + 4); // poc_lsb = 0
+    w.write_bits(0, POC_BITS); // poc_lsb = 0
     w.write_bit(false); // no_output_of_prior_pics_flag
     w.write_bit(false); // long_term_reference_flag
-    w.write_se(i32::from(qp) - 26 - i32::from(pps.pic_init_qp_minus26)); // slice_qp_delta
+    w.write_se(i32::from(qp) - 26); // slice_qp_delta
     w.write_ue(0); // disable_deblocking_filter_idc = 0
     w.write_se(0); // slice_alpha_c0_offset_div2
     w.write_se(0); // slice_beta_offset_div2
 }
-pub(crate) fn write_p_slice_header(
-    w: &mut BitWriter,
-    sps: &Sps,
-    pps: &Pps,
-    frame_num: u32,
-    poc_lsb: u32,
-    qp: u8,
-) {
+pub(crate) fn write_p_slice_header(w: &mut BitWriter, frame_num: u32, poc_lsb: u32, qp: u8) {
     w.write_ue(0); // first_mb_in_slice
     w.write_ue(0); // slice_type = P
-    w.write_ue(u32::from(pps.id));
-    w.write_bits(frame_num, sps.log2_max_frame_num_minus4 + 4);
-    w.write_bits(poc_lsb, sps.log2_max_pic_order_cnt_lsb_minus4 + 4);
+    w.write_ue(0);
+    w.write_bits(frame_num, FRAME_BITS);
+    w.write_bits(poc_lsb, POC_BITS);
     w.write_bit(false); // num_ref_idx_active_override_flag
     w.write_bit(false); // ref_pic_list_modification_flag_l0
     w.write_bit(false); // adaptive_ref_pic_marking_mode_flag (sliding window)
-    if pps.entropy_coding_mode_flag {
-        w.write_ue(0); // cabac_init_idc = 0
-    }
-    w.write_se(i32::from(qp) - 26 - i32::from(pps.pic_init_qp_minus26));
+    w.write_ue(0); // cabac_init_idc
+    w.write_se(i32::from(qp) - 26);
     w.write_ue(0); // disable_deblocking_filter_idc = 0
     w.write_se(0);
     w.write_se(0);

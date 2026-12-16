@@ -13,9 +13,8 @@ pub const QP_C_TABLE: [u8; 52] = [
     39, 39,
 ];
 #[must_use]
-pub fn chroma_qp(luma_qp: u8, chroma_qp_index_offset: i8) -> u8 {
-    let qpi = (i16::from(luma_qp) + i16::from(chroma_qp_index_offset)).clamp(0, 51) as usize;
-    QP_C_TABLE[qpi]
+pub fn chroma_qp(luma_qp: u8) -> u8 {
+    QP_C_TABLE[luma_qp.min(51) as usize]
 }
 pub const BLOCK_4X4_XY: [(u8, u8); 16] = [
     (0, 0),
