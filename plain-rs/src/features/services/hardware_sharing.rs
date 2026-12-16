@@ -131,7 +131,7 @@ impl Sessions {
         Ok(session)
     }
 
-    /// Call only after the media connection has authenticated the paired peer.
+    /// Call only after the media connection has authenticated the client.
     pub fn claim(
         &mut self,
         id: &str,

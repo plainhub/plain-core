@@ -45,35 +45,19 @@ fn hardware_inputs_validate_kind_size_and_framing() {
 }
 
 #[tokio::test]
-async fn stopping_public_http_disconnects_active_hardware_without_stopping_core() {
+async fn api_token_opens_hardware_with_permission_and_public_shutdown_disconnects_it() {
     use plain_libs::tokio_tungstenite::{connect_async, tungstenite::Message};
     use plain_rs::{
-        features::{
-            chat::enums::{DeviceType, PeerStatus},
-            peers::pairing::security::login_chat_key,
-            services::sessions,
-            sessions::{SessionType, token_key},
-        },
-        infrastructure::{
-            db::{
-                DPeer,
-                chat_store::{SaveMode, peers},
-            },
-            protocols::websocket as crypto,
-        },
+        features::{services::sessions, sessions::token_key},
+        infrastructure::protocols::websocket as crypto,
     };
     let dir = plain_libs::temporary::tempdir().unwrap();
     let server = crate::server::ContentServer::open(dir.path()).unwrap();
     let state = server.runtime_state();
-    let mut login = sessions::create(&state, "Hardware test".into()).unwrap();
-    login.r#type = SessionType::Login;
-    state.db.session_save(&login).unwrap();
+    let fixture = crate::test_support::hardware_host(&state);
+    let login = sessions::create(&state, "Hardware test".into()).unwrap();
     let key = token_key(&login.token).unwrap();
     let id = login.client_id;
-    let mut peer = DPeer::new(&id, "Desktop", "192.0.2.1", None, DeviceType::Computer);
-    peer.status = PeerStatus::Paired;
-    peer.key = login_chat_key(&key);
-    peers::save(&state.db, &[peer], SaveMode::Insert).unwrap();
     state
         .prefs
         .set(
@@ -83,10 +67,25 @@ async fn stopping_public_http_disconnects_active_hardware_without_stopping_core(
         .unwrap();
     let (cert, tls_key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
     let (port, _) = server.start_public(0, 0, cert, tls_key).await.unwrap();
-    let session = state
-        .hardware_sharing
-        .start(id.clone(), HardwareType::Speaker)
+    let response = plain_libs::protocols::http_client::builder()
+        .build()
+        .unwrap()
+        .post(format!("http://127.0.0.1:{port}/graphql"))
+        .header("c-id", &id)
+        .bearer_auth(&login.token)
+        .header("content-type", "application/json")
+        .body(plain_libs::serde_json::json!({
+            "query": "mutation { startHardwareSession(type: SPEAKER) { id peerId } }"
+        }).to_string())
+        .send()
+        .await
         .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let result: plain_libs::serde_json::Value =
+        plain_libs::serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+    let session = &result["data"]["startHardwareSession"];
+    assert_eq!(session["peerId"], id, "{result}");
+    let session_id = session["id"].as_str().unwrap();
     let (mut socket, _) = connect_async(format!("ws://127.0.0.1:{port}{PATH}?cid={id}"))
         .await
         .unwrap();
@@ -97,7 +96,7 @@ async fn stopping_public_http_disconnects_active_hardware_without_stopping_core(
         .unwrap();
     let ack = socket.next().await.unwrap().unwrap().into_data();
     let mut stream = crypto::acknowledge(&key, &id, PATH, &init, &ack).unwrap();
-    let proof = stream.encode(session.id.as_bytes(), &key).unwrap();
+    let proof = stream.encode(session_id.as_bytes(), &key).unwrap();
     socket.send(Message::Binary(proof.into())).await.unwrap();
     let accepted = socket.next().await.unwrap().unwrap().into_data();
     assert_eq!(stream.decode(&accepted, &key).unwrap(), SPEAKER_FORMAT);
@@ -107,9 +106,10 @@ async fn stopping_public_http_disconnects_active_hardware_without_stopping_core(
         .await
         .expect("public shutdown left hardware streaming")
         .unwrap();
-    assert_eq!(closed.id, session.id);
+    assert_eq!(closed.id, session_id);
     assert!(matches!(closed.status, Status::Closed(_)));
     assert!(state.hardware_sharing.snapshot(None).is_empty());
     assert!(!*state.stop.borrow());
+    fixture.abort();
     server.stop_core().await;
 }

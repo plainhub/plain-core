@@ -195,6 +195,21 @@ async fn native_queries_and_subscriptions_share_a_pinned_route_without_a_local_l
         plain_libs::serde_json::to_value(response).unwrap()["data"]["app"]["clientId"],
         REMOTE_ID
     );
+    let mut reverse = self::peer(LOCAL_ID);
+    reverse.key = plain_rs::features::peers::pairing::security::login_chat_key(
+        &plain_rs::features::sessions::token_key(&reverse.token).unwrap(),
+    );
+    peers::save(&remote_state.db, &[reverse], SaveMode::Insert).unwrap();
+    let hardware = executor
+        .execute_peer_scoped(
+            REMOTE_ID,
+            Request::new("{ hardwareSessions { id } }"),
+            Default::default(),
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    assert!(hardware.errors.is_empty(), "{hardware:?}");
     let mut wrong_target = peer.clone();
     wrong_target.id = "different-peer".into();
     peers::save(&state.db, &[wrong_target], SaveMode::Insert).unwrap();
@@ -251,6 +266,17 @@ async fn native_queries_and_subscriptions_share_a_pinned_route_without_a_local_l
             ["extensions"]["subscriptionReady"],
         true
     );
+    subscription.send(r#"{"type":"subscribe","id":"hardware","payload":{"query":"subscription { hardwareSessionChanged { status } }"}}"#).unwrap();
+    let ready = tokio::time::timeout(Duration::from_secs(5), subscription.read())
+        .await
+        .unwrap()
+        .unwrap();
+    let ready: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(&ready).unwrap();
+    assert_eq!(ready["id"], "hardware");
+    assert_eq!(ready["payload"]["extensions"]["subscriptionReady"], true);
+    subscription
+        .send(r#"{"type":"complete","id":"hardware"}"#)
+        .unwrap();
     assert!(Arc::ptr_eq(
         &route,
         &state

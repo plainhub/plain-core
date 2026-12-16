@@ -11,13 +11,11 @@ use plain_graphql::{Context, Enum, Error, ID, Object, Result, SimpleObject, Subs
 use plain_rs::{
     features::{
         access_error::AccessErrorCode::NoPermission,
-        peers::pairing::security::login_chat_key,
         services::hardware_sharing::{
             self, CameraFacing, CloseReason, HardwareType, Session, Status,
         },
-        sessions::{SessionType, token_key},
+        services::sessions,
     },
-    infrastructure::db::chat_store::peers,
 };
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
@@ -112,39 +110,21 @@ impl Owner {
         Ok(owner)
     }
 
+    fn current_key(state: &ServerState, id: &str) -> Option<Vec<u8>> {
+        if *state.stop.borrow() || !state.prefs.get_or("remote_access", true) {
+            return None;
+        }
+        sessions::key(&state.db, id).ok().flatten()
+    }
+
     pub(crate) fn from_client(state: &ServerState, id: String) -> Option<Self> {
-        let session = state.db.session_get(&id).ok().flatten()?;
-        let owner = Self {
-            id,
-            key: Arc::from(token_key(&session.token).ok()?),
-        };
-        owner.is_current(state).then_some(owner)
+        let key = Self::current_key(state, &id)?.into();
+        Some(Self { id, key })
     }
 
     pub(crate) fn is_current(&self, state: &ServerState) -> bool {
-        !*state.stop.borrow()
-            && state.prefs.get_or("remote_access", true)
-            && state
-                .db
-                .session_get(&self.id)
-                .ok()
-                .flatten()
-                .is_some_and(|session| {
-                    session.r#type == SessionType::Login
-                        && token_key(&session.token)
-                            .is_ok_and(|key| bool::from(self.key.as_ref().ct_eq(&key)))
-                })
-            && peers::get(&state.db, &self.id)
-                .ok()
-                .flatten()
-                .is_some_and(|peer| {
-                    peer.is_paired()
-                        && bool::from(
-                            peer.key
-                                .as_bytes()
-                                .ct_eq(login_chat_key(&self.key).as_bytes()),
-                        )
-                })
+        Self::current_key(state, &self.id)
+            .is_some_and(|key| bool::from(self.key.as_ref().ct_eq(&key)))
     }
 }
 

@@ -114,3 +114,20 @@ impl HostRequests {
 }
 
 pub(crate) mod schema;
+
+pub(crate) fn hardware_host(state: &crate::server::ServerState) -> tokio::task::JoinHandle<()> {
+    use plain_libs::serde_json::json;
+    let (generation, mut requests) = state.host.connect();
+    let host = state.host.clone();
+    tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            let result = match request["method"].as_str() {
+                Some("systemCapabilities") => {
+                    json!(["HARDWARE_SPEAKER", "HARDWARE_MICROPHONE", "HARDWARE_CAMERA"])
+                }
+                _ => json!(null),
+            };
+            let _ = host.reply(generation, json!({"id":request["id"],"result":result}));
+        }
+    })
+}

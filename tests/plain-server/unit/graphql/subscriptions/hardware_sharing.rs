@@ -2,33 +2,18 @@ use super::*;
 use crate::graphql::executor::{RequestContext, execute_graphql, subscription_stream};
 use plain_graphql::Request;
 use plain_libs::serde_json::json;
-use plain_rs::{
-    features::{
-        chat::enums::{DeviceType, PeerStatus},
-        services::sessions,
-    },
-    infrastructure::db::{DPeer, chat_store::SaveMode},
+use plain_rs::features::{
+    services::sessions,
+    sessions::{SessionType, token_key},
 };
 use tokio::time::{Duration, timeout};
 
 #[tokio::test]
-async fn main_api_requires_paired_login_and_local_speaker_permission() {
+async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_client() {
     let dir = plain_libs::temporary::tempdir().unwrap();
     let server = crate::server::ContentServer::open(dir.path()).unwrap();
     let state = server.runtime_state();
-    let (generation, mut requests) = state.host.connect();
-    let host = state.host.clone();
-    let fixture = tokio::spawn(async move {
-        while let Some(request) = requests.recv().await {
-            let result = match request["method"].as_str() {
-                Some("systemCapabilities") => {
-                    json!(["HARDWARE_SPEAKER", "HARDWARE_MICROPHONE", "HARDWARE_CAMERA"])
-                }
-                _ => json!(null),
-            };
-            let _ = host.reply(generation, json!({"id":request["id"],"result":result}));
-        }
-    });
+    let fixture = crate::test_support::hardware_host(&state);
     let caller = |id: String, key: Vec<u8>| {
         RequestContext::authenticated_remote(state.clone(), id).with_verified_session(key)
     };
@@ -51,17 +36,8 @@ async fn main_api_requires_paired_login_and_local_speaker_permission() {
     };
     let (id, desktop, key) = login("Desktop");
     let (browser_id, browser, _) = login("Browser");
-    let pair = |id: &str, key: &[u8], device_type: DeviceType| {
-        let mut row = DPeer::new(id, "Desktop fixture", "192.0.2.1", None, device_type);
-        row.status = PeerStatus::Paired;
-        row.key = login_chat_key(key);
-        peers::save(&state.db, &[row], SaveMode::Upsert).unwrap();
-    };
-    pair(&id, &key, DeviceType::Computer);
-    let (other_id, other, other_key) = login("Other desktop");
-    pair(&other_id, &other_key, DeviceType::Computer);
+    let (other_id, other, _) = login("Other desktop");
     let (phone_id, phone, phone_key) = login("Phone");
-    pair(&phone_id, &phone_key, DeviceType::Phone);
 
     let run = |document: &str, context: RequestContext| {
         execute_graphql(&state.public, Request::new(document), context)
@@ -75,13 +51,21 @@ async fn main_api_requires_paired_login_and_local_speaker_permission() {
     }
     assert!(!run(enable, desktop.clone()).await.errors.is_empty());
     assert!(run(enable, local.clone()).await.errors.is_empty());
-    for ctx in [&browser, &token_context, &local] {
-        assert!(!run(start, ctx.clone()).await.errors.is_empty());
+    assert!(!run(start, local.clone()).await.errors.is_empty());
+    for (client, ctx) in [(&browser_id, &browser), (&token.client_id, &token_context)] {
+        let response = run(start, ctx.clone()).await;
+        assert!(response.errors.is_empty(), "{response:?}");
+        let data = response.data.into_json().unwrap();
+        assert_eq!(data["startHardwareSession"]["peerId"], client.as_str());
+        let stop = format!(
+            "mutation {{ stopHardwareSession(id:{}) }}",
+            data["startHardwareSession"]["id"]
+        );
+        assert_eq!(
+            run(&stop, ctx.clone()).await.data.into_json().unwrap()["stopHardwareSession"],
+            true
+        );
     }
-
-    assert!(Owner::from_client(&state, browser_id).is_none());
-    assert!(Owner::from_client(&state, token.client_id).is_none());
-    assert!(Owner::from_client(&state, id.clone()).is_some());
 
     let ready = tokio::sync::watch::channel(false);
     let document = Request::new("subscription { hardwareSessionChanged { status closeReason } }");
@@ -248,7 +232,7 @@ async fn main_api_requires_paired_login_and_local_speaker_permission() {
     let response = run(start, phone.clone()).await;
     assert!(
         response.errors.is_empty(),
-        "paired phone should be admitted: {:?}",
+        "phone should be admitted: {:?}",
         response.errors
     );
     let result = response.data.into_json().unwrap();
