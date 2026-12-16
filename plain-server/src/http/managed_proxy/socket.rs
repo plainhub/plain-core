@@ -71,7 +71,7 @@ async fn run(
         if let Some(kind) = kind {
             return run_media(&mut socket, &state, target, session, key, kind).await;
         }
-        let stream = confirmed_stream(&mut socket, &session, &key, "/graphql").await?;
+        let (stream, _) = confirmed_stream(&mut socket, &session, &key, "/graphql").await?;
         let route = state
             .managed_resources
             .route(&state, &target)
@@ -133,7 +133,7 @@ async fn confirmed_stream(
     session: &SessionRow,
     key: &[u8],
     path: &str,
-) -> Result<Stream, String> {
+) -> Result<(Stream, Option<String>), String> {
     let (init, acknowledgement) = crate::http::websocket::graphql::acknowledge(
         socket,
         &session.client_id,
@@ -153,10 +153,14 @@ async fn confirmed_stream(
         return Err("Encrypted subscription frame required".into());
     };
     let first = stream.decode(&first, key).ok_or("Invalid encrypted frame")?;
+    if path == crate::http::websocket::hardware::PATH {
+        let id = String::from_utf8(first).map_err(|_| "Invalid camera session")?;
+        return Ok((stream, Some(id)));
+    }
     if !first.is_empty() {
         return Err("Empty encrypted confirmation required".into());
     }
-    Ok(stream)
+    Ok((stream, None))
 }
 
 async fn run_media(
@@ -167,11 +171,11 @@ async fn run_media(
     key: Vec<u8>,
     kind: SocketKind,
 ) -> Result<(), String> {
-    let mut stream = confirmed_stream(socket, &session, &key, kind.path()).await?;
+    let (mut stream, camera_id) = confirmed_stream(socket, &session, &key, kind.path()).await?;
     current(state, &session).map_err(|_| "Session revoked")?;
     let sockets = NativeSockets::new(state.clone());
     let scope = NativeRequestScope::default();
-    let handle = sockets.open(kind, Some(target), scope.clone())?;
+    let handle = sockets.open_session(kind, Some(target), scope.clone(), camera_id)?;
     let upstream = sockets.session(&handle)?;
     let mut recheck = tokio::time::interval(Duration::from_secs(1));
     recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -184,7 +188,11 @@ async fn run_media(
                     Some(Ok(Message::Binary(frame))) => {
                         let plain = stream.decode(&frame, &key).ok_or("Invalid encrypted frame")?;
                         current(state, &session).map_err(|_| "Session revoked")?;
-                        upstream.send(plain).await?;
+                        if kind == SocketKind::Camera {
+                            if !plain.is_empty() { return Err("Invalid camera heartbeat".into()); }
+                        } else {
+                            upstream.send(plain).await?;
+                        }
                     }
                     Some(Ok(Message::Ping(bytes))) => send(socket, Message::Pong(bytes)).await?,
                     Some(Ok(Message::Pong(_))) => {}
@@ -193,12 +201,20 @@ async fn run_media(
                 },
                 message = upstream.read() => {
                     let message = message?;
-                    if message == [0] {
-                        continue;
-                    }
                     current(state, &session).map_err(|_| "Session revoked")?;
-                    let event = kind.browser_event(&message).ok_or("Invalid managed socket event")?;
-                    let frame = stream.encode(&event, &key).ok_or("Sequence exhausted")?;
+                    let event;
+                    let payload = if kind == SocketKind::Camera {
+                        match message.as_slice() {
+                            [0] => crate::http::websocket::hardware::format(plain_rs::features::services::hardware_sharing::HardwareType::Camera),
+                            [1, data @ ..] => data,
+                            _ => return Err("Invalid camera packet".into()),
+                        }
+                    } else {
+                        if message == [0] { continue; }
+                        event = kind.browser_event(&message).ok_or("Invalid managed socket event")?;
+                        &event
+                    };
+                    let frame = stream.encode(payload, &key).ok_or("Sequence exhausted")?;
                     send(socket, Message::Binary(frame.into())).await?;
                 }
             }

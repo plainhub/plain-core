@@ -429,3 +429,27 @@ async fn screen_burst_before_first_read_preserves_ready_and_releases_oldest_perm
     }
     assert_eq!(budget.available_permits(), 2 * QUEUE_CAPACITY - 1);
 }
+
+#[tokio::test]
+async fn camera_requires_a_peer_and_its_own_hardware_grant() {
+    let (_dir, core) = fixture();
+    let sockets = NativeSockets::new(core.runtime_state());
+    let scope = NativeRequestScope::default();
+    let peer = Some("phone".to_owned());
+    let id = Some(plain_libs::utils::uuid::Uuid::new_v4().into_string());
+    assert!(
+        sockets
+            .open(SocketKind::Camera, peer.clone(), scope.clone())
+            .is_err()
+    );
+    assert!(
+        sockets
+            .open_session(SocketKind::Camera, None, scope.clone(), id.clone())
+            .is_err()
+    );
+    assert!(
+        sockets
+            .open_session(SocketKind::Screen, peer, scope, id)
+            .is_err()
+    );
+}

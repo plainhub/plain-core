@@ -66,6 +66,9 @@ pub(crate) async fn call(
         use crate::native::sockets::SocketKind;
         match path.as_str() {
             "graphql" => return socket::upgrade(state, target, request, None).await,
+            "hardware" => {
+                return socket::upgrade(state, target, request, Some(SocketKind::Camera)).await;
+            }
             "screen" => {
                 return socket::upgrade(state, target, request, Some(SocketKind::Screen)).await;
             }

@@ -25,23 +25,27 @@ const QUEUE_CAPACITY: usize = 8;
 pub enum SocketKind {
     Screen,
     ImageEditor,
+    Camera,
 }
 
 impl SocketKind {
-    fn channel(self) -> runtime::Channel {
+    fn channel(self) -> Result<runtime::Channel> {
         match self {
-            Self::Screen => runtime::Channel::Screen,
-            Self::ImageEditor => runtime::Channel::ImageEditor,
+            Self::Screen => Ok(runtime::Channel::Screen),
+            Self::ImageEditor => Ok(runtime::Channel::ImageEditor),
+            Self::Camera => Err(anyhow!("Camera requires a peer session")),
         }
     }
     pub(crate) fn path(self) -> &'static str {
         match self {
             Self::Screen => "/screen",
             Self::ImageEditor => "/image_editor",
+            Self::Camera => crate::http::websocket::hardware::PATH,
         }
     }
     fn events(self) -> &'static [(u8, &'static str)] {
         match self {
+            Self::Camera => &[],
             Self::Screen => &[(1, "SCREEN_MIRROR_VIDEO"), (2, "SCREEN_MIRROR_AUDIO")],
             Self::ImageEditor => &[(3, "IMAGE_EDITOR_READY"), (4, "IMAGE_EDITOR_UPDATE")],
         }
@@ -173,6 +177,23 @@ impl NativeSockets {
         peer_id: Option<String>,
         scope: NativeRequestScope,
     ) -> Result<String, String> {
+        self.open_session(kind, peer_id, scope, None)
+    }
+
+    pub fn open_session(
+        &self,
+        kind: SocketKind,
+        peer_id: Option<String>,
+        scope: NativeRequestScope,
+        camera_id: Option<String>,
+    ) -> Result<String, String> {
+        if kind == SocketKind::Camera {
+            if peer_id.is_none() || camera_id.as_ref().is_none_or(|id| id.len() != 36) {
+                return Err("Camera requires a peer and session".into());
+            }
+        } else if camera_id.is_some() {
+            return Err("Unexpected camera session".into());
+        }
         if scope.is_closed() || *self.state.stop.borrow() {
             return Err("Socket session closed".into());
         }
@@ -204,6 +225,16 @@ impl NativeSockets {
                 _ = session.canceled() => Ok(()),
                 _ = stop.wait_for(|v| *v) => Err(anyhow!("Server stopped")),
                 result = async {
+                    if let (Some(id), Some(peer)) = (camera_id, &peer_id) {
+                        session.output.publish(kind, vec![0])?;
+                        return super::hardware::NativeHardware::new(state.clone())
+                            .camera_packets(peer, &id, |frame| {
+                                let mut event = Vec::with_capacity(1 + frame.len());
+                                event.push(1);
+                                event.extend_from_slice(&frame);
+                                session.output.publish(kind, event)
+                            }).await;
+                    }
                     match peer_id {
                         Some(peer_id) => peer(&state, &session, &peer_id, incoming).await,
                         None => local(&state, &handle, &session, incoming).await,
@@ -251,7 +282,10 @@ impl Output {
     fn publish(&self, kind: SocketKind, frame: Vec<u8>) -> Result<()> {
         let mut frames = self.frames.lock().unwrap();
         if frames.len() == QUEUE_CAPACITY {
-            ensure!(kind == SocketKind::Screen, "Socket client backpressure");
+            ensure!(
+                kind != SocketKind::ImageEditor,
+                "Socket client backpressure"
+            );
             // Keep the readiness marker, then let the decoder detect any lost reference by frame ID.
             let oldest = usize::from(frames[0].bytes == [0]);
             frames.remove(oldest);
@@ -293,7 +327,7 @@ async fn local(
         plain_rs::features::services::capabilities::require(&state.host, Capability::ScreenMirror)
             .await?;
     }
-    let channel = session.kind.channel();
+    let channel = session.kind.channel()?;
     let mut events = channel.subscribe(state);
     let mut closed = state.main_ws.register_native(id, client.clone(), channel);
     session.output.publish(session.kind, vec![0])?;

@@ -139,8 +139,15 @@ impl NativeHardware {
         write: impl FnMut(CaptureFrame<'_>) -> Result<(), String>,
         connected: oneshot::Sender<()>,
     ) -> Result<()> {
-        self.receive_frames(peer, session, kind, allow_hevc, write, Some(connected))
-            .await
+        self.receive_frames(
+            peer,
+            session,
+            kind,
+            allow_hevc,
+            DecodedHeader(write),
+            Some(connected),
+        )
+        .await
     }
 
     /// Stream length-prefixed AVC access units to a native decoder. Each big-endian
@@ -159,7 +166,7 @@ impl NativeHardware {
             session,
             HardwareType::Camera,
             false,
-            VideoOutput(writer),
+            DecodedHeader(VideoOutput(writer)),
             None,
         );
         tokio::select! {
@@ -168,16 +175,25 @@ impl NativeHardware {
         }
     }
 
+    pub(super) async fn camera_packets(
+        self,
+        peer: &str,
+        session: &str,
+        publish: impl FnMut(Vec<u8>) -> Result<()>,
+    ) -> Result<()> {
+        self.receive_frames(peer, session, HardwareType::Camera, false, publish, None)
+            .await
+    }
+
     async fn receive_frames(
         self,
         peer: &str,
         session: &str,
         kind: HardwareType,
         allow_hevc: bool,
-        mut output: impl CaptureOutput,
+        mut output: impl PacketOutput,
         mut connected: Option<oneshot::Sender<()>>,
     ) -> Result<()> {
-        use crate::http::websocket::hardware::{VIDEO_HEADER, VIDEO_HEVC, VIDEO_KEY, video_turns};
         ensure!(kind != HardwareType::Speaker, "Invalid capture session");
         let mut stop = self.state.stop.clone();
         let mut changed = self.state.db.peer_changes();
@@ -204,18 +220,7 @@ impl NativeHardware {
                 }
                 _ = std::future::ready(()), if !pending.frames.is_empty() => {
                     let frame = pending.pop();
-                    let frame = if kind == HardwareType::Camera {
-                        let flags = frame[1];
-                        CaptureFrame::Video {
-                            hevc: flags & VIDEO_HEVC != 0,
-                            data: &frame[VIDEO_HEADER..],
-                            key: flags & VIDEO_KEY != 0,
-                            turns: video_turns(flags),
-                        }
-                    } else {
-                        CaptureFrame::Pcm(frame)
-                    };
-                    output.write(frame).await?;
+                    output.packet(kind, frame).await?;
                     if let Some(reply) = connected.take() {reply.send(()).map_err(|_|anyhow!("Capture canceled"))?;}
                     deadline = tokio::time::Instant::now()+Duration::from_secs(10);
                 }
@@ -260,6 +265,38 @@ impl CaptureQueue {
         self.reads_since_output = 0;
         self.bytes -= frame.len();
         frame
+    }
+}
+
+// The native display and browser relay consume intact video packets, including
+// timestamps, sequence numbers and orientation. Device drivers use parsed frames.
+trait PacketOutput {
+    async fn packet(&mut self, kind: HardwareType, frame: Vec<u8>) -> Result<()>;
+}
+
+impl<F: FnMut(Vec<u8>) -> Result<()>> PacketOutput for F {
+    async fn packet(&mut self, _: HardwareType, frame: Vec<u8>) -> Result<()> {
+        self(frame)
+    }
+}
+
+struct DecodedHeader<T>(T);
+
+impl<T: CaptureOutput> PacketOutput for DecodedHeader<T> {
+    async fn packet(&mut self, kind: HardwareType, frame: Vec<u8>) -> Result<()> {
+        use crate::http::websocket::hardware::{VIDEO_HEADER, VIDEO_HEVC, VIDEO_KEY, video_turns};
+        let frame = if kind == HardwareType::Camera {
+            let flags = frame[1];
+            CaptureFrame::Video {
+                hevc: flags & VIDEO_HEVC != 0,
+                data: &frame[VIDEO_HEADER..],
+                key: flags & VIDEO_KEY != 0,
+                turns: video_turns(flags),
+            }
+        } else {
+            CaptureFrame::Pcm(frame)
+        };
+        self.0.write(frame).await
     }
 }
 
