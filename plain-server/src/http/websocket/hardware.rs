@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 pub(crate) const PATH: &str = "/hardware";
 pub(crate) const MAX_AUDIO_BYTES: usize = 4096;
 pub(crate) const SPEAKER_FORMAT: &[u8] = b"pcm-s16le-48000-stereo";
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 #[path = "hardware_capture.rs"]
 mod capture;
 
@@ -170,7 +170,7 @@ async fn run(
         )
         .await??;
         let Some(output) = output.as_mut() else {
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             {
                 let mut events = changes;
                 return tokio::select! {
@@ -183,7 +183,7 @@ async fn run(
                     result = capture::capture(&mut socket, &mut stream, &state, &owner, &id, kind, hevc) => result,
                 };
             }
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             return Err(anyhow!("Capture unavailable"));
         };
         loop {

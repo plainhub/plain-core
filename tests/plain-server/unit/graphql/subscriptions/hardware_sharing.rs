@@ -161,7 +161,7 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
                 .attach_camera(input, &id, vec![Back, Front])
                 .unwrap();
             let controls = format!(
-                r#"mutation {{ setCameraControls(id: "{input}", facing: BACK, zoomPercent: 200, torch: true) {{ zoomPercent torch }} }}"#
+                r#"mutation {{ setCameraZoom(id: "{input}", facing: BACK, zoomPercent: 200) {{ zoomPercent torch }} }}"#
             );
             assert!(!run(&controls, desktop.clone()).await.errors.is_empty());
             sharing.camera_frame(input, &id, Back).unwrap();
@@ -170,18 +170,37 @@ async fn hardware_uses_api_permissions_and_scopes_sessions_to_the_authenticated_
                     .await
                     .data
                     .into_json()
-                    .unwrap()["setCameraControls"],
+                    .unwrap()["setCameraZoom"],
                 json!({"zoomPercent":200,"torch":true})
             );
             assert!(
                 !run(
-                    &controls.replace("zoomPercent: 200", "zoomPercent: 99"),
+                    &controls.replace("zoomPercent: 200", "zoomPercent: 0"),
                     desktop.clone()
                 )
                 .await
                 .errors
                 .is_empty()
             );
+            for operation in [
+                format!(
+                    r#"query {{ cameraControls(id: "{input}", facing: BACK) {{ minZoomPercent maxZoomPercent }} }}"#
+                ),
+                format!(
+                    r#"mutation {{ setCameraTorch(id: "{input}", facing: BACK, enabled: true) {{ torch }} }}"#
+                ),
+                format!(r#"mutation {{ requestCameraKeyFrame(id: "{input}", facing: BACK) }}"#),
+                controls.replace("zoomPercent: 200", "zoomPercent: 50"),
+            ] {
+                assert!(run(&operation, desktop.clone()).await.errors.is_empty());
+                assert!(!run(&operation, other.clone()).await.errors.is_empty());
+                assert!(
+                    !run(&operation.replace("BACK", "FRONT"), desktop.clone())
+                        .await
+                        .errors
+                        .is_empty()
+                );
+            }
             for denied in [&other, &local, &token_context] {
                 assert!(!run(&flip, denied.clone()).await.errors.is_empty());
                 assert!(!run(&controls, denied.clone()).await.errors.is_empty());

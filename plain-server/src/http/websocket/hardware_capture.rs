@@ -22,32 +22,7 @@ pub(super) async fn capture(
     kind: HardwareType,
     hevc: bool,
 ) -> Result<()> {
-    let path = state.cache.root().join(id);
-    let listener = tokio::net::UnixListener::bind(&path)?;
-    struct SocketPath(std::path::PathBuf);
-    impl Drop for SocketPath {
-        fn drop(&mut self) {
-            if let Err(error) = std::fs::remove_file(&self.0) {
-                log::warn!("Capture socket cleanup failed: {error}");
-            }
-        }
-    }
-    let cleanup = SocketPath(path.clone());
-    let result = async {
-        state
-            .host
-            .call(
-                "systemHardwareCapture",
-                plain_libs::serde_json::json!({"kind":kind,"path":path,"hevc":hevc}),
-            )
-            .await
-            .map_err(plain_libs::anyhow::Error::msg)?;
-        Ok::<_, plain_libs::anyhow::Error>(listener.accept().await?.0)
-    };
-    let input = tokio::time::timeout(Duration::from_secs(6), result).await;
-    drop(listener);
-    drop(cleanup);
-    let mut input = input??;
+    let mut input = connect_capture(state, id, kind, hevc).await?;
     let mut camera = if kind == HardwareType::Camera {
         let mask = tokio::time::timeout(Duration::from_secs(4), input.read_u8()).await??;
         let facings: Vec<_> = [CameraFacing::Back, CameraFacing::Front]
@@ -140,4 +115,68 @@ pub(super) async fn capture(
         )
         .await??;
     }
+}
+
+#[cfg(target_os = "android")]
+async fn connect_capture(
+    state: &ServerState,
+    id: &str,
+    kind: HardwareType,
+    hevc: bool,
+) -> Result<tokio::net::UnixStream> {
+    let path = state.cache.root().join(id);
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    struct SocketPath(std::path::PathBuf);
+    impl Drop for SocketPath {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_file(&self.0) {
+                log::warn!("Capture socket cleanup failed: {error}");
+            }
+        }
+    }
+    let cleanup = SocketPath(path.clone());
+    let result = async {
+        state
+            .host
+            .call(
+                "systemHardwareCapture",
+                plain_libs::serde_json::json!({"kind":kind,"path":path,"hevc":hevc}),
+            )
+            .await
+            .map_err(plain_libs::anyhow::Error::msg)?;
+        Ok::<_, plain_libs::anyhow::Error>(listener.accept().await?.0)
+    };
+    let input = tokio::time::timeout(Duration::from_secs(6), result).await;
+    drop(listener);
+    drop(cleanup);
+    input?
+}
+
+// iOS container paths can exceed sockaddr_un.sun_path. Both ends are in the
+// same process, so pass a borrowed descriptor only over the private host bridge.
+#[cfg(target_os = "ios")]
+async fn connect_capture(
+    state: &ServerState,
+    id: &str,
+    kind: HardwareType,
+    _hevc: bool,
+) -> Result<tokio::net::UnixStream> {
+    use std::os::fd::AsRawFd;
+    ensure!(kind == HardwareType::Camera, "Unsupported input");
+    let (input, writer) = std::os::unix::net::UnixStream::pair()?;
+    input.set_nonblocking(true)?;
+    let input = tokio::net::UnixStream::from_std(input)?;
+    let host = state.host.clone();
+    let params = plain_libs::serde_json::json!({"kind":kind,"id":id,"fd":writer.as_raw_fd()});
+    // Keep the fd alive until the host duplicates it, even on client disconnect.
+    let open = tokio::spawn(async move {
+        let result = host.call_wait("systemHardwareCapture", params).await;
+        drop(writer);
+        result
+    });
+    let ack = tokio::time::timeout(Duration::from_secs(6), open)
+        .await??
+        .map_err(plain_libs::anyhow::Error::msg)?;
+    ensure!(ack.as_bool() == Some(true), "Camera unavailable");
+    Ok(input)
 }
