@@ -28,5 +28,4 @@ doctest = false
 
 [dependencies]
 "bitflags" = { version = "=2.13.2" }
-"parking_lot" = { version = "=0.12.5" }
 "zerocopy" = { path = "../zerocopy", features = ["derive"] }

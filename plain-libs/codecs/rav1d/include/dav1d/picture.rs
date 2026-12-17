@@ -16,11 +16,11 @@ use crate::src::disjoint_mut::SliceBounds;
 use crate::src::pixels::Pixels;
 use crate::src::strided::Strided;
 use crate::src::with_offset::WithOffset;
-use parking_lot::Mutex;
 use std::ffi::c_int;
 use std::mem;
 use std::ptr::NonNull;
 use std::sync::Arc;
+use std::sync::Mutex;
 use zerocopy::AsBytes;
 use zerocopy::FromBytes;
 use zerocopy::FromZeroes;
@@ -245,7 +245,11 @@ impl Rav1dPictureData {
     pub(crate) fn new(pool: &Arc<PicturePool>, [y, uv]: [usize; 2], stride: [isize; 2]) -> Self {
         let size = y + 2 * uv;
         let capacity = size + RAV1D_PICTURE_ALIGNMENT;
-        let spare = pool.0.lock().pop();
+        let spare = pool
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
         let mut buf = spare
             .filter(|v| v.len() >= capacity)
             .unwrap_or_else(|| vec![0; capacity]);
@@ -266,7 +270,11 @@ impl Rav1dPictureData {
 
 impl Drop for Rav1dPictureData {
     fn drop(&mut self) {
-        self.pool.0.lock().push(mem::take(&mut self.buf));
+        self.pool
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(mem::take(&mut self.buf));
     }
 }
 

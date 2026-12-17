@@ -17,12 +17,11 @@ use crate::src::levels::N_COMP_INTER_PRED_MODES;
 use crate::src::levels::N_INTRA_PRED_MODES;
 use crate::src::levels::N_UV_INTRA_PRED_MODES;
 use crate::src::tables::dav1d_partition_type_count;
-use parking_lot::RwLock;
-use parking_lot::RwLockWriteGuard;
 use std::cmp;
 use std::ffi::c_uint;
-use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
+use std::sync::RwLock;
+use std::sync::RwLockWriteGuard;
 
 #[derive(Clone, Default)]
 #[repr(C)]
@@ -145,13 +144,6 @@ pub enum CdfThreadContext {
 }
 
 impl CdfThreadContext {
-    pub fn progress(&self) -> Option<&AtomicU32> {
-        match self {
-            Self::QCat(_) => None,
-            Self::Cdf(cdf) => cdf.progress.as_ref(),
-        }
-    }
-
     pub fn cdf_write(&self) -> RwLockWriteGuard<'_, CdfContext> {
         match self {
             Self::QCat(_) => panic!("Expected a Cdf"),
@@ -171,7 +163,6 @@ pub struct CdfThreadContextData {
     /// This context should not be contended but needs interior mutability. It
     /// should always be accessible with `.try_*` methods.
     cdf: RwLock<CdfContext>,
-    pub progress: Option<AtomicU32>,
 }
 
 const fn cdf0d<const P: usize, const N: usize>(probs: [u16; P]) -> [u16; N] {
@@ -5109,11 +5100,10 @@ pub fn rav1d_cdf_thread_copy(src: &CdfThreadContext) -> CdfContext {
     }
 }
 
-pub fn rav1d_cdf_thread_alloc(have_frame_mt: bool) -> Rav1dResult<CdfThreadContext> {
+pub fn rav1d_cdf_thread_alloc() -> Rav1dResult<CdfThreadContext> {
     // TODO fallible allocation
     // Previously pooled.
     Ok(CdfThreadContext::Cdf(Arc::new(CdfThreadContextData {
         cdf: Default::default(),
-        progress: have_frame_mt.then_some(AtomicU32::new(0)),
     })))
 }

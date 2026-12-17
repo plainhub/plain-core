@@ -2,7 +2,6 @@ use crate::src::align::ArrayDefault;
 use crate::src::enum_map::EnumKey;
 use crate::src::levels::SegmentId;
 use crate::src::relaxed_atomic::RelaxedAtomic;
-use parking_lot::Mutex;
 use std::ffi::c_int;
 use std::ffi::c_uint;
 use std::fmt;
@@ -11,7 +10,6 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 use std::ops::BitAnd;
 use std::ops::Sub;
-use std::sync::Arc;
 
 pub(crate) const RAV1D_MAX_CDEF_STRENGTHS: usize = 8;
 pub(crate) const RAV1D_MAX_OPERATING_POINTS: usize = 32;
@@ -387,12 +385,6 @@ pub struct Rav1dITUTT35 {
     pub country_code: u8,
     pub country_code_extension_byte: u8,
     pub payload: Box<[u8]>,
-}
-
-impl Rav1dITUTT35 {
-    pub fn to_immut(mutable: Arc<Mutex<Vec<Rav1dITUTT35>>>) -> Arc<[Rav1dITUTT35]> {
-        Arc::into_inner(mutable).unwrap().into_inner().into()
-    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

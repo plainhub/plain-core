@@ -14,7 +14,7 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["std
 serde = { version = "=1.0.230", features = ["derive"] }
 
 [dev-dependencies]
-tokio = { version = "=1.53.3", features = ["full", "test-util"] }
+tokio = { version = "=1.53.3", features = ["macros", "rt"] }
 
 [package.metadata.upstream]
 repository = "https://github.com/async-graphql/async-graphql"

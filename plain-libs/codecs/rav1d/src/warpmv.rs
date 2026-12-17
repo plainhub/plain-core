@@ -97,32 +97,6 @@ fn get_mult_shift_diag(px: i64, idet: c_int, shift: c_int) -> c_int {
     iclip(v2, 0xe001, 0x11fff)
 }
 
-pub(crate) fn rav1d_set_affine_mv2d(
-    bw4: c_int,
-    bh4: c_int,
-    mv: Mv,
-    wm: &mut Rav1dWarpedMotionParams,
-    bx4: c_int,
-    by4: c_int,
-) {
-    let mat = &mut wm.matrix;
-    let rsuy = 2 * bh4 - 1;
-    let rsux = 2 * bw4 - 1;
-    let isuy = by4 * 4 + rsuy;
-    let isux = bx4 * 4 + rsux;
-
-    mat[0] = iclip(
-        mv.x as i32 * 0x2000 - (isux * (mat[2] - 0x10000) + isuy * mat[3]),
-        -0x800000,
-        0x7fffff,
-    );
-    mat[1] = iclip(
-        mv.y as i32 * 0x2000 - (isux * mat[4] + isuy * (mat[5] - 0x10000)),
-        -0x800000,
-        0x7fffff,
-    );
-}
-
 pub(crate) fn rav1d_find_affine_int(
     pts: &[[[c_int; 2]; 2]; 8],
     np: usize,

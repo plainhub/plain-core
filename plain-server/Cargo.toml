@@ -32,7 +32,7 @@ rand_core = { version = "=0.6.4", features = ["getrandom"] }
 # Test-only: exposes plain-rs mdns packet-capture test seams, which
 # `#[cfg(test)]` in plain-rs cannot reach from this crate's test binary.
 "plain-rs" = { "path" = "../plain-rs", "default-features" = false, "features" = ["test-seams"] }
-"tokio" = { "version" = "1", "features" = ["full", "test-util"] }
+"tokio" = { "version" = "1", "features" = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 plain-rs = { path = "../plain-rs", default-features = false, features = ["linux-platform"] }

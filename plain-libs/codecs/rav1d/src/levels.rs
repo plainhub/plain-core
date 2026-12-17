@@ -9,7 +9,6 @@ use bitflags::bitflags;
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
-use std::mem;
 use std::ops::Neg;
 use zerocopy::AsBytes;
 use zerocopy::FromBytes;
@@ -493,57 +492,10 @@ impl Av1BlockInter1d {
     }
 }
 
-#[derive(Clone, FromZeroes, FromBytes, AsBytes)]
-#[repr(C)]
-pub struct Av1BlockInter2d {
-    pub mv2d: Mv,
-
-    /// These are `i14`s (except for an [`i16::MIN`] stored as a discriminant).
-    /// Not sure how we could stably use that niche, though.
-    pub matrix: [i16; 4],
-}
-
-#[derive(Clone)]
-#[repr(C)]
-pub struct Av1BlockInterNd {
-    /// Make [`Av1BlockInter1d`] the field instead of [`Av1BlockInter2d`]
-    /// simply because it is used much more often, so it's more convenient.
-    ///
-    /// `[`[`u8`]`; 12]` is not used because it has a lower alignment.
-    /// [`Av1BlockInter1d`] and [`Av1BlockInter2d`] both have the same size and alignment.
-    pub one_d: Av1BlockInter1d,
-}
-
-impl Av1BlockInterNd {
-    pub fn two_d(&self) -> &Av1BlockInter2d {
-        // These asserts ensure this is a no-op.
-        const _: () =
-            assert!(mem::size_of::<Av1BlockInter1d>() == mem::size_of::<Av1BlockInter2d>());
-        const _: () =
-            assert!(mem::align_of::<Av1BlockInter1d>() == mem::align_of::<Av1BlockInter2d>());
-        FromBytes::ref_from(AsBytes::as_bytes(&self.one_d)).unwrap()
-    }
-}
-
-impl From<Av1BlockInter1d> for Av1BlockInterNd {
-    fn from(one_d: Av1BlockInter1d) -> Self {
-        Self { one_d }
-    }
-}
-
-impl From<Av1BlockInter2d> for Av1BlockInterNd {
-    fn from(two_d: Av1BlockInter2d) -> Self {
-        let one_d = <Av1BlockInter1d as FromBytes>::ref_from(AsBytes::as_bytes(&two_d))
-            .unwrap()
-            .clone(); // Cheap 12-byte clone.
-        Self { one_d }
-    }
-}
-
 #[derive(Clone)]
 #[repr(C)]
 pub struct Av1BlockInter {
-    pub nd: Av1BlockInterNd,
+    pub nd: Av1BlockInter1d,
     pub comp_type: Option<CompInterType>,
     pub inter_mode: u8,
     pub motion_mode: MotionMode,
@@ -558,19 +510,7 @@ pub struct Av1BlockInter {
 
 pub enum Av1BlockIntraInter {
     Intra(Av1BlockIntra),
-    Inter(Av1BlockInter),
-}
-
-impl Av1BlockIntraInter {
-    pub fn filter2d(&self) -> Filter2d {
-        // More optimal code if we use a default instead of just panicking.
-        match self {
-            Self::Inter(inter) => Some(inter),
-            _ => None,
-        }
-        .map(|inter| inter.filter2d)
-        .unwrap_or_default()
-    }
+    Inter,
 }
 
 impl Default for Av1BlockIntraInter {

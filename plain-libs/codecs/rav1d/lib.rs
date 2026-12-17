@@ -1,6 +1,4 @@
-
 #![deny(unsafe_op_in_unsafe_fn)]
-
 #![deny(clippy::undocumented_unsafe_blocks)]
 #![deny(clippy::missing_safety_doc)]
 
@@ -24,7 +22,6 @@ pub mod include {
 pub mod src {
     pub mod align;
     pub(crate) mod assume;
-    pub(crate) mod packet;
     mod cdef;
     mod cdef_apply;
     mod cdf;
@@ -42,6 +39,7 @@ pub mod src {
     mod fg_apply;
     mod filmgrain;
     mod getbits;
+    pub(crate) mod packet;
     pub(crate) mod pic_or_buf;
     pub(crate) mod pixels;
     pub(crate) mod relaxed_atomic;
@@ -49,13 +47,11 @@ pub mod src {
     pub(crate) mod with_offset;
     pub(crate) mod wrap_fn_ptr;
     // TODO(kkysen) Temporarily `pub(crate)` due to a `pub use` until TAIT.
-    mod extensions;
     mod in_range;
     pub(super) mod internal;
     mod intra_edge;
     mod ipred;
     mod ipred_prepare;
-    mod iter;
     mod itx;
     mod itx_1d;
     pub(crate) mod levels;
@@ -76,7 +72,6 @@ pub mod src {
     mod refmvs;
     mod scan;
     mod tables;
-    mod thread_task;
     mod warpmv;
     mod wedge;
 } // mod src

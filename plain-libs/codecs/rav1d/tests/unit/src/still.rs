@@ -1,5 +1,6 @@
 use super::*;
 use crate::include::dav1d::headers::{Rav1dFrameHeader, Rav1dSequenceHeader};
+use crate::include::dav1d::picture::Rav1dPicture;
 use std::mem::{size_of, size_of_val};
 
 // ImageMagick generated this 18x14 red AV1 still. FFmpeg libdav1d supplied the 12-bit samples.
@@ -40,4 +41,20 @@ fn output_borrows_each_visible_plane_once() {
     let pic = decode(RED.to_vec(), 18 * 14).unwrap();
     assert_eq!(pic.planes.iter().filter(|p| !p.is_empty()).count(), 3);
     assert_eq!(crate::src::disjoint_mut::tests::CAPTURES.get(), 3);
+}
+
+#[test]
+fn rejects_invalid_trailing_bits_without_returning_a_partial_picture() {
+    let mut packet = RED.to_vec();
+    *packet.last_mut().unwrap() |= 1;
+    assert!(decode(packet, 18 * 14).is_err());
+}
+
+#[test]
+fn enforces_pixel_limit_and_stops_after_the_first_visible_frame() {
+    assert!(decode(RED.to_vec(), 18 * 14 - 1).is_err());
+    let mut packet = RED.to_vec();
+    packet.extend_from_slice(&[0xff; 8]);
+    let picture = decode(packet, 18 * 14).unwrap();
+    assert_eq!(picture.planes[0], vec![1228; 252]);
 }

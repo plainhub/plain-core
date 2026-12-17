@@ -47,7 +47,6 @@ use crate::include::dav1d::headers::RAV1D_MAX_TILE_COLS;
 use crate::include::dav1d::headers::RAV1D_MAX_TILE_ROWS;
 use crate::include::dav1d::headers::RAV1D_PRIMARY_REF_NONE;
 use crate::include::dav1d::headers::RAV1D_REFS_PER_FRAME;
-use crate::src::packet::Packet;
 use crate::src::decode::rav1d_submit_frame;
 use crate::src::env::get_poc_diff;
 use crate::src::error::Rav1dError::EINVAL;
@@ -60,15 +59,14 @@ use crate::src::internal::Rav1dTileGroup;
 use crate::src::internal::Rav1dTileGroupHeader;
 use crate::src::levels::ObuMetaType;
 use crate::src::log::Rav1dLog as _;
+use crate::src::packet::Packet;
 use crate::src::picture::rav1d_picture_copy_props;
-use crate::src::thread_task::FRAME_ERROR;
 use std::array;
 use std::cmp;
 use std::ffi::c_int;
 use std::ffi::c_uint;
 use std::fmt;
 use std::mem;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 struct Debug {
@@ -2143,11 +2141,7 @@ fn parse_obus(
         }
     }
 
-    fn parse_tile_grp(
-        state: &mut Rav1dState,
-        r#in: &Packet,
-        gb: &mut GetBits,
-    ) -> Rav1dResult {
+    fn parse_tile_grp(state: &mut Rav1dState, r#in: &Packet, gb: &mut GetBits) -> Rav1dResult {
         let hdr = parse_tile_hdr(&state.frame_hdr.as_ref().ok_or(EINVAL)?.tiling, gb);
         // Align to the next byte boundary and check for overrun.
         gb.bytealign();
@@ -2362,7 +2356,7 @@ fn parse_obus(
                             country_code_extension_byte,
                             payload,
                         };
-                        state.itut_t35.try_lock().unwrap().push(itut_t35); // TODO fallible allocation
+                        state.itut_t35.push(itut_t35); // TODO fallible allocation
                     }
                 }
                 Some(ObuMetaType::Scalability | ObuMetaType::Timecode) => {} // Ignore metadata OBUs we don't care about.
@@ -2391,69 +2385,14 @@ fn parse_obus(
             {
                 return Err(EINVAL);
             }
-            if c.fc.len() == 1 {
-                state.out = state.refs[frame_hdr.existing_frame_idx as usize].p.clone();
-                rav1d_picture_copy_props(
-                    &mut state.out.p,
-                    state.content_light.clone(),
-                    state.mastering_display.clone(),
-                    // Must be moved from the context to the frame.
-                    Rav1dITUTT35::to_immut(mem::take(&mut state.itut_t35)),
-                );
-            } else {
-                let mut task_thread_lock = c.task_thread.lock.lock();
-                // Need to append this to the frame output queue.
-                let next = state.frame_thread.next;
-                state.frame_thread.next = (state.frame_thread.next + 1) % c.fc.len() as u32;
-
-                let fc = &c.fc[next as usize];
-                while !fc.task_thread.finished.load(Ordering::SeqCst) {
-                    fc.task_thread.cond.wait(&mut task_thread_lock);
-                }
-                let out_delayed = &mut state.frame_thread.out_delayed[next as usize];
-                if out_delayed.p.data.is_some() || fc.task_thread.error.load(Ordering::SeqCst) != 0
-                {
-                    let first = c.task_thread.first.load(Ordering::SeqCst);
-                    if first as usize + 1 < c.fc.len() {
-                        c.task_thread.first.fetch_add(1, Ordering::SeqCst);
-                    } else {
-                        c.task_thread.first.store(0, Ordering::SeqCst);
-                    }
-                    let _ = c.task_thread.reset_task_cur.compare_exchange(
-                        first,
-                        u32::MAX,
-                        Ordering::SeqCst,
-                        Ordering::SeqCst,
-                    );
-                    if c.task_thread.cur.get() != 0
-                        && (c.task_thread.cur.get() as usize) < c.fc.len()
-                    {
-                        c.task_thread.cur.update(|cur| cur - 1);
-                    }
-                }
-                let error = &mut *fc.task_thread.retval.try_lock().unwrap();
-                if error.is_some() {
-                    state.cached_error = mem::take(error);
-                    let _ = mem::take(out_delayed);
-                } else if out_delayed.p.data.is_some() {
-                    let progress =
-                        out_delayed.progress.as_ref().unwrap()[1].load(Ordering::Relaxed);
-                    if (out_delayed.visible || c.output_invisible_frames) && progress != FRAME_ERROR
-                    {
-                        state.out = out_delayed.clone();
-                    }
-                    let _ = mem::take(out_delayed);
-                }
-                *out_delayed = state.refs[frame_hdr.existing_frame_idx as usize].p.clone();
-                out_delayed.visible = true;
-                rav1d_picture_copy_props(
-                    &mut out_delayed.p,
-                    state.content_light.clone(),
-                    state.mastering_display.clone(),
-                    // Must be moved from the context to the frame.
-                    Rav1dITUTT35::to_immut(mem::take(&mut state.itut_t35)),
-                );
-            }
+            state.out = state.refs[frame_hdr.existing_frame_idx as usize].p.clone();
+            rav1d_picture_copy_props(
+                &mut state.out.p,
+                state.content_light.clone(),
+                state.mastering_display.clone(),
+                // Must be moved from the context to the frame.
+                mem::take(&mut state.itut_t35).into(),
+            );
             if state.refs[frame_hdr.existing_frame_idx as usize]
                 .p
                 .p

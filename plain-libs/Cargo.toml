@@ -111,7 +111,7 @@ zeroize = { version = "1.9", optional = true }
 
 
 [dev-dependencies]
-"tokio" = { version = "1", features = ["full", "test-util"] }
+"tokio" = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
 
 [target."cfg(any(target_os=\"freebsd\", target_os=\"openbsd\", target_os = \"netbsd\", target_os = \"dragonfly\", target_os = \"ios\"))".dependencies]
 "mio" = { "version" = "=1.2.4", "features" = ["os-ext"], "optional" = true }

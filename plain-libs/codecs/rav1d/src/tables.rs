@@ -567,18 +567,6 @@ pub const dav1d_filter_2d: [[Filter2d; Rav1dFilterMode::N_FILTERS]; Rav1dFilterM
     ]
 };
 
-pub const dav1d_filter_dir: [[Rav1dFilterMode; 2]; Filter2d::COUNT] = [
-    [Rav1dFilterMode::Regular8Tap, Rav1dFilterMode::Regular8Tap],
-    [Rav1dFilterMode::Smooth8Tap, Rav1dFilterMode::Regular8Tap],
-    [Rav1dFilterMode::Sharp8Tap, Rav1dFilterMode::Regular8Tap],
-    [Rav1dFilterMode::Regular8Tap, Rav1dFilterMode::Sharp8Tap],
-    [Rav1dFilterMode::Smooth8Tap, Rav1dFilterMode::Sharp8Tap],
-    [Rav1dFilterMode::Sharp8Tap, Rav1dFilterMode::Sharp8Tap],
-    [Rav1dFilterMode::Regular8Tap, Rav1dFilterMode::Smooth8Tap],
-    [Rav1dFilterMode::Smooth8Tap, Rav1dFilterMode::Smooth8Tap],
-    [Rav1dFilterMode::Sharp8Tap, Rav1dFilterMode::Smooth8Tap],
-    [Rav1dFilterMode::Bilinear, Rav1dFilterMode::Bilinear],
-];
 
 pub static dav1d_filter_mode_to_y_mode: [u8; 5] = [
     DC_PRED as u8,

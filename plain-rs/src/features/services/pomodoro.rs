@@ -4,12 +4,11 @@ use crate::infrastructure::events::WS_POMODORO_ACTION;
 use crate::infrastructure::events::WsEvent;
 use crate::infrastructure::types::Instant;
 use plain_libs::chrono::{DateTime, Utc};
-use parking_lot::Mutex;
 use plain_graphql::{Enum, SimpleObject};
 
 use plain_libs::rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::{broadcast, watch};
 
 #[derive(Clone, Deserialize, Serialize, SimpleObject)]
@@ -153,8 +152,8 @@ impl Service {
         &self,
         settings: &PomodoroSettings,
         now: DateTime<Utc>,
-    ) -> plain_libs::anyhow::Result<parking_lot::MutexGuard<'_, Timer>> {
-        let mut timer = self.timer.lock();
+    ) -> plain_libs::anyhow::Result<MutexGuard<'_, Timer>> {
+        let mut timer = self.timer.lock().unwrap_or_else(PoisonError::into_inner);
         let local = Self::initial_runtime(settings, now)?;
         if let Some(r) = timer.current.as_mut() {
             if r.calendar_date != local.calendar_date {

@@ -2,12 +2,19 @@ use crate::infrastructure::db::Db;
 use crate::infrastructure::events::WsEvent;
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::{
     sync::{broadcast, watch},
     task::JoinHandle,
 };
+
+type TaskSlot = Mutex<Option<JoinHandle<()>>>;
+
+fn task_slot(slot: &TaskSlot) -> MutexGuard<'_, Option<JoinHandle<()>>> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[derive(Clone)]
 pub struct Runtime {
     pub ble_advertising: Arc<crate::features::services::discovery::ble_advertising::Runtime>,
@@ -21,9 +28,9 @@ pub struct Runtime {
     pub(crate) browser: Arc<crate::features::services::files::browser::Runtime>,
     pub file_platform: Arc<crate::features::services::files::platform::FilePlatform>,
     pub feeds: Arc<crate::features::services::feeds::SyncService>,
-    pomodoro_task: Arc<parking_lot::Mutex<Option<JoinHandle<()>>>>,
-    buffered_writes_task: Arc<parking_lot::Mutex<Option<JoinHandle<()>>>>,
-    external_index_task: Arc<parking_lot::Mutex<Option<JoinHandle<()>>>>,
+    pomodoro_task: Arc<TaskSlot>,
+    buffered_writes_task: Arc<TaskSlot>,
+    external_index_task: Arc<TaskSlot>,
     pub update_checks: Arc<crate::features::services::settings::updates::Runtime>,
     pub duration_updates: Arc<crate::features::services::files::duration_updates::Runtime>,
 
@@ -376,7 +383,7 @@ impl Runtime {
             cache_changes: Arc::new(tokio::sync::RwLock::new(())),
             remote_cache: remote_cache.clone(),
             feeds: feeds.clone(),
-            pomodoro_task: Arc::new(parking_lot::Mutex::new(None)),
+            pomodoro_task: Default::default(),
             buffered_writes_task: Default::default(),
             external_index_task: Default::default(),
             update_checks: Arc::new(
@@ -482,7 +489,7 @@ impl Runtime {
         state
             .mms
             .set_resources(state.resources.clone(), receiver.clone());
-        *state.buffered_writes_task.lock() =
+        *task_slot(&state.buffered_writes_task) =
             Some(crate::features::services::buffered_writes::start(
                 state.file_platform.recent_files.clone(),
                 state.duration_cache.clone(),
@@ -493,7 +500,7 @@ impl Runtime {
         crate::features::services::feeds::sync_service::schedule::start(state.clone());
         crate::features::services::downloads::start(state.clone());
         crate::features::services::peers::aware::start(state.clone());
-        *state.external_index_task.lock() = Some(
+        *task_slot(&state.external_index_task) = Some(
             crate::features::services::files::external_index::start(state.clone()),
         );
         state
@@ -507,7 +514,7 @@ impl Runtime {
         );
         crate::features::services::discovery::nearby_devices::start(state.clone());
         crate::features::services::discovery::ble_scan::start(state.clone());
-        *state.pomodoro_task.lock() = Some(state.pomodoro.follow(receiver.clone()));
+        *task_slot(&state.pomodoro_task) = Some(state.pomodoro.follow(receiver.clone()));
         image_models.follow(receiver.clone());
         state.sms_sends.follow(receiver.clone());
         state.mms.follow(receiver.clone());
@@ -545,7 +552,7 @@ impl Runtime {
     }
     pub async fn shutdown(&self, stop: &watch::Sender<bool>) {
         self.cast.stop_tasks();
-        let external_index = self.external_index_task.lock().take();
+        let external_index = task_slot(&self.external_index_task).take();
         if let Some(task) = external_index {
             task.abort();
             let _ = task.await;
@@ -579,7 +586,7 @@ impl Runtime {
         let _ = stop.send(true);
         self.thumbnails.shutdown().await;
         self.management.shutdown().await;
-        let pomodoro_task = self.pomodoro_task.lock().take();
+        let pomodoro_task = task_slot(&self.pomodoro_task).take();
         if let Some(task) = pomodoro_task {
             if let Err(error) = task.await {
                 log::warn!("Pomodoro shutdown: {error}");
@@ -593,7 +600,7 @@ impl Runtime {
         if let Err(error) = self.audit_events.shutdown().await {
             log::error!("Event writer shutdown failed: {error}");
         }
-        let writes = self.buffered_writes_task.lock().take();
+        let writes = task_slot(&self.buffered_writes_task).take();
         if let Some(task) = writes {
             task.await.expect("Buffered writes shutdown failed");
         }

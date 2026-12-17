@@ -241,7 +241,7 @@ fn failed_completion_keeps_deadline_and_emits_no_success_until_commit() {
     service.db.with_conn(|c| c.execute_batch("CREATE TRIGGER fail_pomodoro BEFORE INSERT ON pomodoro_items BEGIN SELECT RAISE(FAIL, 'test failure'); END")).unwrap();
     assert!(service.tick_at(now + std::time::Duration::from_secs(1)).is_err());
     assert!(events.try_recv().is_err());
-    assert!(service.timer.lock().current.as_ref().unwrap().deadline.is_some());
+    assert!(service.timer.lock().unwrap().current.as_ref().unwrap().deadline.is_some());
     service
         .db
         .with_conn(|c| c.execute_batch("DROP TRIGGER fail_pomodoro"))
@@ -333,7 +333,7 @@ async fn stopped_lifecycle_performs_no_initial_work() {
     let mut events = service.events.subscribe();
     let (_stop, receiver) = watch::channel(true);
     service.follow(receiver).await.unwrap();
-    assert!(service.timer.lock().current.is_none());
+    assert!(service.timer.lock().unwrap().current.is_none());
     assert!(events.try_recv().is_err());
 }
 
@@ -377,7 +377,7 @@ async fn idle_lifecycle_initialization_does_not_emit_a_false_progress_change() {
     let (stop, receiver) = watch::channel(false);
     let task = service.follow(receiver);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while service.timer.lock().current.is_none() {
+        while service.timer.lock().unwrap().current.is_none() {
             tokio::task::yield_now().await;
         }
     })

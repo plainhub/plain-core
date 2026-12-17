@@ -1,12 +1,8 @@
 use crate::include::common::bitdepth::{BitDepth16, BitDepth8};
-use crate::include::dav1d::dav1d::Rav1dSettings;
 use crate::include::dav1d::headers::Rav1dPixelLayout;
-use crate::include::dav1d::picture::Rav1dPicture;
 use crate::src::error::{Rav1dError, Rav1dResult};
-use crate::src::internal::Rav1dContext;
-use crate::src::lib::{rav1d_close, rav1d_get_picture, rav1d_open, rav1d_send_data};
+use crate::src::lib::decode_picture;
 use crate::src::packet::Packet;
-use std::sync::Arc;
 
 pub struct Picture {
     pub width: u32,
@@ -20,31 +16,8 @@ pub struct Picture {
     pub planes: [Vec<u16>; 3],
 }
 
-struct Decoder(Option<Arc<Rav1dContext>>);
-impl Drop for Decoder {
-    fn drop(&mut self) {
-        if let Some(context) = self.0.take() {
-            rav1d_close(context);
-        }
-    }
-}
-
 pub fn decode(bytes: Vec<u8>, max_pixels: u32) -> Rav1dResult<Picture> {
-    let settings = Rav1dSettings {
-        n_threads: 1,
-        max_frame_delay: 1,
-        frame_size_limit: max_pixels,
-        strict_std_compliance: true,
-        logger: None,
-        ..Default::default()
-    };
-    let decoder = Decoder(Some(rav1d_open(&settings)?));
-    let context = decoder.0.as_ref().unwrap();
-    let mut frame = Rav1dPicture::default();
-    if !bytes.is_empty() {
-        rav1d_send_data(context, Packet::new(bytes))?;
-    }
-    rav1d_get_picture(context, &mut frame)?;
+    let frame = decode_picture(Packet::new(bytes), max_pixels)?;
     #[cfg(all(test, feature = "bitdepth_16"))]
     tests::check_storage(&frame);
     let width = frame.p.w as u32;

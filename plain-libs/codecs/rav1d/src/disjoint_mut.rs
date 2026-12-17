@@ -775,11 +775,11 @@ mod release {
 #[cfg(debug_assertions)]
 mod debug {
     use super::*;
-    use parking_lot::Mutex;
     use std::backtrace::Backtrace;
     use std::backtrace::BacktraceStatus;
     use std::fmt::Debug;
     use std::panic::Location;
+    use std::sync::Mutex;
     use std::thread;
     use std::thread::ThreadId;
 
@@ -821,7 +821,12 @@ mod debug {
 
     impl Display for ActiveBorrow {
         fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-            let DisjointMutBounds { bounds, mutable, location, thread } = &self.key;
+            let DisjointMutBounds {
+                bounds,
+                mutable,
+                location,
+                thread,
+            } = &self.key;
             let backtrace = &self.backtrace;
             let mutable = if *mutable { "&mut" } else { "   &" };
             write!(f, "{mutable} _[{bounds}] on {thread:?} at {location}")?;
@@ -851,10 +856,20 @@ mod debug {
     impl<T: ?Sized + AsMutPtr> DisjointMut<T> {
         #[track_caller]
         fn add_mut_bounds(&self, current: ActiveBorrow) {
-            for existing in self.bounds.immutable.lock().iter() {
+            for existing in self
+                .bounds
+                .immutable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+            {
                 current.check_overlaps(existing);
             }
-            let mut mut_bounds = self.bounds.mutable.lock();
+            let mut mut_bounds = self
+                .bounds
+                .mutable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for existing in mut_bounds.iter() {
                 current.check_overlaps(existing);
             }
@@ -863,18 +878,32 @@ mod debug {
 
         #[track_caller]
         fn add_immut_bounds(&self, current: ActiveBorrow) {
-            let mut_bounds = self.bounds.mutable.lock();
+            let mut_bounds = self
+                .bounds
+                .mutable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for existing in mut_bounds.iter() {
                 current.check_overlaps(existing);
             }
-            self.bounds.immutable.lock().push(current);
+            self.bounds
+                .immutable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(current);
         }
 
         fn remove_bound(&self, bounds: &DisjointMutBounds) {
             let mut all_bounds = if bounds.mutable {
-                self.bounds.mutable.lock()
+                self.bounds
+                    .mutable
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
             } else {
-                self.bounds.immutable.lock()
+                self.bounds
+                    .immutable
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
             };
             let idx = all_bounds
                 .iter()
@@ -1012,17 +1041,8 @@ impl<V: Copy, C: AlignedByteChunk> DisjointMut<AlignedVec<V, C>> {
     }
 }
 
-
-
-
-
-
-
 // Run with miri using the following command:
 // RUSTFLAGS="-C debug-assertions=off" cargo miri test
-
-
-
 
 #[cfg(debug_assertions)]
 pub type DisjointMutSlice<T> = DisjointMut<Box<[T]>>;

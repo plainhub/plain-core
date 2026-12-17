@@ -1,5 +1,5 @@
 use std::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering,
+    AtomicBool, AtomicI16, AtomicI32, AtomicI8, AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering,
 };
 
 pub trait Atom: Sized {
@@ -84,21 +84,6 @@ impl<T: Atom> Atomic<T> {
 
     pub fn store(&self, value: T, order: Ordering) {
         T::Repr::store(&self.0, value.pack(), order);
-    }
-}
-
-impl<T: Atom<Repr = u32>> Atomic<T> {
-    pub fn compare_exchange(
-        &self,
-        current: T,
-        new: T,
-        success: Ordering,
-        failure: Ordering,
-    ) -> Result<T, T> {
-        self.0
-            .compare_exchange(current.pack(), new.pack(), success, failure)
-            .map(T::unpack)
-            .map_err(T::unpack)
     }
 }
 

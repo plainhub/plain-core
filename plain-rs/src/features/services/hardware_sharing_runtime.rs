@@ -2,8 +2,10 @@ use super::hardware_sharing::{
     CameraFacing, CameraRequest, Error, HardwareType, Session, Sessions,
 };
 use crate::features::{access::AccessFeature, prefs::Prefs};
-use parking_lot::Mutex;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
+};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 pub struct HardwareSharing {
@@ -165,7 +167,7 @@ impl HardwareSharing {
     }
 
     fn with_sessions<T>(&self, run: impl FnOnce(&mut [Sessions]) -> T) -> T {
-        let mut sessions = self.sessions.lock();
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let access: Vec<AccessFeature> = self.prefs.get_or(
             crate::features::prefs::pref_keys::API_PERMISSIONS,
             Vec::new(),

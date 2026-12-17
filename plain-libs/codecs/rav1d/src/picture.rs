@@ -13,14 +13,11 @@ use crate::include::dav1d::picture::Rav1dPictureParameters;
 use crate::include::dav1d::picture::RAV1D_PICTURE_ALIGNMENT;
 use crate::src::error::Rav1dError::EGeneric;
 use crate::src::error::Rav1dResult;
-use crate::src::internal::Rav1dFrameContext;
 use crate::src::internal::Rav1dFrameData;
 use crate::src::log::Rav1dLog as _;
 use crate::src::log::Rav1dLogger;
-use parking_lot::Mutex;
 use std::ffi::c_int;
 use std::mem;
-use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
@@ -33,9 +30,6 @@ pub(crate) struct Rav1dThreadPicture {
     /// using the show-existing-frame mechanism.
     pub showable: bool,
     pub new_temporal_unit: bool,
-    /// `[0]`: block data (including segmentation map and motion vectors)
-    /// `[1]`: pixel data
-    pub progress: Option<Arc<[AtomicU32; 2]>>,
 }
 
 impl Rav1dPictureParameters {
@@ -109,10 +103,7 @@ pub fn rav1d_picture_copy_props(
     p.itut_t35 = itut_t35;
 }
 
-// itut_t35 was taken out of the c.itut_t35 originally, but that violates Rust
-// borrowing rules so we need to pass it to this function explicitly.
 pub(crate) fn rav1d_thread_picture_alloc(
-    fc: &Box<[Rav1dFrameContext]>,
     logger: &Option<Rav1dLogger>,
     pool: &Arc<PicturePool>,
     content_light: Option<Arc<Rav1dContentLightLevel>>,
@@ -120,10 +111,9 @@ pub(crate) fn rav1d_thread_picture_alloc(
     new_temporal_unit: &mut bool,
     f: &mut Rav1dFrameData,
     bpc: u8,
-    itut_t35: Arc<Mutex<Vec<Rav1dITUTT35>>>,
+    itut_t35: Vec<Rav1dITUTT35>,
 ) -> Rav1dResult {
     let p = &mut f.sr_cur;
-    let have_frame_mt = fc.len() > 1;
     let frame_hdr = f.frame_hdr.as_deref().unwrap();
     picture_alloc_with_edges(
         logger,
@@ -136,21 +126,11 @@ pub(crate) fn rav1d_thread_picture_alloc(
         pool,
     )?;
 
-    rav1d_picture_copy_props(
-        &mut p.p,
-        content_light,
-        mastering_display,
-        Rav1dITUTT35::to_immut(itut_t35),
-    );
+    rav1d_picture_copy_props(&mut p.p, content_light, mastering_display, itut_t35.into());
 
     p.new_temporal_unit = mem::take(new_temporal_unit);
     p.visible = frame_hdr.show_frame != 0;
     p.showable = frame_hdr.showable_frame != 0;
-    p.progress = if have_frame_mt {
-        Some(Default::default())
-    } else {
-        None
-    };
     Ok(())
 }
 
