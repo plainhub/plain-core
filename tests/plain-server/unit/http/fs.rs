@@ -98,6 +98,25 @@ async fn fs_remote_access_toggle_preserves_device_links() {
 }
 
 #[tokio::test]
+async fn fs_opus_preview_labels_ogg_container_for_full_and_range_reads() {
+    let (_root, _core, state, _key) = test_state();
+    let files = plain_libs::temporary::tempdir().unwrap();
+    let original = b"OggS synthetic Opus preview bytes";
+    let path = files.path().join("sample.opus");
+    std::fs::write(&path, original).unwrap();
+    let id = file_id(&state, path.to_str().unwrap());
+    let query = format!("id={id}&action=PREVIEW");
+    let full = call_fs(&state, &query, &[]).await;
+    assert_eq!(full.status(), StatusCode::OK);
+    assert_eq!(full.headers()[header::CONTENT_TYPE], "audio/ogg; codecs=opus");
+    assert_eq!(body_bytes(full).await, original);
+    let partial = call_fs(&state, &query, &[range_header("bytes=0-3")]).await;
+    assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(partial.headers()[header::CONTENT_TYPE], "audio/ogg; codecs=opus");
+    assert_eq!(body_bytes(partial).await, &original[..4]);
+}
+
+#[tokio::test]
 async fn fs_icons_return_original_bytes_for_all_preview_sizes() {
     let (_root, _core, state, _key) = test_state();
     let files = plain_libs::temporary::tempdir().unwrap();

@@ -52,7 +52,7 @@ pub fn mime_from_ext(filename: &str) -> &'static str {
         "wav" => "audio/wav",
         "ogg" | "oga" => "audio/ogg",
         "flac" => "audio/flac",
-        "opus" => "audio/opus",
+        "opus" => "audio/ogg; codecs=opus",
         "aac" => "audio/aac",
         "wma" => "audio/x-ms-wma",
         // Fonts
@@ -113,7 +113,7 @@ pub fn mime_extension(mime: &str) -> &'static str {
         "audio/wav" | "audio/x-wav" => "wav",
         "audio/ogg" => "ogg",
         "audio/flac" => "flac",
-        "audio/opus" => "opus",
+        "audio/ogg; codecs=opus" | "audio/opus" => "opus",
         "audio/aac" => "aac",
         "audio/x-ms-wma" => "wma",
         // Documents / data

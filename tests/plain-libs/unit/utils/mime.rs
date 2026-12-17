@@ -92,7 +92,17 @@ fn merged_table_covers_former_nas_entries() {
     assert_eq!(mime_from_ext("clip.m4v"), "video/mp4");
     assert_eq!(mime_from_ext("old.avi"), "video/x-msvideo");
     assert_eq!(mime_from_ext("song.flac"), "audio/flac");
-    assert_eq!(mime_from_ext("voice.opus"), "audio/opus");
     assert_eq!(mime_from_ext("pkg.xz"), "application/x-xz");
     assert_eq!(mime_from_ext("backup.tar"), "application/x-tar");
+}
+
+#[test]
+fn opus_files_identify_the_ogg_container_and_preserve_the_extension() {
+    for name in ["voice.opus", "voice.OPUS"] {
+        let mime = mime_from_ext(name);
+        assert_eq!(mime, "audio/ogg; codecs=opus");
+        assert_eq!(mime_extension(mime), "opus");
+    }
+    assert_eq!(mime_extension("audio/ogg"), "ogg");
+    assert_eq!(mime_extension("audio/opus"), "opus");
 }
