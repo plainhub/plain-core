@@ -4,9 +4,7 @@ pub(super) mod proto;
 
 use crate::ai_image_search::{Input, Values};
 use prost::{Message, bytes::Bytes};
-use proto::{
-    GraphProto, ModelProto, tensor_proto::DataType, tensor_shape_proto::dimension, type_proto,
-};
+use proto::{GraphProto, ModelProto, tensor_proto::DataType, tensor_shape_proto::dimension};
 use std::{collections::HashMap, path::Path};
 
 pub(super) fn read(path: &Path) -> Result<ModelProto, String> {
@@ -55,9 +53,7 @@ impl GraphProto {
                 return Err(format!("Missing encoder input {name}"));
             };
             let input = &inputs[slot];
-            let Some(type_proto::Value::TensorType(tensor)) =
-                graph_input.r#type.as_ref().and_then(|t| t.value.as_ref())
-            else {
+            let Some(tensor) = graph_input.r#type.as_ref().and_then(|t| t.value.as_ref()) else {
                 return Err(format!("Expected tensor type for encoder input {name}"));
             };
             let element = match input.values {

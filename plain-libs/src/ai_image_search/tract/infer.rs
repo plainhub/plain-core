@@ -1,4 +1,4 @@
-use super::onnx::proto::{ValueInfoProto, tensor_shape_proto::dimension, type_proto};
+use super::onnx::proto::{ValueInfoProto, tensor_shape_proto::dimension};
 use super::{ops::Op, tensor::Tensor};
 use std::collections::HashMap;
 
@@ -65,9 +65,7 @@ impl InferenceFact {
     }
 
     pub(super) fn declared(value: &ValueInfoProto) -> Self {
-        let Some(type_proto::Value::TensorType(tensor)) =
-            value.r#type.as_ref().and_then(|t| t.value.as_ref())
-        else {
+        let Some(tensor) = value.r#type.as_ref().and_then(|t| t.value.as_ref()) else {
             return Self::default();
         };
         let shape = tensor.shape.as_ref().map(|shape| {

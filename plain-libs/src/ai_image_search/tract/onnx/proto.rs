@@ -183,22 +183,15 @@ pub mod tensor_shape_proto {
 }
 #[derive(Clone, prost::Message)]
 pub struct TypeProto {
-    #[prost(oneof = "type_proto::Value", tags = "1")]
-    pub value: Option<type_proto::Value>,
+    #[prost(message, optional, tag = "1")]
+    pub value: Option<TensorTypeProto>,
 }
-pub mod type_proto {
-    #[derive(Clone, prost::Message)]
-    pub struct Tensor {
-        #[prost(enumeration = "super::tensor_proto::DataType", tag = "1")]
-        pub elem_type: i32,
-        #[prost(message, optional, tag = "2")]
-        pub shape: Option<super::TensorShapeProto>,
-    }
-    #[derive(Clone, prost::Oneof)]
-    pub enum Value {
-        #[prost(message, tag = "1")]
-        TensorType(Tensor),
-    }
+#[derive(Clone, prost::Message)]
+pub struct TensorTypeProto {
+    #[prost(enumeration = "tensor_proto::DataType", tag = "1")]
+    pub elem_type: i32,
+    #[prost(message, optional, tag = "2")]
+    pub shape: Option<TensorShapeProto>,
 }
 #[derive(prost::Message)]
 pub struct OperatorSetIdProto {

@@ -57,7 +57,7 @@ description = "Reusable cryptography, media, file, format and native components"
 "encoding" = []
 
 [dependencies]
-prost = { version = "=0.14.6", default-features = false, features = ["derive", "std"], optional = true }
+prost = { version = "=0.14.6", default-features = false, features = ["derive"], optional = true }
 ndarray = { version = "=0.17.2", default-features = false, features = ["std"], optional = true }
 form_urlencoded = { version = "=1.2.3", optional = true }
 futures-sink = { version = "=0.3.34", optional = true }

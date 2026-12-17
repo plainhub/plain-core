@@ -1,5 +1,13 @@
 use super::*;
 
+#[test]
+fn tensor_type_merges_repeated_messages_and_rejects_truncated_shapes() {
+    let wire = [0x0a, 2, 0x08, 7, 0x0a, 2, 0x12, 0];
+    let ty = proto::TypeProto::decode(&wire[..]).unwrap();
+    assert_eq!(ty.encode_to_vec(), [0x0a, 4, 0x08, 7, 0x12, 0]);
+    assert!(proto::TypeProto::decode(&wire[..7]).is_err());
+}
+
 fn int<'a>(name: &'a str, shape: &'a [i64]) -> Input<'a> {
     Input {
         name,

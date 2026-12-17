@@ -172,13 +172,13 @@ fn compare_embedding(output: &super::super::tensor::Array<f32>, golden: &[u8], n
 fn normalization_preserves_extra_broadcast_dimensions_in_a_custom_graph() {
     use super::onnx::proto::{
         AttributeProto, GraphProto, ModelProto, NodeProto, OperatorSetIdProto, TensorProto,
-        TensorShapeProto, TypeProto, ValueInfoProto, tensor_shape_proto, type_proto,
+        TensorShapeProto, TensorTypeProto, TypeProto, ValueInfoProto, tensor_shape_proto,
     };
     use prost::Message;
     let value = |name: &str, dimensions: &[i64]| ValueInfoProto {
         name: name.into(),
         r#type: Some(TypeProto {
-            value: Some(type_proto::Value::TensorType(type_proto::Tensor {
+            value: Some(TensorTypeProto {
                 elem_type: 1,
                 shape: Some(TensorShapeProto {
                     dim: dimensions
@@ -189,7 +189,7 @@ fn normalization_preserves_extra_broadcast_dimensions_in_a_custom_graph() {
                         })
                         .collect(),
                 }),
-            })),
+            }),
         }),
     };
     let node = |op: &str, inputs: &[&str], out: &str| NodeProto {

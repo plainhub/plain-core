@@ -1,8 +1,8 @@
 use super::super::{
     model::Model,
     onnx::proto::{
-        GraphProto, ModelProto, NodeProto, OperatorSetIdProto, TypeProto, ValueInfoProto,
-        type_proto,
+        GraphProto, ModelProto, NodeProto, OperatorSetIdProto, TensorTypeProto, TypeProto,
+        ValueInfoProto,
     },
     tensor::Tensor,
 };
@@ -16,10 +16,10 @@ fn custom_graphs_execute_named_math_and_activation_outputs() {
     let input = ValueInfoProto {
         name: "samples".into(),
         r#type: Some(TypeProto {
-            value: Some(type_proto::Value::TensorType(type_proto::Tensor {
+            value: Some(TensorTypeProto {
                 elem_type: 1,
                 shape: None,
-            })),
+            }),
         }),
     };
     for (op, x, y) in [
