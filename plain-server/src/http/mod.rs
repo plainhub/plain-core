@@ -60,3 +60,6 @@ fn access_failure(
     use plain_libs::axum::response::IntoResponse;
     (status, plain_libs::axum::Json(plain_libs::serde_json::json!({ "code": code }))).into_response()
 }
+
+#[cfg(all(feature = "core", feature = "http_transport"))]
+pub mod accessory;

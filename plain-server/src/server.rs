@@ -56,6 +56,11 @@ pub struct ContentServer {
     stop: watch::Sender<bool>,
 }
 impl ContentServer {
+    #[cfg(feature = "http_transport")]
+    pub fn usb_accessory(&self) -> crate::http::accessory::Accessory {
+        crate::http::accessory::Accessory::new(self.state.clone())
+    }
+
     pub fn runtime(&self) -> &plain_rs::runtime::Runtime {
         &self.state.core
     }
