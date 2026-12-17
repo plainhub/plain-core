@@ -27,7 +27,7 @@ fn guest_wire_and_file_ids_use_existing_xchacha_contract_and_exact_query_encodin
     let id = envelope.id().unwrap();
     assert!(
         id.timestamp()
-            .abs_diff(crate::features::peers::pairing::now_ms())
+            .abs_diff(plain_libs::utils::dbtime::now_millis())
             < 1000
     );
     let document: Value = plain_libs::serde_json::from_str(&plain).unwrap();

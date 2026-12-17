@@ -104,7 +104,7 @@ async fn public_nearby_endpoint_runs_pairing_parser_in_rust() {
             device_type: plain_rs::features::chat::enums::DeviceType::Phone,
             kem_public_key: plain_libs::crypto::ml_kem::PairingKey::generate().unwrap().public_key().unwrap(),
             signature_public_key: encode(&sender_public_key),
-            timestamp: plain_rs::features::peers::pairing::now_ms() - 300_001,
+            timestamp: plain_libs::utils::dbtime::now_millis() - 300_001,
             ips: vec![],
             signature: String::new(),
             aware_supported: false,
@@ -122,7 +122,7 @@ async fn public_nearby_endpoint_runs_pairing_parser_in_rust() {
     ] {
         state.prefs.set("nearby_discoverable", discoverable).unwrap();
         request.payload.timestamp =
-            plain_rs::features::peers::pairing::now_ms() - if fresh { 0 } else { 300_001 };
+            plain_libs::utils::dbtime::now_millis() - if fresh { 0 } else { 300_001 };
         request.target_public_key = if correct_target {
             encode(&recipient_key[32..])
         } else {

@@ -1,54 +1,40 @@
 use plain_rs::infrastructure::db::Db;
-pub(crate) struct Replay {
-    scope: &'static str,
+
+pub(crate) fn admit<'a>(db: &Db, client: &str, plain: &'a str) -> Result<&'a str, ()> {
+    admit_at(
+        db,
+        client,
+        plain,
+        plain_libs::utils::dbtime::try_now_millis(),
+    )
 }
-impl Replay {
-    pub(crate) fn new(scope: &'static str) -> Self {
-        Self { scope }
+
+fn admit_at<'a>(
+    db: &Db,
+    client: &str,
+    plain: &'a str,
+    now: std::io::Result<u64>,
+) -> Result<&'a str, ()> {
+    let mut parts = plain.splitn(3, '|');
+    let timestamp = parts.next().ok_or(())?.parse::<i64>().map_err(|_| ())?;
+    let nonce = parts.next().ok_or(())?;
+    let body = parts.next().ok_or(())?;
+    if !matches!(nonce.len(), 32 | 36) || plain_libs::utils::uuid::Uuid::parse_str(nonce).is_err() {
+        return Err(());
     }
-    pub(crate) fn admit<'a>(
-        &self,
-        db: &Db,
-        client: &str,
-        plain: &'a str,
-        now: i64,
-    ) -> Result<&'a str, ()> {
-        let mut parts = plain.splitn(3, '|');
-        let timestamp = parts.next().ok_or(())?.parse::<i64>().map_err(|_| ())?;
-        let nonce = parts.next().ok_or(())?;
-        let body = parts.next().ok_or(())?;
-        let hex = |n: usize| nonce.len() == n && nonce.bytes().all(|c| c.is_ascii_hexdigit());
-        let uuid = nonce.len() == 36
-            && nonce.bytes().enumerate().all(|(i, c)| {
-                if [8, 13, 18, 23].contains(&i) {
-                    c == b'-'
-                } else {
-                    c.is_ascii_hexdigit()
-                }
-            });
-        if !match self.scope {
-            "websocket" => hex(48),
-            "subscription" => hex(64),
-            _ => hex(32) || uuid,
-        } {
-            return Err(());
-        }
-        if !db
-            .admit_request(
-                self.scope,
-                client,
-                timestamp,
-                &nonce.to_ascii_lowercase(),
-                now,
-                60_000,
-            )
-            .map_err(|_| ())?
-        {
-            return Err(());
-        }
-        Ok(body)
-    }
+    db.admit_request(
+        "main",
+        client,
+        timestamp,
+        &nonce.to_ascii_lowercase(),
+        now.map_err(|_| ())? as i64,
+        60_000,
+    )
+    .map_err(|_| ())?
+    .then_some(body)
+    .ok_or(())
 }
+
 #[cfg(test)]
 #[path = "../../../../tests/plain-server/unit/http/auth/replay.rs"]
 mod tests;

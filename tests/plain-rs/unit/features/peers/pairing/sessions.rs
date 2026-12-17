@@ -107,7 +107,7 @@ fn incoming_request() -> crate::features::peers::pairing::protocol::PairingReque
             device_type: crate::features::chat::enums::DeviceType::Phone,
             kem_public_key: String::new(),
             signature_public_key: "identity".into(),
-            timestamp: crate::features::peers::pairing::now_ms(),
+            timestamp: plain_libs::utils::dbtime::now_millis(),
             ips: vec![],
             signature: "request".into(),
             aware_supported: false,

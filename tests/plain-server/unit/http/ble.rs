@@ -239,7 +239,7 @@ fn signed_nearby_request() -> (
             device_type: plain_rs::features::chat::enums::DeviceType::Phone,
             kem_public_key: plain_libs::crypto::ml_kem::PairingKey::generate().unwrap().public_key().unwrap(),
             signature_public_key: plain_libs::utils::base64::base64_encode(&public),
-            timestamp: plain_rs::features::peers::pairing::now_ms(),
+            timestamp: plain_libs::utils::dbtime::now_millis(),
             ips: vec![],
             signature: String::new(),
             aware_supported: false,
@@ -470,7 +470,7 @@ async fn nearby_cancel_requires_the_matching_signed_request() {
         to_id: state.native_client_id().unwrap(),
         request_signature: "another-request".into(),
         signature_public_key: request.payload.signature_public_key.clone(),
-        timestamp: plain_rs::features::peers::pairing::now_ms(),
+        timestamp: plain_libs::utils::dbtime::now_millis(),
         signature: String::new(),
     };
     for matching in [false, true] {

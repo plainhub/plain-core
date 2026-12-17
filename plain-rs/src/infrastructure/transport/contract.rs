@@ -128,7 +128,7 @@ async fn deliver_signed<T: PeerTransport + ?Sized>(
 
     for (attempt, peer_graphql_url) in peer_graphql_urls(dispatch.peer).into_iter().enumerate() {
         if attempt != 0 {
-            request.request_id = crate::features::record_id::generate();
+            request.request_id = crate::features::record_id::request_id()?;
         }
         let (encrypted, key) = dispatch.seal_signed(request.clone(), &super::channel_request::graphql_info())?;
         let context = crate::infrastructure::transport::http_response::Context::new(&encrypted);
@@ -195,7 +195,7 @@ fn request(query: &str, variables: Value) -> Result<SignedEnvelope, String> {
     };
     Ok(SignedEnvelope {
         signature: String::new(),
-        request_id: crate::features::record_id::generate(),
+        request_id: crate::features::record_id::request_id()?,
         query: query.to_owned(),
         variables,
     })

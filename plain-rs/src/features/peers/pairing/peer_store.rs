@@ -4,7 +4,6 @@ use crate::infrastructure::db::DPeer;
 use crate::infrastructure::db::Db;
 use crate::infrastructure::db::PEER_COLS;
 use crate::infrastructure::db::key_blob;
-use crate::infrastructure::db::now_iso;
 use crate::infrastructure::db::row_to_peer;
 use plain_libs::anyhow::{Result, bail};
 use plain_libs::rusqlite::{OptionalExtension, params};
@@ -110,7 +109,7 @@ fn store(
         }
         let manage_token = key_blob::optional(&peer.token)?;
         peer.status = PeerStatus::Paired;
-        peer.updated_at = now_iso();
+        peer.updated_at = plain_libs::utils::dbtime::try_now_iso()?;
         let changed = if new {
             tx.execute(
                 "INSERT INTO peers(id,name,ip,chat_token,signature_public_key,status,port,device_type,manage_token,created_at,updated_at,encryption_public_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",

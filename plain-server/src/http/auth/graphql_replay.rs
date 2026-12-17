@@ -44,7 +44,7 @@ impl GraphqlReplay {
                 sessions: HashMap::new(),
                 total: 0,
                 last_cleanup: now,
-                clock_wall: plain_libs::utils::dbtime::now_millis(),
+                clock_wall: plain_libs::utils::dbtime::try_now_millis().unwrap_or_default() as i64,
                 clock_instant: now,
             }),
         }
@@ -75,7 +75,8 @@ impl GraphqlReplay {
         cache.admit(
             key,
             id,
-            plain_libs::utils::dbtime::now_millis(),
+            plain_libs::utils::dbtime::try_now_millis()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)? as i64,
             Instant::now(),
             SESSION_LIMIT,
             TOTAL_LIMIT,

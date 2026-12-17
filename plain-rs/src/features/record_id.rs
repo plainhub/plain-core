@@ -1,8 +1,18 @@
 use plain_libs::utils::uuid::Uuid;
 
+const MAX_MILLIS: u64 = (1 << 48) - 1;
+
 pub fn generate() -> String {
-    let millis = plain_libs::utils::dbtime::try_now_millis().expect("System clock precedes Unix epoch");
-    from_unix_millis(millis).to_string()
+    from_unix_millis(plain_libs::utils::dbtime::now_millis_or_zero().min(MAX_MILLIS)).to_string()
+}
+
+#[cfg(feature = "chat")]
+pub(crate) fn request_id() -> Result<String, &'static str> {
+    let millis = plain_libs::utils::dbtime::try_now_millis().map_err(|_| "Invalid system time")?;
+    if millis > MAX_MILLIS {
+        return Err("Invalid system time");
+    }
+    Ok(from_unix_millis(millis).to_string())
 }
 
 pub fn parse(value: &str) -> Option<Uuid> {

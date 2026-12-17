@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn timestamp_ok_within_5min() {
-    let now = now_ms();
+    let now = plain_libs::utils::dbtime::now_millis();
     assert!(timestamp_ok(now));
     assert!(timestamp_ok(now - 4 * 60 * 1000));
     assert!(timestamp_ok(now + 4 * 60 * 1000));

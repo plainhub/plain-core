@@ -170,7 +170,7 @@ pub(crate) async fn serve(
         (
             inject_bootstrap(
                 &String::from_utf8_lossy(&bytes),
-                plain_libs::utils::dbtime::now_millis_or_zero() as i64,
+                plain_libs::utils::dbtime::now_millis(),
                 prefs.get_or(plain_rs::features::prefs::pref_keys::DEVELOPER_MODE, false),
             )
             .into_bytes(),

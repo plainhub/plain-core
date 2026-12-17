@@ -74,7 +74,7 @@ impl Service {
     }
     pub fn create(&self, input: Input) -> plain_libs::anyhow::Result<ShareRow> {
         validate_expiry(input.expires_at.as_deref())?;
-        let now = plain_libs::utils::dbtime::now_iso();
+        let now = plain_libs::utils::dbtime::try_now_iso()?;
         let row = ShareRow {
             id: String::new(),
             name: input.name,
@@ -112,7 +112,7 @@ impl Service {
                 input.read_only,
                 input.expires_at.as_deref(),
                 &data,
-                &plain_libs::utils::dbtime::now_iso()
+                &plain_libs::utils::dbtime::try_now_iso()?
             )?,
             "Share not found"
         );
@@ -129,13 +129,14 @@ impl Service {
         {
             return Ok(None);
         }
+        let now = plain_libs::chrono::Utc::try_now()?;
         Ok(self
             .db
             .share_get(id)?
             .filter(|r| match r.expires_at.as_deref() {
                 None => true,
                 Some(t) => plain_libs::chrono::DateTime::parse_from_rfc3339(t)
-                    .is_ok_and(|t| t > plain_libs::chrono::Utc::now()),
+                    .is_ok_and(|t| t > now),
             }))
     }
     pub fn token(&self, id: &str) -> plain_libs::anyhow::Result<String> {

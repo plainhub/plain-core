@@ -38,14 +38,7 @@ pub(crate) async fn init(
         })
         .and_then(|plain| String::from_utf8(plain).ok())
         .is_some_and(|plain| {
-            state
-                .main_replay
-                .admit(
-                    &state.db,
-                    client_id,
-                    &plain,
-                    plain_libs::utils::dbtime::now_millis(),
-                )
+            crate::http::auth::replay::admit(&state.db, client_id, &plain)
                 .is_ok()
         });
     let password_required = match plain_rs::features::prefs::security::password_type(&state.prefs) {

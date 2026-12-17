@@ -5,4 +5,4 @@ pub mod security;
 pub mod sessions;
 mod utils;
 
-pub use utils::{local_ipv4_strs, now_ms, prefer_sender_ip, timestamp_ok};
+pub use utils::{local_ipv4_strs, prefer_sender_ip, timestamp_ok};

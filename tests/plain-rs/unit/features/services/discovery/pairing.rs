@@ -29,7 +29,7 @@ fn signed_cancel(prefs: &Prefs, request: &PairingRequest, to: &str) -> PairingCa
         to_id: to.into(),
         request_signature: request.payload.signature.clone(),
         signature_public_key: request.payload.signature_public_key.clone(),
-        timestamp: now_ms(),
+        timestamp: plain_libs::utils::dbtime::now_millis(),
         signature: String::new(),
     };
     value.signature = plain_libs::crypto::ed25519_sign(&keypair, value.signature_data().as_bytes());

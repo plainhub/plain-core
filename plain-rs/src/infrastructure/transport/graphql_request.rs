@@ -16,7 +16,7 @@ impl Envelope {
             plain_libs::serde_json::from_str(payload).map_err(|_| "Invalid GraphQL request")?;
         content.remove("requestId");
         Ok(Self {
-            request_id: crate::features::record_id::generate(),
+            request_id: crate::features::record_id::request_id()?,
             content,
         })
     }

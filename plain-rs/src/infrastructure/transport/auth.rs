@@ -75,7 +75,8 @@ fn parse(plaintext: &[u8]) -> Result<(SignedEnvelope, RequestId), AuthError> {
     let signed: SignedEnvelope =
         plain_libs::serde_json::from_str(plaintext).map_err(|_| AuthError::MissingFields)?;
     let id = RequestId::parse(&signed.request_id).ok_or(AuthError::MissingFields)?;
-    let now = plain_libs::utils::dbtime::now_millis();
+    let now = plain_libs::utils::dbtime::try_now_millis()
+        .map_err(|_| AuthError::TimestampExpired)? as i64;
     if !id.is_fresh(now, GRAPHQL_WINDOW_MS) {
         return Err(AuthError::TimestampExpired);
     }
@@ -164,7 +165,8 @@ fn admit(
     key: Vec<u8>,
     envelope: Envelope,
 ) -> Result<AuthenticatedPeer, AuthError> {
-    let now = plain_libs::utils::dbtime::now_millis_or_zero() as i64;
+    let now = plain_libs::utils::dbtime::try_now_millis()
+        .map_err(|_| AuthError::TimestampExpired)? as i64;
     let admitted = envelope
         .request_id
         .admit_persistent(

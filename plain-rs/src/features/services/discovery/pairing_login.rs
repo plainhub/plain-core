@@ -211,15 +211,16 @@ pub(super) async fn run(
                 _ => plain_libs::anyhow::bail!(PairingFailure::InvalidAuthResponse),
             }
         };
+        let now = plain_libs::utils::dbtime::try_now_millis()?;
         let channel = client.accept(
             &response,
             &public_key,
             &target.target.device_id,
-            plain_libs::utils::dbtime::now_millis() as u64,
+            now,
         )?;
         let encrypted = channel.encrypt_request(
             &plain_libs::serde_json::to_vec(&request)?,
-            plain_libs::utils::dbtime::now_millis() as u64,
+            now,
         )?;
         socket
             .send(plain_libs::tokio_tungstenite::tungstenite::Message::Binary(
@@ -375,7 +376,7 @@ impl Protection {
             }
             Self::Confirmation(c) => c.decrypt_response(
                 data,
-                plain_libs::utils::dbtime::now_millis() as u64,
+                plain_libs::utils::dbtime::try_now_millis()?,
             ),
         }
     }

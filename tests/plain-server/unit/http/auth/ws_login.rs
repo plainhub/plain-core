@@ -213,7 +213,7 @@ async fn browser_login(
                 &plain_libs::serde_json::from_str(&hello).unwrap(),
                 &plain_libs::utils::base64::base64_encode(&public[32..]),
                 &state.native_client_id().unwrap(),
-                now_ms(),
+                try_now_millis().unwrap(),
             )
             .unwrap();
 
@@ -229,7 +229,7 @@ async fn browser_login(
     let request = json!({"appName":"Fixture","appVersion":"1","osName":"mac","osVersion":"27.2.0"});
     let bytes = plain_libs::serde_json::to_vec(&request).unwrap();
     let mut encrypted = prefix;
-    encrypted.extend(channel.encrypt_request(&bytes, now_ms()).unwrap());
+    encrypted.extend(channel.encrypt_request(&bytes, try_now_millis().unwrap()).unwrap());
     socket
         .send(Message::Binary(encrypted.clone().into()))
         .await
@@ -237,7 +237,7 @@ async fn browser_login(
     let Message::Binary(pending) = login_frame(&mut socket).await else {
         panic!("encrypted login response required")
     };
-    let pending = channel.decrypt_response(&pending, now_ms()).unwrap();
+    let pending = channel.decrypt_response(&pending, try_now_millis().unwrap()).unwrap();
     let pending: Value = plain_libs::serde_json::from_slice(&pending).unwrap();
     assert_eq!(
         pending["status"],
@@ -465,7 +465,7 @@ async fn passwordless_browser_requires_approval_when_enabled_and_only_approval_i
             panic!("encrypted completion required")
         };
         let response: Value = plain_libs::serde_json::from_slice(
-            &channel.decrypt_response(&response, now_ms()).unwrap(),
+            &channel.decrypt_response(&response, try_now_millis().unwrap()).unwrap(),
         )
         .unwrap();
         assert_eq!(response["status"], "COMPLETED");

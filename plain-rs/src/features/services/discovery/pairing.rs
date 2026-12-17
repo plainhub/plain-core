@@ -1,5 +1,4 @@
 use crate::features::peers::pairing::security::same_public_key;
-use crate::features::peers::pairing::now_ms;
 use crate::features::peers::pairing::protocol::{PairingAccept, PairingReject, PairingReply};
 use crate::features::peers::pairing::protocol::{PairingRequest, PairingRequestPayload};
 use crate::features::peers::pairing::security;
@@ -45,7 +44,7 @@ pub(super) fn request(
             encryption_public_key: plain_libs::utils::base64::base64_encode(
                 &crate::features::prefs::security::encryption_public_key(prefs)?,
             ),
-            timestamp: now_ms(),
+            timestamp: plain_libs::utils::dbtime::try_now_millis()? as i64,
             ips: device.ips,
             signature: String::new(),
             aware_supported: device.aware_supported,
@@ -175,7 +174,7 @@ pub fn cancel(
         to_id: id.into(),
         request_signature: ticket.request_signature.clone(),
         signature_public_key: plain_libs::utils::base64::base64_encode(&keypair[32..]),
-        timestamp: now_ms(),
+        timestamp: plain_libs::utils::dbtime::try_now_millis()? as i64,
         signature: String::new(),
     };
     cancel.signature =

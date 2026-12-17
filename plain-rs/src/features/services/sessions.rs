@@ -20,18 +20,14 @@ pub fn local_key(state: &CoreRuntime, client_id: &str) -> Option<Vec<u8>> {
 }
 
 pub fn touch(state: &CoreRuntime, client_id: &str) -> plain_libs::anyhow::Result<()> {
-    let now = plain_libs::utils::dbtime::now_millis();
-    state.db.session_touch(&[(
-        client_id.to_owned(),
-        plain_libs::utils::dbtime::iso_from_unix_millis(now),
-    )])?;
+    state.db.session_touch(&[(client_id.to_owned(), plain_libs::utils::dbtime::try_now_iso()?)])?;
     Ok(())
 }
 
 pub fn create(state: &CoreRuntime, name: String) -> plain_libs::anyhow::Result<SessionRow> {
     let name = name.trim().to_owned();
     plain_libs::anyhow::ensure!(!name.is_empty(), "API token name is required");
-    let now = plain_libs::utils::dbtime::now_iso();
+    let now = plain_libs::utils::dbtime::try_now_iso()?;
     let row = SessionRow {
         url_token: plain_libs::crypto::gen_token(),
         client_id: crate::features::client_identity::generate(),
@@ -58,7 +54,7 @@ pub fn rename(
 ) -> plain_libs::anyhow::Result<bool> {
     Ok(state
         .db
-        .session_rename(client_id, name, &plain_libs::utils::dbtime::now_iso())?
+        .session_rename(client_id, name, &plain_libs::utils::dbtime::try_now_iso()?)?
         == 1)
 }
 

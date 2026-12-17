@@ -40,12 +40,7 @@ pub(super) async fn call(
     let Ok(text) = std::str::from_utf8(&decrypted) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let Ok(text) = state.main_replay.admit(
-        &state.db,
-        &session.client_id,
-        text,
-        plain_libs::utils::dbtime::now_millis(),
-    ) else {
+    let Ok(text) = crate::http::auth::replay::admit(&state.db, &session.client_id, text) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     let Ok(route) = state.managed_resources.route(&state, target).await else {

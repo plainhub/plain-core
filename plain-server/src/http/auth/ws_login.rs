@@ -1,4 +1,4 @@
-use plain_libs::utils::dbtime::now_millis_or_zero as now_ms;
+use plain_libs::utils::dbtime::{try_now_iso, try_now_millis};
 use plain_rs::features::services::auth_error::{AuthErrorCode, AuthFailure};
 use crate::server::ServerState;
 use plain_libs::serde_json::{Value, json};
@@ -220,7 +220,7 @@ impl LoginProtection {
             AuthErrorCode::PasswordSetupRequired
         );
         let channel = self.channel();
-        channel.fresh(now_ms())?;
+        channel.fresh(try_now_millis()?)?;
 
         let password_type = plain_rs::features::prefs::security::password_type(&state.prefs)?;
         match self {
@@ -240,7 +240,7 @@ impl LoginProtection {
     }
 
     fn encrypt_response(&self, bytes: &[u8]) -> plain_libs::anyhow::Result<Vec<u8>> {
-        self.channel().encrypt_response(bytes, now_ms())
+        self.channel().encrypt_response(bytes, try_now_millis()?)
     }
 }
 
@@ -493,7 +493,7 @@ fn persist(state: &ServerState, request: &Pending, token: &str) -> plain_libs::a
         .db
         .session_get(&request.client_id)
         .map_err(|error| plain_libs::anyhow::Error::msg(error.to_string()))?;
-    let now = plain_libs::utils::dbtime::now_iso();
+    let now = try_now_iso()?;
     let row = SessionRow {
         url_token: plain_libs::crypto::gen_token(),
         client_id: request.client_id.clone(),
@@ -674,7 +674,7 @@ async fn execute_request(
             channel,
         } => {
             let frame = plain_libs::utils::base64::base64_decode_checked(&frame)?;
-            let bytes = channel.decrypt_request(&frame, now_ms())?;
+            let bytes = channel.decrypt_request(&frame, try_now_millis()?)?;
             let mut request: Value = plain_libs::serde_json::from_slice(&bytes)?;
             *client = Some(login_client(state, &client_id, &client_ip, &request)?);
             let protection = match &channel {

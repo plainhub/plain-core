@@ -27,7 +27,7 @@ pub fn encrypt(key: &[u8], endpoint: &str, payload: &str) -> Result<Vec<u8>, &'s
     } else {
         format!(
             "{}|{}|{}",
-            plain_libs::utils::dbtime::now_millis(),
+            plain_libs::utils::dbtime::try_now_millis().map_err(|_| "Invalid system time")?,
             plain_libs::utils::uuid::Uuid::new_v4(),
             payload
         )

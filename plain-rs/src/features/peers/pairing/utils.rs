@@ -1,11 +1,8 @@
-pub fn now_ms() -> i64 {
-    plain_libs::utils::dbtime::now_millis_or_zero() as i64
-}
-
-const MAX_TIMESTAMP_DIFF_MS: i64 = 5 * 60 * 1000;
+const MAX_TIMESTAMP_DIFF_MS: u64 = 5 * 60 * 1000;
 
 pub fn timestamp_ok(ts: i64) -> bool {
-    now_ms().abs_diff(ts) <= MAX_TIMESTAMP_DIFF_MS as u64
+    plain_libs::utils::dbtime::try_now_millis()
+        .is_ok_and(|now| (now as i64).abs_diff(ts) <= MAX_TIMESTAMP_DIFF_MS)
 }
 
 pub fn prefer_sender_ip(ips: &[String], sender_ip: &str) -> String {

@@ -95,14 +95,7 @@ async fn read_info<T: for<'de> Deserialize<'de>>(
     )
     .ok_or_else(|| plain_libs::anyhow::anyhow!(AccessErrorCode::Unauthorized))?;
     let plaintext = std::str::from_utf8(&plaintext)?;
-    let payload = state
-        .main_replay
-        .admit(
-            &state.db,
-            client,
-            plaintext,
-            plain_libs::utils::dbtime::now_millis(),
-        )
+    let payload = crate::http::auth::replay::admit(&state.db, client, plaintext)
         .map_err(|_| plain_libs::anyhow::anyhow!("invalid or replayed upload metadata"))?;
     Ok(plain_libs::serde_json::from_str(payload)?)
 }
