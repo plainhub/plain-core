@@ -1593,3 +1593,53 @@ async fn replace_queue_uses_the_requested_sort_instead_of_target_preferences() {
     .await;
     assert!(!missing_sort["errors"].is_null(), "{missing_sort}");
 }
+
+#[tokio::test]
+async fn opus_lyrics_span_pages_and_preserve_sidecar_priority() {
+    fn page(file: &mut Vec<u8>, sequence: u32, flags: u8, data: &[u8]) {
+        file.extend_from_slice(b"OggS\0");
+        file.push(flags);
+        file.extend_from_slice(&[0; 8]);
+        file.extend_from_slice(&1u32.to_le_bytes());
+        file.extend_from_slice(&sequence.to_le_bytes());
+        file.extend_from_slice(&[0, 0, 0, 0, 1, data.len() as u8]);
+        file.extend_from_slice(data);
+    }
+
+    let (dir, schema) = fixture_with(GRANTED, |method, _| panic!("unexpected host call {method}"));
+    let path = dir.path().join("track.opus");
+    let track = path.to_str().unwrap();
+    seed_queue(&schema, &[(track, "One", "Artist")]);
+    let request = format!(
+        r#"query {{ audioLyricsByPath(path: "{track}") audioLyrics(mediaId: "test:{track}") }}"#
+    );
+    let mut file = Vec::new();
+    page(
+        &mut file,
+        0,
+        2,
+        b"OpusHead\x01\x01\x38\x01\x80\xbb\0\0\0\0\0",
+    );
+    let lyrics = format!("[00:01.00]{}\n[00:03.50]World", "歌".repeat(80));
+    let comment = format!("lyrics={lyrics}");
+    let mut tags = b"OpusTags\x04\0\0\0test\x01\0\0\0".to_vec();
+    tags.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+    tags.extend_from_slice(comment.as_bytes());
+    page(&mut file, 1, 0, &tags[..255]);
+    std::fs::write(&path, &file).unwrap();
+    let truncated = query(&schema, &request).await;
+    assert!(truncated["errors"].is_null(), "{truncated}");
+    assert!(truncated["data"]["audioLyricsByPath"].is_null());
+
+    page(&mut file, 2, 1, &tags[255..]);
+    std::fs::write(&path, file).unwrap();
+    let result = query(&schema, &request).await;
+    assert!(result["errors"].is_null(), "{result}");
+    assert_eq!(result["data"]["audioLyricsByPath"], lyrics);
+    assert_eq!(result["data"]["audioLyrics"], lyrics);
+
+    std::fs::write(path.with_extension("lrc"), "[00:02]sidecar").unwrap();
+    let result = query(&schema, &request).await;
+    assert_eq!(result["data"]["audioLyricsByPath"], "[00:02]sidecar");
+    assert_eq!(result["data"]["audioLyrics"], lyrics);
+}

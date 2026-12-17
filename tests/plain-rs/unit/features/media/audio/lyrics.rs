@@ -262,3 +262,24 @@ fn file_path_extraction_roundtrips() {
     // Missing file → empty, no error.
     assert_eq!(extract_lyrics_from_path("/nonexistent/x.mp3"), "");
 }
+
+#[test]
+fn opus_unsynced_lyrics_require_both_packet_signatures() {
+    let mut file = b"OggS\0\x02".to_vec();
+    file.extend_from_slice(&[0; 20]);
+    file.extend_from_slice(b"\x01\x13OpusHead\x01\x01\x38\x01\x80\xbb\0\0\0\0\0");
+    file.extend_from_slice(b"OggS\0\0");
+    file.extend_from_slice(&[0; 12]);
+    file.extend_from_slice(&1u32.to_le_bytes());
+    file.extend_from_slice(&[0; 4]);
+    let tags = b"OpusTags\0\0\0\0\x01\0\0\0\x13\0\0\0UNSYNCEDLYRICS=line";
+    file.extend_from_slice(&[1, tags.len() as u8]);
+    let offset = file.len();
+    file.extend_from_slice(tags);
+    assert_eq!(extract_bytes(&file), "line");
+    file[offset] = b'X';
+    assert_eq!(extract_bytes(&file), "");
+    file[offset] = b'O';
+    file[28] = b'X';
+    assert_eq!(extract_bytes(&file), "");
+}

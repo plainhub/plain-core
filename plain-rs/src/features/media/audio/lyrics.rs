@@ -64,6 +64,10 @@ pub fn extract(reader: &mut impl Read) -> String {
         extract_mp4(reader, head)
     } else if head.len() >= 8 && &head[0..4] == b"fLaC" {
         extract_flac(reader, head)
+    } else if head.starts_with(b"OggS") {
+        let mut stream = head.chain(reader).take(MAX_TAG_BYTES as u64);
+        plain_libs::audio_tags::ogg::read_opus_comments(&mut stream, vorbis_comment_lyrics)
+            .unwrap_or_default()
     } else {
         String::new()
     }
