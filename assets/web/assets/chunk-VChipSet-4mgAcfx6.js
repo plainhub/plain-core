@@ -1,1 +1,0 @@
-import{Bc as e}from"./chunk-full-app-CkKokPbI.js";import{N as t,et as n,rt as r}from"./chunk-framework-C3Q4n2MY.js";var i={},a={class:`v-chip-set`};function o(e,i){return n(),t(`div`,a,[r(e.$slots,`default`,{},void 0,!0)])}var s=e(i,[[`render`,o],[`__scopeId`,`data-v-113a3b29`]]);export{s as t};
