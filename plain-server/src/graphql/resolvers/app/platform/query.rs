@@ -32,7 +32,7 @@ impl PlatformQuery {
         )?;
         rows.into_iter()
             .map(|row| {
-                plain_libs::chrono::DateTime::parse_from_rfc3339(&row.created_at)
+                row.created_at.parse::<plain_rs::infrastructure::types::Instant>()
                     .map(|at| Event {
                         id: row.id.into(),
                         r#type: row.r#type,
@@ -44,9 +44,7 @@ impl PlatformQuery {
                         os_version: row.os_version,
                         app_name: row.app_name,
                         app_version: row.app_version,
-                        created_at: plain_rs::infrastructure::types::Instant(
-                            at.with_timezone(&plain_libs::chrono::Utc),
-                        ),
+                        created_at: at,
                     })
                     .map_err(|error| plain_graphql::Error::from(error))
             })

@@ -1,7 +1,7 @@
 use crate::features::services::files::provider_query::Plan;
 use crate::features::{
     enums::DataType,
-    media::duration_cache::{Duration, DurationCache, Identity},
+    media::duration_cache::{Duration, DurationCache, Identity, modification_time},
 };
 use crate::infrastructure::host::bridge::Host;
 use plain_libs::serde_json::{Value, json};
@@ -40,8 +40,7 @@ impl Physical {
     }
     fn matches(&self, item: &Identity) -> bool {
         i64::try_from(self.size).ok() == Some(item.size_bytes)
-            && plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(self.modified)
-                .timestamp()
+            && plain_libs::utils::dbtime::unix_parts(self.modified).0
                 == plain_libs::chrono::DateTime::parse_from_rfc3339(&item.modified_at)
                     .map(|time| time.timestamp())
                     .unwrap_or(i64::MIN)
@@ -53,10 +52,7 @@ fn identity(kind: DataType, row: &Value) -> Option<Identity> {
         DataType::Video => "video",
         _ => return None,
     };
-    let modified_at = plain_libs::chrono::DateTime::parse_from_rfc3339(row["updatedAt"].as_str()?)
-        .ok()?
-        .with_timezone(&plain_libs::chrono::Utc)
-        .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Secs, true);
+    let modified_at = modification_time(row["updatedAt"].as_str()?).ok()?;
     let item = Identity {
         media_type: kind.into(),
         file_id: row["id"].as_str()?.into(),

@@ -1,11 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
 use plain_libs::utils::uuid::Uuid;
 
 pub fn generate() -> String {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("System clock precedes Unix epoch")
-        .as_millis() as u64;
+    let millis = plain_libs::utils::dbtime::try_now_millis().expect("System clock precedes Unix epoch");
     from_unix_millis(millis).to_string()
 }
 

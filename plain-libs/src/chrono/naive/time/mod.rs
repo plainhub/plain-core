@@ -1,14 +1,8 @@
-use crate::chrono::format::DelayedFormat;
-use crate::chrono::format::{
-    Fixed, Item, Numeric, Pad, ParseError, ParseResult, Parsed, StrftimeItems, parse,
-    parse_and_remainder, write_hundreds,
-};
+use crate::chrono::format::{SecondsFormat, write_time};
 use crate::chrono::{FixedOffset, TimeDelta, Timelike};
 use crate::chrono::{expect, try_opt};
-use core::borrow::Borrow;
-use core::ops::{Add, AddAssign, Sub, SubAssign};
-use core::time::Duration;
-use core::{fmt, str};
+use core::fmt;
+use core::ops::Add;
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord, Copy, Clone)]
 pub struct NaiveTime {
     secs: u32,
@@ -35,18 +29,6 @@ impl NaiveTime {
 
     #[inline]
     #[must_use]
-    pub const fn from_hms_micro_opt(
-        hour: u32,
-        min: u32,
-        sec: u32,
-        micro: u32,
-    ) -> Option<NaiveTime> {
-        let nano = try_opt!(micro.checked_mul(1_000));
-        NaiveTime::from_hms_nano_opt(hour, min, sec, nano)
-    }
-
-    #[inline]
-    #[must_use]
     pub const fn from_hms_nano_opt(hour: u32, min: u32, sec: u32, nano: u32) -> Option<NaiveTime> {
         if (hour >= 24 || min >= 60 || sec >= 60)
             || (nano >= 1_000_000_000 && sec != 59)
@@ -65,16 +47,6 @@ impl NaiveTime {
             return None;
         }
         Some(NaiveTime { secs, frac: nano })
-    }
-    pub fn parse_from_str(s: &str, fmt: &str) -> ParseResult<NaiveTime> {
-        let mut parsed = Parsed::new();
-        parse(&mut parsed, s, StrftimeItems::new(fmt))?;
-        parsed.to_naive_time()
-    }
-    pub fn parse_and_remainder<'a>(s: &'a str, fmt: &str) -> ParseResult<(NaiveTime, &'a str)> {
-        let mut parsed = Parsed::new();
-        let remainder = parse_and_remainder(&mut parsed, s, StrftimeItems::new(fmt))?;
-        parsed.to_naive_time().map(|t| (t, remainder))
     }
     #[must_use]
     pub const fn overflowing_add_signed(&self, rhs: TimeDelta) -> (NaiveTime, i64) {
@@ -163,20 +135,6 @@ impl NaiveTime {
             days,
         )
     }
-    #[inline]
-    #[must_use]
-    pub fn format_with_items<'a, I, B>(&self, items: I) -> DelayedFormat<I>
-    where
-        I: Iterator<Item = B> + Clone,
-        B: Borrow<Item<'a>>,
-    {
-        DelayedFormat::new(None, Some(*self), items)
-    }
-    #[inline]
-    #[must_use]
-    pub fn format<'a>(&self, fmt: &'a str) -> DelayedFormat<StrftimeItems<'a>> {
-        self.format_with_items(StrftimeItems::new(fmt))
-    }
     pub(crate) fn hms(&self) -> (u32, u32, u32) {
         let sec = self.secs % 60;
         let mins = self.secs / 60;
@@ -216,70 +174,8 @@ impl Timelike for NaiveTime {
         self.frac
     }
     #[inline]
-    fn with_hour(&self, hour: u32) -> Option<NaiveTime> {
-        if hour >= 24 {
-            return None;
-        }
-        let secs = hour * 3600 + self.secs % 3600;
-        Some(NaiveTime { secs, ..*self })
-    }
-    #[inline]
-    fn with_minute(&self, min: u32) -> Option<NaiveTime> {
-        if min >= 60 {
-            return None;
-        }
-        let secs = self.secs / 3600 * 3600 + min * 60 + self.secs % 60;
-        Some(NaiveTime { secs, ..*self })
-    }
-    #[inline]
-    fn with_second(&self, sec: u32) -> Option<NaiveTime> {
-        if sec >= 60 {
-            return None;
-        }
-        let secs = self.secs / 60 * 60 + sec;
-        Some(NaiveTime { secs, ..*self })
-    }
-    #[inline]
-    fn with_nanosecond(&self, nano: u32) -> Option<NaiveTime> {
-        if nano >= 2_000_000_000 {
-            return None;
-        }
-        Some(NaiveTime {
-            frac: nano,
-            ..*self
-        })
-    }
-    #[inline]
     fn num_seconds_from_midnight(&self) -> u32 {
         self.secs
-    }
-}
-impl Add<TimeDelta> for NaiveTime {
-    type Output = NaiveTime;
-    #[inline]
-    fn add(self, rhs: TimeDelta) -> NaiveTime {
-        self.overflowing_add_signed(rhs).0
-    }
-}
-impl AddAssign<TimeDelta> for NaiveTime {
-    #[inline]
-    fn add_assign(&mut self, rhs: TimeDelta) {
-        *self = self.add(rhs);
-    }
-}
-impl Add<Duration> for NaiveTime {
-    type Output = NaiveTime;
-    #[inline]
-    fn add(self, rhs: Duration) -> NaiveTime {
-        let secs = rhs.as_secs() % (2 * 24 * 60 * 60);
-        let d = TimeDelta::new(secs as i64, rhs.subsec_nanos()).unwrap();
-        self.overflowing_add_signed(d).0
-    }
-}
-impl AddAssign<Duration> for NaiveTime {
-    #[inline]
-    fn add_assign(&mut self, rhs: Duration) {
-        *self = *self + rhs;
     }
 }
 impl Add<FixedOffset> for NaiveTime {
@@ -289,100 +185,14 @@ impl Add<FixedOffset> for NaiveTime {
         self.overflowing_add_offset(rhs).0
     }
 }
-impl Sub<TimeDelta> for NaiveTime {
-    type Output = NaiveTime;
-    #[inline]
-    fn sub(self, rhs: TimeDelta) -> NaiveTime {
-        self.overflowing_sub_signed(rhs).0
-    }
-}
-impl SubAssign<TimeDelta> for NaiveTime {
-    #[inline]
-    fn sub_assign(&mut self, rhs: TimeDelta) {
-        *self = self.sub(rhs);
-    }
-}
-impl Sub<Duration> for NaiveTime {
-    type Output = NaiveTime;
-    #[inline]
-    fn sub(self, rhs: Duration) -> NaiveTime {
-        let secs = rhs.as_secs() % (2 * 24 * 60 * 60);
-        let d = TimeDelta::new(secs as i64, rhs.subsec_nanos()).unwrap();
-        self.overflowing_sub_signed(d).0
-    }
-}
-impl SubAssign<Duration> for NaiveTime {
-    #[inline]
-    fn sub_assign(&mut self, rhs: Duration) {
-        *self = *self - rhs;
-    }
-}
-impl Sub<FixedOffset> for NaiveTime {
-    type Output = NaiveTime;
-    #[inline]
-    fn sub(self, rhs: FixedOffset) -> NaiveTime {
-        self.overflowing_sub_offset(rhs).0
-    }
-}
-impl Sub<NaiveTime> for NaiveTime {
-    type Output = TimeDelta;
-    #[inline]
-    fn sub(self, rhs: NaiveTime) -> TimeDelta {
-        self.signed_duration_since(rhs)
-    }
-}
 impl fmt::Debug for NaiveTime {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let (hour, min, sec) = self.hms();
-        let (sec, nano) = if self.frac >= 1_000_000_000 {
-            (sec + 1, self.frac - 1_000_000_000)
-        } else {
-            (sec, self.frac)
-        };
-        use core::fmt::Write;
-        write_hundreds(f, hour as u8)?;
-        f.write_char(':')?;
-        write_hundreds(f, min as u8)?;
-        f.write_char(':')?;
-        write_hundreds(f, sec as u8)?;
-        if nano == 0 {
-            Ok(())
-        } else if nano % 1_000_000 == 0 {
-            write!(f, ".{:03}", nano / 1_000_000)
-        } else if nano % 1_000 == 0 {
-            write!(f, ".{:06}", nano / 1_000)
-        } else {
-            write!(f, ".{nano:09}")
-        }
+        write_time(f, *self, SecondsFormat::AutoSi)
     }
 }
 impl fmt::Display for NaiveTime {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Debug::fmt(self, f)
-    }
-}
-impl str::FromStr for NaiveTime {
-    type Err = ParseError;
-    fn from_str(s: &str) -> ParseResult<NaiveTime> {
-        const HOUR_AND_MINUTE: &[Item<'static>] = &[
-            Item::Numeric(Numeric::Hour, Pad::Zero),
-            Item::Space(""),
-            Item::Literal(":"),
-            Item::Numeric(Numeric::Minute, Pad::Zero),
-        ];
-        const SECOND_AND_NANOS: &[Item<'static>] = &[
-            Item::Space(""),
-            Item::Literal(":"),
-            Item::Numeric(Numeric::Second, Pad::Zero),
-            Item::Fixed(Fixed::Nanosecond),
-            Item::Space(""),
-        ];
-        const TRAILING_WHITESPACE: [Item<'static>; 1] = [Item::Space("")];
-        let mut parsed = Parsed::new();
-        let s = parse_and_remainder(&mut parsed, s, HOUR_AND_MINUTE.iter())?;
-        let s = parse_and_remainder(&mut parsed, s, SECOND_AND_NANOS.iter()).unwrap_or(s);
-        parse(&mut parsed, s, TRAILING_WHITESPACE.iter())?;
-        parsed.to_naive_time()
     }
 }
 impl Default for NaiveTime {

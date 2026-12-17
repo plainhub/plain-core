@@ -338,7 +338,7 @@ async fn run(
                                         String::new(),
                                     );
                                     let signing = plain_rs::features::prefs::security::signing_keypair(&state.prefs)?;
-                                    let now = plain_libs::chrono::Utc::now().timestamp_millis() as u64;
+                                    let now = plain_libs::utils::dbtime::now_millis() as u64;
                                     let (pending, response) = confirmation_channel::ServerHandshake::start(
                                         &params.cid,
                                         &device_id,

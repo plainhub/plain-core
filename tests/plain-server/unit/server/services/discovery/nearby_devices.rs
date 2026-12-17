@@ -28,7 +28,7 @@ async fn rust_sweep_retires_unreachable_lan_records_without_a_host_bridge() {
     .await
     .unwrap();
     let last_seen_at =
-        (plain_libs::chrono::Utc::now() - plain_libs::chrono::Duration::minutes(2)).to_rfc3339();
+        (plain_libs::chrono::Utc::now() - std::time::Duration::from_secs(2 * 60)).to_rfc3339();
     let fixture = |id: &str, port| Device {
         id: id.into(),
         name: "fixture".into(),

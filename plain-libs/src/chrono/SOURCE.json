@@ -4,14 +4,5 @@
   "repository": "https://github.com/chronotope/chrono",
   "revision": "170338250e836976a211e64728ec956e45e78a39",
   "archive_sha256": "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327",
-  "scope": "Calendar and time arithmetic, parsing, formatting, time zones and RFC 3339 DateTime serialization. No Date wrapper, rounding, month arithmetic or numeric timestamp adapters.",
-  "retained_features": [
-    "alloc",
-    "js-sys",
-    "now",
-    "serde",
-    "std",
-    "wasm-bindgen",
-    "wasmbind"
-  ]
+  "scope": "Locally maintained calendar arithmetic, offsets, RFC 3339 and RFC 2822, Serde timestamps and fixed feed and media layouts. No general strftime engine. Local time zone rules are tracked separately in ../local_time."
 }

@@ -5,9 +5,7 @@ use crate::infrastructure::db::notes_feeds::NoteRow;
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
 
-fn now() -> String {
-    plain_libs::chrono::Utc::now().to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)
-}
+use plain_libs::utils::dbtime::now_iso as now;
 
 pub fn create(db: &Db, title: &str, content: &str) -> DomainResult<NoteRow> {
     let id = crate::features::record_id::generate();

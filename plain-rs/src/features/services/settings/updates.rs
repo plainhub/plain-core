@@ -71,7 +71,7 @@ pub async fn check(state: &CoreRuntime, automatic: bool) -> Result<AppUpdateStat
     ensure!(!*state.stop.borrow(), "Rust core stopped");
     crate::features::services::capabilities::require(&state.host, Capability::AppUpdates).await?;
     let mut cache = state.update_checks.cache.lock().await;
-    let now_ms = u64::try_from(plain_libs::chrono::Utc::now().timestamp_millis())?;
+    let now_ms = plain_libs::utils::dbtime::try_now_millis()?;
     let info = info(state)?;
     if automatic
         && !crate::features::updates::due(
@@ -154,7 +154,7 @@ async fn attempt(state: &CoreRuntime, cache: &mut Cache) -> Result<AppUpdateStat
 }
 
 async fn fetch(state: &CoreRuntime) -> Result<AppUpdateStatus> {
-    let now_ms = u64::try_from(plain_libs::chrono::Utc::now().timestamp_millis())?;
+    let now_ms = plain_libs::utils::dbtime::try_now_millis()?;
     let startup = state.host.startup();
     let source = startup
         .update_source

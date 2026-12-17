@@ -44,7 +44,7 @@ pub(super) async fn call(
         &state.db,
         &session.client_id,
         text,
-        plain_libs::chrono::Utc::now().timestamp_millis(),
+        plain_libs::utils::dbtime::now_millis(),
     ) else {
         return StatusCode::BAD_REQUEST.into_response();
     };

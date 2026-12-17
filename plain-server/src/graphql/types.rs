@@ -8,14 +8,12 @@ pub struct ActionResult {
 }
 
 pub(crate) fn parse_instant(value: &str) -> plain_graphql::Result<Instant> {
-    plain_libs::chrono::DateTime::parse_from_rfc3339(value)
-        .map(|dt| Instant(dt.with_timezone(&plain_libs::chrono::Utc)))
+    value.parse()
         .map_err(|e| plain_graphql::Error::new(format!("invalid stored timestamp: {e}")))
 }
 
 pub(crate) fn instant_from_millis(value: i64) -> plain_graphql::Result<Instant> {
-    plain_libs::chrono::DateTime::from_timestamp_millis(value)
-        .map(Instant)
+    Instant::from_millis(value)
         .ok_or_else(|| plain_graphql::Error::new("timestamp out of range"))
 }
 

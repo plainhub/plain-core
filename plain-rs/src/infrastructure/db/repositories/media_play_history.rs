@@ -49,7 +49,7 @@ pub(crate) fn record_play(
             "play count overflow",
         )))
     })?;
-    let changed = conn.execute("INSERT INTO media_play_history(file_id,position_ms,play_count,played_at,media_type) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(file_id) DO UPDATE SET position_ms=excluded.position_ms,play_count=excluded.play_count,played_at=excluded.played_at WHERE media_play_history.media_type=excluded.media_type", params![file_id,position_ms,count,plain_libs::utils::dbtime::now_iso_millis(),media_type])?;
+    let changed = conn.execute("INSERT INTO media_play_history(file_id,position_ms,play_count,played_at,media_type) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(file_id) DO UPDATE SET position_ms=excluded.position_ms,play_count=excluded.play_count,played_at=excluded.played_at WHERE media_play_history.media_type=excluded.media_type", params![file_id,position_ms,count,plain_libs::utils::dbtime::now_iso(),media_type])?;
     if changed == 0 {
         return Err(type_mismatch());
     }
@@ -91,7 +91,7 @@ pub(crate) fn update_progress(
     if position_ms != previous {
         conn.execute(
             "UPDATE media_play_history SET position_ms=?1,played_at=?2 WHERE file_id=?3 AND media_type=?4",
-            params![position_ms, plain_libs::utils::dbtime::now_iso_millis(), file_id, kind],
+            params![position_ms, plain_libs::utils::dbtime::now_iso(), file_id, kind],
         )?;
     }
     Ok(())
@@ -105,7 +105,7 @@ pub(crate) fn save_progress(
 ) -> plain_libs::rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO media_play_history(file_id,position_ms,play_count,played_at,media_type) VALUES(?1,?2,0,?3,?4) ON CONFLICT(file_id) DO NOTHING",
-        params![file_id, position_ms, plain_libs::utils::dbtime::now_iso_millis(), media_type],
+        params![file_id, position_ms, plain_libs::utils::dbtime::now_iso(), media_type],
     )?;
     update_progress(conn, media_type, file_id, position_ms)
 }

@@ -1,7 +1,7 @@
 use crate::features::enums::DataType;
 use crate::features::services::files::file_task_media::Identity;
 use crate::features::services::files::links::File;
-use plain_libs::chrono::{DateTime, Utc};
+use plain_libs::chrono::DateTime;
 use plain_libs::serde_json::Value;
 use serde::Deserialize;
 use std::path::Path;
@@ -86,7 +86,7 @@ impl super::FilePlatform {
         let path = Path::new(&entry.path);
         let metadata = path.symlink_metadata().ok()?;
         if !metadata.is_file() || metadata.len() != entry.size
-            || DateTime::<Utc>::from(metadata.modified().ok()?).timestamp() != entry.modified
+            || plain_libs::utils::dbtime::unix_parts(metadata.modified().ok()?).0 != entry.modified
         {
             return None;
         }

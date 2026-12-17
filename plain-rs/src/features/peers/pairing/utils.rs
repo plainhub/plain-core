@@ -1,13 +1,8 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+pub fn now_ms() -> i64 {
+    plain_libs::utils::dbtime::now_millis_or_zero() as i64
+}
 
 const MAX_TIMESTAMP_DIFF_MS: i64 = 5 * 60 * 1000;
-
-pub fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
-}
 
 pub fn timestamp_ok(ts: i64) -> bool {
     now_ms().abs_diff(ts) <= MAX_TIMESTAMP_DIFF_MS as u64

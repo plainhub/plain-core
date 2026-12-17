@@ -24,7 +24,7 @@ impl TrashInfo {
         Ok(Self {
             original_path: files::relative_path(source.path.strip_prefix(&source.volume.path)?)?,
             trash_path,
-            trashed_at: when.to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true),
+            trashed_at: when.to_rfc3339_millis(),
         })
     }
 
@@ -111,7 +111,7 @@ impl TrashInfo {
             plain_libs::utils::file_identity::within_volume_key(&source.path)?
         };
         let updated = DateTime::<Utc>::from(metadata.modified()?)
-            .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true);
+            .to_rfc3339_millis();
         db.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let (volume_id, path) = files::bind_volume(&tx, &source)?;

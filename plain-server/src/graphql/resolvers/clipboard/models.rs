@@ -22,9 +22,7 @@ impl TryFrom<ClipboardRow> for ClipboardItem {
             source: row.source,
             label: row.label,
             sensitive: row.sensitive,
-            created_at: Instant(
-                plain_libs::chrono::DateTime::parse_from_rfc3339(&row.created_at)?.with_timezone(&plain_libs::chrono::Utc),
-            ),
+            created_at: row.created_at.parse()?,
         })
     }
 }

@@ -1,3 +1,4 @@
+use plain_libs::utils::dbtime::now_millis_or_zero as now_ms;
 use plain_rs::features::services::auth_error::{AuthErrorCode, AuthFailure};
 use crate::server::ServerState;
 use plain_libs::serde_json::{Value, json};
@@ -5,7 +6,7 @@ use plain_rs::features::prefs::security::PasswordType;
 use plain_rs::infrastructure::db::{AuditEventClient, SessionRow};
 use std::{
     collections::HashMap,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const LOGIN_ATTEMPT_LIMIT: usize = 5;
@@ -50,12 +51,6 @@ pub(crate) fn admit_attempt(
     Ok(())
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_millis() as u64)
-        .unwrap_or_default()
-}
 
 #[derive(Default)]
 pub(crate) struct LoginAttempts {

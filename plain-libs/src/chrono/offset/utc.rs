@@ -2,11 +2,6 @@ use super::{FixedOffset, MappedLocalTime, Offset, TimeZone};
 use crate::chrono::DateTime;
 use crate::chrono::naive::NaiveDateTime;
 use core::fmt;
-#[cfg(not(all(
-    target_arch = "wasm32",
-    not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
-)))]
-use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Copy, Clone, PartialEq, Eq, Hash)]
 pub struct Utc;
 impl Utc {
@@ -16,8 +11,8 @@ impl Utc {
     )))]
     #[must_use]
     pub fn now() -> DateTime<Utc> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
+        let now = std::time::UNIX_EPOCH
+            .elapsed()
             .expect("system time before Unix epoch");
         DateTime::from_timestamp(now.as_secs() as i64, now.subsec_nanos()).unwrap()
     }

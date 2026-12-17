@@ -6,7 +6,7 @@ pub fn archive(db: &Db, id: &str, date: &str) -> plain_libs::anyhow::Result<()> 
         plain_libs::anyhow::bail!("conversation id is empty");
     }
     let date = plain_libs::chrono::DateTime::parse_from_rfc3339(date)?
-        .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true);
+        .to_rfc3339_millis();
     db.archived_conversation_save(&ArchivedConversationRow {
         conversation_id: id.into(),
         archived_at: date,

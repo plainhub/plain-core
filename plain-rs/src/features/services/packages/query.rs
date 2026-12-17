@@ -1,14 +1,10 @@
+use crate::infrastructure::types::optional_instant;
 use crate::infrastructure::db::Db;
 use plain_libs::utils::search_dsl;
 use plain_libs::serde_json::Value;
 
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_lowercase()
-}
-fn instant(value: &Value, key: &str) -> Option<plain_libs::chrono::DateTime<plain_libs::chrono::FixedOffset>> {
-    value[key]
-        .as_str()
-        .and_then(|v| plain_libs::chrono::DateTime::parse_from_rfc3339(v).ok())
 }
 pub fn packages(
     db: &Db,
@@ -73,9 +69,9 @@ fn sort_packages(
     match sort_by {
         "SIZE_ASC" => items.sort_by_key(|item| item["size"].as_i64()),
         "SIZE_DESC" => items.sort_by_key(|item| std::cmp::Reverse(item["size"].as_i64())),
-        "UPDATED_AT_ASC" => items.sort_by_cached_key(|item| instant(item, "updatedAt")),
+        "UPDATED_AT_ASC" => items.sort_by_cached_key(|item| optional_instant(item, "updatedAt")),
         "UPDATED_AT_DESC" => {
-            items.sort_by_cached_key(|item| std::cmp::Reverse(instant(item, "updatedAt")))
+            items.sort_by_cached_key(|item| std::cmp::Reverse(optional_instant(item, "updatedAt")))
         }
         _ => {
             let mut keyed = items

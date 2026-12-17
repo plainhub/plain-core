@@ -6,7 +6,6 @@ use plain_libs::rusqlite::{Result as SqlResult, params};
 use std::{
     collections::HashMap,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const BATCH_SIZE: usize = 64;
@@ -169,7 +168,7 @@ async fn generate(state: &CoreRuntime, candidate: &Candidate) -> Result<Option<B
         return Ok(None);
     }
     let modified = metadata.modified().map_err(|error| error.to_string())?;
-    if indexed_time(modified) != candidate.modified {
+    if plain_libs::utils::dbtime::iso_from_system_time(modified) != candidate.modified {
         return Ok(None);
     }
     let hash = state
@@ -192,14 +191,6 @@ async fn generate(state: &CoreRuntime, candidate: &Candidate) -> Result<Option<B
         (current.len() == metadata.len() && current.modified().ok() == Some(modified))
             .then_some(hash),
     )
-}
-
-fn indexed_time(modified: SystemTime) -> String {
-    let millis = modified
-        .duration_since(UNIX_EPOCH)
-        .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or_default();
-    plain_libs::utils::dbtime::iso_from_unix_millis(millis)
 }
 
 fn write_batch(db: &Db, batch: &[(Candidate, Bytes)]) -> SqlResult<Vec<i32>> {

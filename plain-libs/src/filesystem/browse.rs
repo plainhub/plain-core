@@ -489,7 +489,8 @@ fn listing_record(path: &Path, name: String, meta: &fs::Metadata) -> io::Result<
 }
 
 fn millis(time: SystemTime) -> i64 {
-    crate::chrono::DateTime::<crate::chrono::Utc>::from(time).timestamp_millis()
+    let (seconds, nanos) = crate::utils::dbtime::unix_parts(time);
+    seconds * 1000 + i64::from(nanos / 1_000_000)
 }
 
 #[cfg(test)]

@@ -215,11 +215,11 @@ pub(super) async fn run(
             &response,
             &public_key,
             &target.target.device_id,
-            plain_libs::chrono::Utc::now().timestamp_millis() as u64,
+            plain_libs::utils::dbtime::now_millis() as u64,
         )?;
         let encrypted = channel.encrypt_request(
             &plain_libs::serde_json::to_vec(&request)?,
-            plain_libs::chrono::Utc::now().timestamp_millis() as u64,
+            plain_libs::utils::dbtime::now_millis() as u64,
         )?;
         socket
             .send(plain_libs::tokio_tungstenite::tungstenite::Message::Binary(
@@ -375,7 +375,7 @@ impl Protection {
             }
             Self::Confirmation(c) => c.decrypt_response(
                 data,
-                plain_libs::chrono::Utc::now().timestamp_millis() as u64,
+                plain_libs::utils::dbtime::now_millis() as u64,
             ),
         }
     }

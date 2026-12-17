@@ -64,8 +64,7 @@ impl AuditEvents {
             .send(Command::Record {
                 event,
                 client,
-                created_at: plain_libs::chrono::Utc::now()
-                    .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true),
+                created_at: plain_libs::utils::dbtime::now_iso(),
             })
             .map_err(|_| "Event writer stopped".to_owned())
     }

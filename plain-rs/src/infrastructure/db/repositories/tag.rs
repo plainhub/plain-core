@@ -44,7 +44,7 @@ pub(crate) mod io {
         c.execute("INSERT INTO tag_relations(tag_id,target_key,created_at)
             SELECT value->>0,value->>1,?2 FROM json_each(?1) WHERE value->>0!='' AND value->>1!=''
             ON CONFLICT(tag_id,target_key) DO NOTHING",
-            params![crate::infrastructure::db::json_param(rels)?,plain_libs::utils::dbtime::now_iso_millis()])?;
+            params![crate::infrastructure::db::json_param(rels)?,plain_libs::utils::dbtime::now_iso()])?;
         Ok(())
     }
     pub fn remove_relations(
@@ -84,7 +84,7 @@ pub fn insert_tag(db: &Db, tag: &TagRow) -> plain_libs::rusqlite::Result<()> {
                 tag.id,
                 tag.name,
                 tag.kind,
-                plain_libs::utils::dbtime::now_iso_millis()
+                plain_libs::utils::dbtime::now_iso()
             ],
         )?;
         Ok(())
@@ -94,7 +94,7 @@ pub fn update_tag_name(db: &Db, id: &str, name: &str) -> plain_libs::rusqlite::R
     db.with_conn(|c| {
         Ok(c.execute(
             "UPDATE tags SET name=?1,updated_at=?2 WHERE id=?3",
-            params![name, plain_libs::utils::dbtime::now_iso_millis(), id],
+            params![name, plain_libs::utils::dbtime::now_iso(), id],
         )? > 0)
     })
 }
@@ -102,7 +102,7 @@ pub fn rename_tag(db: &Db, id: &str, name: &str) -> plain_libs::rusqlite::Result
     transaction(db, |c| {
         c.execute(
             "UPDATE tags SET name=?1,updated_at=?2 WHERE id=?3",
-            params![name, plain_libs::utils::dbtime::now_iso_millis(), id],
+            params![name, plain_libs::utils::dbtime::now_iso(), id],
         )?;
         io::tag_by_id(c, id)
     })

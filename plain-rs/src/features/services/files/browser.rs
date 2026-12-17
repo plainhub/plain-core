@@ -212,9 +212,9 @@ fn cache_path(root: &Path, path: &str, source: &Source, operation: Operation) ->
     hash.update([0]);
     hash.update(path);
     hash.update(source.size.to_be_bytes());
-    let modified = plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(source.modified);
-    hash.update(modified.timestamp().to_be_bytes());
-    hash.update(modified.timestamp_subsec_nanos().to_be_bytes());
+    let (seconds, nanos) = plain_libs::utils::dbtime::unix_parts(source.modified);
+    hash.update(seconds.to_be_bytes());
+    hash.update(nanos.to_be_bytes());
     let key = plain_libs::utils::hex::bytes_to_hex(&hash.finalize());
     root.join("videos")
         .join(&key[..2])

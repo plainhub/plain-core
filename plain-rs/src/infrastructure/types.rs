@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Instant(pub plain_libs::chrono::DateTime<plain_libs::chrono::Utc>);
 
 #[cfg(feature = "graphql")]
@@ -6,9 +6,9 @@ pub struct Instant(pub plain_libs::chrono::DateTime<plain_libs::chrono::Utc>);
 impl plain_graphql::ScalarType for Instant {
     fn parse(value: plain_graphql::Value) -> plain_graphql::InputValueResult<Self> {
         if let plain_graphql::Value::String(s) = &value
-            && let Ok(dt) = plain_libs::chrono::DateTime::parse_from_rfc3339(s)
+            && let Ok(instant) = s.parse::<Self>()
         {
-            return Ok(Instant(dt.with_timezone(&plain_libs::chrono::Utc)));
+            return Ok(instant);
         }
         Err(plain_graphql::InputValueError::expected_type(value))
     }
@@ -18,9 +18,25 @@ impl plain_graphql::ScalarType for Instant {
     }
 }
 
+impl std::str::FromStr for Instant {
+    type Err = plain_libs::chrono::ParseError;
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        plain_libs::chrono::DateTime::parse_from_rfc3339(value)
+            .map(|date| Self(date.with_timezone(&plain_libs::chrono::Utc)))
+    }
+}
+
+pub fn optional_instant(value: &plain_libs::serde_json::Value, key: &str) -> Option<Instant> {
+    value[key].as_str()?.parse().ok()
+}
+
 impl Instant {
-    fn wire(&self) -> String {
-        self.0.to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)
+    pub fn from_millis(value: i64) -> Option<Self> {
+        plain_libs::chrono::DateTime::from_timestamp_millis(value).map(Self)
+    }
+
+    pub fn wire(&self) -> String {
+        self.0.to_rfc3339_millis()
     }
 }
 impl serde::Serialize for Instant {
@@ -32,9 +48,7 @@ impl serde::Serialize for Instant {
 impl<'de> serde::Deserialize<'de> for Instant {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = <String as serde::Deserialize>::deserialize(deserializer)?;
-        plain_libs::chrono::DateTime::parse_from_rfc3339(&value)
-            .map(|value| Self(value.with_timezone(&plain_libs::chrono::Utc)))
-            .map_err(serde::de::Error::custom)
+        value.parse().map_err(serde::de::Error::custom)
     }
 }
 

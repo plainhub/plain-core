@@ -47,23 +47,6 @@ pub(super) fn nanosecond(s: &str) -> ParseResult<(&str, u32)> {
     let s = s.trim_start_matches(|c: char| c.is_ascii_digit());
     Ok((s, v))
 }
-pub(super) fn nanosecond_fixed(s: &str, digits: usize) -> ParseResult<(&str, i64)> {
-    let (s, v) = number(s, digits, digits)?;
-    static SCALE: [i64; 10] = [
-        0,
-        100_000_000,
-        10_000_000,
-        1_000_000,
-        100_000,
-        10_000,
-        1_000,
-        100,
-        10,
-        1,
-    ];
-    let v = v.checked_mul(SCALE[digits]).ok_or(OUT_OF_RANGE)?;
-    Ok((s, v))
-}
 pub(super) fn short_month0(s: &str) -> ParseResult<(&str, u8)> {
     if s.len() < 3 {
         return Err(TOO_SHORT);
@@ -102,29 +85,6 @@ pub(super) fn short_weekday(s: &str) -> ParseResult<(&str, Weekday)> {
         _ => return Err(INVALID),
     };
     Ok((&s[3..], weekday))
-}
-pub(super) fn short_or_long_month0(s: &str) -> ParseResult<(&str, u8)> {
-    static LONG_MONTH_SUFFIXES: [&[u8]; 12] = [
-        b"uary", b"ruary", b"ch", b"il", b"", b"e", b"y", b"ust", b"tember", b"ober", b"ember",
-        b"ember",
-    ];
-    let (mut s, month0) = short_month0(s)?;
-    let suffix = LONG_MONTH_SUFFIXES[month0 as usize];
-    if s.len() >= suffix.len() && s.as_bytes()[..suffix.len()].eq_ignore_ascii_case(suffix) {
-        s = &s[suffix.len()..];
-    }
-    Ok((s, month0))
-}
-pub(super) fn short_or_long_weekday(s: &str) -> ParseResult<(&str, Weekday)> {
-    static LONG_WEEKDAY_SUFFIXES: [&[u8]; 7] = [
-        b"day", b"sday", b"nesday", b"rsday", b"day", b"urday", b"day",
-    ];
-    let (mut s, weekday) = short_weekday(s)?;
-    let suffix = LONG_WEEKDAY_SUFFIXES[weekday.num_days_from_monday() as usize];
-    if s.len() >= suffix.len() && s.as_bytes()[..suffix.len()].eq_ignore_ascii_case(suffix) {
-        s = &s[suffix.len()..];
-    }
-    Ok((s, weekday))
 }
 pub(super) fn char(s: &str, c1: u8) -> ParseResult<&str> {
     match s.as_bytes().first() {

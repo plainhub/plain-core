@@ -9,6 +9,7 @@
 //! The browser shares the host responder's socket (one bind on 5353), so its
 //! queries and the responder's answers stay on the same port.
 
+use plain_libs::utils::dbtime::now_millis_or_zero as now_ms;
 use crate::infrastructure::protocols::mdns::host_responder;
 use crate::infrastructure::protocols::mdns::service_info::PLAINAPP_SERVICE_TYPE;
 use plain_libs::protocols::mdns::packet_codec;
@@ -22,7 +23,7 @@ use std::sync::{
     Arc, Mutex, RwLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const DISCOVER_INTERVAL_MS: u64 = 5_000;
 /// Re-query an incomplete instance at most this often (multicast responses
@@ -758,12 +759,6 @@ fn instance_key_of(fqdn: &str) -> Option<String> {
     Some(fqdn.to_lowercase())
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
 
 #[cfg(test)]
 mod tests {

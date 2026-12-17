@@ -25,7 +25,7 @@ fn nearby_snapshot_keeps_only_recent_devices_and_latest_per_endpoint() {
             device_type: crate::features::chat::enums::DeviceType::Computer,
             version: "1".into(),
             platform: "test".into(),
-            last_seen_at: (now - plain_libs::chrono::Duration::hours(hours_ago)).to_rfc3339(),
+            last_seen_at: (now - std::time::Duration::from_secs(hours_ago * 3600)).to_rfc3339(),
             remote_access: id == "latest-id",
             signature_public_key: String::new(),
             discovery_methods: vec![crate::features::discovery::nearby_devices::DiscoveryMethod::Lan],

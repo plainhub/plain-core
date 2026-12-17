@@ -1,19 +1,38 @@
-pub fn now_iso() -> String {
-    now_iso_millis()
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn unix_parts(time: SystemTime) -> (i64, u32) {
+    let nanos = match time.duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i128,
+        Err(error) => -(error.duration().as_nanos() as i128),
+    };
+    (
+        nanos.div_euclid(1_000_000_000) as i64,
+        nanos.rem_euclid(1_000_000_000) as u32,
+    )
 }
 
-pub fn now_iso_millis() -> String {
-    let dur = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    unix_millis_to_iso8601(dur.as_millis() as u64)
+pub fn now_iso() -> String {
+    unix_millis_to_iso8601(now_millis_or_zero())
+}
+
+pub fn try_now_millis() -> Result<u64, std::time::SystemTimeError> {
+    Ok(UNIX_EPOCH.elapsed()?.as_millis().min(u64::MAX as u128) as u64)
+}
+
+pub fn now_millis_or_zero() -> u64 {
+    try_now_millis().unwrap_or_default()
 }
 
 pub fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    try_now_millis().expect("system time before Unix epoch") as i64
+}
+
+pub fn iso_from_system_time(time: SystemTime) -> String {
+    let millis = time
+        .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis() as i64
+        .as_millis();
+    unix_millis_to_iso8601(millis.min(i64::MAX as u128) as u64)
 }
 
 pub fn iso_from_unix_millis(millis: i64) -> String {
@@ -25,18 +44,19 @@ fn is_leap(y: u64) -> bool {
 }
 
 fn unix_millis_to_iso8601(millis: u64) -> String {
-    let (date, hh, mm, ss) = split_unix_secs(millis / 1000);
-    let ms = millis % 1000;
-    format!("{date}T{hh:02}:{mm:02}:{ss:02}.{ms:03}Z")
+    format_utc(millis, 'T', "Z")
 }
 
-fn split_unix_secs(secs: u64) -> (String, u64, u64, u64) {
-    let ss = secs % 60;
-    let t = secs / 60;
-    let mm = t % 60;
-    let t = t / 60;
-    let hh = t % 24;
-    let mut days = t / 24;
+pub fn log_timestamp() -> String {
+    format_utc(now_millis() as u64, ' ', "")
+}
+
+fn format_utc(millis: u64, separator: char, suffix: &str) -> String {
+    let time = std::time::Duration::from_millis(millis);
+    let ms = time.subsec_millis();
+    let seconds = time.as_secs();
+    let (hh, mm, ss) = (seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
+    let mut days = seconds / 86_400;
     let mut year = 1970u64;
     loop {
         let dy = if is_leap(year) { 366u64 } else { 365u64 };
@@ -59,12 +79,8 @@ fn split_unix_secs(secs: u64) -> (String, u64, u64, u64) {
         days -= dm;
         month += 1;
     }
-    (
-        format!("{:04}-{:02}-{:02}", year, month, days + 1),
-        hh,
-        mm,
-        ss,
-    )
+    let day = days + 1;
+    format!("{year:04}-{month:02}-{day:02}{separator}{hh:02}:{mm:02}:{ss:02}.{ms:03}{suffix}")
 }
 
 #[cfg(feature = "sqlite")]
@@ -73,7 +89,7 @@ pub fn normalize(value: &str) -> crate::rusqlite::Result<String> {
         .map(|instant| {
             instant
                 .with_timezone(&crate::chrono::Utc)
-                .to_rfc3339_opts(crate::chrono::SecondsFormat::Millis, true)
+                .to_rfc3339_millis()
         })
         .map_err(|error| crate::rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }

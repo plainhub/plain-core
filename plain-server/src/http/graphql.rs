@@ -283,7 +283,7 @@ async fn execute_guest(state: &ServerState, id: &str, body: &[u8]) -> (u16, Vec<
         _ => return (401, vec![]),
     };
     let context = plain_rs::infrastructure::transport::http_response::Context::new(body);
-    let now = plain_libs::chrono::Utc::now().timestamp_millis();
+    let now = plain_libs::utils::dbtime::now_millis();
     let request_id = match plain_rs::infrastructure::transport::graphql_request::Envelope::parse(&plain)
         .ok().and_then(|request| request.id()) {
         Some(id) => id,

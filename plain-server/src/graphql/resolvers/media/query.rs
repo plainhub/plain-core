@@ -1,8 +1,7 @@
 pub use super::types::{MediaBucket, MediaDataType};
-use crate::graphql::types::facts::{id, integer, optional_instant, text};
+use crate::graphql::types::facts::{id, instant, integer, text};
 use crate::http::auth::public_gate;
 use plain_graphql::{Context, Object};
-use plain_libs::chrono::{DateTime, Utc};
 use plain_libs::serde_json::Value;
 use plain_rs::features::access::AccessFeature;
 use plain_rs::features::enums::DataType;
@@ -214,11 +213,6 @@ pub(crate) async fn library_keys(
         .ids(data_type, &query, false)
         .await
         .map_err(plain_graphql::Error::new)
-}
-
-pub(crate) fn instant(value: &Value, key: &str) -> Instant {
-    optional_instant(value, key)
-        .unwrap_or_else(|| Instant(DateTime::<Utc>::from_timestamp(0, 0).unwrap_or_default()))
 }
 
 pub(crate) fn prefs<'a>(ctx: &'a Context<'_>) -> &'a Arc<plain_rs::features::prefs::Prefs> {

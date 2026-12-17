@@ -5,7 +5,6 @@ use crate::infrastructure::db::PEER_COLS;
 use crate::infrastructure::db::row_to_peer;
 use plain_libs::crypto::ed25519_verify;
 use plain_libs::rusqlite::OptionalExtension;
-use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) const GRAPHQL_WINDOW_MS: u64 = 60_000;
 
 pub struct AuthenticatedPeer {
@@ -76,7 +75,7 @@ fn parse(plaintext: &[u8]) -> Result<(SignedEnvelope, RequestId), AuthError> {
     let signed: SignedEnvelope =
         plain_libs::serde_json::from_str(plaintext).map_err(|_| AuthError::MissingFields)?;
     let id = RequestId::parse(&signed.request_id).ok_or(AuthError::MissingFields)?;
-    let now = plain_libs::chrono::Utc::now().timestamp_millis();
+    let now = plain_libs::utils::dbtime::now_millis();
     if !id.is_fresh(now, GRAPHQL_WINDOW_MS) {
         return Err(AuthError::TimestampExpired);
     }
@@ -165,10 +164,7 @@ fn admit(
     key: Vec<u8>,
     envelope: Envelope,
 ) -> Result<AuthenticatedPeer, AuthError> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64;
+    let now = plain_libs::utils::dbtime::now_millis_or_zero() as i64;
     let admitted = envelope
         .request_id
         .admit_persistent(

@@ -21,8 +21,7 @@ impl SmsMutation {
     ) -> plain_graphql::Result<bool> {
         public_gate::require(ctx, ctx.data_unchecked::<Arc<Prefs>>(), &[SMS])?;
         let date = if let Some(date) = date {
-            date.0
-                .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)
+            date.wire()
         } else {
             let receipt = sms_query::execute(
                 ctx.data_unchecked::<Arc<Db>>(),
@@ -34,10 +33,7 @@ impl SmsMutation {
             receipt["date"]
                 .as_str()
                 .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    plain_libs::chrono::Utc::now()
-                        .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)
-                })
+                .unwrap_or_else(plain_libs::utils::dbtime::now_iso)
         };
         sms_state::archive(ctx.data_unchecked::<Arc<Db>>(), id.as_str(), &date)
             .map_err(|error| plain_graphql::Error::from(error))?;

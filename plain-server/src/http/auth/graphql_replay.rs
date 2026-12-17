@@ -44,7 +44,7 @@ impl GraphqlReplay {
                 sessions: HashMap::new(),
                 total: 0,
                 last_cleanup: now,
-                clock_wall: plain_libs::chrono::Utc::now().timestamp_millis(),
+                clock_wall: plain_libs::utils::dbtime::now_millis(),
                 clock_instant: now,
             }),
         }
@@ -75,7 +75,7 @@ impl GraphqlReplay {
         cache.admit(
             key,
             id,
-            plain_libs::chrono::Utc::now().timestamp_millis(),
+            plain_libs::utils::dbtime::now_millis(),
             Instant::now(),
             SESSION_LIMIT,
             TOTAL_LIMIT,

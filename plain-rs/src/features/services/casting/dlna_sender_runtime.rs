@@ -306,13 +306,7 @@ pub async fn execute(
         Seek { position_ms } => {
             let device = runtime.device()?;
             let ms = position_ms.max(0);
-            let seconds = ms / 1000;
-            let target = format!(
-                "{:02}:{:02}:{:02}",
-                seconds / 3600,
-                seconds / 60 % 60,
-                seconds % 60
-            );
+            let target = super::cast_runtime::format_position_ms(ms);
             crate::features::services::casting::dlna_sender_playback::soap(
                 state,
                 &device,

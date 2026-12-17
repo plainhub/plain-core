@@ -144,7 +144,7 @@ impl Mutations {
             crate::features::services::sms::archives::write(
                 &directory,
                 &messages,
-                plain_libs::chrono::Utc::now().timestamp_millis(),
+                plain_libs::utils::dbtime::now_millis(),
             )
         })
         .await??;

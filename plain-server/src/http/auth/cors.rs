@@ -119,10 +119,7 @@ pub(crate) async fn apply(
     let headers = response.headers_mut();
     headers.insert(
         "x-server-time",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|v| v.as_millis())
-            .unwrap_or_default()
+        plain_libs::utils::dbtime::now_millis_or_zero()
             .to_string()
             .parse()
             .unwrap(),

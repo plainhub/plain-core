@@ -1,26 +1,15 @@
 use super::internals::{Mdf, YearFlags};
-use crate::chrono::format::DelayedFormat;
-use crate::chrono::format::{
-    Item, Numeric, Pad, ParseError, ParseResult, Parsed, StrftimeItems, parse, parse_and_remainder,
-    write_hundreds,
-};
-use crate::chrono::naive::{Days, IsoWeek, NaiveDateTime, NaiveTime};
+use crate::chrono::format::write_hundreds;
+use crate::chrono::naive::{Days, NaiveDateTime, NaiveTime};
 use crate::chrono::{Datelike, TimeDelta, Weekday};
 use crate::chrono::{expect, try_opt};
-use core::borrow::Borrow;
+use core::fmt;
 use core::num::NonZeroI32;
-use core::ops::{Add, AddAssign, Sub, SubAssign};
-use core::{fmt, str};
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord, Copy, Clone)]
 pub struct NaiveDate {
     yof: NonZeroI32,
 }
-pub const MIN_DATE: NaiveDate = NaiveDate::MIN;
-pub const MAX_DATE: NaiveDate = NaiveDate::MAX;
 impl NaiveDate {
-    pub(crate) fn weeks_from(&self, day: Weekday) -> i32 {
-        (self.ordinal() as i32 - self.weekday().days_since(day) as i32 + 6) / 7
-    }
     const fn from_ordinal_and_flags(
         year: i32,
         ordinal: u32,
@@ -65,31 +54,6 @@ impl NaiveDate {
     }
 
     #[must_use]
-    pub const fn from_isoywd_opt(year: i32, week: u32, weekday: Weekday) -> Option<NaiveDate> {
-        let flags = YearFlags::from_year(year);
-        let nweeks = flags.nisoweeks();
-        if week == 0 || week > nweeks {
-            return None;
-        }
-        let weekord = week * 7 + weekday as u32;
-        let delta = flags.isoweek_delta();
-        let (year, ordinal, flags) = if weekord <= delta {
-            let prevflags = YearFlags::from_year(year - 1);
-            (year - 1, weekord + prevflags.ndays() - delta, prevflags)
-        } else {
-            let ordinal = weekord - delta;
-            let ndays = flags.ndays();
-            if ordinal <= ndays {
-                (year, ordinal, flags)
-            } else {
-                let nextflags = YearFlags::from_year(year + 1);
-                (year + 1, ordinal - ndays, nextflags)
-            }
-        };
-        NaiveDate::from_ordinal_and_flags(year, ordinal, flags)
-    }
-
-    #[must_use]
     pub const fn from_num_days_from_ce_opt(days: i32) -> Option<NaiveDate> {
         let days = try_opt!(days.checked_add(365));
         let year_div_400 = days.div_euclid(146_097);
@@ -110,19 +74,9 @@ impl NaiveDate {
             return None;
         }
         let first = try_opt!(NaiveDate::from_ymd_opt(year, month, 1)).weekday();
-        let first_to_dow = (7 + weekday.number_from_monday() - first.number_from_monday()) % 7;
+        let first_to_dow = (7 + weekday as u32 - first as u32) % 7;
         let day = (n - 1) as u32 * 7 + first_to_dow + 1;
         NaiveDate::from_ymd_opt(year, month, day)
-    }
-    pub fn parse_from_str(s: &str, fmt: &str) -> ParseResult<NaiveDate> {
-        let mut parsed = Parsed::new();
-        parse(&mut parsed, s, StrftimeItems::new(fmt))?;
-        parsed.to_naive_date()
-    }
-    pub fn parse_and_remainder<'a>(s: &'a str, fmt: &str) -> ParseResult<(NaiveDate, &'a str)> {
-        let mut parsed = Parsed::new();
-        let remainder = parse_and_remainder(&mut parsed, s, StrftimeItems::new(fmt))?;
-        parsed.to_naive_date().map(|d| (d, remainder))
     }
     #[must_use]
     pub const fn checked_add_days(self, days: Days) -> Option<Self> {
@@ -163,59 +117,9 @@ impl NaiveDate {
     }
     #[inline]
     #[must_use]
-    pub const fn and_hms(&self, hour: u32, min: u32, sec: u32) -> NaiveDateTime {
-        expect(self.and_hms_opt(hour, min, sec), "invalid time")
-    }
-    #[inline]
-    #[must_use]
     pub const fn and_hms_opt(&self, hour: u32, min: u32, sec: u32) -> Option<NaiveDateTime> {
         let time = try_opt!(NaiveTime::from_hms_opt(hour, min, sec));
         Some(self.and_time(time))
-    }
-    #[inline]
-    #[must_use]
-    pub const fn and_hms_milli(&self, hour: u32, min: u32, sec: u32, milli: u32) -> NaiveDateTime {
-        expect(
-            self.and_hms_milli_opt(hour, min, sec, milli),
-            "invalid time",
-        )
-    }
-    #[inline]
-    #[must_use]
-    pub const fn and_hms_milli_opt(
-        &self,
-        hour: u32,
-        min: u32,
-        sec: u32,
-        milli: u32,
-    ) -> Option<NaiveDateTime> {
-        let time = try_opt!(NaiveTime::from_hms_milli_opt(hour, min, sec, milli));
-        Some(self.and_time(time))
-    }
-    #[inline]
-    #[must_use]
-    pub const fn and_hms_micro(&self, hour: u32, min: u32, sec: u32, micro: u32) -> NaiveDateTime {
-        expect(
-            self.and_hms_micro_opt(hour, min, sec, micro),
-            "invalid time",
-        )
-    }
-    #[inline]
-    #[must_use]
-    pub const fn and_hms_micro_opt(
-        &self,
-        hour: u32,
-        min: u32,
-        sec: u32,
-        micro: u32,
-    ) -> Option<NaiveDateTime> {
-        let time = try_opt!(NaiveTime::from_hms_micro_opt(hour, min, sec, micro));
-        Some(self.and_time(time))
-    }
-    #[inline]
-    #[must_use]
-    pub const fn and_hms_nano(&self, hour: u32, min: u32, sec: u32, nano: u32) -> NaiveDateTime {
-        expect(self.and_hms_nano_opt(hour, min, sec, nano), "invalid time")
     }
     #[inline]
     #[must_use]
@@ -234,21 +138,6 @@ impl NaiveDate {
         Mdf::from_ol((self.yof() & OL_MASK) >> 3, self.year_flags())
     }
     #[inline]
-    const fn with_mdf(&self, mdf: Mdf) -> Option<NaiveDate> {
-        debug_assert!(self.year_flags().0 == mdf.year_flags().0);
-        match mdf.ordinal() {
-            Some(ordinal) => Some(NaiveDate::from_yof(
-                (self.yof() & !ORDINAL_MASK) | (ordinal << 4) as i32,
-            )),
-            None => None,
-        }
-    }
-    #[inline]
-    #[must_use]
-    pub const fn succ(&self) -> NaiveDate {
-        expect(self.succ_opt(), "out of bound")
-    }
-    #[inline]
     #[must_use]
     pub const fn succ_opt(&self) -> Option<NaiveDate> {
         let new_ol = (self.yof() & OL_MASK) + (1 << 4);
@@ -256,11 +145,6 @@ impl NaiveDate {
             true => Some(NaiveDate::from_yof(self.yof() & !OL_MASK | new_ol)),
             false => NaiveDate::from_yo_opt(self.year() + 1, 1),
         }
-    }
-    #[inline]
-    #[must_use]
-    pub const fn pred(&self) -> NaiveDate {
-        expect(self.pred_opt(), "out of bound")
     }
     #[inline]
     #[must_use]
@@ -299,34 +183,6 @@ impl NaiveDate {
         let cycle2 = yo_to_cycle(year2_mod_400 as u32, rhs.ordinal()) as i64;
         let days = (year1_div_400 as i64 - year2_div_400 as i64) * 146_097 + (cycle1 - cycle2);
         expect(TimeDelta::try_days(days), "always in range")
-    }
-    pub const fn abs_diff(self, rhs: Self) -> Days {
-        Days::new(i32::abs_diff(self.num_days_from_ce(), rhs.num_days_from_ce()) as u64)
-    }
-    #[must_use]
-    pub const fn years_since(&self, base: Self) -> Option<u32> {
-        let mut years = self.year() - base.year();
-        if ((self.month() << 5) | self.day()) < ((base.month() << 5) | base.day()) {
-            years -= 1;
-        }
-        match years >= 0 {
-            true => Some(years as u32),
-            false => None,
-        }
-    }
-    #[inline]
-    #[must_use]
-    pub fn format_with_items<'a, I, B>(&self, items: I) -> DelayedFormat<I>
-    where
-        I: Iterator<Item = B> + Clone,
-        B: Borrow<Item<'a>>,
-    {
-        DelayedFormat::new(Some(*self), None, items)
-    }
-    #[inline]
-    #[must_use]
-    pub fn format<'a>(&self, fmt: &'a str) -> DelayedFormat<StrftimeItems<'a>> {
-        self.format_with_items(StrftimeItems::new(fmt))
     }
 
     pub const fn leap_year(&self) -> bool {
@@ -383,7 +239,7 @@ impl NaiveDate {
         debug_assert!(((yof & OL_MASK) >> 3) <= MAX_OL);
         debug_assert!((yof & 0b111) != 000);
         NaiveDate {
-            yof: unsafe { NonZeroI32::new_unchecked(yof) },
+            yof: NonZeroI32::new(yof).expect("date ordinal is nonzero"),
         }
     }
     #[inline]
@@ -407,133 +263,16 @@ impl Datelike for NaiveDate {
         self.month()
     }
     #[inline]
-    fn month0(&self) -> u32 {
-        self.month() - 1
-    }
-    #[inline]
     fn day(&self) -> u32 {
         self.day()
-    }
-    #[inline]
-    fn day0(&self) -> u32 {
-        self.mdf().day() - 1
     }
     #[inline]
     fn ordinal(&self) -> u32 {
         ((self.yof() & ORDINAL_MASK) >> 4) as u32
     }
     #[inline]
-    fn ordinal0(&self) -> u32 {
-        self.ordinal() - 1
-    }
-    #[inline]
     fn weekday(&self) -> Weekday {
         self.weekday()
-    }
-    #[inline]
-    fn iso_week(&self) -> IsoWeek {
-        IsoWeek::from_yof(self.year(), self.ordinal(), self.year_flags())
-    }
-    #[inline]
-    fn with_year(&self, year: i32) -> Option<NaiveDate> {
-        let mdf = self.mdf();
-        let flags = YearFlags::from_year(year);
-        let mdf = mdf.with_flags(flags);
-        NaiveDate::from_mdf(year, mdf)
-    }
-    #[inline]
-    fn with_month(&self, month: u32) -> Option<NaiveDate> {
-        self.with_mdf(self.mdf().with_month(month)?)
-    }
-    #[inline]
-    fn with_month0(&self, month0: u32) -> Option<NaiveDate> {
-        let month = month0.checked_add(1)?;
-        self.with_mdf(self.mdf().with_month(month)?)
-    }
-    #[inline]
-    fn with_day(&self, day: u32) -> Option<NaiveDate> {
-        self.with_mdf(self.mdf().with_day(day)?)
-    }
-    #[inline]
-    fn with_day0(&self, day0: u32) -> Option<NaiveDate> {
-        let day = day0.checked_add(1)?;
-        self.with_mdf(self.mdf().with_day(day)?)
-    }
-    #[inline]
-    fn with_ordinal(&self, ordinal: u32) -> Option<NaiveDate> {
-        if ordinal == 0 || ordinal > 366 {
-            return None;
-        }
-        let yof = (self.yof() & !ORDINAL_MASK) | (ordinal << 4) as i32;
-        match yof & OL_MASK <= MAX_OL {
-            true => Some(NaiveDate::from_yof(yof)),
-            false => None,
-        }
-    }
-    #[inline]
-    fn with_ordinal0(&self, ordinal0: u32) -> Option<NaiveDate> {
-        let ordinal = ordinal0.checked_add(1)?;
-        self.with_ordinal(ordinal)
-    }
-}
-impl Add<TimeDelta> for NaiveDate {
-    type Output = NaiveDate;
-    #[inline]
-    #[track_caller]
-    fn add(self, rhs: TimeDelta) -> NaiveDate {
-        self.checked_add_signed(rhs)
-            .expect("`NaiveDate + TimeDelta` overflowed")
-    }
-}
-impl AddAssign<TimeDelta> for NaiveDate {
-    #[inline]
-    #[track_caller]
-    fn add_assign(&mut self, rhs: TimeDelta) {
-        *self = self.add(rhs);
-    }
-}
-impl Add<Days> for NaiveDate {
-    type Output = NaiveDate;
-    #[track_caller]
-    fn add(self, days: Days) -> Self::Output {
-        self.checked_add_days(days)
-            .expect("`NaiveDate + Days` out of range")
-    }
-}
-impl Sub<Days> for NaiveDate {
-    type Output = NaiveDate;
-    #[track_caller]
-    fn sub(self, days: Days) -> Self::Output {
-        self.checked_sub_days(days)
-            .expect("`NaiveDate - Days` out of range")
-    }
-}
-impl Sub<TimeDelta> for NaiveDate {
-    type Output = NaiveDate;
-    #[inline]
-    #[track_caller]
-    fn sub(self, rhs: TimeDelta) -> NaiveDate {
-        self.checked_sub_signed(rhs)
-            .expect("`NaiveDate - TimeDelta` overflowed")
-    }
-}
-impl SubAssign<TimeDelta> for NaiveDate {
-    #[inline]
-    #[track_caller]
-    fn sub_assign(&mut self, rhs: TimeDelta) {
-        *self = self.sub(rhs);
-    }
-}
-impl Sub<NaiveDate> for NaiveDate {
-    type Output = TimeDelta;
-    #[inline]
-    fn sub(self, rhs: NaiveDate) -> TimeDelta {
-        self.signed_duration_since(rhs)
-    }
-}
-impl From<NaiveDateTime> for NaiveDate {
-    fn from(naive_datetime: NaiveDateTime) -> Self {
-        naive_datetime.date()
     }
 }
 impl fmt::Debug for NaiveDate {
@@ -556,24 +295,6 @@ impl fmt::Debug for NaiveDate {
 impl fmt::Display for NaiveDate {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         fmt::Debug::fmt(self, f)
-    }
-}
-impl str::FromStr for NaiveDate {
-    type Err = ParseError;
-    fn from_str(s: &str) -> ParseResult<NaiveDate> {
-        const ITEMS: &[Item<'static>] = &[
-            Item::Numeric(Numeric::Year, Pad::Zero),
-            Item::Space(""),
-            Item::Literal("-"),
-            Item::Numeric(Numeric::Month, Pad::Zero),
-            Item::Space(""),
-            Item::Literal("-"),
-            Item::Numeric(Numeric::Day, Pad::Zero),
-            Item::Space(""),
-        ];
-        let mut parsed = Parsed::new();
-        parse(&mut parsed, s, ITEMS.iter())?;
-        parsed.to_naive_date()
     }
 }
 impl Default for NaiveDate {

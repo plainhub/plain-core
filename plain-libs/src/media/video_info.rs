@@ -27,23 +27,15 @@ pub struct VideoInfo {
 }
 
 pub fn normalize_taken_at(raw: &str) -> Option<String> {
-    use crate::chrono::{DateTime, SecondsFormat, Utc};
+    use crate::chrono::{DateTime, Utc};
 
     let raw = raw.trim();
     DateTime::parse_from_rfc3339(raw)
         .ok()
-        .or_else(|| {
-            [
-                "%Y-%m-%dT%H:%M:%S%.f%#z",
-                "%Y%m%dT%H%M%S%.f%#z",
-                "%Y%m%dT%H%M%S%#z",
-            ]
-            .into_iter()
-            .find_map(|format| DateTime::parse_from_str(raw, format).ok())
-        })
+        .or_else(|| DateTime::parse_video(raw).ok())
         .map(|date| {
             date.with_timezone(&Utc)
-                .to_rfc3339_opts(SecondsFormat::Millis, true)
+                .to_rfc3339_millis()
         })
 }
 

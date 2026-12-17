@@ -1,16 +1,9 @@
 use crate::graphql::resolvers::tags::domain_types::Tag;
 use plain_graphql::Context;
-use plain_libs::chrono::{DateTime, Utc};
-use plain_rs::infrastructure::types::Instant;
+pub(crate) use crate::graphql::types::parse_instant as instant;
 use std::sync::Arc;
 
 use plain_rs::infrastructure::db::Db;
-
-pub fn instant(value: &str) -> plain_graphql::Result<Instant> {
-    let date = DateTime::parse_from_rfc3339(value)
-        .map_err(|e| plain_graphql::Error::new(format!("invalid stored timestamp: {e}")))?;
-    Ok(Instant(date.with_timezone(&Utc)))
-}
 
 pub fn tags(
     ctx: &Context<'_>,

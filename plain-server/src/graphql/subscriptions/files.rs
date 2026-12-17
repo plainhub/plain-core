@@ -12,7 +12,6 @@ use plain_graphql::{Context, Result, SimpleObject, Subscription};
 use plain_libs::filesystem::browse::Request;
 use plain_rs::features::prefs::settings::FileSortBy;
 use plain_rs::infrastructure::protocols::graphql::events::EventSpec;
-use plain_rs::infrastructure::types::Instant;
 use plain_rs::infrastructure::types::Long;
 
 pub(super) const SPEC: EventSpec = EventSpec {
@@ -136,23 +135,7 @@ fn batches(
             bytes = 0;
         }
         bytes += size;
-        batch.items.push(File {
-            permission: item.permission,
-            file_id: (!item.file_id.is_empty()).then(|| item.file_id.into()),
-            name: item.name,
-            path: item.path,
-            created_at: item
-                .created_at
-                .and_then(plain_libs::chrono::DateTime::from_timestamp_millis)
-                .map(Instant),
-            updated_at: Instant(
-                plain_libs::chrono::DateTime::from_timestamp_millis(item.updated_at)
-                    .unwrap_or_default(),
-            ),
-            size: Long(item.size),
-            is_dir: item.is_dir,
-            child_count: item.child_count,
-        });
+        batch.items.push(item.into());
     }
     batch.complete = complete;
     batches.push_back(Ok(batch));

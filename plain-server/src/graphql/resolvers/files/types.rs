@@ -90,14 +90,8 @@ impl From<plain_libs::filesystem::record::FileRecord> for File {
             file_id: (!record.file_id.is_empty()).then(|| record.file_id.into()),
             name: record.name,
             path: record.path,
-            created_at: record
-                .created_at
-                .and_then(plain_libs::chrono::DateTime::from_timestamp_millis)
-                .map(plain_rs::infrastructure::types::Instant),
-            updated_at: plain_rs::infrastructure::types::Instant(
-                plain_libs::chrono::DateTime::from_timestamp_millis(record.updated_at)
-                    .unwrap_or_default(),
-            ),
+            created_at: record.created_at.and_then(Instant::from_millis),
+            updated_at: Instant::from_millis(record.updated_at).unwrap_or_default(),
             size: Long(record.size),
             is_dir: record.is_dir,
             child_count: record.child_count,

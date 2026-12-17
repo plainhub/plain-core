@@ -148,7 +148,7 @@ pub(super) fn update_directory(
             }
         }
     } else {
-        let now = plain_libs::utils::dbtime::now_iso_millis();
+        let now = plain_libs::utils::dbtime::now_iso();
         conn.execute(
             &format!("UPDATE files SET original_path=path,trashed_at=?6,
                 path=?3||substr(path,length(?2)+1) {SUBTREE}"),

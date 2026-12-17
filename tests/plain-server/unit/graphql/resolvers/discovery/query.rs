@@ -91,7 +91,7 @@ async fn nearby_snapshot_selects_recent_endpoints_and_restores_discovery_facts()
             device_type: plain_rs::features::chat::enums::DeviceType::Computer,
             version: "1".into(),
             platform: "test".into(),
-            last_seen_at: (now - plain_libs::chrono::Duration::hours(hours_ago)).to_rfc3339(),
+            last_seen_at: (now - std::time::Duration::from_secs(hours_ago * 3600)).to_rfc3339(),
             discovery_methods: vec![if ip.is_empty() { DiscoveryMethod::Ble } else { DiscoveryMethod::Lan }],
         };
         if ip.is_empty() || id == "expired" {
@@ -104,7 +104,7 @@ async fn nearby_snapshot_selects_recent_endpoints_and_restores_discovery_facts()
     let recent = nearby::recent(&state.db, now).unwrap();
     assert!(!recent.iter().any(|row| row.id == "expired"));
     assert!(recent.iter().any(|row| row.id == "boundary"));
-    let later = nearby::recent(&state.db, now + plain_libs::chrono::Duration::milliseconds(1)).unwrap();
+    let later = nearby::recent(&state.db, now + std::time::Duration::from_millis(1)).unwrap();
     assert!(!later.iter().any(|row| row.id == "boundary"));
     state.nearby_devices.scanning(true, false, later).unwrap();
     let old_probe = state.nearby_devices.stale(&state.db).unwrap()
@@ -147,7 +147,7 @@ async fn nearby_snapshot_keeps_one_row_for_a_shared_endpoint_when_preferred_addr
         device_type: plain_rs::features::chat::enums::DeviceType::Computer,
         version: "1".into(),
         platform: "test".into(),
-        last_seen_at: (now - plain_libs::chrono::Duration::minutes(1)).to_rfc3339(),
+        last_seen_at: (now - std::time::Duration::from_secs(1 * 60)).to_rfc3339(),
         discovery_methods: vec![DiscoveryMethod::Lan],
     };
     let current = Device {

@@ -135,13 +135,6 @@ fn inject_bootstrap(html: &str, now_ms: i64, developer_mode: bool) -> String {
     }
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_millis() as i64)
-        .unwrap_or_default()
-}
-
 pub(crate) async fn serve(
     prefs: &plain_rs::features::prefs::Prefs,
     root: Option<&Path>,
@@ -177,7 +170,7 @@ pub(crate) async fn serve(
         (
             inject_bootstrap(
                 &String::from_utf8_lossy(&bytes),
-                now_ms(),
+                plain_libs::utils::dbtime::now_millis_or_zero() as i64,
                 prefs.get_or(plain_rs::features::prefs::pref_keys::DEVELOPER_MODE, false),
             )
             .into_bytes(),

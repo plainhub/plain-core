@@ -29,7 +29,7 @@ pub fn update_relations(
             tx.execute("INSERT INTO tag_relations(tag_id,target_key,created_at)
                 SELECT t.value,k.value,?3 FROM json_each(?1) t CROSS JOIN json_each(?2) k WHERE true
                 ON CONFLICT(tag_id,target_key) DO NOTHING",
-                params![adding,json_param(keys)?,plain_libs::utils::dbtime::now_iso_millis()])?;
+                params![adding,json_param(keys)?,plain_libs::utils::dbtime::now_iso()])?;
         }
         tag::io::remove_relations(&tx, keys, remove)?;
         tx.commit()?;

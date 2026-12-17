@@ -409,3 +409,14 @@ fn large_directory_search_measurements() {
         assert_eq!(page.count, if query == "missing" { 0 } else { 20000 });
     }
 }
+
+#[test]
+fn file_millis_floor_fractional_times_on_both_sides_of_the_epoch() {
+    use std::time::UNIX_EPOCH;
+    for (micros, expected) in [(1, -1), (999, -1), (1000, -1), (1001, -2), (1_000_000, -1000)] {
+        let delta = Duration::from_micros(micros);
+        assert_eq!(millis(UNIX_EPOCH - delta), expected);
+        assert_eq!(millis(UNIX_EPOCH + delta), (micros / 1000) as i64);
+    }
+    assert_eq!(millis(UNIX_EPOCH), 0);
+}

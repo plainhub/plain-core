@@ -74,3 +74,11 @@ async fn pause_seek_and_transient_stopped_preserve_links_but_confirmed_end_revok
     assert!(!state.cast.snapshot().active);
     core.stop_core().await;
 }
+
+#[test]
+fn dlna_positions_use_whole_seconds_without_wrapping_after_a_day() {
+    for (millis, text) in [(0, "00:00:00"), (3_723_999, "01:02:03"), (360_000_000, "100:00:00")] {
+        assert_eq!(format_position_ms(millis), text);
+        assert_eq!(time_ms(text), millis / 1000 * 1000);
+    }
+}

@@ -44,7 +44,7 @@ pub(crate) async fn init(
                     &state.db,
                     client_id,
                     &plain,
-                    plain_libs::chrono::Utc::now().timestamp_millis(),
+                    plain_libs::utils::dbtime::now_millis(),
                 )
                 .is_ok()
         });

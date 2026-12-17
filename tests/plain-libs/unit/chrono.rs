@@ -32,3 +32,43 @@ fn calendar_and_parse_boundaries_remain_checked() {
     assert!(NaiveDate::MAX.checked_add_days(Days::new(1)).is_none());
     assert!(NaiveDate::MIN.checked_sub_days(Days::new(1)).is_none());
 }
+
+#[test]
+fn timestamp_layouts_keep_distinct_separators_offsets_and_precision() {
+    let expected = "2024-02-29T01:02:03+08:00";
+    for value in [
+        DateTime::parse_feed("2024-02-29 01:02:03 +0800"),
+        DateTime::parse_exif("2024:02:29 01:02:03 +08:00"),
+        DateTime::parse_video("20240229T010203+08"),
+        DateTime::parse_video("2024-02-29T01:02:03+0800"),
+        DateTime::parse_from_rfc2822("Thu, 29 Feb 24 01:02:03 +0800 (local)"),
+    ] {
+        assert_eq!(value.unwrap().to_rfc3339(), expected);
+    }
+    assert!(DateTime::parse_from_rfc2822("Fri, 29 Feb 24 01:02:03 +0800").is_err());
+    assert!(DateTime::parse_feed("2024:02:29 01:02:03 +0800").is_err());
+    assert!(DateTime::parse_exif("2024:02:29 01:02:03 Z").is_err());
+    assert!(DateTime::parse_video("20240229T010203+08:75").is_err());
+    assert!(DateTime::parse_video("20240229T010203Zjunk").is_err());
+    let leap = DateTime::parse_video("20161231T235960.1234567891Z").unwrap();
+    assert_eq!(leap.to_rfc3339(), "2016-12-31T23:59:60.123456789+00:00");
+    assert_eq!(
+        leap.to_rfc3339_millis(),
+        "2016-12-31T23:59:60.123Z"
+    );
+}
+
+#[test]
+fn relaxed_serde_dates_do_not_weaken_strict_rfc3339_parsing() {
+    let text = "2024-2-29 1:2:3 UTC";
+    assert!(DateTime::parse_from_rfc3339(text).is_err());
+    let date: DateTime<Utc> = crate::serde_json::from_str(&format!("\"{text}\"")).unwrap();
+    assert_eq!(date.to_rfc3339(), "2024-02-29T01:02:03+00:00");
+    for invalid in [
+        "2023-2-29 1:2:3 UTC",
+        "2024-2-29 1:2:3 UTC!",
+        "2024-2-29 1:2:3 零",
+    ] {
+        assert!(invalid.parse::<DateTime<Utc>>().is_err());
+    }
+}

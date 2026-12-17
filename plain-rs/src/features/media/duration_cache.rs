@@ -12,6 +12,12 @@ use std::{collections::BTreeMap, time::Instant};
 
 const PREFIX: &str = "media_duration:";
 
+pub(crate) fn modification_time(value: &str) -> Result<String> {
+    Ok(plain_libs::chrono::DateTime::parse_from_rfc3339(value)?
+        .with_timezone(&plain_libs::chrono::Utc)
+        .to_rfc3339_seconds())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Duration {
     pub media_type: String,
@@ -174,10 +180,8 @@ impl DurationCache {
         if value.path.is_empty() || value.size_bytes < 0 || value.duration_ms <= 0 {
             bail!("Invalid media duration cache entry");
         }
-        value.modified_at = plain_libs::chrono::DateTime::parse_from_rfc3339(&value.modified_at)?
-            .with_timezone(&plain_libs::chrono::Utc)
-            .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Secs, true);
-        value.updated_at = plain_libs::utils::dbtime::now_iso_millis();
+        value.modified_at = modification_time(&value.modified_at)?;
+        value.updated_at = plain_libs::utils::dbtime::now_iso();
         let now = Instant::now();
         pending.push(value, now);
         pending.flush_due(now, |values| self.persist(values))?;

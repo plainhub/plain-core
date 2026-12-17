@@ -160,7 +160,7 @@ fn video_progress_preserves_exact_milliseconds_after_restart_and_uses_inclusive_
         }]
     };
     assert_eq!(matching(&db, &fields(played_at)).unwrap().len(), 1);
-    let later = (boundary + plain_libs::chrono::Duration::milliseconds(1)).to_rfc3339();
+    let later = (boundary + std::time::Duration::from_millis(1)).to_rfc3339();
     assert!(matching(&db, &fields(later)).unwrap().is_empty());
     save(&db, DataType::Video, "video", 0).unwrap();
     assert_eq!(matching(&db, &[]).unwrap()[0].position_ms, 0);

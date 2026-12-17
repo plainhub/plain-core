@@ -51,25 +51,6 @@ impl YearFlags {
     pub(super) const fn from_year_mod_400(year: i32) -> YearFlags {
         YEAR_TO_FLAGS[year as usize]
     }
-    #[inline]
-    pub(super) const fn ndays(&self) -> u32 {
-        let YearFlags(flags) = *self;
-        366 - (flags >> 3) as u32
-    }
-    #[inline]
-    pub(super) const fn isoweek_delta(&self) -> u32 {
-        let YearFlags(flags) = *self;
-        let mut delta = (flags & 0b0111) as u32;
-        if delta < 3 {
-            delta += 7;
-        }
-        delta
-    }
-    #[inline]
-    pub(super) const fn nisoweeks(&self) -> u32 {
-        let YearFlags(flags) = *self;
-        52 + ((0b0000_0100_0000_0110 >> flags as usize) & 1)
-    }
 }
 impl fmt::Debug for YearFlags {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -190,42 +171,9 @@ impl Mdf {
         mdf >> 9
     }
     #[inline]
-    pub(super) const fn with_month(&self, month: u32) -> Option<Mdf> {
-        if month > 12 {
-            return None;
-        }
-        let Mdf(mdf) = *self;
-        Some(Mdf((mdf & 0b1_1111_1111) | (month << 9)))
-    }
-    #[inline]
     pub(super) const fn day(&self) -> u32 {
         let Mdf(mdf) = *self;
         (mdf >> 4) & 0b1_1111
-    }
-    #[inline]
-    pub(super) const fn with_day(&self, day: u32) -> Option<Mdf> {
-        if day > 31 {
-            return None;
-        }
-        let Mdf(mdf) = *self;
-        Some(Mdf((mdf & !0b1_1111_0000) | (day << 4)))
-    }
-    #[inline]
-    pub(super) const fn with_flags(&self, YearFlags(flags): YearFlags) -> Mdf {
-        let Mdf(mdf) = *self;
-        Mdf((mdf & !0b1111) | flags as u32)
-    }
-    #[inline]
-    pub(super) const fn ordinal(&self) -> Option<u32> {
-        let mdl = self.0 >> 3;
-        match MDL_TO_OL[mdl as usize] {
-            XX => None,
-            v => Some((mdl - v as u8 as u32) >> 1),
-        }
-    }
-    #[inline]
-    pub(super) const fn year_flags(&self) -> YearFlags {
-        YearFlags((self.0 & 0b1111) as u8)
     }
     #[inline]
     pub(super) const fn ordinal_and_flags(&self) -> Option<i32> {

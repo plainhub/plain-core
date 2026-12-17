@@ -586,7 +586,7 @@ pub async fn execute(
                 if !archived_matches(&addresses, &snippet, &query) {
                     return None;
                 }
-                Some(json!({"id":row.id,"address":addresses.first().cloned().unwrap_or_default(),"addresses":addresses,"snippet":snippet,"date":date.to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true),"messageCount":row.message_count,"read":row.read}))
+                Some(json!({"id":row.id,"address":addresses.first().cloned().unwrap_or_default(),"addresses":addresses,"snippet":snippet,"date":date.to_rfc3339_millis(),"messageCount":row.message_count,"read":row.read}))
             }).flatten()).collect::<Vec<_>>();
             json!({"items":items.into_iter().skip(offset.max(0) as usize).take(limit.max(0) as usize).collect::<Vec<_>>()})
         }

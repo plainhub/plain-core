@@ -136,7 +136,7 @@ pub fn native(
                 );
                 let value = plain_libs::chrono::DateTime::parse_from_rfc3339(value)?
                     .with_timezone(&plain_libs::chrono::Utc)
-                    .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true);
+                    .to_rfc3339_millis();
                 clauses.push(format!("updated_at {op} ?"));
                 args.push(SqlValue::Text(value));
             }

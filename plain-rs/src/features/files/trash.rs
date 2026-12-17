@@ -1,7 +1,7 @@
 use crate::infrastructure::db::Db;
 use crate::infrastructure::db::files::PathChange;
 use plain_libs::anyhow::{Context, Result, anyhow, bail, ensure};
-use plain_libs::chrono::{DateTime, Utc};
+use plain_libs::chrono::{DateTime, Datelike, Utc};
 use plain_libs::platform::mountinfo::CleanPath;
 use plain_libs::platform::volumes::Location;
 use plain_libs::rusqlite::OptionalExtension;
@@ -461,8 +461,8 @@ fn compute_bucket_rel_path(
     let name = sanitize_bucket_name(original_name);
     format!(
         "data/{:04}/{:02}/{prefix}_{id}_{name}",
-        when.format("%Y").to_string().parse::<i32>().unwrap_or(1970),
-        when.format("%m").to_string().parse::<u32>().unwrap_or(1),
+        when.year(),
+        when.month(),
     )
 }
 

@@ -179,7 +179,7 @@ fn parse_date(text: &str, fallback: &str) -> String {
         .filter(|date| date.with_timezone(&Utc) < Utc::now())
         .map(|date| {
             date.with_timezone(&Utc)
-                .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)
+                .to_rfc3339_millis()
         })
         .unwrap_or_else(|| fallback.to_string())
 }

@@ -25,9 +25,7 @@ impl From<ShareInput> for shares::Input {
         Self {
             name: input.name,
             password: input.password,
-            expires_at: input.expires_at.map(|i| {
-                i.0.to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)
-            }),
+            expires_at: input.expires_at.map(|date| date.wire()),
             read_only: input.read_only,
             data: input
                 .data

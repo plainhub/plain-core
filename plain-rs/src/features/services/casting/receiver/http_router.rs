@@ -1,3 +1,4 @@
+use super::super::cast_runtime::format_position_ms;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -210,14 +211,6 @@ fn upnp_transport_state(state: DlnaPlaybackState) -> &'static str {
         DlnaPlaybackState::Transitioning => "TRANSITIONING",
         DlnaPlaybackState::NoMediaPresent => "NO_MEDIA_PRESENT",
     }
-}
-
-fn format_position_ms(ms: i64) -> String {
-    let total_secs = ms / 1000;
-    let h = total_secs / 3600;
-    let m = (total_secs % 3600) / 60;
-    let s = total_secs % 60;
-    format!("{h:02}:{m:02}:{s:02}")
 }
 
 fn http_ok(body: &str, content_type: &str) -> DlnaHttpResponse {

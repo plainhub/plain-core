@@ -1,5 +1,15 @@
 use crate::runtime::Runtime as CoreRuntime;
 
+pub(super) fn format_position_ms(ms: i64) -> String {
+    let seconds = ms / 1000;
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
 pub fn time_ms(time: &str) -> i64 {
     // Mobile playback reports whole seconds even when the renderer includes fractions.
     let time = time.split('.').next().unwrap_or_default();

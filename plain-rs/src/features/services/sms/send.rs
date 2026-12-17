@@ -107,9 +107,7 @@ pub async fn execute(
             }))?
             .as_slice(),
         );
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis() as u64;
+        let now_ms = plain_libs::utils::dbtime::try_now_millis()?;
         let mut receipts: Vec<Receipt> = sends.store()?.get_json(RECEIPTS_KEY)?.unwrap_or_default();
         if !claim(&mut receipts, &receipt_key, &payload_hash, now_ms)? {
             return Ok(receipt);

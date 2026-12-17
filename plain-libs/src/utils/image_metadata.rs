@@ -31,7 +31,7 @@ pub struct ImageMetadata {
 #[cfg(feature = "time")]
 impl ImageMetadata {
     pub fn taken_at(&self) -> Option<String> {
-        use crate::chrono::{DateTime, SecondsFormat, Timelike, Utc};
+        use crate::chrono::{DateTime, Timelike, Utc};
 
         let raw = self.raw_taken_at.trim();
         let (clock, afternoon) = match raw.strip_suffix("上午") {
@@ -46,17 +46,13 @@ impl ImageMetadata {
         } else {
             &self.offset_time
         };
-        let date = DateTime::parse_from_str(
-            &format!("{} {offset}", clock.trim_end()),
-            "%Y:%m:%d %H:%M:%S %:z",
-        )
-        .ok()?;
+        let date = DateTime::parse_exif(&format!("{} {offset}", clock.trim_end())).ok()?;
         if afternoon.is_some_and(|afternoon| afternoon != (date.hour() >= 12)) {
             return None;
         }
         Some(
             date.with_timezone(&Utc)
-                .to_rfc3339_opts(SecondsFormat::Millis, true),
+                .to_rfc3339_millis(),
         )
     }
 }

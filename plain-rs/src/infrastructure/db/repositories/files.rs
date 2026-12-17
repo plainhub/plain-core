@@ -404,7 +404,7 @@ fn change_paths(
     let source_key = plain_libs::utils::file_path::index_text(source);
     let mut rows = catalog_under_path(conn, &source_key)?;
     rows.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-    let now = plain_libs::utils::dbtime::now_iso_millis();
+    let now = plain_libs::utils::dbtime::now_iso();
     let mut volumes = VolumeBindings::default();
     let mut moved = Vec::new();
     let mut updates = Vec::new();
@@ -746,11 +746,11 @@ impl Db {
                 };
                 let created = metadata.created().ok().map(|time| {
                     plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(time)
-                        .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)
+                        .to_rfc3339_millis()
                 });
                 let updated =
                     plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(metadata.modified().map_err(sql_error)?)
-                        .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true);
+                        .to_rfc3339_millis();
                 let size = i64::try_from(metadata.len()).map_err(sql_error)?;
                 Ok(FileInput{location,kind,identity,size:(kind!=Some(FileKind::Directory)).then_some(size),created,updated})
             })

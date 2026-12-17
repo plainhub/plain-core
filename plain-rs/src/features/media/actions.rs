@@ -144,7 +144,7 @@ fn update_catalog(tx: &Transaction<'_>, kind: DataType, action: Action, items: &
         let name = location.path.file_name().and_then(|name|name.to_str()).ok_or(InvalidQuery)?.to_owned();
         moves.push((&item.id,volume,relative,name));
     }
-    let time = (action==Action::Trash).then(plain_libs::utils::dbtime::now_iso_millis);
+    let time = (action==Action::Trash).then(plain_libs::utils::dbtime::now_iso);
     if !removed.is_empty() {
         tx.execute("DELETE FROM files WHERE id IN (SELECT value FROM json_each(?))",[json_param(&removed)?])?;
     }

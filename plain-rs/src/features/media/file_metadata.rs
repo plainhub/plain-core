@@ -1,3 +1,4 @@
+use plain_libs::utils::dbtime::iso_from_system_time as row_timestamp;
 use crate::features::enums::DataType;
 use crate::infrastructure::db::MediaFileMetadata;
 use crate::infrastructure::db::MediaFileMetadataAvailability;
@@ -96,14 +97,6 @@ fn file_stem(path: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or(path)
         .to_string()
-}
-
-fn row_timestamp(at: SystemTime) -> String {
-    let millis = at
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or_default();
-    plain_libs::utils::dbtime::iso_from_unix_millis(millis)
 }
 
 fn created_at_of(birth: Option<SystemTime>, modified: SystemTime) -> String {

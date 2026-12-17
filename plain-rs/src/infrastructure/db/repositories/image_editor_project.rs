@@ -66,7 +66,7 @@ pub fn save(
     canvas_width: i32,
     canvas_height: i32,
 ) -> plain_libs::rusqlite::Result<ImageEditorProjectRow> {
-    let now = plain_libs::utils::dbtime::now_iso_millis();
+    let now = plain_libs::utils::dbtime::now_iso();
     db.with_conn(|conn| {
         conn.execute(
             "INSERT INTO image_editor_projects

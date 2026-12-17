@@ -118,7 +118,7 @@ async fn tick(state: &CoreRuntime) -> Result<Duration> {
         state.feeds.cancel_automatic();
         return Ok(Duration::from_secs(RETRY_SECONDS as u64));
     }
-    let now = plain_libs::chrono::Utc::now().timestamp_millis();
+    let now = plain_libs::utils::dbtime::now_millis();
     let (feeds, earliest) = scheduled_feeds(state.db.clone(), &settings, now).await?;
     let permitted = allowed(
         settings.feed_auto_refresh_only_wifi,

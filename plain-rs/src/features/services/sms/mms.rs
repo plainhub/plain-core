@@ -172,7 +172,7 @@ impl Runtime {
     }
     pub fn replay(&self) -> plain_libs::anyhow::Result<()> {
         let _guard = self.outbox.lock().unwrap();
-        let now = plain_libs::chrono::Utc::now().timestamp_millis();
+        let now = plain_libs::utils::dbtime::now_millis();
         let mut terminal: Vec<Value> = self
             .store
             .get()?
@@ -332,7 +332,7 @@ impl Runtime {
             let saved = (|| -> plain_libs::anyhow::Result<()> {
                 let store = self.store.get()?;
                 store.update_json("mms_send_results", |terminal: &mut Vec<Value>| {
-                    terminal.push(json!({"terminalAtMillis":plain_libs::chrono::Utc::now().timestamp_millis(),"result":result}));
+                    terminal.push(json!({"terminalAtMillis":plain_libs::utils::dbtime::now_millis(),"result":result}));
                     if terminal.len() > 500 { terminal.drain(..terminal.len() - 500); }
                     Ok(())
                 })

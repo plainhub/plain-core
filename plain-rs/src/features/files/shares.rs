@@ -74,8 +74,7 @@ impl Service {
     }
     pub fn create(&self, input: Input) -> plain_libs::anyhow::Result<ShareRow> {
         validate_expiry(input.expires_at.as_deref())?;
-        let now = plain_libs::chrono::Utc::now()
-            .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true);
+        let now = plain_libs::utils::dbtime::now_iso();
         let row = ShareRow {
             id: String::new(),
             name: input.name,
@@ -113,8 +112,7 @@ impl Service {
                 input.read_only,
                 input.expires_at.as_deref(),
                 &data,
-                &plain_libs::chrono::Utc::now()
-                    .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)
+                &plain_libs::utils::dbtime::now_iso()
             )?,
             "Share not found"
         );

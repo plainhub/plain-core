@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
 fn uuid_v7_preserves_unix_milliseconds_version_variant_and_time_order() {

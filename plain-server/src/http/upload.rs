@@ -101,7 +101,7 @@ async fn read_info<T: for<'de> Deserialize<'de>>(
             &state.db,
             client,
             plaintext,
-            plain_libs::chrono::Utc::now().timestamp_millis(),
+            plain_libs::utils::dbtime::now_millis(),
         )
         .map_err(|_| plain_libs::anyhow::anyhow!("invalid or replayed upload metadata"))?;
     Ok(plain_libs::serde_json::from_str(payload)?)

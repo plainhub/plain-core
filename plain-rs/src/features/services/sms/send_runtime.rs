@@ -1,8 +1,9 @@
+pub use plain_libs::utils::dbtime::now_millis_or_zero as now;
 use crate::features::sms_sends;
 use crate::infrastructure::events::WsEvent;
 use std::{
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::sync::{Notify, broadcast, watch};
 
@@ -19,13 +20,6 @@ pub struct Report {
     part_count: usize,
     success: bool,
     result_code: i32,
-}
-pub fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .min(u64::MAX as u128) as u64
 }
 impl Runtime {
     pub fn store(&self) -> plain_libs::anyhow::Result<Arc<plain_libs::kv::Db>> {

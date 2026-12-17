@@ -1,5 +1,5 @@
-use crate::local_time::Local;
 use crate::chrono::{DateTime, NaiveDate, NaiveDateTime, Offset, TimeDelta, TimeZone};
+use crate::local_time::Local;
 
 pub fn parse(value: &str) -> Option<i64> {
     parse_in(value, &Local)
@@ -34,21 +34,25 @@ pub fn parse_in<T: TimeZone>(value: &str, zone: &T) -> Option<i64> {
     }) {
         return None;
     }
+    let date = NaiveDate::from_ymd_opt(
+        value[..4].parse().ok()?,
+        value[5..7].parse().ok()?,
+        value[8..10].parse().ok()?,
+    )?;
     let local = if date_only {
-        NaiveDate::parse_from_str(value, "%Y-%m-%d")
-            .ok()?
-            .and_hms_opt(0, 0, 0)?
+        date.and_hms_opt(0, 0, 0)?
     } else {
-        let format = if value.len() == 16 {
-            "%Y-%m-%dT%H:%M"
+        let second = if value.len() == 19 {
+            value[17..].parse().ok()?
         } else {
-            "%Y-%m-%dT%H:%M:%S"
+            0
         };
-        NaiveDateTime::parse_from_str(value, format).ok()?
+        date.and_hms_opt(
+            value[11..13].parse().ok()?,
+            value[14..16].parse().ok()?,
+            second,
+        )?
     };
-    if local.and_utc().timestamp_subsec_nanos() != 0 {
-        return None;
-    }
     if let Some(instant) = zone.from_local_datetime(&local).earliest() {
         return Some(instant.timestamp_millis());
     }

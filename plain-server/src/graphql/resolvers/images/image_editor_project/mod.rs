@@ -1,3 +1,4 @@
+use crate::graphql::types::parse_instant;
 pub mod mutation;
 pub mod query;
 
@@ -33,12 +34,6 @@ pub struct ImageEditorProjectInput {
     pub canvas_height: i32,
 }
 
-fn instant(value: &str) -> plain_graphql::Result<Instant> {
-    plain_libs::chrono::DateTime::parse_from_rfc3339(value)
-        .map(|value| Instant(value.with_timezone(&plain_libs::chrono::Utc)))
-        .map_err(|error| plain_graphql::Error::new(format!("invalid stored timestamp: {error}")))
-}
-
 fn to_project(row: store::ImageEditorProjectRow) -> plain_graphql::Result<ImageEditorProject> {
     Ok(ImageEditorProject {
         id: ID(row.id),
@@ -46,8 +41,8 @@ fn to_project(row: store::ImageEditorProjectRow) -> plain_graphql::Result<ImageE
         thumbnail: row.thumbnail,
         canvas_width: row.canvas_width,
         canvas_height: row.canvas_height,
-        created_at: instant(&row.created_at)?,
-        updated_at: instant(&row.updated_at)?,
+        created_at: parse_instant(&row.created_at)?,
+        updated_at: parse_instant(&row.updated_at)?,
     })
 }
 
@@ -59,7 +54,7 @@ pub(crate) fn to_summary(
         thumbnail: row.thumbnail,
         canvas_width: row.canvas_width,
         canvas_height: row.canvas_height,
-        updated_at: instant(&row.updated_at)?,
+        updated_at: parse_instant(&row.updated_at)?,
     })
 }
 

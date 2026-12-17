@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const MAX_AGE: plain_libs::chrono::Duration = plain_libs::chrono::Duration::hours(24);
+pub(crate) const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_DISCOVERED: usize = 512;
 const MAX_SCANNED: usize = 128;
 
@@ -60,7 +60,7 @@ impl Device {
             "Invalid nearby facts"
         );
         ensure!(
-            plain_libs::chrono::DateTime::parse_from_rfc3339(&self.last_seen_at).is_ok(),
+            DateTime::parse_from_rfc3339(&self.last_seen_at).is_ok(),
             "Invalid nearby time"
         );
         Ok(())
@@ -275,12 +275,8 @@ impl Devices {
         if (lan || ble) && s.entries.values().all(|entry| entry.observed.is_none()) {
             let now = Instant::now();
             for d in cached.into_iter().take(MAX_DISCOVERED) {
-                let age = plain_libs::chrono::DateTime::parse_from_rfc3339(&d.last_seen_at)
-                    .map(|t| {
-                        (plain_libs::chrono::Utc::now() - t.with_timezone(&plain_libs::chrono::Utc))
-                            .num_seconds()
-                            .max(0) as u64
-                    })
+                let age = DateTime::parse_from_rfc3339(&d.last_seen_at)
+                    .map(|t| (Utc::now() - t.with_timezone(&Utc)).num_seconds().max(0) as u64)
                     .unwrap_or(61)
                     .min(86400 * 365);
                 let device = Device {
@@ -348,8 +344,8 @@ impl Devices {
                 }
             }
             device.discovery_methods = methods;
-            if plain_libs::chrono::DateTime::parse_from_rfc3339(&old.device.last_seen_at)?
-                > plain_libs::chrono::DateTime::parse_from_rfc3339(&device.last_seen_at)?
+            if DateTime::parse_from_rfc3339(&old.device.last_seen_at)?
+                > DateTime::parse_from_rfc3339(&device.last_seen_at)?
             {
                 device.last_seen_at = old.device.last_seen_at.clone();
             }

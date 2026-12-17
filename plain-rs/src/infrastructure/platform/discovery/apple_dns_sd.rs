@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 type DnsRef = *mut c_void;
 const ADD: u32 = 2;
@@ -187,10 +187,7 @@ impl AppleDnsSdBrowser {
     fn record(&self, event: &str, detail: impl Into<String>) {
         let mut activity = self.state.activity.lock().unwrap();
         activity.push_front(MdnsActivity {
-            time: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
+            time: plain_libs::utils::dbtime::now_millis_or_zero(),
             event: event.to_string(),
             detail: detail.into(),
         });

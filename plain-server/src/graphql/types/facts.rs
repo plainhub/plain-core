@@ -10,6 +10,7 @@ use plain_graphql::{Context, ID};
 use plain_libs::serde_json::Value;
 use plain_rs::infrastructure::host::bridge::Host;
 use plain_rs::infrastructure::types::Instant;
+pub(crate) use plain_rs::infrastructure::types::optional_instant;
 use std::sync::Arc;
 
 /// One host round trip returning a JSON array of facts.
@@ -59,14 +60,7 @@ pub(crate) fn integer(value: &Value, key: &str) -> i64 {
 }
 
 pub(crate) fn instant(value: &Value, key: &str) -> Instant {
-    optional_instant(value, key).unwrap_or(epoch())
-}
-
-pub(crate) fn optional_instant(value: &Value, key: &str) -> Option<Instant> {
-    value[key]
-        .as_str()
-        .and_then(|raw| plain_libs::chrono::DateTime::parse_from_rfc3339(raw).ok())
-        .map(|parsed| Instant(parsed.with_timezone(&plain_libs::chrono::Utc)))
+    optional_instant(value, key).unwrap_or_default()
 }
 
 /// A timestamp read straight out of one of this crate's own tables, where
@@ -74,13 +68,7 @@ pub(crate) fn optional_instant(value: &Value, key: &str) -> Option<Instant> {
 /// Rust writes, so it degrades to the epoch the same way an unreadable
 /// platform fact does instead of failing the whole page.
 pub(crate) fn stored_instant(value: &str) -> Instant {
-    plain_libs::chrono::DateTime::parse_from_rfc3339(value)
-        .map(|parsed| Instant(parsed.with_timezone(&plain_libs::chrono::Utc)))
-        .unwrap_or_else(|_| epoch())
-}
-
-fn epoch() -> Instant {
-    Instant(plain_libs::chrono::DateTime::from_timestamp(0, 0).unwrap_or_default())
+    value.parse().unwrap_or_default()
 }
 
 pub(crate) fn strings(value: &Value, key: &str) -> Vec<String> {

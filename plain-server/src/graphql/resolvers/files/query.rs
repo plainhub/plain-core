@@ -2,10 +2,9 @@ use crate::graphql::resolvers::files::types::{
     AudioFileInfo, DriveType, File, FileInfo, ImageFileInfo, Location, MediaFileInfo, Volume,
     VideoFileInfo,
 };
-use crate::graphql::types::facts::{flag, integer, list, rows, text};
+use crate::graphql::types::facts::{flag, integer, list, optional_instant, rows, text};
 use crate::http::auth::public_gate;
 use plain_graphql::{Context, Object};
-use plain_libs::chrono::{DateTime, Utc};
 use plain_libs::filesystem::SortBy;
 use plain_libs::filesystem::browse::Request;
 use plain_libs::serde_json::{Value, json};
@@ -230,14 +229,7 @@ async fn media_info(
             exposure_time: text(&facts, "exposureTime"),
             focal_length: text(&facts, "focalLength"),
             iso_speed: integer(&facts, "isoSpeed") as i32,
-            taken_at: facts["takenAt"]
-                .as_str()
-                .and_then(|value| plain_libs::chrono::DateTime::parse_from_rfc3339(value).ok())
-                .map(|value| {
-                    plain_rs::infrastructure::types::Instant(
-                        value.with_timezone(&plain_libs::chrono::Utc),
-                    )
-                }),
+            taken_at: optional_instant(&facts, "takenAt"),
             flash: integer(&facts, "flash") as i32,
             f_number: facts["fNumber"].as_f64().unwrap_or(0.0),
             exposure_program: integer(&facts, "exposureProgram") as i32,
@@ -267,14 +259,7 @@ async fn media_info(
             genre: text(&facts, "genre"),
             writer: text(&facts, "writer"),
             composer: text(&facts, "composer"),
-            taken_at: facts["takenAt"]
-                .as_str()
-                .and_then(|value| plain_libs::chrono::DateTime::parse_from_rfc3339(value).ok())
-                .map(|value| {
-                    plain_rs::infrastructure::types::Instant(
-                        value.with_timezone(&plain_libs::chrono::Utc),
-                    )
-                }),
+            taken_at: optional_instant(&facts, "takenAt"),
             location: location(&facts),
         }),
         _ => MediaFileInfo::Audio(AudioFileInfo {
@@ -352,7 +337,7 @@ fn file(item: &Value) -> File {
             .map(|value| plain_graphql::ID::from(value)),
         name: text(item, "name"),
         path: text(item, "path"),
-        created_at: item["createdAt"].as_i64().map(|millis| instant(millis)),
+        created_at: item["createdAt"].as_i64().map(instant),
         updated_at: instant(item["updatedAt"].as_i64().unwrap_or_default()),
         size: Long(item["size"].as_i64().unwrap_or_default()),
         is_dir: flag(item, "isDir"),
@@ -443,11 +428,7 @@ fn volume(item: &Value) -> Volume {
 }
 
 fn instant(millis: i64) -> Instant {
-    Instant(DateTime::<Utc>::from_timestamp_millis(millis).unwrap_or_else(epoch_datetime))
-}
-
-fn epoch_datetime() -> DateTime<Utc> {
-    DateTime::<Utc>::from_timestamp(0, 0).unwrap_or_default()
+    Instant::from_millis(millis).unwrap_or_default()
 }
 
 fn prefs<'a>(ctx: &'a Context<'_>) -> &'a Arc<plain_rs::features::prefs::Prefs> {

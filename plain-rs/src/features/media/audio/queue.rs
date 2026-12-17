@@ -8,7 +8,7 @@ use crate::infrastructure::db::Playlist;
 use crate::infrastructure::db::PlaylistItem;
 use crate::infrastructure::db::QueueItem;
 use crate::infrastructure::error::DomainResult;
-use plain_libs::utils::dbtime::now_iso_millis;
+use plain_libs::utils::dbtime::now_iso;
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioTrack {
@@ -436,7 +436,7 @@ pub fn playlist_by_id(db: &Db, id: &str) -> DomainResult<Option<Playlist>> {
 }
 
 pub fn create_playlist(db: &Db, name: &str) -> DomainResult<Playlist> {
-    let now = now_iso_millis();
+    let now = now_iso();
     let pl = Playlist {
         id: crate::features::record_id::generate(),
         name: name.to_string(),
@@ -452,7 +452,7 @@ pub fn rename_playlist(db: &Db, id: &str, name: &str) -> DomainResult<()> {
         let mut pl = io::playlist_by_id(c, id)?
             .ok_or_else(|| DomainError::Other("playlist not found".into()))?;
         pl.name = name.into();
-        pl.updated_at = now_iso_millis();
+        pl.updated_at = now_iso();
         io::update_playlist(c, &pl)?;
         Ok(())
     })
@@ -478,7 +478,7 @@ pub fn add_playlist_items(db: &Db, playlist_id: &str, items: &[AudioTrack]) -> D
         let existing = io::playlist_items(c, playlist_id)?;
         let next = existing.last().map(|i| i.sort_order + 1).unwrap_or(0);
         let mut paths: HashSet<String> = existing.into_iter().map(|i| i.audio_path).collect();
-        let now = now_iso_millis();
+        let now = now_iso();
         let rows: Vec<_> = io::resolve_tracks(c,items,false)?.into_iter().flatten()
             .filter(|t| paths.insert(t.path.clone())).map(|t| (crate::features::record_id::generate(),t.file_id.unwrap())).collect();
         let added = c.execute("INSERT INTO audio_playlist_items(id,playlist_id,file_id,sort_order,added_at)
@@ -494,7 +494,7 @@ pub fn remove_playlist_item(db: &Db, playlist_id: &str, path: &str) -> DomainRes
     transaction(db, |c, _| {
         io::remove_playlist_item(c, playlist_id, path)?;
         if let Some(mut pl) = io::playlist_by_id(c, playlist_id)? {
-            pl.updated_at = now_iso_millis();
+            pl.updated_at = now_iso();
             io::update_playlist(c, &pl)?;
         }
         Ok(())
@@ -552,7 +552,7 @@ pub fn remove_playlist_query(db: &Db, playlist_id: &str, query: &str) -> DomainR
         if count > 0 {
             c.execute(
                 "UPDATE audio_playlists SET updated_at=?1 WHERE id=?2",
-                plain_libs::rusqlite::params![now_iso_millis(), playlist_id],
+                plain_libs::rusqlite::params![now_iso(), playlist_id],
             )?;
         }
         Ok(count)
@@ -636,7 +636,7 @@ pub fn remove_playlist_items(db: &Db, playlist_id: &str, paths: &[String]) -> Do
         c.execute("DELETE FROM audio_playlist_items WHERE playlist_id=?1 AND file_id IN (SELECT value FROM json_each(?2))",
             plain_libs::rusqlite::params![playlist_id,json_param(&ids)?])?;
         if let Some(mut pl) = io::playlist_by_id(c, playlist_id)? {
-            pl.updated_at = now_iso_millis();
+            pl.updated_at = now_iso();
             io::update_playlist(c, &pl)?;
         }
         Ok(())

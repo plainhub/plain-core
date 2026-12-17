@@ -1,45 +1,28 @@
 mod time_delta;
 pub use time_delta::OutOfRangeError;
 pub use time_delta::TimeDelta;
-pub type Duration = TimeDelta;
-use core::fmt;
 mod datetime;
 pub use datetime::DateTime;
-pub use datetime::{MAX_DATETIME, MIN_DATETIME};
-pub mod format;
-pub use format::{ParseError, ParseResult, SecondsFormat};
+mod format;
+pub use format::{ParseError, ParseResult};
 pub mod naive;
 pub use naive::{Days, NaiveDate, NaiveDateTime, NaiveTime};
-pub use naive::IsoWeek;
 pub mod offset;
 pub use offset::LocalResult;
 pub use offset::MappedLocalTime;
 pub use offset::{FixedOffset, Offset, TimeZone, Utc};
-mod weekday;
-pub use weekday::ParseWeekdayError;
-pub use weekday::Weekday;
+#[derive(PartialEq, Eq, Copy, Clone, Debug, Hash)]
+pub enum Weekday {
+    Mon = 0,
+    Tue = 1,
+    Wed = 2,
+    Thu = 3,
+    Fri = 4,
+    Sat = 5,
+    Sun = 6,
+}
 mod traits;
 pub use traits::{Datelike, Timelike};
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
-pub struct OutOfRange {
-    _private: (),
-}
-impl OutOfRange {
-    const fn new() -> OutOfRange {
-        OutOfRange { _private: () }
-    }
-}
-impl fmt::Display for OutOfRange {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "out of range")
-    }
-}
-impl fmt::Debug for OutOfRange {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "out of range")
-    }
-}
-impl std::error::Error for OutOfRange {}
 macro_rules! try_opt {
     ($ e : expr) => {
         match $e {

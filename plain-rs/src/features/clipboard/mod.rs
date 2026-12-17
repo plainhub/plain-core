@@ -43,7 +43,7 @@ fn record_item(
         source: source.into(),
         label: label.into(),
         sensitive,
-        created_at: plain_libs::chrono::Utc::now().to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true),
+        created_at: plain_libs::utils::dbtime::now_iso(),
     };
     db.clipboard_record(&row, distinguish_metadata).map_err(DomainError::from)
 }

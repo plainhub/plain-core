@@ -164,7 +164,7 @@ fn query_filter(
                         .earliest()
                         .unwrap()
                         .with_timezone(&plain_libs::chrono::Utc)
-                        .to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true),
+                        .to_rfc3339_millis(),
                 ));
             }
             "created_at"

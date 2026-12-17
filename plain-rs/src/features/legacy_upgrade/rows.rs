@@ -265,7 +265,7 @@ fn import_other_tables(source: &Connection, target: &Connection) -> Result<()> {
         target.execute(
             "INSERT INTO archived_sms_conversations(conversation_id,archived_at) VALUES (?1,?2) \
              ON CONFLICT(conversation_id) DO UPDATE SET archived_at=max(archived_at,excluded.archived_at)",
-            params![row.get::<_, SqlValue>("conversation_id")?, archived.to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true)],
+            params![row.get::<_, SqlValue>("conversation_id")?, archived.to_rfc3339_millis()],
         )?;
         Ok(())
     })?;

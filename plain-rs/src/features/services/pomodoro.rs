@@ -226,7 +226,7 @@ impl Service {
                 let seconds = duration.unwrap_or(r.remaining(now));
                 plain_libs::anyhow::ensure!((1..=86400).contains(&seconds), "invalid duration");
                 r.remaining = seconds;
-                r.deadline = Some(now + plain_libs::chrono::Duration::seconds(seconds as i64));
+                r.deadline = Some(now + std::time::Duration::from_secs(seconds as u64));
                 r.paused = false;
             }
             "pause" => {
@@ -246,7 +246,7 @@ impl Service {
                 plain_libs::anyhow::ensure!((0..=r.total).contains(&seconds), "invalid duration");
                 r.remaining = seconds;
                 if r.deadline.is_some() {
-                    r.deadline = Some(now + plain_libs::chrono::Duration::seconds(seconds as i64));
+                    r.deadline = Some(now + std::time::Duration::from_secs(seconds as u64));
                 }
             }
             _ => plain_libs::anyhow::bail!("unknown pomodoro action"),
@@ -288,7 +288,7 @@ impl Service {
                 "SELECT id FROM pomodoro_items WHERE date=?1",
                 [&r.calendar_date], |row| row.get(0),
             ).optional()?;
-            let timestamp = now.to_rfc3339_opts(plain_libs::chrono::SecondsFormat::Millis, true);
+            let timestamp = now.to_rfc3339_millis();
             if let Some(id) = existing {
                 tx.execute(
                     "UPDATE pomodoro_items SET completed_count=completed_count+?1,total_work_secs=total_work_secs+?2,total_break_secs=total_break_secs+?3,updated_at=?4 WHERE id=?5",
