@@ -233,9 +233,16 @@ pub(crate) async fn call(
 #[path = "../../../tests/plain-server/unit/http/graphql.rs"]
 mod tests;
 
+#[derive(Clone)]
+pub(crate) struct UsbIdentity {
+    pub client_id: String,
+    pub route: plain_rs::infrastructure::transport::usb::Route,
+}
+
 pub(crate) async fn peer(
     State(state): State<ServerState>,
     headers: HeaderMap,
+    usb: Option<plain_libs::axum::Extension<UsbIdentity>>,
     body: Bytes,
 ) -> Response {
     let id = headers
@@ -246,7 +253,8 @@ pub(crate) async fn peer(
         .get("c-cid")
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    let (status, body) = crate::graphql::schemas::peer::execute(&state, id, cid, &body).await;
+    let direct_usb = usb.as_ref().filter(|peer| cid.is_empty() && peer.client_id == id).map(|peer| &peer.route);
+    let (status, body) = crate::graphql::schemas::peer::execute(&state, id, cid, &body, direct_usb).await;
     (
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         [("content-type", "application/octet-stream")],

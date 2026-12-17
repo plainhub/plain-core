@@ -9,3 +9,6 @@ pub mod contract;
 pub mod router;
 
 pub mod lan;
+
+#[cfg(feature = "runtime")]
+pub mod usb;

@@ -184,6 +184,31 @@ async fn send_checked_with_attempt<'a>(
     };
     let mut budget =
         lanes.map(|_| crate::infrastructure::transport::contract::CHAT_DELIVERY_TIMEOUT);
+    let direct = dispatch.channel_id.is_empty();
+    if let Some(route) = state.usb_routes.candidate(peer, direct) {
+        validate()?;
+        crate::features::services::peers::peer_address::current_identity(&state.db, &peer.id, peer)
+            .map_err(|e| e.to_string())?;
+        let request = body()?;
+        let response = tokio::select! {
+            _ = stop.changed() => return Err("Core stopped".into()),
+            result = spend(&mut budget, super::peer_usb::send(&route, dispatch, &request)) => result?,
+        };
+        match response {
+            Ok(response) => {
+                validate()?;
+                let verified = crate::features::services::peers::peer_address::current_identity(
+                    &state.db, &peer.id, peer,
+                ).map_err(|e| e.to_string())?;
+                if direct {
+                    route.verify(verified);
+                }
+                return Ok(response);
+            }
+            Err(super::peer_lan::Failure::Fatal(error)) => return Err(error),
+            Err(super::peer_lan::Failure::Unavailable(_)) => {}
+        }
+    }
     let host = &state.host;
     let router = &state.transport;
     let mut available = vec![TransportType::Lan];

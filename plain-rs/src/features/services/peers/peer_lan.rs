@@ -70,8 +70,17 @@ pub async fn send(
     let bytes = limited(response, 4 * 1024 * 1024)
         .await
         .map_err(|e| Failure::Fatal(e.to_string()))?;
+    authenticated_response(status, &bytes, context, &response_key)
+}
+
+pub(super) fn authenticated_response(
+    status: plain_libs::http::StatusCode,
+    bytes: &[u8],
+    context: crate::infrastructure::transport::http_response::Context,
+    response_key: &[u8],
+) -> Result<Value, Failure> {
     let plain = context
-        .decrypt(&response_key, &bytes)
+        .decrypt(response_key, bytes)
         .ok_or_else(|| Failure::Fatal("Failed to authenticate peer response".into()))?;
     if !status.is_success() {
         return Ok(json!({"data":null,"errors":[{"message":format!("Peer HTTP {status}")}]}));

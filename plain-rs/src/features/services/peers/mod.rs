@@ -2,6 +2,7 @@ pub mod peer_download;
 pub mod peer_http;
 
 pub mod peer_lan;
+mod peer_usb;
 
 pub mod peer_sdk;
 

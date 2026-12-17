@@ -407,9 +407,9 @@ async fn signed_channel_notifications_apply_once_and_enforce_route_and_recipient
                 assert!(plain_libs::serde_json::from_slice::<Value>(&plaintext).unwrap()["signature"].as_str().is_some_and(|signature| !signature.is_empty()));
                 assert_eq!(body.len(), 24 + plaintext.len() + 16);
             }
-            let (status, response) = execute(state, "owner", context, &body).await;
+            let (status, response) = execute(state, "owner", context, &body, None).await;
             assert_eq!(status, 200);
-            assert_eq!(execute(state, "owner", context, &body).await.0, 400);
+            assert_eq!(execute(state, "owner", context, &body, None).await.0, 400);
             let data = http_response::Context::new(&body)
                 .decrypt(&key, &response)
                 .unwrap();
@@ -486,7 +486,7 @@ async fn signed_channel_notifications_apply_once_and_enforce_route_and_recipient
             assert_eq!(payload["variables"]["id"], id);
             assert!(payload.get("messageId").is_none());
             assert!(!payload["signature"].as_str().unwrap().is_empty());
-            let (status, response) = execute(state, "new-peer", "channel", &body).await;
+            let (status, response) = execute(state, "new-peer", "channel", &body, None).await;
             assert_eq!(status, 200);
             let data = http_response::Context::new(&body).decrypt(&key, &response).unwrap();
             plain_libs::serde_json::from_slice::<Value>(&data).unwrap()
@@ -587,13 +587,13 @@ async fn delivery_retries_after_lost_ack_and_restart_only_store_one_message() {
         let mut request: Value = plain_libs::serde_json::from_str(&make_request(message_id)).unwrap();
         request["variables"].as_object_mut().unwrap().remove("id");
         let (missing, missing_key) = test_seal_peer_request(&dispatch(channel_id, key), &request.to_string());
-        let (status, response) = execute(&state, "sender", channel_id, &missing).await;
+        let (status, response) = execute(&state, "sender", channel_id, &missing, None).await;
         assert_eq!(status, 200);
         let data = http_response::Context::new(&missing).decrypt(&missing_key, &response).unwrap();
         let result: Value = plain_libs::serde_json::from_slice(&data).unwrap();
         assert!(result["errors"][0]["message"].as_str().unwrap().contains("\"ID\""), "{result}");
         let (first, key) = test_seal_peer_request(&dispatch(channel_id, key), &make_request(message_id));
-        let (status, _lost_ack) = execute(&state, "sender", channel_id, &first).await;
+        let (status, _lost_ack) = execute(&state, "sender", channel_id, &first, None).await;
         assert_eq!(status, 200);
         first_attempts.push((channel_id.to_owned(), first, key));
     }
@@ -613,7 +613,7 @@ async fn delivery_retries_after_lost_ack_and_restart_only_store_one_message() {
             let message_id = message_id.clone();
             tokio::spawn(async move {
                 let (channel_id, body, key) = attempt;
-                let (status, response) = execute(&state, "sender", &channel_id, &body).await;
+                let (status, response) = execute(&state, "sender", &channel_id, &body, None).await;
                 assert_eq!(status, 200);
                 let response = http_response::Context::new(&body).decrypt(&key, &response).unwrap();
                 let result: Value = plain_libs::serde_json::from_slice(&response).unwrap();
@@ -621,7 +621,7 @@ async fn delivery_retries_after_lost_ack_and_restart_only_store_one_message() {
                 assert_eq!(result["data"]["createChatItem"]["id"], message_id);
             })
         };
-        assert_eq!(execute(&state, "sender", channel_id, &first.1).await.0, 400);
+        assert_eq!(execute(&state, "sender", channel_id, &first.1, None).await.0, 400);
         assert_duplicate((channel_id.to_owned(), retry, response_key)).await.unwrap();
     }
     let current: std::collections::HashSet<_> = state.db.get_all_chats().into_iter().map(|chat| chat.id).collect();

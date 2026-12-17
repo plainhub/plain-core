@@ -30,6 +30,7 @@ pub(crate) async fn execute(
     client_id: &str,
     channel_id: &str,
     body: &[u8],
+    direct_usb: Option<&plain_rs::infrastructure::transport::usb::Route>,
 ) -> (u16, Vec<u8>) {
     use plain_rs::infrastructure::transport::auth;
     let result = auth::authenticate(&state.db, &state.prefs, client_id, channel_id, body);
@@ -37,6 +38,9 @@ pub(crate) async fn execute(
         Ok(authenticated) => authenticated,
         Err(error) => return (error.http_status(), vec![]),
     };
+    if let Some(route) = direct_usb {
+        route.verify(authenticated.peer.clone());
+    }
     let request = match plain_libs::serde_json::from_str::<plain_graphql::Request>(
         &authenticated.graphql_json,
     ) {

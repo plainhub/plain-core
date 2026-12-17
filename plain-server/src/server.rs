@@ -61,6 +61,15 @@ impl ContentServer {
         crate::http::accessory::Accessory::new(self.state.clone())
     }
 
+    #[cfg(feature = "http_transport")]
+    pub async fn connect_usb_host(
+        &self,
+        io: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+        stop: watch::Receiver<bool>,
+    ) -> std::io::Result<crate::http::accessory::UsbPeer> {
+        self.usb_accessory().connect_host(io, stop).await
+    }
+
     pub fn runtime(&self) -> &plain_rs::runtime::Runtime {
         &self.state.core
     }

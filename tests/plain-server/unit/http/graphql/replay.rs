@@ -298,7 +298,7 @@ async fn distinct_keys_reject_cross_route_frames_and_signed_envelopes_require_pe
                 .as_u16(),
                 1 => execute_guest(&state, &share.id, frame).await.0,
                 _ => {
-                    crate::graphql::schemas::peer::execute(&state, &peer.id, "", frame)
+                    crate::graphql::schemas::peer::execute(&state, &peer.id, "", frame, None)
                         .await
                         .0
                 }
@@ -317,7 +317,7 @@ async fn distinct_keys_reject_cross_route_frames_and_signed_envelopes_require_pe
                 .as_u16(),
             1 => execute_guest(&state, &share.id, &old).await.0,
             _ => {
-                crate::graphql::schemas::peer::execute(&state, &peer.id, "", &old)
+                crate::graphql::schemas::peer::execute(&state, &peer.id, "", &old, None)
                     .await
                     .0
             }
@@ -341,7 +341,7 @@ async fn distinct_keys_reject_cross_route_frames_and_signed_envelopes_require_pe
                 .as_u16(),
             1 => execute_guest(&state, &share.id, &frame).await.0,
             _ => {
-                crate::graphql::schemas::peer::execute(&state, &peer.id, "", &frame)
+                crate::graphql::schemas::peer::execute(&state, &peer.id, "", &frame, None)
                     .await
                     .0
             }
@@ -361,7 +361,7 @@ async fn distinct_keys_reject_cross_route_frames_and_signed_envelopes_require_pe
                 .as_u16(),
             1 => execute_guest(&state, &share.id, &old).await.0,
             _ => {
-                crate::graphql::schemas::peer::execute(&state, &peer.id, "", &old)
+                crate::graphql::schemas::peer::execute(&state, &peer.id, "", &old, None)
                     .await
                     .0
             }
@@ -380,7 +380,7 @@ async fn distinct_keys_reject_cross_route_frames_and_signed_envelopes_require_pe
     );
     for (index, (status, response)) in [
         execute_guest(&state, &share.id, &frames[1]).await,
-        crate::graphql::schemas::peer::execute(&state, &peer.id, "", &frames[2]).await,
+        crate::graphql::schemas::peer::execute(&state, &peer.id, "", &frames[2], None).await,
     ]
     .into_iter()
     .enumerate()
@@ -409,7 +409,7 @@ async fn distinct_keys_reject_cross_route_frames_and_signed_envelopes_require_pe
     );
     assert_eq!(execute_guest(&state, &share.id, &frames[1]).await.0, 400);
     assert_eq!(
-        crate::graphql::schemas::peer::execute(&state, &peer.id, "", &frames[2])
+        crate::graphql::schemas::peer::execute(&state, &peer.id, "", &frames[2], None)
             .await
             .0,
         400
