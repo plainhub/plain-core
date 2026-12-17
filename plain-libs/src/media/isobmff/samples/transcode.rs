@@ -75,14 +75,9 @@ fn video_timing(track: &VideoTrack, source: &[u8], out: &mut Vec<u8>) -> Option<
         }
     }
     if let Some(ctts) = child(source, b"ctts") {
-        let version = u32_at(ctts, 0)?;
-        if !matches!(version, 0 | 0x01000000)
-            || ctts.len() != 8 + 8 * usize::try_from(u32_at(ctts, 4)?).ok()?
-        {
-            return None;
-        }
+        let (version, rows) = super::tables::versioned_table(ctts, 8)?;
         let mut rest = pts.as_mut_slice();
-        for row in ctts[8..].chunks_exact(8) {
+        for row in rows.chunks_exact(8) {
             let (group, next) = rest.split_at_mut_checked(u32_at(row, 0)? as usize)?;
             let v = u32_at(row, 4)?;
             let offset = if version == 0 {

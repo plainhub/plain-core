@@ -47,6 +47,82 @@ fn converts_hevc_to_playable_avc_preserving_frame_count_and_duration() {
 }
 
 #[test]
+fn mobile_hevc_with_two_byte_nal_lengths_matches_browser_output() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plain-rs/testdata/video-h265.mp4");
+    let mut bytes = std::fs::read(&input).unwrap();
+    let find = |kind| bytes.windows(4).position(|b| b == kind).unwrap();
+    let config = find(b"hvcC") + 4;
+    let sizes = find(b"stsz") + 16;
+    let mut src = find(b"mdat") + 4;
+    let mut dst = src;
+    bytes[config + 21] = (bytes[config + 21] & !3) | 1;
+    for i in 0..36 {
+        let offset = sizes + i * 4;
+        let size = u32_at(&bytes, offset).unwrap();
+        assert_eq!(u32_at(&bytes, src), Some(size - 4));
+        assert!(u16::try_from(size - 4).is_ok());
+        bytes[offset..offset + 4].copy_from_slice(&(size - 2).to_be_bytes());
+        bytes.copy_within(src + 2..src + size as usize, dst);
+        src += size as usize;
+        dst += size as usize - 2;
+    }
+    bytes[dst..].fill(0);
+    let mobile = dir.path().join("mobile.mp4");
+    let browser = dir.path().join("browser.mp4");
+    let mut source = crate::temporary::tempfile_in(dir.path()).unwrap();
+    source.write_all(&bytes).unwrap();
+    assert!(
+        convert_3gp(
+            source,
+            &mut File::create(&mobile).unwrap(),
+            dir.path(),
+            &false.into()
+        )
+        .unwrap()
+    );
+    File::create(&browser).unwrap();
+    assert!(transcode_browser_video(&input, &browser, &false.into()).unwrap());
+    assert!(std::fs::read(mobile).unwrap() == std::fs::read(browser).unwrap());
+}
+
+#[test]
+fn browser_preserves_signed_composition_offsets_and_rejects_overflowing_counts() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let input = dir.path().join("signed.mp4");
+    let output = dir.path().join("output.mp4");
+    let mut bytes = Vec::new();
+    fixture("video-h265.mp4").read_to_end(&mut bytes).unwrap();
+    let ctts = bytes.windows(4).position(|b| b == b"ctts").unwrap();
+    let count = u32_at(&bytes, ctts + 8).unwrap();
+    bytes[ctts + 4] = 1;
+    for i in 0..count as usize {
+        let offset = ctts + 16 + 8 * i;
+        let shifted = u32_at(&bytes, offset).unwrap() as i32 - 3072;
+        bytes[offset..offset + 4].copy_from_slice(&shifted.to_be_bytes());
+    }
+    std::fs::write(&input, &bytes).unwrap();
+    File::create(&output).unwrap();
+    assert!(transcode_browser_video(&input, &output, &false.into()).unwrap());
+    let metadata = movie(&mut File::open(&output).unwrap()).unwrap();
+    let mdia = child(child(&metadata, b"trak").unwrap(), b"mdia").unwrap();
+    let stbl = child(child(mdia, b"minf").unwrap(), b"stbl").unwrap();
+    let offsets = child(stbl, b"ctts").unwrap();
+    assert_eq!(u32_at(offsets, 0), Some(1 << 24));
+    assert_eq!(u32_at(offsets, 4), Some(1));
+    assert_eq!(u32_at(offsets, 8), Some(36));
+    assert_eq!(u32_at(offsets, 12), Some((-1024i32) as u32));
+
+    // An extra 2^29 eight-byte entries wrap the byte count on 32-bit targets.
+    bytes[ctts + 8..ctts + 12].copy_from_slice(&(count + (1 << 29)).to_be_bytes());
+    std::fs::write(&input, &bytes).unwrap();
+    File::create(&output).unwrap();
+    let err = transcode_browser_video(&input, &output, &false.into()).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(output.metadata().unwrap().len(), 0);
+}
+
+#[test]
 fn cancellation_and_invalid_input_never_write_output() {
     let dir = crate::temporary::tempdir().unwrap();
     let input = dir.path().join("invalid.mp4");
@@ -158,6 +234,45 @@ fn converts_3gp_video_and_speech_with_matching_start_and_duration() {
                 .iter()
                 .all(|p| !p.is_empty() && p.len() <= 768 && p[0] >> 1 == 0)
         );
+    }
+}
+
+#[test]
+fn grouped_amr_samples_preserve_aac_packets() {
+    let dir = crate::temporary::tempdir().unwrap();
+    for (name, frame_size, ticks) in [
+        ("h263-amr-nb.3gp", 13u32, 160u32),
+        ("mp4v-amr-wb.3gp", 18, 320),
+    ] {
+        let mut bytes = Vec::new();
+        fixture(name).read_to_end(&mut bytes).unwrap();
+        let find = |kind| bytes.windows(4).rposition(|b| b == kind).unwrap();
+        let damr = find(b"damr");
+        let stts = find(b"stts");
+        let stsc = find(b"stsc");
+        let stsz = find(b"stsz");
+        bytes[damr + 12] = 5;
+        // Replace twenty speech frames with four fixed-size samples, leaving the payload intact.
+        for (offset, value) in [
+            (stts + 12, 4),
+            (stts + 16, ticks * 5),
+            (stsc + 16, 4),
+            (stsz - 4, 20),
+            (stsz + 8, frame_size * 5),
+            (stsz + 12, 4),
+            (stsz + 16, 20 * 4),
+        ] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+        }
+        bytes[stsz + 20..stsz + 24].copy_from_slice(b"free");
+        let mut grouped = crate::temporary::tempfile_in(dir.path()).unwrap();
+        grouped.write_all(&bytes).unwrap();
+        let packets = |input| {
+            let mut output = crate::temporary::tempfile_in(dir.path()).unwrap();
+            assert!(convert_3gp(input, &mut output, dir.path(), &false.into()).unwrap());
+            audio_packets(&mut output)
+        };
+        assert_eq!(packets(grouped), packets(fixture(name)));
     }
 }
 

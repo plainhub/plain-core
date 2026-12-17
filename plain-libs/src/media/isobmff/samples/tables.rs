@@ -1,12 +1,19 @@
 use super::super::{child, u32_at, u64_at};
 
 pub(super) fn table(data: &[u8], stride: usize) -> Option<&[u8]> {
-    if u32_at(data, 0)? != 0 {
-        return None;
-    }
+    let (version, bytes) = versioned_table(data, stride)?;
+    (version == 0).then_some(bytes)
+}
+
+pub(super) fn versioned_table(data: &[u8], stride: usize) -> Option<(u8, &[u8])> {
+    let version = match u32_at(data, 0)? {
+        0 => 0,
+        0x01000000 => 1,
+        _ => return None,
+    };
     let count = usize::try_from(u32_at(data, 4)?).ok()?;
     let bytes = data.get(8..)?;
-    (count.checked_mul(stride)? == bytes.len()).then_some(bytes)
+    (count.checked_mul(stride)? == bytes.len()).then_some((version, bytes))
 }
 
 use super::sizes::Sizes;
