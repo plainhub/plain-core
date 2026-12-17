@@ -26,3 +26,20 @@ fn transition_search_skips_only_transitions_strictly_before_wall_time() {
         MappedLocalTime::Ambiguous(standard, daylight)
     );
 }
+
+#[test]
+fn posix_rules_distinguish_leap_days_and_last_weekdays() {
+    for (tz, transition) in [
+        ("STD0DST,J60/0,J300/0", "2000-03-01T00:00:00Z"),
+        ("STD0DST,59/0,300/0", "2000-02-29T00:00:00Z"),
+        ("STD0DST,59/0,300/0", "1900-03-01T00:00:00Z"),
+        ("STD0DST,M2.5.0/0,M10.5.0/0", "1969-02-23T00:00:00Z"),
+    ] {
+        let rule = TransitionRule::from_tz_string(tz.as_bytes(), false).unwrap();
+        let ts = DateTime::parse_from_rfc3339(transition)
+            .unwrap()
+            .timestamp();
+        assert_eq!(rule.find_local_time_type(ts - 1).unwrap().offset(), 0);
+        assert_eq!(rule.find_local_time_type(ts).unwrap().offset(), 3600);
+    }
+}

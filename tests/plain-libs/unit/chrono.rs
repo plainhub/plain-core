@@ -29,8 +29,16 @@ fn calendar_and_parse_boundaries_remain_checked() {
         assert!(DateTime::parse_from_rfc3339(input).is_err(), "{input}");
     }
     assert!(DateTime::<Utc>::from_timestamp(i64::MAX, 0).is_none());
-    assert!(NaiveDate::MAX.checked_add_days(Days::new(1)).is_none());
-    assert!(NaiveDate::MIN.checked_sub_days(Days::new(1)).is_none());
+    assert!(
+        NaiveDate::MAX
+            .checked_add_signed(TimeDelta::try_days(1).unwrap())
+            .is_none()
+    );
+    assert!(
+        NaiveDate::MIN
+            .checked_sub_signed(TimeDelta::try_days(1).unwrap())
+            .is_none()
+    );
 }
 
 #[test]
@@ -52,10 +60,7 @@ fn timestamp_layouts_keep_distinct_separators_offsets_and_precision() {
     assert!(DateTime::parse_video("20240229T010203Zjunk").is_err());
     let leap = DateTime::parse_video("20161231T235960.1234567891Z").unwrap();
     assert_eq!(leap.to_rfc3339(), "2016-12-31T23:59:60.123456789+00:00");
-    assert_eq!(
-        leap.to_rfc3339_millis(),
-        "2016-12-31T23:59:60.123Z"
-    );
+    assert_eq!(leap.to_rfc3339_millis(), "2016-12-31T23:59:60.123Z");
 }
 
 #[test]
@@ -71,4 +76,33 @@ fn relaxed_serde_dates_do_not_weaken_strict_rfc3339_parsing() {
     ] {
         assert!(invalid.parse::<DateTime<Utc>>().is_err());
     }
+}
+
+#[test]
+fn calendar_roundtrips_an_entire_gregorian_cycle_starting_in_year_zero() {
+    let mut day = -719_528;
+    for year in 0..400 {
+        let feb = if year % 4 == 0 && (year % 100 != 0 || year == 0) {
+            29
+        } else {
+            28
+        };
+        for (index, length) in [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            .into_iter()
+            .enumerate()
+        {
+            for date in 1..=length {
+                let value = DateTime::from_timestamp(day * 86_400, 0).unwrap();
+                assert_eq!(
+                    (value.year(), value.month(), value.day()),
+                    (year, index as u32 + 1, date)
+                );
+                let expected = NaiveDate::from_ymd_opt(year, index as u32 + 1, date).unwrap();
+                assert_eq!(value.date_naive(), expected);
+                day += 1;
+            }
+        }
+    }
+    assert_eq!(NaiveDate::MIN.to_string(), "-262143-01-01");
+    assert_eq!(NaiveDate::MAX.to_string(), "+262142-12-31");
 }

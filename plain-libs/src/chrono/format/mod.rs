@@ -3,7 +3,7 @@ mod formatting;
 mod parse;
 pub(crate) mod scan;
 pub use formatting::SecondsFormat;
-pub(crate) use formatting::{write_hundreds, write_rfc3339, write_time};
+pub(crate) use formatting::{write_rfc3339, write_time};
 pub(crate) use parse::parse_rfc3339;
 #[derive(Debug, Clone, PartialEq, Eq, Copy, Hash)]
 pub struct ParseError(ParseErrorKind);

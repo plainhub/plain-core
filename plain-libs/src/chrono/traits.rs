@@ -3,7 +3,6 @@ pub trait Datelike: Sized {
     fn year(&self) -> i32;
     fn month(&self) -> u32;
     fn day(&self) -> u32;
-    fn ordinal(&self) -> u32;
     fn weekday(&self) -> Weekday;
 }
 pub trait Timelike: Sized {

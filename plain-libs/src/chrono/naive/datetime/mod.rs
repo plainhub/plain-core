@@ -1,4 +1,4 @@
-use crate::chrono::naive::{Days, NaiveDate, NaiveTime};
+use crate::chrono::naive::{NaiveDate, NaiveTime};
 use crate::chrono::offset::Utc;
 use crate::chrono::{
     DateTime, Datelike, FixedOffset, MappedLocalTime, TimeDelta, TimeZone, Timelike, Weekday,
@@ -70,20 +70,6 @@ impl NaiveDateTime {
         Some(NaiveDateTime { date, time })
     }
     #[must_use]
-    pub const fn checked_add_days(self, days: Days) -> Option<Self> {
-        Some(Self {
-            date: try_opt!(self.date.checked_add_days(days)),
-            ..self
-        })
-    }
-    #[must_use]
-    pub const fn checked_sub_days(self, days: Days) -> Option<Self> {
-        Some(Self {
-            date: try_opt!(self.date.checked_sub_days(days)),
-            ..self
-        })
-    }
-    #[must_use]
     pub const fn signed_duration_since(self, rhs: NaiveDateTime) -> TimeDelta {
         expect(
             self.date
@@ -122,10 +108,6 @@ impl Datelike for NaiveDateTime {
     #[inline]
     fn day(&self) -> u32 {
         self.date.day()
-    }
-    #[inline]
-    fn ordinal(&self) -> u32 {
-        self.date.ordinal()
     }
     #[inline]
     fn weekday(&self) -> Weekday {

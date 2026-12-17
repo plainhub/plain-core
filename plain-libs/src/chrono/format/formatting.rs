@@ -22,18 +22,7 @@ pub(crate) fn write_rfc3339(
     }
     let minutes = (seconds.unsigned_abs() + 30) / 60;
     w.write_char(if seconds < 0 { '-' } else { '+' })?;
-    write_hundreds(w, (minutes / 60) as u8)?;
-    w.write_char(':')?;
-    write_hundreds(w, (minutes % 60) as u8)
-}
-pub(crate) fn write_hundreds(w: &mut (impl Write + ?Sized), n: u8) -> fmt::Result {
-    if n >= 100 {
-        return Err(fmt::Error);
-    }
-    let tens = b'0' + n / 10;
-    let ones = b'0' + n % 10;
-    w.write_char(tens as char)?;
-    w.write_char(ones as char)
+    write!(w, "{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 pub(crate) fn write_time(
@@ -47,11 +36,7 @@ pub(crate) fn write_time(
         sec += 1;
         nano -= 1_000_000_000;
     }
-    write_hundreds(w, hour as u8)?;
-    w.write_char(':')?;
-    write_hundreds(w, min as u8)?;
-    w.write_char(':')?;
-    write_hundreds(w, sec as u8)?;
+    write!(w, "{hour:02}:{min:02}:{sec:02}")?;
     match secform {
         SecondsFormat::Secs => Ok(()),
         SecondsFormat::Millis => write!(w, ".{:03}", nano / 1_000_000),

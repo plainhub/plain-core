@@ -83,12 +83,6 @@ pub trait TimeZone: Sized + Clone {
             None => MappedLocalTime::None,
         }
     }
-    fn timestamp_opt(&self, secs: i64, nsecs: u32) -> MappedLocalTime<DateTime<Self>> {
-        match DateTime::from_timestamp(secs, nsecs) {
-            Some(dt) => MappedLocalTime::Single(self.from_utc_datetime(&dt.naive_utc())),
-            None => MappedLocalTime::None,
-        }
-    }
     fn from_offset(offset: &Self::Offset) -> Self;
     fn offset_from_local_datetime(&self, local: &NaiveDateTime) -> MappedLocalTime<Self::Offset>;
     fn from_local_datetime(&self, local: &NaiveDateTime) -> MappedLocalTime<DateTime<Self>> {

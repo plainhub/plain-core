@@ -1166,7 +1166,6 @@ dependencies = [
  "heic-rs",
  "hkdf 0.12.4",
  "hmac 0.13.0",
- "js-sys",
  "libc",
  "libsqlite3-sys",
  "log",

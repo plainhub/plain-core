@@ -1,10 +1,8 @@
 use super::parser::Cursor;
 use super::timezone::{LocalTimeType, SECONDS_PER_WEEK};
-use super::{
-    CUMUL_DAY_IN_MONTHS_NORMAL_YEAR, DAY_IN_MONTHS_NORMAL_YEAR, DAYS_PER_WEEK, Error,
-    SECONDS_PER_DAY,
-};
+use super::{CUMUL_DAY_IN_MONTHS_NORMAL_YEAR, DAYS_PER_WEEK, Error, SECONDS_PER_DAY};
 use crate::chrono::{Datelike, NaiveDateTime};
+use crate::utils::dbtime::{civil_date, days_in_month, unix_days};
 use std::cmp::Ordering;
 
 /// Transition rule
@@ -162,10 +160,8 @@ impl AlternateTime {
         let dst_start_time_in_utc = self.dst_start_time as i64 - self.std.ut_offset as i64;
         let dst_end_time_in_utc = self.dst_end_time as i64 - self.dst.ut_offset as i64;
 
-        let current_year = match UtcDateTime::from_timespec(unix_time) {
-            Ok(dt) => dt.year,
-            Err(error) => return Err(error),
-        };
+        let current_year = i32::try_from(civil_date(unix_time.div_euclid(SECONDS_PER_DAY)).0)
+            .map_err(|_| Error::OutOfRange("i64 is out of range for i32"))?;
 
         // Check if the current year is valid for the following computations
         if !(i32::MIN + 2..=i32::MAX - 2).contains(&current_year) {
@@ -256,16 +252,12 @@ impl AlternateTime {
 
         let dst_start_transition_start =
             self.dst_start.unix_time(current_year, 0) + i64::from(self.dst_start_time);
-        let dst_start_transition_end = self.dst_start.unix_time(current_year, 0)
-            + i64::from(self.dst_start_time)
-            + i64::from(self.dst.ut_offset)
+        let dst_start_transition_end = dst_start_transition_start + i64::from(self.dst.ut_offset)
             - i64::from(self.std.ut_offset);
 
         let dst_end_transition_start =
             self.dst_end.unix_time(current_year, 0) + i64::from(self.dst_end_time);
-        let dst_end_transition_end = self.dst_end.unix_time(current_year, 0)
-            + i64::from(self.dst_end_time)
-            + i64::from(self.std.ut_offset)
+        let dst_end_transition_end = dst_end_transition_start + i64::from(self.std.ut_offset)
             - i64::from(self.dst.ut_offset);
 
         match self.std.ut_offset.cmp(&self.dst.ut_offset) {
@@ -289,7 +281,9 @@ impl AlternateTime {
                     } else if local_time >= dst_end_transition_end
                         && local_time <= dst_end_transition_start
                     {
-                        Ok(crate::chrono::MappedLocalTime::Ambiguous(self.std, self.dst))
+                        Ok(crate::chrono::MappedLocalTime::Ambiguous(
+                            self.std, self.dst,
+                        ))
                     } else {
                         Ok(crate::chrono::MappedLocalTime::Single(self.std))
                     }
@@ -301,7 +295,9 @@ impl AlternateTime {
                     } else if local_time >= dst_end_transition_end
                         && local_time <= dst_end_transition_start
                     {
-                        Ok(crate::chrono::MappedLocalTime::Ambiguous(self.std, self.dst))
+                        Ok(crate::chrono::MappedLocalTime::Ambiguous(
+                            self.std, self.dst,
+                        ))
                     } else if local_time > dst_end_transition_end
                         && local_time < dst_start_transition_start
                     {
@@ -326,7 +322,9 @@ impl AlternateTime {
                     } else if local_time >= dst_start_transition_end
                         && local_time <= dst_start_transition_start
                     {
-                        Ok(crate::chrono::MappedLocalTime::Ambiguous(self.dst, self.std))
+                        Ok(crate::chrono::MappedLocalTime::Ambiguous(
+                            self.dst, self.std,
+                        ))
                     } else if local_time > dst_start_transition_start
                         && local_time < dst_end_transition_start
                     {
@@ -354,7 +352,9 @@ impl AlternateTime {
                     } else if local_time >= dst_start_transition_end
                         && local_time <= dst_start_transition_start
                     {
-                        Ok(crate::chrono::MappedLocalTime::Ambiguous(self.dst, self.std))
+                        Ok(crate::chrono::MappedLocalTime::Ambiguous(
+                            self.dst, self.std,
+                        ))
                     } else {
                         Ok(crate::chrono::MappedLocalTime::Single(self.dst))
                     }
@@ -550,248 +550,39 @@ impl RuleDay {
         })
     }
 
-    /// Get the transition date for the provided year
-    ///
-    /// ## Outputs
-    ///
-    /// * `month`: Month in `[1, 12]`
-    /// * `month_day`: Day of the month in `[1, 31]`
-    fn transition_date(&self, year: i32) -> (usize, i64) {
+    fn transition_date(&self, year: i32) -> (u32, u32) {
         match *self {
-            RuleDay::Julian1WithoutLeap(year_day) => {
-                let year_day = year_day as i64;
-
-                let month = match CUMUL_DAY_IN_MONTHS_NORMAL_YEAR.binary_search(&(year_day - 1)) {
-                    Ok(x) => x + 1,
-                    Err(x) => x,
+            RuleDay::Julian1WithoutLeap(day) | RuleDay::Julian0WithLeap(day) => {
+                let (day, leap) = match self {
+                    RuleDay::Julian1WithoutLeap(_) => (day as i64 - 1, false),
+                    _ => (day as i64, days_in_month(year, 2) == 29),
                 };
-
-                let month_day = year_day - CUMUL_DAY_IN_MONTHS_NORMAL_YEAR[month - 1];
-
-                (month, month_day)
-            }
-            RuleDay::Julian0WithLeap(year_day) => {
-                let leap = is_leap_year(year) as i64;
-
-                let cumul_day_in_months = [
-                    0,
-                    31,
-                    59 + leap,
-                    90 + leap,
-                    120 + leap,
-                    151 + leap,
-                    181 + leap,
-                    212 + leap,
-                    243 + leap,
-                    273 + leap,
-                    304 + leap,
-                    334 + leap,
-                ];
-
-                let year_day = year_day as i64;
-
-                let month = match cumul_day_in_months.binary_search(&year_day) {
-                    Ok(x) => x + 1,
-                    Err(x) => x,
-                };
-
-                let month_day = 1 + year_day - cumul_day_in_months[month - 1];
-
-                (month, month_day)
+                let month = CUMUL_DAY_IN_MONTHS_NORMAL_YEAR
+                    .partition_point(|&start| start + i64::from(leap && start >= 59) <= day);
+                let start =
+                    CUMUL_DAY_IN_MONTHS_NORMAL_YEAR[month - 1] + i64::from(leap && month > 2);
+                (month as u32, (day - start + 1) as u32)
             }
             RuleDay::MonthWeekday {
-                month: rule_month,
+                month,
                 week,
                 week_day,
             } => {
-                let leap = is_leap_year(year) as i64;
-
-                let month = rule_month as usize;
-
-                let mut day_in_month = DAY_IN_MONTHS_NORMAL_YEAR[month - 1];
-                if month == 2 {
-                    day_in_month += leap;
+                let month = month as u32;
+                let first = unix_days(year, month, 1) + 4;
+                let mut day = 1
+                    + (week_day as i64 - first).rem_euclid(DAYS_PER_WEEK)
+                    + (week as i64 - 1) * DAYS_PER_WEEK;
+                if day > days_in_month(year, month) as i64 {
+                    day -= DAYS_PER_WEEK;
                 }
-
-                let week_day_of_first_month_day =
-                    (4 + days_since_unix_epoch(year, month, 1)).rem_euclid(DAYS_PER_WEEK);
-                let first_week_day_occurrence_in_month =
-                    1 + (week_day as i64 - week_day_of_first_month_day).rem_euclid(DAYS_PER_WEEK);
-
-                let mut month_day =
-                    first_week_day_occurrence_in_month + (week as i64 - 1) * DAYS_PER_WEEK;
-                if month_day > day_in_month {
-                    month_day -= DAYS_PER_WEEK
-                }
-
-                (month, month_day)
+                (month, day as u32)
             }
         }
     }
 
-    /// Returns the UTC Unix time in seconds associated to the transition date for the provided year
     fn unix_time(&self, year: i32, day_time_in_utc: i64) -> i64 {
-        let (month, month_day) = self.transition_date(year);
-        days_since_unix_epoch(year, month, month_day) * SECONDS_PER_DAY + day_time_in_utc
+        let (month, day) = self.transition_date(year);
+        unix_days(year, month, day) * SECONDS_PER_DAY + day_time_in_utc
     }
-}
-
-/// UTC date time exprimed in the [proleptic gregorian calendar](https://en.wikipedia.org/wiki/Proleptic_Gregorian_calendar)
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) struct UtcDateTime {
-    /// Year
-    pub(crate) year: i32,
-    /// Month in `[1, 12]`
-    pub(crate) month: u8,
-    /// Day of the month in `[1, 31]`
-    pub(crate) month_day: u8,
-    /// Hours since midnight in `[0, 23]`
-    pub(crate) hour: u8,
-    /// Minutes in `[0, 59]`
-    pub(crate) minute: u8,
-    /// Seconds in `[0, 60]`, with a possible leap second
-    pub(crate) second: u8,
-}
-
-impl UtcDateTime {
-    /// Construct a UTC date time from a Unix time in seconds and nanoseconds
-    pub(crate) fn from_timespec(unix_time: i64) -> Result<Self, Error> {
-        let seconds = match unix_time.checked_sub(UNIX_OFFSET_SECS) {
-            Some(seconds) => seconds,
-            None => return Err(Error::OutOfRange("out of range operation")),
-        };
-
-        let mut remaining_days = seconds / SECONDS_PER_DAY;
-        let mut remaining_seconds = seconds % SECONDS_PER_DAY;
-        if remaining_seconds < 0 {
-            remaining_seconds += SECONDS_PER_DAY;
-            remaining_days -= 1;
-        }
-
-        let mut cycles_400_years = remaining_days / DAYS_PER_400_YEARS;
-        remaining_days %= DAYS_PER_400_YEARS;
-        if remaining_days < 0 {
-            remaining_days += DAYS_PER_400_YEARS;
-            cycles_400_years -= 1;
-        }
-
-        let cycles_100_years = Ord::min(remaining_days / DAYS_PER_100_YEARS, 3);
-        remaining_days -= cycles_100_years * DAYS_PER_100_YEARS;
-
-        let cycles_4_years = Ord::min(remaining_days / DAYS_PER_4_YEARS, 24);
-        remaining_days -= cycles_4_years * DAYS_PER_4_YEARS;
-
-        let remaining_years = Ord::min(remaining_days / DAYS_PER_NORMAL_YEAR, 3);
-        remaining_days -= remaining_years * DAYS_PER_NORMAL_YEAR;
-
-        let mut year = OFFSET_YEAR
-            + remaining_years
-            + cycles_4_years * 4
-            + cycles_100_years * 100
-            + cycles_400_years * 400;
-
-        let mut month = 0;
-        while month < DAY_IN_MONTHS_LEAP_YEAR_FROM_MARCH.len() {
-            let days = DAY_IN_MONTHS_LEAP_YEAR_FROM_MARCH[month];
-            if remaining_days < days {
-                break;
-            }
-            remaining_days -= days;
-            month += 1;
-        }
-        month += 2;
-
-        if month >= MONTHS_PER_YEAR as usize {
-            month -= MONTHS_PER_YEAR as usize;
-            year += 1;
-        }
-        month += 1;
-
-        let month_day = 1 + remaining_days;
-
-        let hour = remaining_seconds / SECONDS_PER_HOUR;
-        let minute = (remaining_seconds / SECONDS_PER_MINUTE) % MINUTES_PER_HOUR;
-        let second = remaining_seconds % SECONDS_PER_MINUTE;
-
-        let year = match year >= i32::MIN as i64 && year <= i32::MAX as i64 {
-            true => year as i32,
-            false => return Err(Error::OutOfRange("i64 is out of range for i32")),
-        };
-
-        Ok(Self {
-            year,
-            month: month as u8,
-            month_day: month_day as u8,
-            hour: hour as u8,
-            minute: minute as u8,
-            second: second as u8,
-        })
-    }
-}
-
-/// Number of nanoseconds in one second
-/// Number of seconds in one minute
-const SECONDS_PER_MINUTE: i64 = 60;
-/// Number of seconds in one hour
-const SECONDS_PER_HOUR: i64 = 3600;
-/// Number of minutes in one hour
-const MINUTES_PER_HOUR: i64 = 60;
-/// Number of months in one year
-const MONTHS_PER_YEAR: i64 = 12;
-/// Number of days in a normal year
-const DAYS_PER_NORMAL_YEAR: i64 = 365;
-/// Number of days in 4 years (including 1 leap year)
-const DAYS_PER_4_YEARS: i64 = DAYS_PER_NORMAL_YEAR * 4 + 1;
-/// Number of days in 100 years (including 24 leap years)
-const DAYS_PER_100_YEARS: i64 = DAYS_PER_NORMAL_YEAR * 100 + 24;
-/// Number of days in 400 years (including 97 leap years)
-const DAYS_PER_400_YEARS: i64 = DAYS_PER_NORMAL_YEAR * 400 + 97;
-/// Unix time at `2000-03-01T00:00:00Z` (Wednesday)
-const UNIX_OFFSET_SECS: i64 = 951868800;
-/// Offset year
-const OFFSET_YEAR: i64 = 2000;
-/// Month days in a leap year from March
-const DAY_IN_MONTHS_LEAP_YEAR_FROM_MARCH: [i64; 12] =
-    [31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 29];
-
-/// Compute the number of days since Unix epoch (`1970-01-01T00:00:00Z`).
-///
-/// ## Inputs
-///
-/// * `year`: Year
-/// * `month`: Month in `[1, 12]`
-/// * `month_day`: Day of the month in `[1, 31]`
-pub(crate) const fn days_since_unix_epoch(year: i32, month: usize, month_day: i64) -> i64 {
-    let is_leap_year = is_leap_year(year);
-
-    let year = year as i64;
-
-    let mut result = (year - 1970) * 365;
-
-    if year >= 1970 {
-        result += (year - 1968) / 4;
-        result -= (year - 1900) / 100;
-        result += (year - 1600) / 400;
-
-        if is_leap_year && month < 3 {
-            result -= 1;
-        }
-    } else {
-        result += (year - 1972) / 4;
-        result -= (year - 2000) / 100;
-        result += (year - 2000) / 400;
-
-        if is_leap_year && month >= 3 {
-            result += 1;
-        }
-    }
-
-    result += CUMUL_DAY_IN_MONTHS_NORMAL_YEAR[month - 1] + month_day - 1;
-
-    result
-}
-
-/// Check if a year is a leap year
-pub(crate) const fn is_leap_year(year: i32) -> bool {
-    year % 400 == 0 || (year % 4 == 0 && year % 100 != 0)
 }

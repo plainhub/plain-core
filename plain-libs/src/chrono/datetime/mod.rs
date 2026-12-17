@@ -39,9 +39,9 @@ impl<Tz: TimeZone> DateTime<Tz> {
     #[inline]
     #[must_use]
     pub const fn timestamp(&self) -> i64 {
-        let gregorian_day = self.datetime.date().num_days_from_ce() as i64;
+        let days = self.datetime.date().unix_days();
         let seconds_from_midnight = self.datetime.time().num_seconds_from_midnight() as i64;
-        (gregorian_day - UNIX_EPOCH_DAY) * 86_400 + seconds_from_midnight
+        days * 86_400 + seconds_from_midnight
     }
     #[inline]
     #[must_use]
@@ -152,12 +152,8 @@ impl DateTime<Utc> {
     #[inline]
     #[must_use]
     pub const fn from_timestamp(secs: i64, nsecs: u32) -> Option<Self> {
-        let days = secs.div_euclid(86_400) + UNIX_EPOCH_DAY;
+        let date = try_opt!(NaiveDate::from_unix_days(secs.div_euclid(86_400)));
         let secs = secs.rem_euclid(86_400);
-        if days < i32::MIN as i64 || days > i32::MAX as i64 {
-            return None;
-        }
-        let date = try_opt!(NaiveDate::from_num_days_from_ce_opt(days as i32));
         let time = try_opt!(NaiveTime::from_num_seconds_from_midnight_opt(
             secs as u32,
             nsecs
@@ -214,10 +210,6 @@ impl<Tz: TimeZone> Datelike for DateTime<Tz> {
     #[inline]
     fn day(&self) -> u32 {
         self.overflowing_naive_local().day()
-    }
-    #[inline]
-    fn ordinal(&self) -> u32 {
-        self.overflowing_naive_local().ordinal()
     }
     #[inline]
     fn weekday(&self) -> Weekday {
@@ -324,7 +316,13 @@ impl str::FromStr for DateTime<Utc> {
 impl From<SystemTime> for DateTime<Utc> {
     fn from(t: SystemTime) -> DateTime<Utc> {
         let (sec, nsec) = crate::utils::dbtime::unix_parts(t);
-        Utc.timestamp_opt(sec, nsec).unwrap()
+        DateTime::from_timestamp(sec, nsec).unwrap_or_else(|| {
+            if sec < 0 {
+                NaiveDateTime::MIN.and_utc()
+            } else {
+                NaiveDateTime::MAX.and_utc()
+            }
+        })
     }
 }
 impl<Tz: TimeZone> From<DateTime<Tz>> for SystemTime {
@@ -338,32 +336,3 @@ impl<Tz: TimeZone> From<DateTime<Tz>> for SystemTime {
         }
     }
 }
-#[cfg(all(
-    target_arch = "wasm32",
-    not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
-))]
-impl From<js_sys::Date> for DateTime<Utc> {
-    fn from(date: js_sys::Date) -> DateTime<Utc> {
-        DateTime::<Utc>::from(&date)
-    }
-}
-#[cfg(all(
-    target_arch = "wasm32",
-    not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
-))]
-impl From<&js_sys::Date> for DateTime<Utc> {
-    fn from(date: &js_sys::Date) -> DateTime<Utc> {
-        Utc.timestamp_millis_opt(date.get_time() as i64).unwrap()
-    }
-}
-#[cfg(all(
-    target_arch = "wasm32",
-    not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
-))]
-impl From<DateTime<Utc>> for js_sys::Date {
-    fn from(date: DateTime<Utc>) -> js_sys::Date {
-        let js_millis = wasm_bindgen::JsValue::from_f64(date.timestamp_millis() as f64);
-        js_sys::Date::new(&js_millis)
-    }
-}
-const UNIX_EPOCH_DAY: i64 = 719_163;

@@ -5,25 +5,17 @@ use core::fmt;
 #[derive(Copy, Clone, PartialEq, Eq, Hash)]
 pub struct Utc;
 impl Utc {
-    #[cfg(not(all(
-        target_arch = "wasm32",
-        not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
-    )))]
-    #[must_use]
-    pub fn now() -> DateTime<Utc> {
-        let now = std::time::UNIX_EPOCH
-            .elapsed()
-            .expect("system time before Unix epoch");
-        DateTime::from_timestamp(now.as_secs() as i64, now.subsec_nanos()).unwrap()
+    pub fn try_now() -> std::io::Result<DateTime<Utc>> {
+        let now = crate::utils::dbtime::checked_elapsed()?;
+        DateTime::from_timestamp(now.as_secs() as i64, now.subsec_nanos())
+            .ok_or_else(|| std::io::Error::other("system time exceeds UTC calendar"))
     }
-    #[cfg(all(
-        target_arch = "wasm32",
-        not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
-    ))]
+
     #[must_use]
     pub fn now() -> DateTime<Utc> {
-        let now = js_sys::Date::new_0();
-        DateTime::<Utc>::from(now)
+        crate::utils::dbtime::clock()
+            .max(std::time::UNIX_EPOCH)
+            .into()
     }
 }
 impl TimeZone for Utc {

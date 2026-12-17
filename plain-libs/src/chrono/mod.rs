@@ -6,7 +6,7 @@ pub use datetime::DateTime;
 mod format;
 pub use format::{ParseError, ParseResult};
 pub mod naive;
-pub use naive::{Days, NaiveDate, NaiveDateTime, NaiveTime};
+pub use naive::{NaiveDate, NaiveDateTime, NaiveTime};
 pub mod offset;
 pub use offset::LocalResult;
 pub use offset::MappedLocalTime;
