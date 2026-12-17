@@ -1,6 +1,5 @@
 use super::super::{file_access, media_index, media_scan_policy::Policy};
 use crate::features::files::index_scope::{Scope, component_eq, normalized, under};
-use crate::features::media::catalog_paths;
 use plain_libs::platform::volumes::{self, Volume};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{mpsc, watch};
@@ -41,7 +40,6 @@ pub(super) fn entries(
     root: PathBuf,
     data_directory: PathBuf,
     policy: Arc<Policy>,
-    background: bool,
     canceled: watch::Receiver<bool>,
     stopped: watch::Receiver<bool>,
 ) -> (
@@ -51,14 +49,9 @@ pub(super) fn entries(
     let (send, receive) = mpsc::channel(32);
     let task = tokio::task::spawn_blocking(move || {
         let mut skipped_roots = Vec::new();
-        let mut protected_roots = Vec::new();
         plain_libs::file_walk::walk_entries_with_skipped(
             &root,
             |path| {
-                if background && catalog_paths::requires_foreground_scan(path) {
-                    protected_roots.push(path.to_owned());
-                    return true;
-                }
                 !media_index::accepts(
                     path,
                     policy.scope.as_ref(),
@@ -87,7 +80,6 @@ pub(super) fn entries(
                 std::io::ErrorKind::PermissionDenied
             ));
         }
-        skipped_roots.extend(protected_roots);
         Ok(skipped_roots)
     });
     (receive, task)

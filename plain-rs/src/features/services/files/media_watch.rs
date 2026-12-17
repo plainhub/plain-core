@@ -1,5 +1,5 @@
 use crate::features::files::index_scope::Scope;
-use crate::features::media::catalog_paths::{git_project_root, hidden_root, requires_foreground_scan, scan_excluded_root};
+use crate::features::media::catalog_paths::{git_project_root, hidden_root, scan_excluded_root};
 use std::path::Path;
 
 use plain_libs::file_events::event::{EventKind, ModifyKind};
@@ -106,19 +106,15 @@ fn completed_event(event: Event) -> Option<Event> {
 fn enqueue_event(
     send: &tokio::sync::mpsc::Sender<Event>,
     scope: Option<&Scope>,
-    mut event: Event,
+    event: Event,
 ) -> Result<(), tokio::sync::mpsc::error::TrySendError<Event>> {
-    if !event.need_rescan() {
-        let Some(completed) = completed_event(event) else {
-            return Ok(());
-        };
-        event = completed;
-        if !event.paths.is_empty() {
-            event.paths.retain(|path| !requires_foreground_scan(path));
-            if !event.paths.iter().any(|path| event_target(path, scope).is_some()) {
-                return Ok(());
-            }
-        }
+    let Some(event) = completed_event(event) else {
+        return Ok(());
+    };
+    if !event.paths.is_empty()
+        && !event.paths.iter().any(|path| event_target(path, scope).is_some())
+    {
+        return Ok(());
     }
     send.try_send(event)
 }
@@ -208,11 +204,7 @@ where
     ))
     .map_err(|error| error.to_string())?;
     let mut watched = std::collections::BTreeSet::new();
-    let roots = roots
-        .iter()
-        .filter(|path| !requires_foreground_scan(path))
-        .cloned()
-        .collect::<Vec<_>>();
+    let roots = roots.to_vec();
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let (started, ready) = tokio::sync::watch::channel(false);
     let watch_stop = stopped.clone();

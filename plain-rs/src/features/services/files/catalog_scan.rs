@@ -636,7 +636,6 @@ impl NativeMediaCatalog {
         let worker_stop = stop.clone();
         use crate::features::{
             files::index_scope::normalized,
-            media::catalog_paths::requires_foreground_scan,
             services::files::media_scans::CoverageState,
         };
         session.wait_running().await?;
@@ -685,11 +684,6 @@ impl NativeMediaCatalog {
             let mut discovery_failed = false;
             for reference in references {
                 session.wait_running().await?;
-                if background && requires_foreground_scan(std::path::Path::new(&reference)) {
-                    skipped_scan_roots.push(std::path::PathBuf::from(&reference));
-                    session.source_state(&reference, CoverageState::Excluded, None)?;
-                    continue;
-                }
                 if policy
                     .scope
                     .as_ref()
@@ -707,11 +701,6 @@ impl NativeMediaCatalog {
                 )
                 .await;
                 let (canonical_root, current_volume) = match resolved {
-                    Ok((path, _)) if background && requires_foreground_scan(&path) => {
-                        skipped_scan_roots.push(path);
-                        session.source_state(&reference, CoverageState::Excluded, None)?;
-                        continue;
-                    }
                     Ok(root) => root,
                     Err(error) => {
                         volume_scans.failed(std::path::Path::new(&reference));
@@ -750,7 +739,6 @@ impl NativeMediaCatalog {
                     canonical_root.clone(),
                     directory.clone(),
                     std::sync::Arc::new(root_policy),
-                    background,
                     worker_cancel.clone(),
                     worker_stop.clone(),
                 );

@@ -5,6 +5,57 @@
 use super::*;
 use plain_libs::file_events::event::{RemoveKind, RenameMode};
 
+#[cfg(target_os = "macos")]
+#[test]
+fn new_files_reach_the_index_queue_according_to_the_configured_scope() {
+    use crate::infrastructure::db::{FileIndexMode, VolumeRow};
+    use plain_libs::file_events::event::CreateKind;
+
+    let scope = Scope::new(
+        vec![VolumeRow {
+            id: "test-volume".into(),
+            identity: "test-volume".into(),
+            path: "/".into(),
+            alias: String::new(),
+            index_mode: FileIndexMode::Allowlist,
+            included_dirs: vec!["Users/plain-index-fixture".into()],
+            excluded_dirs: Vec::new(),
+            is_available: true,
+            last_scan_at: None,
+            last_scan_status: None,
+            last_scan_count: None,
+            last_scan_total: None,
+        }],
+        Path::new("/test-data"),
+        Path::new("/test-cache"),
+        &["/Users/plain-index-fixture/Excluded".into()],
+        Default::default(),
+    );
+    let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    let home = Path::new("/Users/plain-index-fixture");
+    for directory in [
+        "Downloads",
+        "Documents",
+        "Desktop",
+        "Music",
+        "Library/Mobile Documents/com~apple~CloudDocs",
+        "Pictures/Photo Booth Library",
+        "Movies/Editing.imovielibrary",
+    ] {
+        let event = Event::new(EventKind::Create(CreateKind::File))
+            .add_path(home.join(directory).join("new.txt"));
+        enqueue_event(&send, Some(&scope), event.clone()).unwrap();
+        assert_eq!(receive.try_recv().expect(directory), event);
+    }
+    let excluded = Event::new(EventKind::Create(CreateKind::File))
+        .add_path(home.join("Excluded/new.txt"));
+    enqueue_event(&send, Some(&scope), excluded).unwrap();
+    assert_eq!(
+        receive.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    );
+}
+
 fn watch_directory_fixture() -> plain_libs::temporary::TempDir {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
     plain_libs::temporary::Builder::new()
