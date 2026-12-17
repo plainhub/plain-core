@@ -61,6 +61,43 @@ fn range_header(v: &str) -> (&'static HeaderName, &str) {
 }
 
 #[tokio::test]
+async fn fs_remote_access_toggle_preserves_device_links() {
+    use plain_rs::features::files::resource_link::{Resource, Scope, seal};
+    use plain_rs::features::prefs::pref_keys::REMOTE_ACCESS;
+
+    let (_root, _core, state, _key) = test_state();
+    let files = plain_libs::temporary::tempdir().unwrap();
+    let path = files.path().join("document.txt");
+    std::fs::write(&path, b"test document").unwrap();
+    let path = path.to_str().unwrap();
+    let native_id = file_id(&state, path);
+    let mut session = plain_rs::features::services::sessions::create(&state, "Test browser".into())
+        .unwrap();
+    session.r#type = plain_rs::features::sessions::SessionType::Login;
+    state.db.session_save(&session).unwrap();
+    let remote_id = seal(
+        &Scope::Session(session.client_id),
+        &plain_rs::features::sessions::token_key(&session.url_token).unwrap(),
+        &Resource::reference(path),
+    )
+    .unwrap();
+
+    state.prefs.set(REMOTE_ACCESS, false).unwrap();
+    for action in ["PREVIEW", "DOWNLOAD", "DESCRIBE"] {
+        let response = call_fs(&state, &format!("id={remote_id}&action={action}"), &[]).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{action}");
+    }
+    let response = call_fs(&state, &format!("id={native_id}&action=DOWNLOAD"), &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_bytes(response).await, b"test document");
+
+    state.prefs.set(REMOTE_ACCESS, true).unwrap();
+    let response = call_fs(&state, &format!("id={remote_id}&action=DOWNLOAD"), &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_bytes(response).await, b"test document");
+}
+
+#[tokio::test]
 async fn fs_icons_return_original_bytes_for_all_preview_sizes() {
     let (_root, _core, state, _key) = test_state();
     let files = plain_libs::temporary::tempdir().unwrap();

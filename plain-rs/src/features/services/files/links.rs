@@ -21,6 +21,10 @@ pub(crate) fn key(state: &CoreRuntime, scope: &Scope) -> plain_libs::anyhow::Res
     let token = match scope {
         Scope::Session(id) if state.native_client_id().is_ok_and(|native| native == *id) => state.token.to_string(),
         Scope::Session(id) => {
+            plain_libs::anyhow::ensure!(
+                state.prefs.get_or(crate::features::prefs::pref_keys::REMOTE_ACCESS, true),
+                crate::features::access_error::AccessErrorCode::RemoteAccessDisabled
+            );
             state
                 .db
                 .session_get(id)?
