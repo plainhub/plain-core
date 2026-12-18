@@ -25,24 +25,15 @@ fn every_registered_key_has_the_expected_read_and_write_policy() {
     assert_eq!(PREF_KEYS, expected);
     for (key, policy) in expected {
         assert_eq!(access(key), Some(policy), "{key}");
+        let expected_access = match policy {
+            PrefAccess::Default => [true, true, true, true],
+            PrefAccess::LocalOnly => [true, true, false, false],
+            PrefAccess::RemoteReadOnly => [true, true, true, false],
+            PrefAccess::RustOnly => [false, false, false, false],
+        };
         assert_eq!(
-            readable(key, false),
-            matches!(policy, PrefAccess::Default | PrefAccess::RemoteReadOnly),
-            "{key}"
-        );
-        assert_eq!(
-            readable(key, true),
-            policy != PrefAccess::RustOnly,
-            "{key}"
-        );
-        assert_eq!(
-            writable(key, false),
-            policy == PrefAccess::Default,
-            "{key}"
-        );
-        assert_eq!(
-            writable(key, true),
-            policy != PrefAccess::RustOnly,
+            [readable(key, true), writable(key, true), readable(key, false), writable(key, false)],
+            expected_access,
             "{key}"
         );
     }
