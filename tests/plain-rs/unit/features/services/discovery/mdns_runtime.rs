@@ -579,8 +579,8 @@ async fn first_launch_and_network_changes_wait_for_local_discovery_consent() {
         .await
         .unwrap();
     assert_eq!(state.prefs.get::<bool>(key).unwrap(), Some(true));
-    assert!(!crate::features::prefs::pref_keys::readable(key, true, &[]));
-    assert!(!crate::features::prefs::pref_keys::writable(key, true, &[]));
+    assert!(!crate::features::prefs::pref_keys::readable(key, true));
+    assert!(!crate::features::prefs::pref_keys::writable(key, true));
     let host = state.host.clone();
     let replies = tokio::spawn(async move {
         while let Some(request) = requests.recv().await {

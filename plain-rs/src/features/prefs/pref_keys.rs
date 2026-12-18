@@ -1,10 +1,7 @@
-use crate::features::capability::Capability;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrefAccess {
     Default,
     LocalOnly,
-    LocalOrHttpServer,
-    LocalOrFiles,
     RemoteReadOnly,
     RustOnly,
 }
@@ -52,11 +49,14 @@ pref_keys! {
         AUDIO_PLAYBACK_SPEED = "audio_playback_speed",
         POMODORO_SETTINGS = "pomodoro_settings",
         SCREEN_MIRROR_QUALITY = "screen_mirror_quality",
+        RECENT_SELECTED_DIRS = "recent_selected_dirs",
     }
     LocalOnly {
         DESKTOP_DOWNLOAD_DIRS = "desktop_download_dirs",
         CLIPBOARD_DIRECTIONS = "clipboard_directions",
         HARDWARE_SHARING_DEVICES = "hardware_sharing_devices",
+        HTTP_SERVER_ENABLED = "http_server_enabled",
+        MDNS_HOSTNAME = "mdns_hostname",
         HTTP_PORT = "http_port",
         HTTPS_PORT = "https_port",
         REMOTE_ACCESS = "remote_access",
@@ -77,12 +77,6 @@ pref_keys! {
         LOG_LEVEL = "log_level",
         AUTO_CHECK_UPDATE = "auto_check_update",
         SKIP_VERSION = "skip_version",
-    }
-    LocalOrHttpServer {
-        MDNS_HOSTNAME = "mdns_hostname",
-    }
-    LocalOrFiles {
-        RECENT_SELECTED_DIRS = "recent_selected_dirs",
     }
     RemoteReadOnly {
         APP_HOME_FEATURES = "app_home_features",
@@ -110,25 +104,17 @@ pub fn access(key: &str) -> Option<PrefAccess> {
         .iter()
         .find_map(|(name, access)| (*name == key).then_some(*access))
 }
-pub fn readable(key: &str, local: bool, capabilities: &[Capability]) -> bool {
+pub fn readable(key: &str, local: bool) -> bool {
     match access(key) {
         Some(PrefAccess::Default | PrefAccess::RemoteReadOnly) => true,
-        Some(PrefAccess::LocalOnly | PrefAccess::LocalOrFiles) => local,
-        Some(PrefAccess::LocalOrHttpServer) => {
-            local || capabilities.contains(&Capability::HttpServer)
-        }
+        Some(PrefAccess::LocalOnly) => local,
         _ => false,
     }
 }
-pub fn writable(key: &str, local: bool, capabilities: &[Capability]) -> bool {
+pub fn writable(key: &str, local: bool) -> bool {
     match access(key) {
         Some(PrefAccess::Default) => true,
-        Some(PrefAccess::LocalOnly | PrefAccess::LocalOrFiles | PrefAccess::RemoteReadOnly) => {
-            local
-        }
-        Some(PrefAccess::LocalOrHttpServer) => {
-            local || capabilities.contains(&Capability::HttpServer)
-        }
+        Some(PrefAccess::LocalOnly | PrefAccess::RemoteReadOnly) => local,
         _ => false,
     }
 }

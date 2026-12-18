@@ -78,6 +78,7 @@ impl NativeManagement {
         let mut values = plain_rs::features::prefs::settings::values(&self.state.prefs)
             .map_err(|error| error.to_string())?;
         for key in [
+            keys::HTTP_SERVER_ENABLED,
             keys::PASSWORD,
             keys::PASSWORD_TYPE,
             keys::LOGIN_REQUIRE_APPROVAL,

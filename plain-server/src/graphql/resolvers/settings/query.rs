@@ -2,11 +2,11 @@ use plain_graphql::Context;
 
 use plain_graphql::Json;
 
-use super::{files_preference_allowed, is_local, preference_capabilities, prefs};
+use super::{is_local, prefs};
 use plain_graphql::Object;
 use plain_libs::serde_json::Value;
 use plain_rs::features::prefs::pref_keys::{
-    self, APP_HOME_FEATURES, AUDIO_PLAYLIST_SORT_BY, PrefAccess, RECENT_SELECTED_DIRS, access,
+    self, APP_HOME_FEATURES, AUDIO_PLAYLIST_SORT_BY, HTTP_SERVER_ENABLED,
 };
 
 #[derive(Default)]
@@ -22,13 +22,11 @@ impl PrefsQuery {
         let prefs = prefs(ctx);
         let Some(keys) = keys else {
             super::super::common::require_developer_mode(ctx)?;
-            let can_read_recent_dirs = files_preference_allowed(ctx);
             return Ok(Json(Value::Object(
                 prefs
                     .entries()
                     .into_iter()
                     .filter(|(key, _)| !super::local_only_in_developer_mode(key) || is_local(ctx))
-                    .filter(|(key, _)| key != RECENT_SELECTED_DIRS || can_read_recent_dirs)
                     .map(|(key, value)| {
                         let value = match key.as_str() {
                             pref_keys::PASSWORD
@@ -48,11 +46,11 @@ impl PrefsQuery {
         };
         let mut values = plain_libs::serde_json::Map::new();
         for key in keys {
-            if !readable(ctx, &key).await? {
+            if !pref_keys::readable(&key, is_local(ctx)) {
                 return Err(plain_graphql::Error::new("Preference is not accessible"));
             }
             let value = prefs.get::<Value>(&key)?;
-            if value.is_some() || matches!(key.as_str(), APP_HOME_FEATURES | AUDIO_PLAYLIST_SORT_BY) {
+            if value.is_some() || matches!(key.as_str(), APP_HOME_FEATURES | AUDIO_PLAYLIST_SORT_BY | HTTP_SERVER_ENABLED) {
                 if let Some(value) =
                     plain_rs::features::prefs::settings::get_entry(prefs, &key)?.or(value)
                 {
@@ -62,16 +60,4 @@ impl PrefsQuery {
         }
         Ok(Json(Value::Object(values)))
     }
-}
-
-async fn readable(ctx: &Context<'_>, key: &str) -> plain_graphql::Result<bool> {
-    if access(key) == Some(PrefAccess::LocalOrFiles) {
-        return Ok(files_preference_allowed(ctx));
-    }
-    let capabilities = preference_capabilities(ctx, key).await?;
-    Ok(plain_rs::features::prefs::pref_keys::readable(
-        key,
-        is_local(ctx),
-        &capabilities,
-    ))
 }

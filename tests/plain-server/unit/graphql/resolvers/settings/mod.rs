@@ -218,10 +218,10 @@ async fn a_value_just_under_the_cap_is_accepted() {
 #[test]
 fn only_registered_keys_are_writable_for_each_origin() {
     use plain_rs::features::prefs::pref_keys::writable;
-    assert!(writable("locale", false, &[]));
-    assert!(writable("locale", true, &[]));
-    assert!(!writable("http_port", false, &[]));
-    assert!(writable("http_port", true, &[]));
+    assert!(writable("locale", false));
+    assert!(writable("locale", true));
+    assert!(!writable("http_port", false));
+    assert!(writable("http_port", true));
     for key in [
         "master_secret",
         "client_id",
@@ -229,8 +229,8 @@ fn only_registered_keys_are_writable_for_each_origin() {
         "",
         "admin:password",
     ] {
-        assert!(!writable(key, false, &[]));
-        assert!(!writable(key, true, &[]));
+        assert!(!writable(key, false));
+        assert!(!writable(key, true));
     }
 }
 
@@ -453,4 +453,45 @@ async fn developer_mode_removes_stored_keys_except_rust_only_values() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn mobile_http_choice_and_mdns_hostname_are_local_even_in_developer_mode() {
+    use crate::graphql::executor::RequestOrigin;
+
+    let (_directory, schema) = fixture(|method, _| panic!("Unexpected host call: {method}"));
+    let prefs = schema.data::<Arc<Prefs>>().unwrap();
+    prefs.set("developer_mode", true).unwrap();
+
+    prefs.set("mdns_hostname", "fixture.local").unwrap();
+    let read = r#"{prefs(keys:["http_server_enabled"])}"#;
+    let stop = r#"mutation { setPref(key:"http_server_enabled",value:false) }"#;
+    let remove = r#"mutation { removePref(key:"http_server_enabled") }"#;
+    let local = |query| plain_graphql::Request::new(query).data(RequestOrigin::Local);
+    let remote = |query| plain_graphql::Request::new(query).data(RequestOrigin::Remote);
+
+    let response = schema.execute(local(read)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(response.data.into_json().unwrap()["prefs"]["http_server_enabled"], true);
+
+    let response = schema.execute(local(stop)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let response = schema.execute(local(r#"mutation { setPref(key:"http_server_enabled",value:"true") }"#)).await;
+    assert!(!response.errors.is_empty());
+    assert!(!prefs.http_server_enabled().unwrap());
+
+    for query in [read, stop, remove, r#"{prefs(keys:["mdns_hostname"])}"#,
+        r#"mutation { setPref(key:"mdns_hostname",value:"other.local") }"#,
+        r#"mutation { removePref(key:"mdns_hostname") }"#,
+    ] {
+        let response = schema.execute(remote(query)).await;
+        assert!(!response.errors.is_empty(), "{query} was unexpectedly allowed");
+    }
+
+    let response = schema.execute(remote("{prefs}")).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let exported = response.data.into_json().unwrap();
+    assert!(exported["prefs"].get("http_server_enabled").is_none());
+    assert!(exported["prefs"].get("mdns_hostname").is_none());
+    assert!(!prefs.http_server_enabled().unwrap());
 }

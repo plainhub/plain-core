@@ -9,14 +9,12 @@ fn every_registered_key_has_the_expected_read_and_write_policy() {
             pdf_follow_dark_theme locale show_hidden_files feed_font_scale editor_wrap_content
             editor_font_size editor_status_bar desktop_home_features desktop_rail_features media_excluded_dirs desktop_upload_dirs audio_sort_by audio_playlist_sort_by video_sort_by
             image_sort_by doc_sort_by file_sort_by pkg_sort_by audio_play_mode audio_playback_speed
-            pomodoro_settings screen_mirror_quality"),
-        (PrefAccess::LocalOnly, "desktop_download_dirs clipboard_directions hardware_sharing_devices http_port https_port remote_access developer_mode
+            pomodoro_settings screen_mirror_quality recent_selected_dirs"),
+        (PrefAccess::LocalOnly, "desktop_download_dirs clipboard_directions hardware_sharing_devices http_server_enabled mdns_hostname http_port https_port remote_access developer_mode
             allow_any_host nearby_discoverable notification_filter launcher_shortcuts
             image_grid_cells_per_row video_grid_cells_per_row https web_address_bar_expanded
             password password_type login_require_approval
             api_permissions dev_token log_level auto_check_update skip_version"),
-        (PrefAccess::LocalOrHttpServer, "mdns_hostname"),
-        (PrefAccess::LocalOrFiles, "recent_selected_dirs"),
         (PrefAccess::RemoteReadOnly, "app_home_features"),
         (PrefAccess::RustOnly, "lan_discovery_enabled opaque_server_setup opaque_password_record client_id adb_token master_secret signature_private_key encryption_private_key"),
     ];
@@ -28,22 +26,22 @@ fn every_registered_key_has_the_expected_read_and_write_policy() {
     for (key, policy) in expected {
         assert_eq!(access(key), Some(policy), "{key}");
         assert_eq!(
-            readable(key, false, &[]),
+            readable(key, false),
             matches!(policy, PrefAccess::Default | PrefAccess::RemoteReadOnly),
             "{key}"
         );
         assert_eq!(
-            readable(key, true, &[]),
+            readable(key, true),
             policy != PrefAccess::RustOnly,
             "{key}"
         );
         assert_eq!(
-            writable(key, false, &[]),
+            writable(key, false),
             policy == PrefAccess::Default,
             "{key}"
         );
         assert_eq!(
-            writable(key, true, &[]),
+            writable(key, true),
             policy != PrefAccess::RustOnly,
             "{key}"
         );
@@ -87,9 +85,12 @@ fn exported_constants_match_the_registered_keys() {
         AUDIO_PLAYBACK_SPEED,
         POMODORO_SETTINGS,
         SCREEN_MIRROR_QUALITY,
+        RECENT_SELECTED_DIRS,
         DESKTOP_DOWNLOAD_DIRS,
         CLIPBOARD_DIRECTIONS,
         HARDWARE_SHARING_DEVICES,
+        HTTP_SERVER_ENABLED,
+        MDNS_HOSTNAME,
         HTTP_PORT,
         HTTPS_PORT,
         REMOTE_ACCESS,
@@ -110,8 +111,6 @@ fn exported_constants_match_the_registered_keys() {
         LOG_LEVEL,
         AUTO_CHECK_UPDATE,
         SKIP_VERSION,
-        MDNS_HOSTNAME,
-        RECENT_SELECTED_DIRS,
         APP_HOME_FEATURES,
         LAN_DISCOVERY_ENABLED,
         OPAQUE_SERVER_SETUP,
@@ -144,10 +143,10 @@ fn unknown_or_modified_keys_never_gain_access() {
         "admin:password",
     ] {
         assert_eq!(access(key), None, "{key}");
-        assert!(!readable(key, false, &[]), "{key}");
-        assert!(!readable(key, true, &[]), "{key}");
-        assert!(!writable(key, false, &[]), "{key}");
-        assert!(!writable(key, true, &[]), "{key}");
+        assert!(!readable(key, false), "{key}");
+        assert!(!readable(key, true), "{key}");
+        assert!(!writable(key, false), "{key}");
+        assert!(!writable(key, true), "{key}");
     }
 }
 
@@ -160,10 +159,10 @@ fn native_read_keys_do_not_allow_generic_preference_writes() {
         SIGNATURE_PUBLIC_KEY,
     ] {
         assert_eq!(access(key), None, "{key}");
-        assert!(!readable(key, false, &[]), "{key}");
-        assert!(!readable(key, true, &[]), "{key}");
-        assert!(!writable(key, false, &[]), "{key}");
-        assert!(!writable(key, true, &[]), "{key}");
+        assert!(!readable(key, false), "{key}");
+        assert!(!readable(key, true), "{key}");
+        assert!(!writable(key, false), "{key}");
+        assert!(!writable(key, true), "{key}");
     }
 }
 
@@ -171,25 +170,7 @@ fn native_read_keys_do_not_allow_generic_preference_writes() {
 fn retired_volume_alias_has_no_preference_access() {
     assert_eq!(access("volume_alias"), None);
     for local in [false, true] {
-        assert!(!readable("volume_alias", local, &[]));
-        assert!(!writable("volume_alias", local, &[]));
-    }
-}
-
-#[test]
-fn http_server_support_opens_only_the_approved_hostname_setting() {
-    use crate::features::capability::Capability;
-    let capabilities = &[Capability::HttpServer];
-    assert!(readable(MDNS_HOSTNAME, false, capabilities));
-    assert!(writable(MDNS_HOSTNAME, false, capabilities));
-    for key in [
-        REMOTE_ACCESS,
-        HTTP_PORT,
-        HTTPS_PORT,
-        DEVELOPER_MODE,
-        API_PERMISSIONS,
-    ] {
-        assert!(!readable(key, false, capabilities), "{key}");
-        assert!(!writable(key, false, capabilities), "{key}");
+        assert!(!readable("volume_alias", local));
+        assert!(!writable("volume_alias", local));
     }
 }

@@ -56,7 +56,7 @@ pub(crate) async fn update(
                 })
                 .collect(),
         };
-        super::authorize(ctx, &key).await?;
+        super::authorize(ctx, &key)?;
     }
     Ok(preferences(ctx)?.patch(patch).await?)
 }
@@ -71,7 +71,7 @@ fn security_preferences<'a>(ctx: &'a Context<'_>) -> Result<SecurityPreferences<
 }
 
 pub(crate) async fn set_pref(ctx: &Context<'_>, key: &str, value: Value) -> Result<bool> {
-    super::authorize(ctx, key).await?;
+    super::authorize(ctx, key)?;
     Ok(preferences(ctx)?.set(key, value).await?)
 }
 

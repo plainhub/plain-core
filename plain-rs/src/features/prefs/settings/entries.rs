@@ -12,6 +12,7 @@ macro_rules! settings_keys {
 
         pub fn get_entry(prefs: &Prefs, key: &str) -> Result<Option<Value>> {
             match key {
+                keys::HTTP_SERVER_ENABLED => Ok(Some(Value::Bool(prefs.http_server_enabled()?))),
                 $(keys::$key => {
                     let value = prefs.get(key)?.unwrap_or_else(|| super::Settings::default().$field);
                     Ok(Some(plain_libs::serde_json::to_value(value).map_err(PrefsError::Encode)?))

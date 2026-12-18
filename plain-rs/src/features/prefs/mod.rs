@@ -156,6 +156,9 @@ impl Prefs {
             .map(|value| plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode))
             .transpose()
     }
+    pub fn http_server_enabled(&self) -> Result<bool> {
+        Ok(self.get(pref_keys::HTTP_SERVER_ENABLED)?.unwrap_or(true))
+    }
     pub fn get_or<T: DeserializeOwned>(&self, key: &str, default: T) -> T {
         self.get(key).unwrap_or(None).unwrap_or(default)
     }

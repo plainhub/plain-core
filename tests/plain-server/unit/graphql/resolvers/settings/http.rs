@@ -387,29 +387,12 @@ async fn debug_build_allows_database_and_prefs_without_developer_mode() {
 }
 
 #[tokio::test]
-async fn recent_selected_directories_require_file_access_and_stay_on_the_target() {
+async fn recent_selected_directories_use_default_access_and_stay_on_the_target() {
     let (_a, first, headers) = device(false);
     let (_b, second, other) = device(false);
     let state = first.runtime_state();
     let read = r#"{prefs(keys:["recent_selected_dirs"])}"#;
     let write = r#"mutation{setPref(key:"recent_selected_dirs",value:["D:/Projects/Photos","E:/Backup/Photos","C:/"])}"#;
-    for doc in [read, write] {
-        let (status, response) = call(state.clone(), &headers, doc).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            response["errors"][0]["message"],
-            "Preference is not accessible"
-        );
-    }
-    state
-        .prefs
-        .set("api_permissions", json!(["FILES"]))
-        .unwrap();
-    second
-        .runtime_state()
-        .prefs
-        .set("api_permissions", json!(["FILES"]))
-        .unwrap();
     let (_, result) = call(state.clone(), &headers, write).await;
     assert_eq!(result["data"]["setPref"], true, "{result}");
     let (_, result) = call(state.clone(), &headers, read).await;
@@ -437,28 +420,11 @@ async fn recent_selected_directories_require_file_access_and_stay_on_the_target(
     }
     state.prefs.set("api_permissions", json!([])).unwrap();
     let (_, result) = call(state.clone(), &headers, read).await;
-    assert_eq!(
-        result["errors"][0]["message"],
-        "Preference is not accessible"
-    );
+    assert_eq!(result["data"]["prefs"]["recent_selected_dirs"], expected);
     state.prefs.set("developer_mode", true).unwrap();
     let (_, result) = call(state.clone(), &headers, "{prefs}").await;
     assert!(result.get("errors").is_none(), "{result}");
-    assert!(
-        result["data"]["prefs"]
-            .get("recent_selected_dirs")
-            .is_none()
-    );
-    let (_, result) = call(
-        state.clone(),
-        &headers,
-        r#"mutation{removePref(key:"recent_selected_dirs")}"#,
-    )
-    .await;
-    assert_eq!(
-        result["errors"][0]["message"],
-        "Preference is not accessible"
-    );
+    assert_eq!(result["data"]["prefs"]["recent_selected_dirs"], expected);
     let local = first.native_graphql().unwrap();
     let result = local.execute(plain_graphql::Request::new(read)).await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);

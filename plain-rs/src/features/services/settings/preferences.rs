@@ -3,7 +3,7 @@ use crate::features::enums::DataType;
 use crate::features::prefs::Prefs;
 use crate::features::prefs::pref_keys::{
     AI_IMAGE_SEARCH_MODEL, DESKTOP_DOWNLOAD_DIRS, HARDWARE_SHARING_DEVICES, MEDIA_EXCLUDED_DIRS,
-    RECENT_SELECTED_DIRS,
+    HTTP_SERVER_ENABLED, RECENT_SELECTED_DIRS,
 };
 use crate::infrastructure::events::WsEvent;
 use plain_libs::serde_json::Value;
@@ -39,10 +39,13 @@ impl<'a> Preferences<'a> {
 
     pub async fn set(&self, key: &str, value: Value) -> plain_libs::anyhow::Result<bool> {
         plain_libs::anyhow::ensure!(
-            crate::features::prefs::pref_keys::writable(key, true, &[]),
+            crate::features::prefs::pref_keys::writable(key, true),
             "Preference is not accessible"
         );
         plain_libs::anyhow::ensure!(value.to_string().len() <= 65536, PreferenceErrorCode::InvalidPrefValue);
+        if key == HTTP_SERVER_ENABLED {
+            plain_libs::anyhow::ensure!(value.is_boolean(), PreferenceErrorCode::InvalidPrefValue);
+        }
         if key == HARDWARE_SHARING_DEVICES {
             plain_libs::anyhow::ensure!(
                 value.as_object().is_some_and(|devices| devices.iter().all(|(key, id)| {

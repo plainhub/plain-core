@@ -204,3 +204,16 @@ fn global_accessor_contract() {
     );
     assert!(try_get_default().is_some());
 }
+
+#[test]
+fn http_server_preference_survives_reopening_and_defaults_to_enabled() {
+    let (dir, prefs) = tmp_prefs("http-server-enabled");
+    let path = dir.join("prefs.json");
+    assert!(prefs.http_server_enabled().unwrap());
+    prefs.set(pref_keys::HTTP_SERVER_ENABLED, false).unwrap();
+    let reopened = Prefs::load(&path).unwrap();
+    assert!(!reopened.http_server_enabled().unwrap());
+    reopened.set(pref_keys::HTTP_SERVER_ENABLED, true).unwrap();
+    assert!(Prefs::load(&path).unwrap().http_server_enabled().unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+}
