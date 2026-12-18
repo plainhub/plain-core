@@ -87,12 +87,15 @@ impl<T: FileResolver> ObjectSafeFileResolver for GhostlyResolver<T> {
 }
 
 pub fn register_custom_resolver<T: FileResolver + 'static>(name: &'static str) {
-    let mut res = custom_resolvers().lock().unwrap();
-    assert!(
-        res.iter().all(|(n, _)| *n != name),
-        "Resolver `{}` already exists!",
-        name
-    );
+    let mut res = custom_resolvers()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if res.iter().any(|(n, _)| *n == name) {
+        // Release the lock before panicking so the registry is not poisoned;
+        // a poisoned registry would make every extension lookup return `None`.
+        drop(res);
+        panic!("Resolver `{name}` already exists!");
+    }
 
     let ghost = GhostlyResolver::<T>(PhantomData);
     let b: Box<dyn ObjectSafeFileResolver> = Box::new(ghost);

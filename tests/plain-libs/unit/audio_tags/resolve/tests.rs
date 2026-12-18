@@ -89,4 +89,15 @@ fn custom_resolver() {
         .is_err(),
         "We didn't panic on double register!"
     );
+
+    // The rejected duplicate registration must not poison the shared registry,
+    // which would make `Probe::open` report no file type for ordinary files.
+    assert!(crate::audio_tags::resolve::custom_resolvers().lock().is_ok());
+    assert_eq!(FileType::from_path("fixture.mp3"), Some(FileType::Mpeg));
+    let probe = crate::audio_tags::probe::Probe::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plain-rs/testdata/upstream/lofty/assets/minimal/full_test.mp3"
+    ))
+    .unwrap();
+    assert_eq!(probe.file_type(), Some(FileType::Mpeg));
 }

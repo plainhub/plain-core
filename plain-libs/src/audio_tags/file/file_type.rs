@@ -67,7 +67,7 @@ impl FileType {
         if global_options().use_custom_resolvers {
             if let Some((ty, _)) = custom_resolvers()
                 .lock()
-                .ok()?
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
                 .find(|(_, f)| f.extension() == Some(ext.as_str()))
             {
