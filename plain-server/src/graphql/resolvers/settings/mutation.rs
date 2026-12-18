@@ -28,7 +28,7 @@ impl PrefsMutation {
             return Err(plain_graphql::Error::new("Preference is not accessible"));
         }
         if super::local_only_in_developer_mode(&key) {
-            authorize(ctx, &key).await?;
+            authorize(ctx, &key)?;
         }
         super::state::remove_pref(ctx, &key).await?;
         Ok(true)
