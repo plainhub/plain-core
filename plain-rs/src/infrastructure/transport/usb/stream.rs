@@ -14,6 +14,7 @@ pub(super) enum Event {
     Data(u32, Vec<u8>, oneshot::Sender<()>),
     Fin(u32),
     Consumed(u32),
+    Drained(u32),
 }
 
 pub(super) struct Channel {
@@ -22,22 +23,24 @@ pub(super) struct Channel {
     pub outgoing: u32,
     pub receiving: bool,
     pub sending: bool,
+    pub drained: bool,
     pub pending: Option<(Vec<u8>, usize, oneshot::Sender<()>)>,
     sender: JoinHandle<()>,
-    _live: watch::Sender<()>,
+    aborted: watch::Sender<bool>,
 }
 
 impl Channel {
     pub fn new(id: u32, events: mpsc::Sender<Event>) -> (Self, UsbStream) {
         let (wire, app) = tokio::io::duplex(WINDOW as usize);
         let (mut output, input) = tokio::io::split(wire);
-        let (live, closed) = watch::channel(());
+        let (aborted, closed) = watch::channel(false);
         let local = UsbStream {
             app,
             consumed: 0,
             id,
             events: events.clone(),
             closed,
+            drained: false,
         };
         let sender = tokio::spawn(async move {
             let mut buffer = vec![0; CHUNK];
@@ -68,12 +71,21 @@ impl Channel {
                 outgoing: WINDOW,
                 receiving: true,
                 sending: true,
+                drained: false,
                 pending: None,
                 sender,
-                _live: live,
+                aborted,
             },
             local,
         )
+    }
+
+    pub(super) fn finished(&self) -> bool {
+        !self.receiving && !self.sending && self.drained
+    }
+
+    pub(super) fn abort(&self) {
+        self.aborted.send_replace(true);
     }
 }
 
@@ -88,12 +100,25 @@ pub struct UsbStream {
     consumed: u32,
     id: u32,
     events: mpsc::Sender<Event>,
-    closed: watch::Receiver<()>,
+    closed: watch::Receiver<bool>,
+    drained: bool,
 }
 
 impl UsbStream {
-    pub fn closed(&self) -> watch::Receiver<()> {
+    pub fn closed(&self) -> watch::Receiver<bool> {
         self.closed.clone()
+    }
+
+    fn report_drained(&mut self) {
+        if !self.drained {
+            self.drained = self.events.try_send(Event::Drained(self.id)).is_ok();
+        }
+    }
+}
+
+impl Drop for UsbStream {
+    fn drop(&mut self) {
+        self.report_drained();
     }
 }
 
@@ -103,9 +128,19 @@ impl AsyncRead for UsbStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        if *self.closed.borrow() {
+            return Poll::Ready(Err(io::ErrorKind::ConnectionAborted.into()));
+        }
+        if buf.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
         let before = buf.filled().len();
         std::task::ready!(Pin::new(&mut self.app).poll_read(cx, buf))?;
-        self.consumed += (buf.filled().len() - before) as u32;
+        let count = (buf.filled().len() - before) as u32;
+        if count == 0 {
+            self.report_drained();
+        }
+        self.consumed += count;
         while self.consumed >= QUANTUM {
             self.events
                 .try_send(Event::Consumed(self.id))

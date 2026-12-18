@@ -137,3 +137,117 @@ async fn paired_chat_is_bidirectional_without_ip_and_marks_only_authenticated_ro
     desktop.stop_core().await;
     phone.stop_core().await;
 }
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test]
+async fn authenticated_usb_upload_round_trips_through_real_file_routes() {
+    use crate::http::upload::tests::multipart_fixture;
+    use plain_libs::{
+        axum::body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+        http_body_util::Full,
+        serde_json::json,
+        utils::base64::base64_decode,
+    };
+    use plain_rs::features::{
+        files::resource_link::{Resource, Scope, seal},
+        services::sessions::create,
+        sessions::{SessionType, token_key},
+    };
+
+    let _mdns = TEST_LOCK.lock().await;
+    let desktop_dir = plain_libs::temporary::tempdir().unwrap();
+    let phone_dir = plain_libs::temporary::tempdir().unwrap();
+    let files = plain_libs::temporary::tempdir().unwrap();
+    let (desktop, _) = fixture(
+        desktop_dir.path(),
+        "706c6169-12ab-8345-9cde-0123456789ab",
+        4,
+    );
+    let (phone, _) = fixture(phone_dir.path(), "706c6169-34cd-8678-9abc-0123456789cd", 5);
+    start(&desktop).await;
+    start(&phone).await;
+    let state = phone.runtime_state();
+    let mut session = create(&state, "USB file fixture".into()).unwrap();
+    session.r#type = SessionType::Login;
+    state.db.session_save(&session).unwrap();
+
+    let (host, accessory) = duplex(16 * 1024);
+    let phone_link = phone.usb_accessory();
+    let serving = tokio::spawn(async move {
+        let (input, output) = split(accessory);
+        phone_link.serve(input, output).await
+    });
+    let (stop, cancellation) = watch::channel(false);
+    let link = desktop.connect_usb_host(host, cancellation).await.unwrap();
+
+    timeout(Duration::from_secs(15), async {
+        let data = (0..2 * 1024 * 1024 + 17)
+            .map(|i| (i % 251) as u8)
+            .collect::<Vec<_>>();
+        let (content_type, body) = multipart_fixture(
+            "/upload",
+            &base64_decode(&session.token),
+            json!({"dir": files.path(), "size": data.len()}),
+            &data,
+            false,
+        );
+        let upload = Request::post("/upload")
+            .header(header::HOST, "plainapp-usb")
+            .header("c-id", &session.client_id)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::TRANSFER_ENCODING, "chunked")
+            .body(Full::new(body.into()))
+            .unwrap();
+        let response = link.route.request(upload).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let _ = to_bytes(Body::new(response.into_body()), 1024)
+            .await
+            .unwrap();
+
+        let path = files.path().join("part.bin");
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        let token = seal(
+            &Scope::Session(session.client_id),
+            &token_key(&session.url_token).unwrap(),
+            &Resource::reference(path.to_str().unwrap()),
+        )
+        .unwrap();
+        let url = format!("/fs?id={token}&action=DOWNLOAD");
+        for range in [None, Some("bytes=65533-196615")] {
+            let mut request = Request::get(&url).header(header::HOST, "plainapp-usb");
+            if let Some(range) = range {
+                request = request.header(header::RANGE, range);
+            }
+            let response = link
+                .route
+                .request(request.body(Full::default()).unwrap())
+                .await
+                .unwrap();
+            let expected = if range.is_some() {
+                assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+                assert_eq!(
+                    response.headers()[header::CONTENT_RANGE],
+                    format!("bytes 65533-196615/{}", data.len())
+                );
+                &data[65533..=196615]
+            } else {
+                assert_eq!(response.status(), StatusCode::OK);
+                &data[..]
+            };
+            assert_eq!(
+                to_bytes(Body::new(response.into_body()), data.len())
+                    .await
+                    .unwrap(),
+                expected
+            );
+        }
+    })
+    .await
+    .unwrap();
+
+    stop.send(true).unwrap();
+    serving.await.unwrap().unwrap();
+    desktop.stop_core().await;
+    phone.stop_core().await;
+}

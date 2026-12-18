@@ -79,7 +79,7 @@ impl Link {
     pub fn new(local: &str, peer: &str) -> (Self, Route, mpsc::Receiver<UsbStream>) {
         let local_odd = local < peer;
         let (events, pending) =
-            mpsc::channel(2 * MAX_STREAMS * (WINDOW as usize / QUANTUM as usize + 3));
+            mpsc::channel(2 * MAX_STREAMS * (WINDOW as usize / QUANTUM as usize + 4));
         let (open, requests) = mpsc::channel(MAX_STREAMS);
         let (incoming, streams) = mpsc::channel(MAX_STREAMS);
         (
@@ -165,8 +165,14 @@ impl Link {
         Ok(())
     }
 
+    fn abort_channel(&mut self, id: u32) {
+        if let Some(channel) = self.channels.remove(&id) {
+            channel.abort();
+        }
+    }
+
     async fn abort(&mut self, id: u32, writer: &mut (impl AsyncWrite + Unpin)) -> io::Result<()> {
-        self.channels.remove(&id);
+        self.abort_channel(id);
         Frame::write(writer, ABORT, id, &[]).await
     }
 
@@ -231,16 +237,16 @@ impl Link {
             }
             FIN => {
                 channel.receiving = false;
-                if channel.sending {
-                    let _ = channel.input.shutdown().await;
-                } else {
-                    self.channels.remove(&id);
-                }
+                let _ = channel.input.shutdown().await;
             }
             ABORT => {
-                self.channels.remove(&id);
+                self.abort_channel(id);
+                return Ok(());
             }
             _ => return Err(invalid()),
+        }
+        if channel.finished() {
+            self.channels.remove(&id);
         }
         Ok(())
     }
@@ -251,7 +257,7 @@ impl Link {
         writer: &mut (impl AsyncWrite + Unpin),
     ) -> io::Result<()> {
         let id = match &event {
-            Event::Data(id, ..) | Event::Fin(id) | Event::Consumed(id) => *id,
+            Event::Data(id, ..) | Event::Fin(id) | Event::Consumed(id) | Event::Drained(id) => *id,
         };
         let Some(channel) = self.channels.get_mut(&id) else {
             return Ok(());
@@ -269,12 +275,21 @@ impl Link {
             Event::Fin(_) => {
                 Frame::write(writer, FIN, id, &[]).await?;
                 channel.sending = false;
-                if !channel.receiving {
-                    self.channels.remove(&id);
-                }
             }
+            Event::Drained(_) => channel.drained = true,
+        }
+        if channel.finished() {
+            self.channels.remove(&id);
         }
         Ok(())
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        for channel in self.channels.values() {
+            channel.abort();
+        }
     }
 }
 

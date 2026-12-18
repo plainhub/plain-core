@@ -447,3 +447,57 @@ async fn fresh_hello_on_the_same_cable_drops_the_prior_streams() {
     usb.request(2, GET).await;
     assert!(usb.receive(2).await.ends_with(b"ok"));
 }
+
+#[tokio::test]
+async fn native_stream_fin_drains_but_abort_discards_buffered_bytes() {
+    let (local, peer) = duplex(4096);
+    let (read, write) = split(local);
+    let (mut peer_read, mut peer_write) = split(peer);
+    let (link, _route, mut incoming) = Link::new(LOCAL, PEER);
+    let task = tokio::spawn(link.run(read, write, false));
+    timeout(Duration::from_secs(3), async {
+        Frame::write(&mut peer_write, OPEN, 2, &[]).await.unwrap();
+        let mut graceful = incoming.recv().await.unwrap();
+        let mut closed = graceful.closed();
+        graceful.shutdown().await.unwrap();
+        assert_eq!(Frame::read(&mut peer_read).await.unwrap().kind, FIN);
+
+        Frame::write(&mut peer_write, DATA, 2, b"finished")
+            .await
+            .unwrap();
+        Frame::write(&mut peer_write, FIN, 2, &[]).await.unwrap();
+        Frame::write(&mut peer_write, OPEN, 4, &[]).await.unwrap();
+        let mut cancelled = incoming.recv().await.unwrap();
+        assert!(
+            !closed.has_changed().unwrap(),
+            "FIN must retain unread bytes"
+        );
+        let mut received = Vec::new();
+        graceful.read_to_end(&mut received).await.unwrap();
+        assert_eq!(&received, b"finished");
+        assert!(
+            closed.changed().await.is_err(),
+            "normal drain frees the stream"
+        );
+
+        Frame::write(&mut peer_write, DATA, 4, b"discard")
+            .await
+            .unwrap();
+        Frame::write(&mut peer_write, ABORT, 4, &[]).await.unwrap();
+        Frame::write(&mut peer_write, OPEN, 6, &[]).await.unwrap();
+        let _next = incoming.recv().await.unwrap();
+        let mut received = Vec::new();
+        assert_eq!(
+            cancelled
+                .read_to_end(&mut received)
+                .await
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::ConnectionAborted
+        );
+        assert!(received.is_empty());
+    })
+    .await
+    .unwrap();
+    task.abort();
+}

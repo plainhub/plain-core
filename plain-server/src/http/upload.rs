@@ -561,4 +561,4 @@ pub(crate) async fn upload_chunk(State(state): State<ServerState>, request: Requ
 
 #[cfg(test)]
 #[path = "../../../tests/plain-server/unit/http/upload.rs"]
-mod tests;
+pub(super) mod tests;

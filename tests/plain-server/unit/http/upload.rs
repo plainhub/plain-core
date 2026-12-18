@@ -14,16 +14,13 @@ fn upload_info_defaults_match_the_desktop_payload() {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-async fn multipart_upload(
-    core: &crate::server::ContentServer,
+pub(crate) fn multipart_fixture(
     endpoint: &str,
-    client_id: &str,
-    token: Option<&str>,
     key: &[u8],
     info: plain_libs::serde_json::Value,
     bytes: &[u8],
     file_first: bool,
-) -> http_client::Response {
+) -> (String, Vec<u8>) {
     let boundary = "plain-upload-regression-boundary";
     let metadata = format!(
         "{}|{}|{}",
@@ -55,6 +52,21 @@ async fn multipart_upload(
         metadata
     };
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn multipart_upload(
+    core: &crate::server::ContentServer,
+    endpoint: &str,
+    client_id: &str,
+    token: Option<&str>,
+    key: &[u8],
+    info: plain_libs::serde_json::Value,
+    bytes: &[u8],
+    file_first: bool,
+) -> http_client::Response {
+    let (content_type, body) = multipart_fixture(endpoint, key, info, bytes, file_first);
     let chunks = body
         .chunks(32768)
         .map(|chunk| Ok::<_, std::io::Error>(plain_libs::axum::body::Bytes::copy_from_slice(chunk)))
@@ -64,10 +76,7 @@ async fn multipart_upload(
         .unwrap()
         .post(format!("http://127.0.0.1:{}{endpoint}", core.port))
         .header("c-id", client_id)
-        .header(
-            "content-type",
-            format!("multipart/form-data; boundary={boundary}"),
-        )
+        .header("content-type", content_type)
         .body(http_client::Body::wrap_stream(futures_util::stream::iter(
             chunks,
         )));

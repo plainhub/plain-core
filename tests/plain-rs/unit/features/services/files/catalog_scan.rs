@@ -1052,7 +1052,7 @@ async fn scanning_skips_unreadable_directories_and_preserves_their_existing_rows
 
 #[cfg(all(target_os = "macos", feature = "runtime-media"))]
 #[tokio::test]
-async fn automatic_scan_leaves_library_packages_untouched_until_an_explicit_scan() {
+async fn automatic_scan_reconciles_files_in_configured_library_packages() {
     let directory = directory_scan_fixture();
     let source = directory.path().join("source");
     let photos = source.join("Archive.photoslibrary");
@@ -1063,30 +1063,26 @@ async fn automatic_scan_leaves_library_packages_untouched_until_an_explicit_scan
     let new = music.join("new.rs");
     let public = source.join("readable.rs");
     std::fs::write(&old, b"previously indexed").unwrap();
-    std::fs::write(&new, b"requires explicit scan").unwrap();
+    std::fs::write(&new, b"new library file").unwrap();
     std::fs::write(&public, b"ordinary file").unwrap();
     let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
     let state = core.runtime_state();
-    let id = state
-        .db
+    state.db
         .record_file_paths(&[old.to_str().unwrap().into()], None)
-        .unwrap()[0]
-        .id
-        .clone();
+        .unwrap();
     std::fs::remove_file(&old).unwrap();
     let catalog = NativeMediaCatalog::new(state.clone());
     let reference = source.to_str().unwrap();
+    crate::features::services::files::indexing::set_directories(&state.db, &[reference.into()])
+        .unwrap();
+    catalog.configure_scan_directories(None).unwrap();
     catalog
         .scan_directories(vec![reference.into()], Purpose::Reconcile)
         .await
         .unwrap();
-    assert!(!state.db.file(&id).unwrap().unwrap().missing);
-    assert!(catalog.path_identities(&new).await.unwrap().is_empty());
-    assert_eq!(catalog.path_identities(&public).await.unwrap().len(), 1);
-
-    catalog.scan_directory(reference).await.unwrap();
-    assert_eq!(catalog.path_identities(&new).await.unwrap().len(), 1);
     assert!(catalog.path_identities(&old).await.unwrap().is_empty());
+    assert_eq!(catalog.path_identities(&new).await.unwrap().len(), 1);
+    assert_eq!(catalog.path_identities(&public).await.unwrap().len(), 1);
     core.stop_core().await;
 }
 
