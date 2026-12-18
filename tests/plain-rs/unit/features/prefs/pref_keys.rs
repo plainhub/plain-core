@@ -9,8 +9,8 @@ fn every_registered_key_has_the_expected_read_and_write_policy() {
             pdf_follow_dark_theme locale show_hidden_files feed_font_scale editor_wrap_content
             editor_font_size editor_status_bar desktop_home_features desktop_rail_features media_excluded_dirs desktop_upload_dirs audio_sort_by audio_playlist_sort_by video_sort_by
             image_sort_by doc_sort_by file_sort_by pkg_sort_by audio_play_mode audio_playback_speed
-            pomodoro_settings screen_mirror_quality recent_selected_dirs"),
-        (PrefAccess::LocalOnly, "desktop_download_dirs clipboard_directions hardware_sharing_devices http_server_enabled mdns_hostname http_port https_port remote_access developer_mode
+            pomodoro_settings screen_mirror_quality recent_selected_dirs mdns_hostname"),
+        (PrefAccess::LocalOnly, "desktop_download_dirs clipboard_directions hardware_sharing_devices http_server_enabled http_port https_port remote_access developer_mode
             allow_any_host nearby_discoverable notification_filter launcher_shortcuts
             image_grid_cells_per_row video_grid_cells_per_row https web_address_bar_expanded
             password password_type login_require_approval
@@ -86,11 +86,11 @@ fn exported_constants_match_the_registered_keys() {
         POMODORO_SETTINGS,
         SCREEN_MIRROR_QUALITY,
         RECENT_SELECTED_DIRS,
+        MDNS_HOSTNAME,
         DESKTOP_DOWNLOAD_DIRS,
         CLIPBOARD_DIRECTIONS,
         HARDWARE_SHARING_DEVICES,
         HTTP_SERVER_ENABLED,
-        MDNS_HOSTNAME,
         HTTP_PORT,
         HTTPS_PORT,
         REMOTE_ACCESS,

@@ -456,14 +456,13 @@ async fn developer_mode_removes_stored_keys_except_rust_only_values() {
 }
 
 #[tokio::test]
-async fn mobile_http_choice_and_mdns_hostname_are_local_even_in_developer_mode() {
+async fn mobile_http_choice_is_local_even_in_developer_mode() {
     use crate::graphql::executor::RequestOrigin;
 
     let (_directory, schema) = fixture(|method, _| panic!("Unexpected host call: {method}"));
     let prefs = schema.data::<Arc<Prefs>>().unwrap();
     prefs.set("developer_mode", true).unwrap();
 
-    prefs.set("mdns_hostname", "fixture.local").unwrap();
     let read = r#"{prefs(keys:["http_server_enabled"])}"#;
     let stop = r#"mutation { setPref(key:"http_server_enabled",value:false) }"#;
     let remove = r#"mutation { removePref(key:"http_server_enabled") }"#;
@@ -480,10 +479,7 @@ async fn mobile_http_choice_and_mdns_hostname_are_local_even_in_developer_mode()
     assert!(!response.errors.is_empty());
     assert!(!prefs.http_server_enabled().unwrap());
 
-    for query in [read, stop, remove, r#"{prefs(keys:["mdns_hostname"])}"#,
-        r#"mutation { setPref(key:"mdns_hostname",value:"other.local") }"#,
-        r#"mutation { removePref(key:"mdns_hostname") }"#,
-    ] {
+    for query in [read, stop, remove] {
         let response = schema.execute(remote(query)).await;
         assert!(!response.errors.is_empty(), "{query} was unexpectedly allowed");
     }
@@ -492,6 +488,19 @@ async fn mobile_http_choice_and_mdns_hostname_are_local_even_in_developer_mode()
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let exported = response.data.into_json().unwrap();
     assert!(exported["prefs"].get("http_server_enabled").is_none());
-    assert!(exported["prefs"].get("mdns_hostname").is_none());
     assert!(!prefs.http_server_enabled().unwrap());
+}
+
+#[tokio::test]
+async fn mdns_hostname_uses_default_access_without_http_server_capability() {
+    use crate::graphql::executor::RequestOrigin;
+
+    let (_directory, schema) = fixture(|method, _| panic!("Unexpected host call: {method}"));
+    let remote = |query| plain_graphql::Request::new(query).data(RequestOrigin::Remote);
+    let write = r#"mutation { setPref(key:"mdns_hostname",value:"fixture.local") }"#;
+    let response = schema.execute(remote(write)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let response = schema.execute(remote(r#"{prefs(keys:["mdns_hostname"])}"#)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(response.data.into_json().unwrap()["prefs"]["mdns_hostname"], "fixture.local");
 }

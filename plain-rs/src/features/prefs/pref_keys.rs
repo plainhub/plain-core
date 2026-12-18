@@ -50,13 +50,13 @@ pref_keys! {
         POMODORO_SETTINGS = "pomodoro_settings",
         SCREEN_MIRROR_QUALITY = "screen_mirror_quality",
         RECENT_SELECTED_DIRS = "recent_selected_dirs",
+        MDNS_HOSTNAME = "mdns_hostname",
     }
     LocalOnly {
         DESKTOP_DOWNLOAD_DIRS = "desktop_download_dirs",
         CLIPBOARD_DIRECTIONS = "clipboard_directions",
         HARDWARE_SHARING_DEVICES = "hardware_sharing_devices",
         HTTP_SERVER_ENABLED = "http_server_enabled",
-        MDNS_HOSTNAME = "mdns_hostname",
         HTTP_PORT = "http_port",
         HTTPS_PORT = "https_port",
         REMOTE_ACCESS = "remote_access",
