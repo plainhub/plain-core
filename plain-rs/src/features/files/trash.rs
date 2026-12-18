@@ -155,7 +155,7 @@ impl Trash {
                     .remove(format!("file_path_change:{id}"))?;
                 return Err(error);
             }
-            if let Err(error) = plain_libs::filesystem::rename::no_replace(source, &destination) {
+            if let Err(error) = rename_no_replace(source, &destination) {
                 self.db
                     .key_values()
                     .remove(format!("file_path_change:{id}"))?;
@@ -199,7 +199,7 @@ impl Trash {
         let source = item.path.to_str().context("Invalid trash path encoding")?;
         let target = destination.to_str().context("Invalid restore path encoding")?;
         self.db.prepare_file_path_change(&item.id, source, target, PathChange::Restore)?;
-        if let Err(error) = plain_libs::filesystem::rename::no_replace(&item.path, &destination) {
+        if let Err(error) = rename_no_replace(&item.path, &destination) {
             self.db.key_values().remove(format!("file_path_change:{}", item.id))?;
             return Err(error.into());
         }
@@ -337,6 +337,26 @@ impl Trash {
 
 static LOCKS: Lazy<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// `std::fs::rename` that refuses to replace an existing destination.
+///
+/// Android shared storage (sdcardfs/FUSE) rejects `renameat2` with
+/// `RENAME_NOREPLACE` with EINVAL, so trash and restore use a plain rename
+/// after checking that the destination is free. Callers hold the per-disk
+/// trash lock while renaming.
+fn rename_no_replace(source: &Path, destination: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(destination) {
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "trash destination already exists",
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    std::fs::rename(source, destination)
+}
 
 fn lock_for_disk(disk: &str) -> Arc<tokio::sync::Mutex<()>> {
     let mut g = LOCKS.lock().expect("trash LOCKS poisoned");
