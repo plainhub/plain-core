@@ -11,7 +11,7 @@
 
 use plain_libs::utils::dbtime::now_millis_or_zero as now_ms;
 use crate::infrastructure::protocols::mdns::host_responder;
-use crate::infrastructure::protocols::mdns::service_info::PLAINAPP_SERVICE_TYPE;
+use crate::infrastructure::protocols::mdns::service_info::{PLAINAPP_SERVICE_TYPE, advertised_name};
 use plain_libs::protocols::mdns::packet_codec;
 use plain_libs::protocols::mdns::packet_codec::TYPE_A;
 use plain_libs::protocols::mdns::packet_codec::TYPE_AAAA;
@@ -252,7 +252,7 @@ impl MdnsServiceBrowser {
             .values()
             .map(|instance| MdnsServiceSnapshot {
                 service_type: PLAINAPP_SERVICE_TYPE.to_string(),
-                instance_name: instance.instance_name.clone(),
+                instance_name: advertised_name(&instance.instance_name, &instance.txt_records).into(),
                 instance_fqdn: instance.instance_fqdn.clone(),
                 hostname: instance.target_hostname.clone(),
                 port: instance.port,
@@ -361,16 +361,8 @@ fn browse_once(inner: &Inner) {
         dispatch_query(inner, &hostname, TYPE_A);
     }
     for instance_name in srv_txt_names {
-        dispatch_query(
-            inner,
-            &format!("{instance_name}.{PLAINAPP_SERVICE_TYPE}"),
-            TYPE_SRV,
-        );
-        dispatch_query(
-            inner,
-            &format!("{instance_name}.{PLAINAPP_SERVICE_TYPE}"),
-            TYPE_TXT,
-        );
+        dispatch_query(inner, &instance_name, TYPE_SRV);
+        dispatch_query(inner, &instance_name, TYPE_TXT);
     }
 }
 
@@ -379,7 +371,12 @@ fn browse_once(inner: &Inner) {
 /// `handle_packet` through the shared packet listeners.
 fn dispatch_query(inner: &Inner, name: &str, qtype: u16) {
     let qu = inner.qu_active.load(Ordering::SeqCst);
-    let bytes = packet_codec::build_query(name, qtype, qu);
+    let bytes = match qtype {
+        TYPE_SRV | TYPE_TXT => {
+            packet_codec::build_instance_query(name, PLAINAPP_SERVICE_TYPE, qtype, qu)
+        }
+        _ => packet_codec::build_query(name, qtype, qu),
+    };
     if qu {
         host_responder::send_qu_query(&bytes);
     } else {
@@ -502,11 +499,17 @@ fn handle_packet(inner: &Inner, data: &[u8], sender: &str) {
             match record.record_type {
                 TYPE_PTR => {
                     if let Some(target) = record.ptr_target() {
-                        if let Some((key, instance)) = find_instance(&state.instances, &target) {
-                            if !state.instances.contains_key(&key) {
+                        if let Some(key) = instance_key_of(&target) {
+                            let name = instance_name(&target);
+                            if let Some(instance) = state.instances.get_mut(&key) {
+                                name.clone_into(&mut instance.instance_name);
+                            } else {
                                 discovered.push(key.clone());
+                                state.instances.insert(
+                                    key.clone(),
+                                    Instance::new(key.clone(), name.into()),
+                                );
                             }
-                            state.instances.insert(key.clone(), instance);
                             touched.insert(key);
                         }
                     }
@@ -636,16 +639,8 @@ fn handle_packet(inner: &Inner, data: &[u8], sender: &str) {
             .collect()
     };
     for instance_name in queries {
-        dispatch_query(
-            inner,
-            &format!("{instance_name}.{PLAINAPP_SERVICE_TYPE}"),
-            TYPE_SRV,
-        );
-        dispatch_query(
-            inner,
-            &format!("{instance_name}.{PLAINAPP_SERVICE_TYPE}"),
-            TYPE_TXT,
-        );
+        dispatch_query(inner, &instance_name, TYPE_SRV);
+        dispatch_query(inner, &instance_name, TYPE_TXT);
     }
 
     let complete: Vec<Instance> = {
@@ -682,7 +677,7 @@ fn handle_packet(inner: &Inner, data: &[u8], sender: &str) {
         ipv6.sort();
         (inner.on_device)(FoundDevice {
             id: instance.id,
-            name: instance.instance_name,
+            name: advertised_name(&instance.instance_name, &instance.txt_records).into(),
             ips,
             ipv6,
             port: instance.port,
@@ -732,15 +727,17 @@ fn goodbye_instance_keys(
 /// instances. Returns the key plus the existing or a fresh instance.
 fn find_instance(current: &HashMap<String, Instance>, name: &str) -> Option<(String, Instance)> {
     let key = instance_key_of(name)?;
-    let instance_name_len = name.len().saturating_sub(PLAINAPP_SERVICE_TYPE.len() + 1);
-    let instance_name = name[..instance_name_len].to_string();
     Some((
         key.clone(),
         current
             .get(&key)
             .cloned()
-            .unwrap_or_else(|| Instance::new(key, instance_name)),
+            .unwrap_or_else(|| Instance::new(key, instance_name(name).into())),
     ))
+}
+
+fn instance_name(fqdn: &str) -> &str {
+    &fqdn[..fqdn.len() - PLAINAPP_SERVICE_TYPE.len() - 1]
 }
 
 /// `fqdn` as an instance key (lowercased) when it names one of our service
@@ -759,6 +756,9 @@ fn instance_key_of(fqdn: &str) -> Option<String> {
     Some(fqdn.to_lowercase())
 }
 
+#[cfg(test)]
+#[path = "../../../../../tests/plain-rs/unit/infrastructure/protocols/mdns/service_browser.rs"]
+mod rename_tests;
 
 #[cfg(test)]
 mod tests {

@@ -84,3 +84,24 @@ fn service_discovery_can_leave_hostname_records_to_bonjour() {
         assert!(build_response_if_match(&query, &info).is_none());
     }
 }
+
+#[test]
+fn dotted_instance_is_one_label_in_announcements_and_goodbyes() {
+    let mut info = service(8443);
+    info.instance_name = "Phone.2026".into();
+    let query = packet_codec::build_ptr_query(SERVICE_TYPE);
+    let response = build_response_if_match(&query, &info).unwrap();
+    let encoded = b"\x0aPhone.2026\x08_example\x04_tcp\x05local\0";
+    for kind in [TYPE_SRV, TYPE_TXT] {
+        let request = packet_codec::build_instance_query(&info.instance_name, SERVICE_TYPE, kind, true);
+        assert_eq!(&request[12..request.len() - 4], encoded);
+        assert!(build_response_if_match(&request, &info).is_some());
+    }
+    for bytes in [response.bytes, build_goodbye(&info)] {
+        let parsed = packet_codec::parse_response(&bytes).unwrap();
+        let ptr = &parsed.answers[0];
+        let target = &bytes[ptr.rdata_start..ptr.rdata_start + ptr.rdata_length];
+        assert_eq!(target, encoded);
+        assert_eq!(bytes.windows(encoded.len()).filter(|w| w == encoded).count(), 3);
+    }
+}

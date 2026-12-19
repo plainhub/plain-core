@@ -124,7 +124,7 @@ fn ptr_record(service: &MdnsServiceInfo, ttl: u32) -> Vec<u8> {
         // so flushing would evict other devices' PTR entries from peers.
         DNS_CLASS_IN,
         ttl,
-        &packet_codec::encode_name(&service.instance_fqdn()),
+        &packet_codec::encode_instance(&service.instance_name, &service.service_type),
     );
     out
 }
@@ -138,7 +138,7 @@ fn srv_record(service: &MdnsServiceInfo, ttl: u32) -> Vec<u8> {
     let mut out = Vec::new();
     packet_codec::write_record(
         &mut out,
-        &packet_codec::encode_name(&service.instance_fqdn()),
+        &packet_codec::encode_instance(&service.instance_name, &service.service_type),
         TYPE_SRV,
         DNS_CACHE_FLUSH_CLASS_IN,
         ttl,
@@ -157,7 +157,7 @@ fn txt_record(service: &MdnsServiceInfo, ttl: u32) -> Vec<u8> {
     let mut out = Vec::new();
     packet_codec::write_record(
         &mut out,
-        &packet_codec::encode_name(&service.instance_fqdn()),
+        &packet_codec::encode_instance(&service.instance_name, &service.service_type),
         TYPE_TXT,
         DNS_CACHE_FLUSH_CLASS_IN,
         ttl,

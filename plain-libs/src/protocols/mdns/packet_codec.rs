@@ -86,6 +86,10 @@ pub fn build_response_if_match(
 // ---- Query builders ---------------------------------------------------------
 
 pub fn build_query(name: &str, qtype: u16, unicast_response: bool) -> Vec<u8> {
+    query(encode_name(name), qtype, unicast_response)
+}
+
+fn query(name: Vec<u8>, qtype: u16, unicast_response: bool) -> Vec<u8> {
     let mut out = Vec::new();
     write_u16(&mut out, 0); // ID
     write_u16(&mut out, 0); // flags: query
@@ -93,7 +97,7 @@ pub fn build_query(name: &str, qtype: u16, unicast_response: bool) -> Vec<u8> {
     write_u16(&mut out, 0); // ANCOUNT
     write_u16(&mut out, 0); // NSCOUNT
     write_u16(&mut out, 0); // ARCOUNT
-    out.extend_from_slice(&encode_name(name));
+    out.extend_from_slice(&name);
     write_u16(&mut out, qtype);
     write_u16(
         &mut out,
@@ -110,12 +114,21 @@ pub fn build_ptr_query(service_type: &str) -> Vec<u8> {
     build_query(service_type, TYPE_PTR, false)
 }
 
-pub fn build_srv_query(instance_name: &str, service_type: &str) -> Vec<u8> {
-    build_query(&format!("{instance_name}.{service_type}"), TYPE_SRV, false)
+pub fn build_instance_query(
+    instance: &str,
+    service_type: &str,
+    qtype: u16,
+    unicast_response: bool,
+) -> Vec<u8> {
+    query(encode_instance(instance, service_type), qtype, unicast_response)
 }
 
-pub fn build_txt_query(instance_name: &str, service_type: &str) -> Vec<u8> {
-    build_query(&format!("{instance_name}.{service_type}"), TYPE_TXT, false)
+pub(super) fn encode_instance(instance: &str, service_type: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(instance.len() + service_type.len() + 3);
+    out.push(instance.len() as u8);
+    out.extend_from_slice(instance.as_bytes());
+    out.extend_from_slice(&encode_name(service_type));
+    out
 }
 
 // ---- Response parsing ---------------------------------------------------------

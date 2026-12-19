@@ -1,5 +1,6 @@
 use crate::infrastructure::platform::discovery::MdnsActivity;
 use crate::infrastructure::protocols::mdns::service_browser::FoundDevice;
+use crate::infrastructure::protocols::mdns::service_info::advertised_name;
 use crate::infrastructure::protocols::mdns::service_browser::MdnsServiceSnapshot;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -278,7 +279,7 @@ impl AppleDnsSdBrowser {
                             service.service_type.trim_end_matches('.'),
                             service.domain.trim_end_matches('.')
                         ),
-                        instance_name: service.name.clone(),
+                        instance_name: advertised_name(&service.name, &resolved.txt).into(),
                         instance_fqdn: resolved.fullname.clone(),
                         hostname: resolved.hostname.clone(),
                         port: resolved.port,
@@ -385,7 +386,7 @@ fn found_device(
     }
     Some(FoundDevice {
         id,
-        name: service.name.clone(),
+        name: advertised_name(&service.name, &resolved.txt).into(),
         ips,
         ipv6: vec![],
         port: resolved.port,
@@ -662,3 +663,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/plain-rs/unit/infrastructure/platform/discovery/apple_dns_sd.rs"]
+mod rename_tests;

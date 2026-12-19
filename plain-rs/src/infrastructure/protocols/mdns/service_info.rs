@@ -2,9 +2,12 @@ use plain_libs::protocols::mdns::records::MdnsServiceInfo;
 
 pub const PLAINAPP_SERVICE_TYPE: &str = "_plainapp._tcp.local";
 
-/// Builds the advertised mDNS service for this device. TXT keys are the
-/// PlainApp wire schema: id / dv / ver / pf (plus aw / ar Wi-Fi-Aware flags,
-/// supplied by the caller).
+pub(crate) fn advertised_name<'a>(instance: &'a str, txt: &'a [String]) -> &'a str {
+    txt.iter()
+        .find_map(|entry| entry.strip_prefix("name="))
+        .unwrap_or(instance)
+}
+
 pub fn build_service_info(
     instance_name: &str,
     hostname: &str,
@@ -24,6 +27,7 @@ pub fn build_service_info(
         port,
         txt_records: vec![
             format!("id={id}"),
+            format!("name={instance_name}"),
             format!("dv={device_type}"),
             format!("ver={version}"),
             format!("pf={platform}"),

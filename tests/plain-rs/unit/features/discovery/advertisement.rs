@@ -23,6 +23,7 @@ fn same_identity_and_os_facts_assemble_all_advertisements() {
         service.txt_records,
         vec![
             "id=fixture",
+            "name=中文.Device",
             "dv=TABLET",
             "ver=3.3.24",
             "pf=IOS",
