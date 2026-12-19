@@ -621,6 +621,7 @@ async fn delivery_retries_after_lost_ack_and_restart_only_store_one_message() {
                 assert_eq!(result["data"]["createChatItem"]["id"], message_id);
             })
         };
+        assert_duplicate(first.clone()).await.unwrap();
         assert_eq!(execute(&state, "sender", channel_id, &first.1, None).await.0, 400);
         assert_duplicate((channel_id.to_owned(), retry, response_key)).await.unwrap();
     }

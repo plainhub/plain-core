@@ -401,7 +401,7 @@ async fn confirm_login(
 }
 
 #[tokio::test]
-async fn sequenced_controls_preserve_order_without_clock_or_database_replay_receipts() {
+async fn sequenced_controls_preserve_order_independently_of_http_replay_clock() {
     use futures_util::SinkExt;
     use plain_libs::tokio_tungstenite::tungstenite::Message as ClientMessage;
     let (_directory, core) = public_fixture();
@@ -442,30 +442,8 @@ async fn sequenced_controls_preserve_order_without_clock_or_database_replay_rece
             .as_bytes(),
     )
     .unwrap();
-    let receipts = || {
-        state
-            .db
-            .with_conn(|conn| {
-                conn.query_row("SELECT COUNT(*) FROM replay_receipts", [], |row| {
-                    row.get::<_, i64>(0)
-                })
-            })
-            .unwrap()
-    };
-    assert!(
-        state
-            .db
-            .admit_request(
-                "http-fixture",
-                &client,
-                4_000_000_000_000,
-                "fixture",
-                4_000_000_000_000,
-                1
-            )
-            .unwrap()
-    );
-    let before = receipts();
+    let future = 4_000_000_000_000;
+    assert!(state.db.replay().admit("http-fixture", &client, future, b"fixture", future));
     socket
         .send(ClientMessage::Binary(registration.clone().into()))
         .await
@@ -559,7 +537,7 @@ async fn sequenced_controls_preserve_order_without_clock_or_database_replay_rece
         );
         assert!(received.try_recv().is_err());
     }
-    assert_eq!(receipts(), before);
+    assert!(!state.db.replay().admit("http-fixture", &client, future, b"fixture", future));
     core.shutdown().await;
     state.host.disconnect(generation);
     tokio::time::timeout(Duration::from_secs(3), responder)

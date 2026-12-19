@@ -48,7 +48,7 @@ fn rejects_duplicate_stale_overflow_and_invalid_nonce_formats() {
     assert!(admit_at(&db, "a", "{}", Ok(100000)).is_err());
     drop(db);
     let db = Db::open(&path).unwrap();
-    assert!(admit_at(&db, "a", &wrap(100000, valid), Ok(100000)).is_err());
+    assert!(admit_at(&db, "a", &wrap(100000, valid), Ok(100000)).is_ok());
 }
 
 #[test]

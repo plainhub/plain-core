@@ -66,6 +66,11 @@ pub struct Db(
 );
 
 impl Db {
+    #[cfg(feature = "chat")]
+    pub fn replay(&self) -> &crate::infrastructure::transport::replay::ReplayCache {
+        &self.1.replay
+    }
+
     pub fn open(db_path: &Path) -> plain_libs::rusqlite::Result<Self> {
         #[cfg(feature = "library")]
         {

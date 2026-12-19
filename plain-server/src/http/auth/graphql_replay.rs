@@ -57,10 +57,7 @@ impl GraphqlReplay {
         plain: &str,
     ) -> Result<(), StatusCode> {
         let key = session_key(session);
-        let id = Envelope::parse(plain)
-            .map_err(|_| StatusCode::BAD_REQUEST)?
-            .id()
-            .ok_or(StatusCode::BAD_REQUEST)?;
+        let id = Envelope::parse_id(plain).ok_or(StatusCode::BAD_REQUEST)?;
         let mut cache = self
             .state
             .lock()

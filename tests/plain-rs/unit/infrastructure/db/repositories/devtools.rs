@@ -145,11 +145,4 @@ fn table_schemas_preserve_constraints_and_columns() {
     assert_eq!(table.columns.len(), 2);
     assert_eq!(table.columns[0].name, "file_id");
     assert!(table.columns[0].primary_key);
-    assert!(
-        !SqliteFile::system(file.path())
-            .table_schemas()
-            .unwrap()
-            .iter()
-            .any(|table| table.name == "replay_receipts")
-    );
 }

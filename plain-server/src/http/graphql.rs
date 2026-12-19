@@ -5,6 +5,7 @@ use plain_libs::axum::{
     http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
+use plain_rs::infrastructure::transport::graphql_request::Envelope;
 use subtle::ConstantTimeEq;
 
 fn bearer_value(value: &str) -> &str {
@@ -294,12 +295,10 @@ async fn execute_guest(state: &ServerState, id: &str, body: &[u8]) -> (u16, Vec<
     let Ok(now) = plain_libs::utils::dbtime::try_now_millis() else {
         return (500, vec![]);
     };
-    let request_id = match plain_rs::infrastructure::transport::graphql_request::Envelope::parse(&plain)
-        .ok().and_then(|request| request.id()) {
-        Some(id) => id,
-        None => return (400, vec![]),
+    let Some(request_id) = Envelope::parse_id(&plain) else {
+        return (400, vec![]);
     };
-    if !matches!(request_id.admit_persistent(&state.db, "guest", id, now as i64, 60_000), Ok(true)) {
+    if !request_id.admit(&state.db, "guest", id, now as i64) {
         return (400, vec![]);
     }
     let request: plain_graphql::Request = match plain_libs::serde_json::from_str(&plain) {

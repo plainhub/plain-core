@@ -355,7 +355,7 @@ fn peer_request_rejects_unsigned_outer_extras_and_wrong_route_aad() {
     ));
 }
 #[test]
-fn signed_peer_replay_is_rejected_after_reencryption_and_database_reopen() {
+fn signed_peer_replay_is_rejected_after_reencryption_until_cache_is_dropped() {
     let (db, path) = unique_db();
     let (id, key, kp) = seed_paired_peer(&db);
     let body = build_body(&kp, &key, "{}", now_ms());
@@ -379,10 +379,7 @@ fn signed_peer_replay_is_rejected_after_reencryption_and_database_reopen() {
     ));
     drop(db);
     let reopened = Db::open(&path).unwrap();
-    assert!(matches!(
-        authenticate(&reopened, &id, "", &reencrypted),
-        Err(AuthError::Replay)
-    ));
+    assert!(authenticate(&reopened, &id, "", &reencrypted).is_ok());
 }
 #[test]
 fn same_millisecond_requests_have_distinct_signed_uuid_ids_and_tampering_is_rejected() {

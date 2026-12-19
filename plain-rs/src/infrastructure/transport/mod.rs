@@ -1,3 +1,5 @@
+pub mod replay;
+
 pub mod auth;
 pub(crate) mod channel_request;
 pub mod http_request;

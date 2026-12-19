@@ -16,6 +16,7 @@ fn common_envelope_preserves_graphql_fields_and_replaces_caller_id() {
     assert_ne!(first.id(), second.id());
     assert!(first.id().is_some());
     let decoded = Envelope::parse(&first.json().unwrap()).unwrap();
+    assert_eq!(Envelope::parse_id(&first.json().unwrap()), first.id());
     assert_eq!(decoded.request_id, first.request_id);
     assert_eq!(decoded.content, first.content);
     assert_eq!(decoded.content["variables"]["text"], "a|b");
@@ -31,11 +32,15 @@ fn common_envelope_preserves_graphql_fields_and_replaces_caller_id() {
         r#"{"signature":"s","requestId":"id","query":"x","variables":{}}"#,
     ] {
         assert!(Envelope::parse(bad).is_err(), "{bad}");
+        assert!(Envelope::parse_id(bad).is_none(), "{bad}");
     }
 }
 
 #[test]
 fn uuid_validation_and_freshness_are_shared_and_canonical() {
+    assert!(
+        Envelope::parse_id(r#"{"requestId":"00000000-0000-4000-8000-000000000000"}"#).is_none()
+    );
     let request = id(10_000_000, 0xab);
     assert_eq!(request.timestamp(), 10_000_000);
     assert_eq!(
@@ -61,55 +66,23 @@ fn uuid_validation_and_freshness_are_shared_and_canonical() {
 }
 
 #[test]
-fn persistent_ids_survive_reopen_and_keep_client_and_scope_isolation() {
+fn request_ids_are_isolated_by_client_and_scope_in_memory() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let path = directory.path().join("replay.db");
     let now = 10_000_000;
     let request = id(now, 0xab);
     let db = Db::open(&path).unwrap();
-    assert!(
-        request
-            .admit_persistent(&db, "guest", "share-a", now, 60_000)
-            .unwrap()
-    );
+    assert!(request.admit(&db, "guest", "share-a", now));
     let upper = RequestId::parse(&request.to_string().to_uppercase()).unwrap();
-    assert!(
-        !upper
-            .admit_persistent(&db, "guest", "share-a", now, 60_000)
-            .unwrap()
-    );
-    assert!(
-        request
-            .admit_persistent(&db, "guest", "share-b", now, 60_000)
-            .unwrap()
-    );
-    assert!(
-        request
-            .admit_persistent(&db, "peer_graphql:c", "share-a", now, 60_000)
-            .unwrap()
-    );
-    assert!(
-        id(now, 0xac)
-            .admit_persistent(&db, "guest", "share-a", now, 60_000)
-            .unwrap()
-    );
+    assert!(!upper.admit(&db, "guest", "share-a", now));
+    assert!(request.admit(&db, "guest", "share-b", now));
+    assert!(request.admit(&db, "peer_graphql:c", "share-a", now));
+    assert!(id(now, 0xac).admit(&db, "guest", "share-a", now));
     drop(db);
     let db = Db::open(&path).unwrap();
-    assert!(
-        !request
-            .admit_persistent(&db, "guest", "share-a", now, 60_000)
-            .unwrap()
-    );
-    assert!(
-        !id(now - 60_001, 1)
-            .admit_persistent(&db, "guest", "share-a", now, 60_000)
-            .unwrap()
-    );
-    assert!(
-        !id(now + 60_001, 1)
-            .admit_persistent(&db, "guest", "share-a", now, 60_000)
-            .unwrap()
-    );
+    assert!(request.admit(&db, "guest", "share-a", now));
+    assert!(!id(now - 60_001, 1).admit(&db, "guest", "share-a", now));
+    assert!(!id(now + 60_001, 1).admit(&db, "guest", "share-a", now));
 }
 
 #[test]
@@ -125,4 +98,20 @@ fn peer_envelope_requires_only_the_flat_signed_fields() {
     ] {
         assert!(plain_libs::serde_json::from_str::<SignedEnvelope>(bad).is_err());
     }
+}
+
+#[test]
+fn fresh_database_has_no_replay_storage() {
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let db = crate::infrastructure::db::Db::open(&dir.path().join("db.sqlite")).unwrap();
+    let count: i64 = db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE tbl_name = 'replay_receipts'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(count, 0);
 }

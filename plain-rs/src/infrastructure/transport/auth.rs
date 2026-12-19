@@ -1,3 +1,4 @@
+use super::replay::REPLAY_WINDOW_MS;
 use super::graphql_request::{RequestId, SignedEnvelope};
 use crate::infrastructure::db::DPeer;
 use crate::infrastructure::db::Db;
@@ -5,7 +6,6 @@ use crate::infrastructure::db::PEER_COLS;
 use crate::infrastructure::db::row_to_peer;
 use plain_libs::crypto::ed25519_verify;
 use plain_libs::rusqlite::OptionalExtension;
-pub(crate) const GRAPHQL_WINDOW_MS: u64 = 60_000;
 
 pub struct AuthenticatedPeer {
     pub peer: DPeer,
@@ -77,7 +77,7 @@ fn parse(plaintext: &[u8]) -> Result<(SignedEnvelope, RequestId), AuthError> {
     let id = RequestId::parse(&signed.request_id).ok_or(AuthError::MissingFields)?;
     let now = plain_libs::utils::dbtime::try_now_millis()
         .map_err(|_| AuthError::TimestampExpired)? as i64;
-    if !id.is_fresh(now, GRAPHQL_WINDOW_MS) {
+    if !id.is_fresh(now, REPLAY_WINDOW_MS) {
         return Err(AuthError::TimestampExpired);
     }
     Ok((signed, id))
@@ -167,17 +167,7 @@ fn admit(
 ) -> Result<AuthenticatedPeer, AuthError> {
     let now = plain_libs::utils::dbtime::try_now_millis()
         .map_err(|_| AuthError::TimestampExpired)? as i64;
-    let admitted = envelope
-        .request_id
-        .admit_persistent(
-            db,
-            &format!("peer_graphql:{channel_id}"),
-            &peer.id,
-            now,
-            GRAPHQL_WINDOW_MS as i64,
-        )
-        .map_err(|_| AuthError::Storage)?;
-    if !admitted {
+    if !envelope.request_id.admit(db, &format!("peer_graphql:{channel_id}"), &peer.id, now) {
         return Err(AuthError::Replay);
     }
     Ok(AuthenticatedPeer {

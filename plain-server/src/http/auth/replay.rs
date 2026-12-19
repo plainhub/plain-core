@@ -22,17 +22,16 @@ fn admit_at<'a>(
     if !matches!(nonce.len(), 32 | 36) || plain_libs::utils::uuid::Uuid::parse_str(nonce).is_err() {
         return Err(());
     }
-    db.admit_request(
-        "main",
-        client,
-        timestamp,
-        &nonce.to_ascii_lowercase(),
-        now.map_err(|_| ())? as i64,
-        60_000,
-    )
-    .map_err(|_| ())?
-    .then_some(body)
-    .ok_or(())
+    db.replay()
+        .admit(
+            "main",
+            client,
+            timestamp,
+            nonce.to_ascii_lowercase().as_bytes(),
+            now.map_err(|_| ())? as i64,
+        )
+        .then_some(body)
+        .ok_or(())
 }
 
 #[cfg(test)]

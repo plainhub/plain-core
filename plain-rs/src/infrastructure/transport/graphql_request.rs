@@ -28,6 +28,11 @@ impl Envelope {
         }
         Ok(envelope)
     }
+
+    pub fn parse_id(payload: &str) -> Option<RequestId> {
+        Self::parse(payload).ok()?.id()
+    }
+
     pub fn id(&self) -> Option<RequestId> {
         RequestId::parse(&self.request_id)
     }
@@ -92,22 +97,9 @@ impl RequestId {
     pub fn is_fresh(self, now: i64, window_ms: u64) -> bool {
         now >= 0 && now.abs_diff(self.timestamp()) <= window_ms
     }
-    pub fn admit_persistent(
-        self,
-        db: &Db,
-        scope: &str,
-        client: &str,
-        now: i64,
-        window_ms: i64,
-    ) -> plain_libs::rusqlite::Result<bool> {
-        db.admit_request(
-            scope,
-            client,
-            self.timestamp(),
-            &self.0.to_string(),
-            now,
-            window_ms,
-        )
+    pub fn admit(self, db: &Db, scope: &str, client: &str, now: i64) -> bool {
+        db.replay()
+            .admit(scope, client, self.timestamp(), self.0.as_bytes(), now)
     }
 }
 impl std::fmt::Display for RequestId {

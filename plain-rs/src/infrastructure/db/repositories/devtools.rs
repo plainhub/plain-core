@@ -13,9 +13,6 @@ fn browse_err(e: browse::SqliteBrowseError) -> plain_libs::anyhow::Error {
 }
 
 fn checked(db: &Db, table: &str) -> Result<()> {
-    if table.eq_ignore_ascii_case("replay_receipts") {
-        bail!("Internal security table");
-    }
     if db.with_conn(|conn| browse::table_exists(conn, table)) {
         Ok(())
     } else {
@@ -25,9 +22,6 @@ fn checked(db: &Db, table: &str) -> Result<()> {
 
 pub fn tables(db: &Db) -> Vec<String> {
     db.with_conn(|conn| browse::tables(conn))
-        .into_iter()
-        .filter(|name| !name.eq_ignore_ascii_case("replay_receipts"))
-        .collect()
 }
 
 pub fn table_row_count(db: &Db, table: &str) -> Result<i64> {
@@ -61,22 +55,11 @@ pub struct TableSchema {
 
 pub struct SqliteFile {
     path: PathBuf,
-    system: bool,
 }
 
 impl SqliteFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            system: false,
-        }
-    }
-
-    pub fn system(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            system: true,
-        }
+        Self { path: path.into() }
     }
 
     pub fn path(&self) -> &Path {
@@ -89,7 +72,7 @@ impl SqliteFile {
 
     pub fn table_row_count(&self, table: &str) -> Result<i64> {
         let conn = self.open()?;
-        self.checked(&conn, table)?;
+        Self::checked(&conn, table)?;
         browse::row_count(&conn, table).map_err(browse_err)
     }
 
@@ -100,7 +83,7 @@ impl SqliteFile {
         limit: i64,
     ) -> Result<Vec<Map<String, Value>>> {
         let conn = self.open()?;
-        self.checked(&conn, table)?;
+        Self::checked(&conn, table)?;
         browse::rows_page_text(&conn, table, offset, limit).map_err(browse_err)
     }
 
@@ -115,9 +98,6 @@ impl SqliteFile {
         let mut schemas = Vec::new();
         for table in tables {
             let (name, create_sql) = table?;
-            if self.system && name.eq_ignore_ascii_case("replay_receipts") {
-                continue;
-            }
             let columns = browse::table_columns(&conn, &name);
             schemas.push(TableSchema {
                 name,
@@ -130,13 +110,13 @@ impl SqliteFile {
 
     pub fn insert_table_row(&self, table: &str, row: &Map<String, Value>) -> Result<usize> {
         let conn = self.open()?;
-        self.checked(&conn, table)?;
+        Self::checked(&conn, table)?;
         browse::insert_row(&conn, table, row).map_err(browse_err)
     }
 
     pub fn delete_table_rows(&self, table: &str, keys: &[Map<String, Value>]) -> Result<usize> {
         let conn = self.open()?;
-        self.checked(&conn, table)?;
+        Self::checked(&conn, table)?;
         browse::delete_rows(&conn, table, keys).map_err(browse_err)
     }
 
@@ -147,10 +127,7 @@ impl SqliteFile {
         Ok(conn)
     }
 
-    fn checked(&self, conn: &Connection, table: &str) -> Result<()> {
-        if self.system && table.eq_ignore_ascii_case("replay_receipts") {
-            bail!("Internal security table");
-        }
+    fn checked(conn: &Connection, table: &str) -> Result<()> {
         if browse::table_exists(conn, table) {
             Ok(())
         } else {
