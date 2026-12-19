@@ -79,6 +79,7 @@ fn walk_directory(
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
         for entry in std::fs::read_dir(&directory).map_err(unreadable)? {
+            if crate::features::files::tasks::deleting() { return Err(Error::Failed("File task deleted".into())); }
             let entry = entry.map_err(unreadable)?;
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
@@ -116,6 +117,7 @@ fn collect_archive_entries(
     let file = std::fs::File::open(archive).map_err(unreadable)?;
     let mut zip = plain_libs::zip::ZipArchive::new(file).map_err(unreadable)?;
     for index in 0..zip.len() {
+        if crate::features::files::tasks::deleting() { return Err(Error::Failed("File task deleted".into())); }
         let mut entry = zip.by_index(index).map_err(unreadable)?;
         if entry.is_dir() {
             continue;
@@ -135,6 +137,7 @@ fn collect_archive_entries(
         let mut target = std::fs::File::create(staging.entry_path(out.len())).map_err(unreadable)?;
         let mut buffer = vec![0; 64 * 1024];
         loop {
+            if crate::features::files::tasks::deleting() { return Err(Error::Failed("File task deleted".into())); }
             let read = entry.read(&mut buffer).map_err(unreadable)?;
             if read == 0 {
                 break;

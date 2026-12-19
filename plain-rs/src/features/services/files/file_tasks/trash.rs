@@ -101,6 +101,7 @@ impl FileTasks {
         let mut files = Vec::new();
         let provider = self.has_provider_trash();
         for path in paths {
+            if crate::features::files::tasks::deleting() { break; }
             plain_libs::filesystem::deletion::validate(Path::new(&path))?;
             self.hooks.platform.authorize(&path, true).await?;
             let root =
@@ -129,6 +130,7 @@ impl FileTasks {
         let trash = Trash::new(self.hooks.platform.db.clone());
         let mut count = 0;
         for (root, path) in roots {
+            if crate::features::files::tasks::deleting() { break; }
             let identity = identities.get(&root);
             if let Some(identity) = identity {
                 let kind = DataType::from_kind(identity.media_type)
@@ -191,6 +193,7 @@ impl FileTasks {
         let mut count = 0;
         let mut current = self.selected_provider_trash(&references).await?;
         for reference in references {
+            if crate::features::files::tasks::deleting() { break; }
             if let Some(restored) = self
                 .apply_provider_path(
                     &reference,
@@ -255,6 +258,7 @@ impl FileTasks {
         let trash = Trash::new(self.hooks.platform.db.clone());
         let mut count = 0;
         for path in paths {
+            if crate::features::files::tasks::deleting() { break; }
             if self.purge_entry(&path, &mut provider, &trash).await? {
                 done.push(path);
                 count += 1;

@@ -40,6 +40,7 @@ pub(crate) fn enqueue(
                 .authorize_paths(&sources, moving)
                 .await?;
             for source in sources {
+                ensure!(!plain_rs::features::files::tasks::deleting(), "File task deleted");
                 state.file_platform.protect_tree(&source, moving).await?;
                 transfer(&state, &route, &source, &dst_dir, moving, overwrite).await?;
                 done.push(source);
@@ -85,6 +86,7 @@ async fn transfer(
     let plan = tokio::task::spawn_blocking(move || Plan::inspect(&checked)).await??;
     let directories = plan.transfer_directories()?;
     for directory in directories {
+        ensure!(!plain_rs::features::files::tasks::deleting(), "File task deleted");
         let target = remote_path(dst_dir, directory.strip_prefix(parent)?)?;
         let request = json!({"query":"mutation($path:String!){createDir(path:$path){path}}","variables":{"path":target}});
         let data = route.exchange(state, &request.to_string(), None).await?;
@@ -97,6 +99,7 @@ async fn transfer(
     }
     let mut targets = Vec::new();
     for file in &plan.files {
+        ensure!(!plain_rs::features::files::tasks::deleting(), "File task deleted");
         state.file_platform.authorize(file, false).await?;
         let target = remote_path(dst_dir, Path::new(file).strip_prefix(parent)?)?;
         let (dir, name) = target
@@ -111,10 +114,12 @@ async fn transfer(
     if moving {
         let items = file_task_media::identities(&state.file_platform, &plan.files).await?;
         for (file, target) in plan.files.iter().zip(targets) {
+            ensure!(!plain_rs::features::files::tasks::deleting(), "File task deleted");
             verify(state, route, file, &target).await?;
         }
         state.file_platform.authorize(&root, true).await?;
         route.check_current(state)?;
+        ensure!(!plain_rs::features::files::tasks::deleting(), "File task deleted");
         let outcome = tokio::task::spawn_blocking(move || plan.execute()).await?;
         state
             .files
@@ -152,6 +157,7 @@ async fn send_file(
     let send = async move {
         let mut sent = 0;
         loop {
+            ensure!(!plain_rs::features::files::tasks::deleting(), "File task deleted");
             let mut buffer = vec![0; MAX_UPLOAD_WRITE_BYTES];
             let n = file.read(&mut buffer).await?;
             if n == 0 {
@@ -190,6 +196,7 @@ async fn verify(state: &ServerState, route: &PeerRoute, file: &str, target: &str
         let mut stream = remote.download().await.map_err(Error::msg)?.bytes_stream();
         let mut buffer = Vec::new();
         while let Some(chunk) = stream.next().await {
+            ensure!(!plain_rs::features::files::tasks::deleting(), "File task deleted");
             let bytes = chunk?;
             buffer.resize(bytes.len(), 0);
             local.read_exact(&mut buffer).await?;

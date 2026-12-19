@@ -42,7 +42,7 @@ impl FileTaskMutation {
 
     async fn delete_file_tasks(&self, ctx: &Context<'_>, query: String) -> Result<Option<bool>> {
         let (client, tasks) = context(ctx)?;
-        Ok(Some(tasks.delete_finished(&client, &query)?))
+        Ok(Some(tasks.delete_tasks(&client, &query)?))
     }
 
     async fn restore_files(&self, ctx: &Context<'_>, paths: Vec<String>) -> Result<FileTaskResult> {

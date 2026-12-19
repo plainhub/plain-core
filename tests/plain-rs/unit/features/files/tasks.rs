@@ -446,20 +446,20 @@ async fn deleting_finished_rows_preserves_other_tasks_and_the_completion_receipt
         .enqueue("owner", FileTaskType::Restore, vec![], async { (vec![], Ok(())) })
         .unwrap();
 
-    assert!(!service.delete_finished("owner", &format!("ids:{}", foreign.id)).unwrap());
-    assert!(!service.delete_finished("owner", "status:RUNNING").unwrap());
-    assert!(!service.delete_finished("owner", "status:QUEUED").unwrap());
-    assert!(service.delete_finished("owner", "").is_err());
-    assert!(service.delete_finished("owner", "all:true").is_err());
-    assert!(service.delete_finished("owner", "status:unknown").is_err());
+    assert!(!service.delete_tasks("owner", &format!("ids:{}", foreign.id)).unwrap());
+    assert!(!service.delete_tasks("owner", "status:RUNNING").unwrap());
+    assert!(!service.delete_tasks("owner", "status:QUEUED").unwrap());
+    assert!(service.delete_tasks("owner", "").is_err());
+    assert!(service.delete_tasks("owner", "all:true").is_err());
+    assert!(service.delete_tasks("owner", "status:unknown").is_err());
     let finished = service.list("owner", "status:DONE").unwrap();
     assert_eq!(finished.len(), 2);
     assert!(finished.iter().any(|row| row.id == done.task.id));
     assert!(finished.iter().any(|row| row.id == foreign.id));
-    assert!(service.delete_finished("owner", "status:DONE").unwrap());
-    assert!(!service.delete_finished("owner", "status:DONE").unwrap());
+    assert!(service.delete_tasks("owner", "status:DONE").unwrap());
+    assert!(!service.delete_tasks("owner", "status:DONE").unwrap());
     assert!(service.get(&failed.task.id).unwrap().is_some());
-    assert!(service.delete_finished("owner", &format!("ids:{}", failed.task.id)).unwrap());
+    assert!(service.delete_tasks("owner", &format!("ids:{}", failed.task.id)).unwrap());
     assert!(service.get(&done.task.id).unwrap().is_none());
     assert!(service.get(&failed.task.id).unwrap().is_none());
     assert!(service.get(&foreign.id).unwrap().is_some());
@@ -469,4 +469,72 @@ async fn deleting_finished_rows_preserves_other_tasks_and_the_completion_receipt
     release.send(()).unwrap();
     assert_eq!(running.wait().await.unwrap().status, FileTaskStatus::Done);
     assert_eq!(queued.wait().await.unwrap().status, FileTaskStatus::Done);
+}
+
+#[tokio::test]
+async fn deleting_active_tasks_stops_work_and_never_recreates_records() {
+    let service = Service::new(Arc::new(Recorder::default()));
+    let (entered, started) = oneshot::channel();
+    let (release, gate) = oneshot::channel();
+    let running = service.enqueue("owner", FileTaskType::Delete, vec![], async move {
+        entered.send(()).unwrap();
+        gate.await.unwrap();
+        (vec![], Ok(()))
+    }).unwrap();
+    started.await.unwrap();
+    let tmp = plain_libs::temporary::tempdir().unwrap();
+    let src = tmp.path().join("input");
+    let dst = tmp.path().join("output");
+    std::fs::write(&src, b"keep").unwrap();
+    let queued = service.create("owner", FileTaskType::Move, vec![op(&src, &dst)]).unwrap();
+    let query = format!("ids:{},{}", running.task.id, queued.task.id);
+    assert!(!service.delete_tasks("other", &query).unwrap());
+    assert!(service.delete_tasks("owner", &query).unwrap());
+    assert!(service.get(&queued.task.id).unwrap().is_none());
+    release.send(()).unwrap();
+    assert!(queued.wait().await.is_err());
+    assert!(running.wait().await.is_err());
+    assert!(service.list("owner", "").unwrap().is_empty());
+    assert!(src.exists() && !dst.exists());
+    assert!(!service.delete_tasks("owner", &query).unwrap());
+}
+
+#[tokio::test]
+async fn deleting_a_running_move_stops_before_the_next_file() {
+    struct Pause(oneshot::Sender<()>, oneshot::Receiver<()>);
+    struct HooksGate(Mutex<Option<Pause>>);
+    impl Hooks for HooksGate {
+        fn authorize<'a>(&'a self, _: FileTaskType, _: &'a [FileTaskOp]) -> HookResult<'a> {
+            Box::pin(async { Ok(()) })
+        }
+        fn completed<'a>(&'a self, _: FileTaskType, _: &'a CompletedOp, _: MoveSnapshot, _: bool) -> HookResult<'a> {
+            let pause = self.0.lock().unwrap().take();
+            Box::pin(async move {
+                if let Some(Pause(started, release)) = pause {
+                    started.send(()).unwrap();
+                    release.await.unwrap();
+                }
+                Ok(())
+            })
+        }
+    }
+    let (entered, started) = oneshot::channel();
+    let (release, gate) = oneshot::channel();
+    let service = Service::with_hooks(Arc::new(Recorder::default()), Arc::new(HooksGate(Mutex::new(Some(Pause(entered, gate))))));
+    let tmp = plain_libs::temporary::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::write(root.join("a"), b"a").unwrap();
+    std::fs::write(root.join("b"), b"b").unwrap();
+    let run = service.create("owner", FileTaskType::Move, vec![
+        op(&root.join("a"), &root.join("first")),
+        op(&root.join("b"), &root.join("second")),
+    ]).unwrap();
+    started.await.unwrap();
+    assert!(service.delete_tasks("owner", &format!("ids:{}", run.task.id)).unwrap());
+    release.send(()).unwrap();
+    assert!(run.wait().await.is_err());
+    assert_eq!(std::fs::read(root.join("first")).unwrap(), b"a");
+    assert_eq!(std::fs::read(root.join("b")).unwrap(), b"b");
+    assert!(!root.join("second").exists());
+    assert!(service.list("owner", "").unwrap().is_empty());
 }

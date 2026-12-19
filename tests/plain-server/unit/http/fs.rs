@@ -2243,6 +2243,14 @@ async fn prepared_directory_zip_is_owner_only_and_deleted_after_the_last_reader(
     other.r#type = plain_rs::features::sessions::SessionType::Login;
     state.db.session_save(&other).unwrap();
     let busy = state.archives.acquire().unwrap();
+    let abandoned = state.files.prepare_directory_download(
+        (*state).clone(), &client, directory.to_str().unwrap().into(),
+    ).unwrap();
+    let filter = format!("ids:{}", abandoned.id);
+    tokio::task::yield_now().await;
+    assert!(!state.files.delete_tasks(&other.client_id, &filter).unwrap());
+    assert!(state.files.delete_tasks(&client, &filter).unwrap());
+    assert!(state.files.list(client.clone(), filter.clone()).await.unwrap().is_empty());
     let task = state.files.prepare_directory_download(
         (*state).clone(), &client, directory.to_str().unwrap().into(),
     ).unwrap();
@@ -2263,6 +2271,8 @@ async fn prepared_directory_zip_is_owner_only_and_deleted_after_the_last_reader(
         }
     }).await.unwrap();
     assert_eq!(done.status, FileTaskStatus::Done, "{}", done.error);
+    assert!(state.files.list(client.clone(), filter).await.unwrap().is_empty());
+    assert!(!state.cache.root().join("archives/task-downloads").join(format!("{}.zip", abandoned.id)).exists());
     assert_eq!(done.completed_paths, vec![directory.to_string_lossy().into_owned()]);
     assert!(state.files.list(other.client_id.clone(), query.clone()).await.unwrap().is_empty());
 
@@ -2273,7 +2283,7 @@ async fn prepared_directory_zip_is_owner_only_and_deleted_after_the_last_reader(
         &Resource::reference(&reference),
     ).unwrap();
     assert_eq!(call_fs(&state, &format!("id={other_id}&action=DOWNLOAD"), &[]).await.status(), StatusCode::FORBIDDEN);
-    assert!(!state.files.delete_finished(&other.client_id, &query).unwrap());
+    assert!(!state.files.delete_tasks(&other.client_id, &query).unwrap());
 
     let id = file_id(&state, &reference);
     assert_eq!(call_fs(&state, &format!("id={id}&action=PREVIEW"), &[]).await.status(), StatusCode::FORBIDDEN);
@@ -2284,7 +2294,7 @@ async fn prepared_directory_zip_is_owner_only_and_deleted_after_the_last_reader(
     let staged = state.cache.root().join("archives/task-downloads").join(format!("{}.zip", task.id));
     drop(task);
     drop(done);
-    assert!(state.files.delete_finished(&client, &query).unwrap());
+    assert!(state.files.delete_tasks(&client, &query).unwrap());
     assert!(staged.exists(), "an open stream still owns the ZIP");
     let bytes = body_bytes(response).await;
     assert!(!staged.exists(), "last reader releases the ZIP");

@@ -89,7 +89,7 @@ async fn file_task_returns_at_admission_and_subscription_restores_its_state() {
     let response = executor.execute("query { fileTasks(query: \"\", offset: 0, limit: 20) { id } }".into()).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert!(response.data.into_json().unwrap()["fileTasks"].as_array().unwrap().iter().any(|row| row["id"] == other.id));
-    assert!(!state.files.delete_finished(executor.client_id(), &format!("ids:{}", other.id)).unwrap());
+    assert!(!state.files.delete_tasks(executor.client_id(), &format!("ids:{}", other.id)).unwrap());
     executor.close_subscriptions(handle);
     server.shutdown().await;
     provider.abort();

@@ -103,6 +103,7 @@ impl FileTasks {
         self.hooks.platform.authorize_paths(&ordinary, true).await?;
         let mut purged = false;
         for path in paths {
+            if crate::features::files::tasks::deleting() { break; }
             if is_trashed_path(&path) || provider.contains_key(std::path::Path::new(&path)) {
                 if self.purge_entry(&path, &mut provider, &trash).await? {
                     purged = true;

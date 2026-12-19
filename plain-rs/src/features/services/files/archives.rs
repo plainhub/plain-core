@@ -99,7 +99,7 @@ impl Archives {
         let cancel = archive_operations::Cancel(Arc::default());
         let canceled = cancel.0.clone();
         let worker_stop = stop.clone();
-        let (file, staging, size, permit) = tokio::task::spawn_blocking(move || {
+        let (file, staging, size, permit) = crate::features::files::tasks::archive_worker(move || {
             let _input_guard = input_guard;
             let _permit = permit;
             let (file, staging) = build_archive(

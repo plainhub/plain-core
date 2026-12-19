@@ -51,7 +51,7 @@ pub async fn pack_named_files(
     }
     let cancel = Cancel(Arc::new(AtomicBool::new(false)));
     let canceled = cancel.0.clone();
-    let output = tokio::task::spawn_blocking(move || {
+    let output = crate::features::files::tasks::archive_worker(move || {
         let mut names = HashSet::new();
         let mut entries = Vec::with_capacity(files.len());
         for (path, name) in files {
@@ -83,7 +83,9 @@ pub async fn pack_named_files(
 }
 
 pub fn running(stop: &watch::Receiver<bool>, canceled: &AtomicBool) -> Result<(), String> {
-    if *stop.borrow() || stop.has_changed().is_err() || canceled.load(Ordering::Acquire) {
+    if *stop.borrow() || stop.has_changed().is_err() || canceled.load(Ordering::Acquire)
+        || crate::features::files::tasks::deleting()
+    {
         return Err("Archive operation canceled".into());
     }
     Ok(())
@@ -423,7 +425,7 @@ pub async fn pack(
     let canceled = cancel.0.clone();
     let planning_stop = stop.clone();
     let entries =
-        tokio::task::spawn_blocking(move || collect_entries(paths, &planning_stop, &canceled))
+        crate::features::files::tasks::archive_worker(move || collect_entries(paths, &planning_stop, &canceled))
             .await
             .map_err(|error| error.to_string())??;
     let mut authorized = HashSet::new();
@@ -437,7 +439,7 @@ pub async fn pack(
         .await
         .map_err(|error| error.to_string())?;
     let canceled = cancel.0.clone();
-    let output = tokio::task::spawn_blocking(move || {
+    let output = crate::features::files::tasks::archive_worker(move || {
         pack_entries(entries, PathBuf::from(target), &stop, &canceled)
     })
     .await
@@ -467,7 +469,7 @@ pub async fn unpack(
         .map_err(|error| error.to_string())?;
     let cancel = Cancel(Arc::new(AtomicBool::new(false)));
     let canceled = cancel.0.clone();
-    let output = tokio::task::spawn_blocking(move || {
+    let output = crate::features::files::tasks::archive_worker(move || {
         unpack_files(Path::new(&source), Path::new(&target), &stop, &canceled)
     })
     .await

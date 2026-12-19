@@ -4,13 +4,32 @@ use plain_libs::anyhow::{Result, anyhow, bail};
 use plain_libs::chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     future::Future,
     path::Path,
     pin::Pin,
     sync::{Arc, Mutex, OnceLock},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
+
+tokio::task_local! {
+    static DELETED: watch::Sender<bool>;
+}
+
+pub fn deleting() -> bool {
+    DELETED.try_with(|signal| *signal.borrow()).unwrap_or(false)
+}
+
+pub(crate) fn archive_worker<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    let signal = DELETED.try_with(Clone::clone).ok();
+    tokio::task::spawn_blocking(move || match signal {
+        Some(signal) => DELETED.sync_scope(signal, work),
+        None => work(),
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[cfg_attr(feature = "graphql", derive(plain_graphql::Enum))]
@@ -97,6 +116,8 @@ pub struct FileTask {
     pub source_paths: Vec<String>,
     pub completed_paths: Vec<String>,
     #[serde(skip)]
+    deleted: watch::Sender<bool>,
+    #[serde(skip)]
     download: Option<Arc<OnceLock<TaskArchive>>>,
 }
 impl FileTask {
@@ -120,6 +141,7 @@ impl FileTask {
             completed_ops: Vec::new(),
             source_paths,
             completed_paths: Vec::new(),
+            deleted: watch::Sender::default(),
             download: None,
         })
     }
@@ -181,9 +203,14 @@ impl TaskRun {
         self.completion.await?
     }
 }
-type Tasks = Arc<Mutex<HashMap<String, FileTask>>>;
+#[derive(Default)]
+struct Registry {
+    rows: HashMap<String, FileTask>,
+    pending: VecDeque<Request>,
+}
+type Tasks = Arc<Mutex<Registry>>;
 pub struct Service {
-    queue: mpsc::Sender<Request>,
+    queue: mpsc::Sender<()>,
     tasks: Tasks,
     events: Arc<dyn Events>,
 }
@@ -192,15 +219,18 @@ impl Service {
         Self::with_hooks(events, Arc::new(NoHooks))
     }
     pub fn with_hooks(events: Arc<dyn Events>, hooks: Arc<dyn Hooks>) -> Self {
-        let (queue, mut receiver) = mpsc::channel::<Request>(32);
+        let (queue, mut receiver) = mpsc::channel(1);
         let tasks = Tasks::default();
         let state = tasks.clone();
         let emitter = events.clone();
         tokio::spawn(async move {
-            while let Some(request) = receiver.recv().await {
-                let Request { task, work, completion } = request;
-                let result = execute(task, work, &state, &emitter, &hooks).await;
-                let _ = completion.send(result);
+            while receiver.recv().await.is_some() {
+                loop {
+                    let request = state.lock().expect("file task state poisoned").pending.pop_front();
+                    let Some(Request { task, work, completion }) = request else { break };
+                    let result = DELETED.scope(task.deleted.clone(), execute(task, work, &state, &emitter, &hooks)).await;
+                    let _ = completion.send(result);
+                }
             }
         });
         Self {
@@ -251,7 +281,7 @@ impl Service {
 
     pub(crate) fn download_archive(&self, client_id: &str, task_id: &str) -> Result<TaskArchive> {
         let tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?;
-        tasks.get(task_id)
+        tasks.rows.get(task_id)
             .filter(|task| task.client_id == client_id && task.status == FileTaskStatus::Done)
             .and_then(|task| task.download.as_ref()?.get())
             .cloned()
@@ -268,18 +298,24 @@ impl Service {
         let task = FileTask::new(client_id, kind, paths)?;
         let service = self.clone();
         tokio::spawn(async move {
-            run_job(task, job, &service.tasks, &service.events).await
+            DELETED.scope(task.deleted.clone(), run_job(task, job, &service.tasks, &service.events)).await
         }).await?
     }
 
     fn admit(&self, task: FileTask, work: Work) -> Result<TaskRun> {
-        let permit = self
-            .queue
-            .try_reserve()
-            .map_err(|e| anyhow!("file task queue: {e}"))?;
-        save(&task, &self.tasks, &self.events)?;
+        let mut registry = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?;
+        if registry.pending.len() >= 32 {
+            bail!("file task queue full");
+        }
+        // One pending wake drains the entire queue.
+        if let Err(mpsc::error::TrySendError::Closed(_)) = self.queue.try_send(()) {
+            bail!("file task queue closed");
+        }
         let (completion, receipt) = oneshot::channel();
-        permit.send(Request { task: task.clone(), work, completion });
+        registry.rows.insert(task.id.clone(), task.clone());
+        registry.pending.push_back(Request { task: task.clone(), work, completion });
+        drop(registry);
+        self.events.changed(&task);
         Ok(TaskRun { task, completion: receipt })
     }
     #[cfg(test)]
@@ -288,10 +324,10 @@ impl Service {
             .tasks
             .lock()
             .map_err(|_| anyhow!("file task state poisoned"))?
-            .get(id)
+            .rows.get(id)
             .cloned())
     }
-    pub fn delete_finished(&self, client_id: &str, query: &str) -> Result<bool> {
+    pub fn delete_tasks(&self, client_id: &str, query: &str) -> Result<bool> {
         if client_id.is_empty() {
             bail!(AccessErrorCode::Unauthorized);
         }
@@ -300,11 +336,23 @@ impl Service {
             bail!("query is required to delete file tasks");
         }
         let mut tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?;
-        let count = tasks.len();
-        tasks.retain(|_, task| !(task.client_id == client_id
-            && matches!(task.status, FileTaskStatus::Done | FileTaskStatus::Error)
-            && filters.iter().all(|filter| filter.matches(task))));
-        Ok(tasks.len() < count)
+        let by_id = filters.iter().any(|filter| matches!(filter, TaskFilter::Ids(_)));
+        let mut changed = false;
+        tasks.rows.retain(|_, task| {
+            if task.client_id != client_id || !filters.iter().all(|filter| filter.matches(task)) {
+                return true;
+            }
+            if matches!(task.status, FileTaskStatus::Queued | FileTaskStatus::Running) {
+                if !by_id {
+                    return true;
+                }
+                task.deleted.send_replace(true);
+            }
+            changed = true;
+            task.status == FileTaskStatus::Running
+        });
+        tasks.pending.retain(|request| !*request.task.deleted.borrow());
+        Ok(changed)
     }
     pub fn list(&self, client_id: &str, query: &str) -> Result<Vec<FileTask>> {
         if client_id.is_empty() {
@@ -312,7 +360,7 @@ impl Service {
         }
         let filters = TaskFilter::parse(query)?;
         let mut tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?
-            .values()
+            .rows.values()
             .filter(|task| task.download.is_none() || task.client_id == client_id)
             .filter(|task| filters.iter().all(|filter| filter.matches(task)))
             .cloned()
@@ -326,10 +374,16 @@ impl Service {
     }
 }
 fn save(task: &FileTask, tasks: &Tasks, events: &Arc<dyn Events>) -> Result<()> {
-    tasks
-        .lock()
-        .map_err(|_| anyhow!("file task state poisoned"))?
-        .insert(task.id.clone(), task.clone());
+    let mut registry = tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?;
+    if *task.deleted.borrow() {
+        if registry.rows.remove(&task.id).is_some() {
+            drop(registry);
+            events.changed(task);
+        }
+        bail!("File task deleted");
+    }
+    registry.rows.insert(task.id.clone(), task.clone());
+    drop(registry);
     events.changed(task);
     Ok(())
 }
@@ -356,7 +410,11 @@ async fn execute(
 ) -> Result<FileTask> {
     let (ops, rename) = match work {
         Work::Download(state) => {
-            let permit = state.archives.wait_for_slot().await;
+            let mut deleted = task.deleted.subscribe();
+            let permit = tokio::select! {
+                _ = deleted.wait_for(|value| *value) => bail!("File task deleted"),
+                permit = state.archives.wait_for_slot() => permit,
+            };
             let path = task.source_paths[0].clone();
             let id = task.id.clone();
             let archive = task.download.clone().expect("download task");
@@ -399,6 +457,7 @@ async fn execute(
         task.updated_at = Utc::now();
         save(&task, tasks, events)?;
         for op in ops {
+            if deleting() { break; }
             hooks
                 .authorize(task.kind, std::slice::from_ref(&op))
                 .await?;
@@ -406,6 +465,7 @@ async fn execute(
             hooks
                 .authorize(task.kind, std::slice::from_ref(&op))
                 .await?;
+            if deleting() { break; }
             let state = tasks.clone();
             let emitter = events.clone();
             let id = task.id.clone();
@@ -415,8 +475,11 @@ async fn execute(
                     .lock()
                     .map_err(|_| std::io::Error::other("file task state poisoned"))?;
                 let task = tasks
-                    .get_mut(&id)
+                    .rows.get_mut(&id)
                     .ok_or_else(|| std::io::Error::other("file task disappeared"))?;
+                if bytes > 0 && items == 0 && *task.deleted.borrow() {
+                    return Err(std::io::Error::other("File task deleted"));
+                }
                 task.done_bytes = task
                     .done_bytes
                     .checked_add(bytes)
@@ -461,7 +524,7 @@ async fn execute(
                     .lock()
                     .map_err(|_| anyhow!("file task state poisoned"))?;
                 tasks
-                    .get_mut(&task.id)
+                    .rows.get_mut(&task.id)
                     .ok_or_else(|| anyhow!("file task disappeared"))?
                     .completed_ops
                     .push(completed.clone());
@@ -474,7 +537,7 @@ async fn execute(
     }
     .await;
     if let Ok(state) = tasks.lock() {
-        if let Some(current) = state.get(&task.id) {
+        if let Some(current) = state.rows.get(&task.id) {
             task = current.clone();
         }
     }

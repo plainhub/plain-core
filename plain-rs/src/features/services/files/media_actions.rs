@@ -228,6 +228,7 @@ impl MediaActions {
         let mut affected = 0_i32;
         let mut failed = 0;
         for batch in ids.chunks(500) {
+            if crate::features::files::tasks::deleting() { break; }
             let result = self
                 .apply(kind, action, batch.to_vec(), from_trash, dest_dir.clone(), None)
                 .await?;

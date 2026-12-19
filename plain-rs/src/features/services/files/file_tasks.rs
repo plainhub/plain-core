@@ -251,8 +251,8 @@ impl FileTasks {
         self.service()?.download_archive(client_id, id)
     }
 
-    pub fn delete_finished(&self, client_id: &str, query: &str) -> Result<bool> {
-        let deleted = self.service()?.delete_finished(client_id, query)?;
+    pub fn delete_tasks(&self, client_id: &str, query: &str) -> Result<bool> {
+        let deleted = self.service()?.delete_tasks(client_id, query)?;
         if deleted {
             file_tasks_changed(&self.hooks.events);
         }
