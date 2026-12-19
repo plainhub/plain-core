@@ -66,6 +66,10 @@ impl Archives {
         self.gate.clone().try_acquire_owned().ok()
     }
 
+    pub(crate) async fn wait_for_slot(&self) -> OwnedSemaphorePermit {
+        self.gate.clone().acquire_owned().await.expect("archive gate is never closed")
+    }
+
     pub async fn build(
         &self,
         items: Vec<(PathBuf, String)>,

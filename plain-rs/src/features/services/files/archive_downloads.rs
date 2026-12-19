@@ -239,6 +239,7 @@ pub(crate) async fn prepare_directory_task(
     state: &CoreRuntime,
     path: String,
     task_id: String,
+    permit: tokio::sync::OwnedSemaphorePermit,
 ) -> plain_libs::anyhow::Result<super::archives::TaskArchive> {
     let prepare = async {
         let path = super::references::resolve(state.db.clone(), state.directory.clone(), &path)
@@ -248,14 +249,13 @@ pub(crate) async fn prepare_directory_task(
         }
         super::links::authorize_path(state, &path)
             .map_err(|error| Error::Denied(error.to_string()))?;
-        let permit = state.archives.acquire().ok_or(Error::Busy)?;
         directory_at(state, path, String::new(), permit, true).await
     };
     let Download { reader, name } = prepare.await.map_err(|error| {
         let message = match error {
             Error::Invalid(message) | Error::Denied(message) | Error::Failed(message) => message,
             Error::Missing => "Directory not found".into(),
-            Error::Busy => "Another ZIP is being prepared".into(),
+            Error::Busy => unreachable!("task holds an archive permit"),
         };
         plain_libs::anyhow::anyhow!(message)
     })?;

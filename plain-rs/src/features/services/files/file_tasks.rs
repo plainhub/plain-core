@@ -240,11 +240,7 @@ impl FileTasks {
         client_id: &str,
         path: String,
     ) -> Result<FileTask> {
-        self.service()?.prepare_download(client_id, path.clone(), move |id| {
-            Box::pin(async move {
-                super::archive_downloads::prepare_directory_task(&state, path, id).await
-            })
-        })
+        self.service()?.prepare_download(client_id, path, state)
     }
 
     pub(crate) fn download_archive(

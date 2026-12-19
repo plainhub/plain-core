@@ -2242,6 +2242,7 @@ async fn prepared_directory_zip_is_owner_only_and_deleted_after_the_last_reader(
     let mut other = plain_rs::features::services::sessions::create(&state, "Other browser".into()).unwrap();
     other.r#type = plain_rs::features::sessions::SessionType::Login;
     state.db.session_save(&other).unwrap();
+    let busy = state.archives.acquire().unwrap();
     let task = state.files.prepare_directory_download(
         (*state).clone(), &client, directory.to_str().unwrap().into(),
     ).unwrap();
@@ -2249,6 +2250,10 @@ async fn prepared_directory_zip_is_owner_only_and_deleted_after_the_last_reader(
     assert!(state.files.list(other.client_id.clone(), "".into()).await.unwrap().is_empty());
 
     let query = format!("ids:{}", task.id);
+    let waiting = state.files.list(client.clone(), query.clone()).await.unwrap();
+    assert_eq!(waiting[0].status, FileTaskStatus::Queued, "{}", waiting[0].error);
+    drop(waiting);
+    drop(busy);
     let done = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let tasks = state.files.list(client.clone(), query.clone()).await.unwrap();

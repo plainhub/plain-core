@@ -162,6 +162,7 @@ type Job = Pin<Box<dyn Future<Output = (Vec<String>, Result<()>)> + Send>>;
 enum Work {
     Transfer { ops: Vec<FileTaskOp>, rename: bool },
     Job(Job),
+    Download(Box<crate::runtime::Runtime>),
 }
 struct Request {
     task: FileTask,
@@ -238,31 +239,14 @@ impl Service {
     }
 
     pub(crate) fn prepare_download(
-        self: &Arc<Self>,
+        &self,
         client_id: &str,
         path: String,
-        prepare: impl FnOnce(String) -> Pin<Box<dyn Future<Output = Result<TaskArchive>> + Send>>,
+        state: crate::runtime::Runtime,
     ) -> Result<FileTask> {
-        let mut task = FileTask::new(client_id, FileTaskType::CreateZip, vec![path.clone()])?;
-        let archive = Arc::new(OnceLock::new());
-        task.download = Some(archive.clone());
-        let job = prepare(task.id.clone());
-        let receipt = task.clone();
-        save(&task, &self.tasks, &self.events)?;
-        let service = self.clone();
-        tokio::spawn(async move {
-            let job = async move {
-                match job.await {
-                    Ok(file) => {
-                        let _ = archive.set(file);
-                        (vec![path], Ok(()))
-                    }
-                    Err(error) => (Vec::new(), Err(error)),
-                }
-            };
-            let _ = run_job(task, job, &service.tasks, &service.events).await;
-        });
-        Ok(receipt)
+        let mut task = FileTask::new(client_id, FileTaskType::CreateZip, vec![path])?;
+        task.download = Some(Arc::new(OnceLock::new()));
+        Ok(self.admit(task, Work::Download(Box::new(state)))?.task)
     }
 
     pub(crate) fn download_archive(&self, client_id: &str, task_id: &str) -> Result<TaskArchive> {
@@ -371,6 +355,23 @@ async fn execute(
     hooks: &Arc<dyn Hooks>,
 ) -> Result<FileTask> {
     let (ops, rename) = match work {
+        Work::Download(state) => {
+            let permit = state.archives.wait_for_slot().await;
+            let path = task.source_paths[0].clone();
+            let id = task.id.clone();
+            let archive = task.download.clone().expect("download task");
+            let job = async move {
+                use crate::features::services::files::archive_downloads::prepare_directory_task;
+                match prepare_directory_task(&state, path.clone(), id, permit).await {
+                    Ok(file) => {
+                        archive.set(file).expect("new download task");
+                        (vec![path], Ok(()))
+                    }
+                    Err(error) => (Vec::new(), Err(error)),
+                }
+            };
+            return run_job(task, job, tasks, events).await;
+        }
         Work::Job(job) => return run_job(task, job, tasks, events).await,
         Work::Transfer { ops, rename } => (ops, rename),
     };
