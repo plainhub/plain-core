@@ -234,6 +234,27 @@ impl FileTasks {
     ) -> Result<FileTask> {
         Ok(self.service()?.enqueue(client_id, kind, paths, job)?.task)
     }
+    pub fn prepare_directory_download(
+        self: &Arc<Self>,
+        state: crate::runtime::Runtime,
+        client_id: &str,
+        path: String,
+    ) -> Result<FileTask> {
+        self.service()?.prepare_download(client_id, path.clone(), move |id| {
+            Box::pin(async move {
+                super::archive_downloads::prepare_directory_task(&state, path, id).await
+            })
+        })
+    }
+
+    pub(crate) fn download_archive(
+        &self,
+        client_id: &str,
+        id: &str,
+    ) -> Result<super::archives::TaskArchive> {
+        self.service()?.download_archive(client_id, id)
+    }
+
     pub fn delete_finished(&self, client_id: &str, query: &str) -> Result<bool> {
         let deleted = self.service()?.delete_finished(client_id, query)?;
         if deleted {

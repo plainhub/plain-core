@@ -127,7 +127,16 @@ async fn serve(state: ServerState, parameters: Parameters, mut headers: HeaderMa
                 )),
     };
     let result = async {
-        let file = links::resolve(&state, &parameters.id, parameters.action, parameters.size).await?;
+        let file = match links::resolve_http(&state, &parameters.id, parameters.action, parameters.size).await? {
+            links::HttpResource::File(file) => file,
+            links::HttpResource::Archive(archive) => {
+                let name = archive.name.clone();
+                let response = Source::Archive(archive).respond("application/zip", &headers).await;
+                let mut response = secure(response, Some(&name), true);
+                response.headers_mut().insert(header::CACHE_CONTROL, plain_libs::axum::http::HeaderValue::from_static("no-store"));
+                return Ok(response);
+            }
+        };
         let content = content::read(&state, file, options).await?;
         let response = match content {
             Content::File {

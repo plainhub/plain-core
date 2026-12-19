@@ -5,7 +5,7 @@ use plain_libs::axum::{
 };
 use plain_libs::utils::http::{RangeParse, parse_range_header};
 use plain_rs::{
-    features::services::files::previews::Temporary,
+    features::services::files::{archives::TaskArchive, previews::Temporary},
     infrastructure::host::resource_stream::NativeResourceFile,
 };
 use std::{
@@ -17,6 +17,7 @@ use std::{
 pub(crate) enum Source {
     Path(PathBuf),
     Temporary(Temporary),
+    Archive(TaskArchive),
     Native(NativeResourceFile),
 }
 
@@ -25,7 +26,7 @@ impl Source {
         let range = headers.get(header::RANGE).cloned();
         let mime = mime.to_owned();
         tokio::task::spawn_blocking(move || {
-            let (file, temporary) = match self {
+            let (file, guard): (_, Option<Box<dyn Send>>) = match self {
                 Self::Native(input) => {
                     let Ok(size) = u64::try_from(input.length) else {
                         return StatusCode::BAD_GATEWAY.into_response();
@@ -40,7 +41,8 @@ impl Source {
                     );
                 }
                 Self::Path(path) => (File::open(path), None),
-                Self::Temporary(file) => (File::open(&file.0), Some(file)),
+                Self::Temporary(file) => (File::open(&file.0), Some(Box::new(file))),
+                Self::Archive(archive) => (File::open(archive.path()), Some(Box::new(archive))),
             };
             let Ok(file) = file else {
                 return StatusCode::NOT_FOUND.into_response();
@@ -51,7 +53,7 @@ impl Source {
             if !metadata.is_file() {
                 return StatusCode::NOT_FOUND.into_response();
             }
-            range_response(file, 0, metadata.len(), temporary, &mime, range)
+            range_response(file, 0, metadata.len(), guard, &mime, range)
         })
         .await
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
@@ -62,7 +64,7 @@ fn range_response(
     mut file: impl Read + Seek + Send + 'static,
     base: u64,
     size: u64,
-    temporary: Option<Temporary>,
+    guard: Option<Box<dyn Send>>,
     mime: &str,
     range: Option<HeaderValue>,
 ) -> Response {
@@ -90,8 +92,8 @@ fn range_response(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let stream = futures_util::stream::try_unfold(
-        (file, length, temporary),
-        |(mut file, remaining, temporary)| async move {
+        (file, length, guard),
+        |(mut file, remaining, guard)| async move {
             if remaining == 0 {
                 return Ok::<_, std::io::Error>(None);
             }
@@ -108,7 +110,7 @@ fn range_response(
                 ));
             }
             buffer.truncate(read);
-            Ok(Some((buffer, (file, remaining - read as u64, temporary))))
+            Ok(Some((buffer, (file, remaining - read as u64, guard))))
         },
     );
     let mut response = Body::from_stream(stream).into_response();

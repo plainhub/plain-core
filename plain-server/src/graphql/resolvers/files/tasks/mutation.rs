@@ -57,6 +57,11 @@ impl FileTaskMutation {
     ) -> Result<FileTaskResult> {
         let (client, tasks) = context(ctx)?;
         let state = ctx.data::<plain_rs::runtime::Runtime>()?.clone();
+        if target == plain_rs::features::services::files::archives::TASK_DOWNLOAD_TARGET {
+            let [path]: [String; 1] = paths.try_into()
+                .map_err(|_| plain_graphql::Error::new("Directory download requires one path"))?;
+            return Ok(tasks.prepare_directory_download(state, &client, path)?.into());
+        }
         Ok(tasks
             .enqueue(&client, FileTaskType::CreateZip, paths.clone(), async move {
                 let result = archive_operations::pack(

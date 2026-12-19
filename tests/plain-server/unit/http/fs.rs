@@ -2210,3 +2210,82 @@ async fn fs_download_names_installed_apps_after_the_requested_name_in_the_resour
         assert_eq!(body_bytes(response).await, b"apk-bytes");
     }
 }
+
+#[tokio::test]
+async fn prepared_directory_zip_is_owner_only_and_deleted_after_the_last_reader() {
+    use plain_rs::features::files::resource_link::{Resource, Scope, seal};
+    use plain_rs::features::files::tasks::FileTaskStatus;
+    use std::io::Read;
+
+    let fixture = plain_libs::temporary::tempdir().unwrap();
+    let restart_cache = fixture.path().join("startup-cache");
+    let stale = restart_cache.join("archives/task-downloads");
+    std::fs::create_dir_all(&stale).unwrap();
+    std::fs::write(stale.join("previous.zip"), b"stale").unwrap();
+    std::fs::write(restart_cache.join("unrelated"), b"keep").unwrap();
+    plain_rs::features::services::files::archives::Archives::new(
+        plain_rs::infrastructure::cache_paths::CachePaths::new(&restart_cache),
+    );
+    assert!(!stale.exists());
+    assert_eq!(std::fs::read(restart_cache.join("unrelated")).unwrap(), b"keep");
+
+    let (_root, _core, state, _key) = test_state();
+    state.prefs.set(
+        plain_rs::features::prefs::pref_keys::API_PERMISSIONS,
+        vec![plain_rs::features::access::AccessFeature::Files],
+    ).unwrap();
+    let directory = fixture.path().join("photos");
+    std::fs::create_dir(&directory).unwrap();
+    std::fs::write(directory.join("source.bin"), [0, 255, 1, 0]).unwrap();
+
+    let client = state.native_client_id().unwrap();
+    let mut other = plain_rs::features::services::sessions::create(&state, "Other browser".into()).unwrap();
+    other.r#type = plain_rs::features::sessions::SessionType::Login;
+    state.db.session_save(&other).unwrap();
+    let task = state.files.prepare_directory_download(
+        (*state).clone(), &client, directory.to_str().unwrap().into(),
+    ).unwrap();
+    assert_eq!(task.status, FileTaskStatus::Queued);
+    assert!(state.files.list(other.client_id.clone(), "".into()).await.unwrap().is_empty());
+
+    let query = format!("ids:{}", task.id);
+    let done = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let tasks = state.files.list(client.clone(), query.clone()).await.unwrap();
+            let task = tasks.into_iter().next().unwrap();
+            if matches!(task.status, FileTaskStatus::Done | FileTaskStatus::Error) { break task; }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(done.status, FileTaskStatus::Done, "{}", done.error);
+    assert_eq!(done.completed_paths, vec![directory.to_string_lossy().into_owned()]);
+    assert!(state.files.list(other.client_id.clone(), query.clone()).await.unwrap().is_empty());
+
+    let reference = format!("cache://archives/{}.zip", task.id);
+    let other_id = seal(
+        &Scope::Session(other.client_id.clone()),
+        &plain_rs::features::sessions::token_key(&other.url_token).unwrap(),
+        &Resource::reference(&reference),
+    ).unwrap();
+    assert_eq!(call_fs(&state, &format!("id={other_id}&action=DOWNLOAD"), &[]).await.status(), StatusCode::FORBIDDEN);
+    assert!(!state.files.delete_finished(&other.client_id, &query).unwrap());
+
+    let id = file_id(&state, &reference);
+    assert_eq!(call_fs(&state, &format!("id={id}&action=PREVIEW"), &[]).await.status(), StatusCode::FORBIDDEN);
+    let download = format!("id={id}&action=DOWNLOAD");
+    let response = call_fs(&state, &download, &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().contains("photos.zip"));
+    let staged = state.cache.root().join("archives/task-downloads").join(format!("{}.zip", task.id));
+    drop(task);
+    drop(done);
+    assert!(state.files.delete_finished(&client, &query).unwrap());
+    assert!(staged.exists(), "an open stream still owns the ZIP");
+    let bytes = body_bytes(response).await;
+    assert!(!staged.exists(), "last reader releases the ZIP");
+    let mut zip = plain_libs::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut contents = Vec::new();
+    zip.by_name("source.bin").unwrap().read_to_end(&mut contents).unwrap();
+    assert_eq!(contents, [0, 255, 1, 0]);
+    assert_eq!(call_fs(&state, &download, &[]).await.status(), StatusCode::FORBIDDEN);
+}

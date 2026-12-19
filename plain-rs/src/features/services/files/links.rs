@@ -86,9 +86,50 @@ pub async fn resolve(
     action: Action,
     size: Option<super::content::Size>,
 ) -> plain_libs::anyhow::Result<File> {
+    let (scope, resource, listed) = decode_resource(state, id, size).await?;
+    resolve_resource(state, scope, resource, action == Action::Preview, listed).await
+}
+
+pub enum HttpResource {
+    File(File),
+    Archive(super::archives::TaskArchive),
+}
+
+pub async fn resolve_http(
+    state: &CoreRuntime,
+    id: &str,
+    action: Action,
+    size: Option<super::content::Size>,
+) -> plain_libs::anyhow::Result<HttpResource> {
+    let (scope, resource, listed) = decode_resource(state, id, size).await?;
+    if resource.r#type == ResourceType::File
+        && let Some(reference) = resource.id.strip_prefix(super::archives::TASK_DOWNLOAD_TARGET)
+    {
+        let Scope::Session(client_id) = scope else {
+            plain_libs::anyhow::bail!("Archive unavailable");
+        };
+        plain_libs::anyhow::ensure!(
+            action == Action::Download
+                && crate::features::services::device::access::is_enabled(&state.prefs, &[AccessFeature::Files]),
+            "Archive unavailable"
+        );
+        let task_id = reference.strip_suffix(".zip")
+            .ok_or_else(|| plain_libs::anyhow::anyhow!("Archive unavailable"))?;
+        return state.files.download_archive(&client_id, task_id).map(HttpResource::Archive);
+    }
+    resolve_resource(state, scope, resource, action == Action::Preview, listed)
+        .await
+        .map(HttpResource::File)
+}
+
+async fn decode_resource(
+    state: &CoreRuntime,
+    id: &str,
+    size: Option<super::content::Size>,
+) -> plain_libs::anyhow::Result<(Scope, resource_link::Resource, Option<File>)> {
     let owner = state.clone();
     let id = id.to_owned();
-    let (scope, resource, listed) = tokio::task::spawn_blocking(move || -> plain_libs::anyhow::Result<_> {
+    tokio::task::spawn_blocking(move || -> plain_libs::anyhow::Result<_> {
         let (scope, payload) = resource_link::parse(&id)?;
         let resource = resource_link::open(&scope, &key(&owner, &scope)?, payload)?;
         let listed = if size.is_some() && resource.r#type == ResourceType::Media {
@@ -98,8 +139,7 @@ pub async fn resolve(
         };
         Ok((scope, resource, listed))
     })
-    .await??;
-    resolve_resource(state, scope, resource, action == Action::Preview, listed).await
+    .await?
 }
 
 async fn resolve_resource(

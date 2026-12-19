@@ -1,4 +1,5 @@
 use crate::features::access_error::AccessErrorCode;
+use crate::features::services::files::archives::TaskArchive;
 use plain_libs::anyhow::{Result, anyhow, bail};
 use plain_libs::chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -7,7 +8,7 @@ use std::{
     future::Future,
     path::Path,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 use tokio::sync::{mpsc, oneshot};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +96,8 @@ pub struct FileTask {
     pub completed_ops: Vec<CompletedOp>,
     pub source_paths: Vec<String>,
     pub completed_paths: Vec<String>,
+    #[serde(skip)]
+    download: Option<Arc<OnceLock<TaskArchive>>>,
 }
 impl FileTask {
     fn new(client_id: &str, kind: FileTaskType, source_paths: Vec<String>) -> Result<Self> {
@@ -117,6 +120,7 @@ impl FileTask {
             completed_ops: Vec::new(),
             source_paths,
             completed_paths: Vec::new(),
+            download: None,
         })
     }
 }
@@ -233,6 +237,43 @@ impl Service {
         self.admit(FileTask::new(client_id, kind, paths)?, Work::Job(Box::pin(job)))
     }
 
+    pub(crate) fn prepare_download(
+        self: &Arc<Self>,
+        client_id: &str,
+        path: String,
+        prepare: impl FnOnce(String) -> Pin<Box<dyn Future<Output = Result<TaskArchive>> + Send>>,
+    ) -> Result<FileTask> {
+        let mut task = FileTask::new(client_id, FileTaskType::CreateZip, vec![path.clone()])?;
+        let archive = Arc::new(OnceLock::new());
+        task.download = Some(archive.clone());
+        let job = prepare(task.id.clone());
+        let receipt = task.clone();
+        save(&task, &self.tasks, &self.events)?;
+        let service = self.clone();
+        tokio::spawn(async move {
+            let job = async move {
+                match job.await {
+                    Ok(file) => {
+                        let _ = archive.set(file);
+                        (vec![path], Ok(()))
+                    }
+                    Err(error) => (Vec::new(), Err(error)),
+                }
+            };
+            let _ = run_job(task, job, &service.tasks, &service.events).await;
+        });
+        Ok(receipt)
+    }
+
+    pub(crate) fn download_archive(&self, client_id: &str, task_id: &str) -> Result<TaskArchive> {
+        let tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?;
+        tasks.get(task_id)
+            .filter(|task| task.client_id == client_id && task.status == FileTaskStatus::Done)
+            .and_then(|task| task.download.as_ref()?.get())
+            .cloned()
+            .ok_or_else(|| anyhow!("Archive unavailable"))
+    }
+
     pub(crate) async fn run_media(
         self: &Arc<Self>,
         client_id: &str,
@@ -288,6 +329,7 @@ impl Service {
         let filters = TaskFilter::parse(query)?;
         let mut tasks = self.tasks.lock().map_err(|_| anyhow!("file task state poisoned"))?
             .values()
+            .filter(|task| task.download.is_none() || task.client_id == client_id)
             .filter(|task| filters.iter().all(|filter| filter.matches(task)))
             .cloned()
             .collect::<Vec<_>>();
@@ -446,7 +488,9 @@ async fn execute(
 
 fn finish(mut task: FileTask, result: Result<()>, tasks: &Tasks, events: &Arc<dyn Events>) -> Result<FileTask> {
     task.updated_at = Utc::now();
-    task.source_paths = Vec::new();
+    if task.download.is_none() {
+        task.source_paths.clear();
+    }
     match result {
         Ok(()) => {
             task.status = FileTaskStatus::Done;

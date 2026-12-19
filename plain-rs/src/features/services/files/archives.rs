@@ -15,6 +15,13 @@ pub struct Archives {
 
 impl Archives {
     pub fn new(cache: crate::infrastructure::cache_paths::CachePaths) -> Self {
+        // Only task downloads from a previous Core run belong in this directory.
+        let stale = task_download_root(cache.root());
+        if let Err(error) = std::fs::remove_dir_all(&stale) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("Could not clean previous ZIP downloads: {error}");
+            }
+        }
         Self {
             previews: Arc::new(plain_libs::utils::keyed_locks::KeyedLocks::new()),
             cache,
@@ -65,7 +72,7 @@ impl Archives {
         permit: OwnedSemaphorePermit,
         stop: watch::Receiver<bool>,
     ) -> Result<ArchiveReader, String> {
-        self.build_with_inputs(items, permit, stop, (), None)
+        self.build_with_inputs(items, permit, stop, (), None, false)
             .await
     }
 
@@ -76,9 +83,14 @@ impl Archives {
         stop: watch::Receiver<bool>,
         input_guard: Inputs,
         photos: Option<CoreRuntime>,
+        task_download: bool,
     ) -> Result<ArchiveReader, String> {
         ensure_running(&stop)?;
-        let directory = self.cache.root().join("archives");
+        let directory = if task_download {
+            task_download_root(self.cache.root())
+        } else {
+            self.cache.root().join("archives")
+        };
         let runtime = tokio::runtime::Handle::current();
         let cancel = archive_operations::Cancel(Arc::default());
         let canceled = cancel.0.clone();
@@ -111,6 +123,25 @@ impl Archives {
     }
 }
 
+pub const TASK_DOWNLOAD_TARGET: &str = "cache://archives/";
+
+pub(super) fn task_download_root(cache: &Path) -> PathBuf {
+    cache.join("archives").join("task-downloads")
+}
+
+#[derive(Clone, Debug)]
+pub struct TaskArchive {
+    file: Arc<StagedFile>,
+    pub name: String,
+}
+
+impl TaskArchive {
+    pub fn path(&self) -> &Path {
+        &self.file.0
+    }
+}
+
+#[derive(Debug)]
 struct StagedFile(PathBuf);
 impl Drop for StagedFile {
     fn drop(&mut self) {
@@ -127,6 +158,23 @@ pub struct ArchiveReader {
 }
 
 impl ArchiveReader {
+    pub(super) fn retain_for_task(
+        mut self,
+        cache: &Path,
+        task_id: &str,
+        name: String,
+    ) -> std::io::Result<TaskArchive> {
+        self.file.take();
+        let root = task_download_root(cache);
+        std::fs::create_dir_all(&root)?;
+        let path = root.join(format!("{task_id}.zip"));
+        std::fs::rename(&self._staging.0, &path)?;
+        Ok(TaskArchive {
+            file: Arc::new(StagedFile(path)),
+            name,
+        })
+    }
+
     pub fn into_stream(self) -> impl futures_util::Stream<Item = Result<bytes::Bytes, String>> {
         futures_util::stream::try_unfold(self, |mut reader| async move {
             reader.read().await.map(|chunk| chunk.map(|bytes| (bytes::Bytes::from(bytes), reader)))

@@ -157,6 +157,7 @@ async fn build_download(
     name: &str,
     staging: Option<Staging>,
     permit: tokio::sync::OwnedSemaphorePermit,
+    task_download: bool,
 ) -> Result<Download, Error> {
     for (path, _) in items.iter().filter(|_| staging.is_none()) {
         crate::features::services::files::links::authorize_path(state, &path.to_string_lossy())
@@ -170,6 +171,7 @@ async fn build_download(
             state.stop.clone(),
             staging,
             Some(state.clone()),
+            task_download,
         )
         .await
         .map_err(Error::Invalid)?;
@@ -207,7 +209,7 @@ pub async fn directory(state: &CoreRuntime, id: &str) -> Result<Download, Error>
                 .map(|value| value.to_string_lossy().to_string())
                 .unwrap_or_default()
         );
-        return build_download(state, items, &name, None, permit).await;
+        return build_download(state, items, &name, None, permit, false).await;
     }
     if !remote_access_allowed(state) {
         return Err(Error::Denied("".into()));
@@ -217,12 +219,58 @@ pub async fn directory(state: &CoreRuntime, id: &str) -> Result<Download, Error>
         Ok(file) => file,
         Err(error) => return Err(Error::Denied(error.to_string())),
     };
-    let (path, json_name) = (file.path, file.name);
+    directory_at(state, file.path, file.name, permit, false).await
+}
+
+pub(crate) async fn prepare_directory_task(
+    state: &CoreRuntime,
+    path: String,
+    task_id: String,
+) -> plain_libs::anyhow::Result<super::archives::TaskArchive> {
+    let prepare = async {
+        let path = super::references::resolve(state.db.clone(), state.directory.clone(), &path)
+            .map_err(|error| Error::Denied(error.to_string()))?;
+        if !Path::new(&path).is_absolute() {
+            return Err(Error::Invalid("Absolute directory path required".into()));
+        }
+        super::links::authorize_path(state, &path)
+            .map_err(|error| Error::Denied(error.to_string()))?;
+        let permit = state.archives.acquire().ok_or(Error::Busy)?;
+        directory_at(state, path, String::new(), permit, true).await
+    };
+    let Download { reader, name } = prepare.await.map_err(|error| {
+        let message = match error {
+            Error::Invalid(message) | Error::Denied(message) | Error::Failed(message) => message,
+            Error::Missing => "Directory not found".into(),
+            Error::Busy => "Another ZIP is being prepared".into(),
+        };
+        plain_libs::anyhow::anyhow!(message)
+    })?;
+    let cache = state.cache.root().to_owned();
+    Ok(tokio::task::spawn_blocking(move || reader.retain_for_task(&cache, &task_id, name)).await??)
+}
+
+async fn directory_at(
+    state: &CoreRuntime,
+    path: String,
+    json_name: String,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    task_download: bool,
+) -> Result<Download, Error> {
     if path.is_empty() {
         return Err(Error::Invalid("".into()));
     }
     if let Some((archive, inner)) = split_zip_path(&path) {
-        let staging = match Staging::create(state.cache.root()) {
+        let task_cache;
+        let cache = if task_download {
+            task_cache = super::archives::task_download_root(state.cache.root());
+            std::fs::create_dir_all(&task_cache)
+                .map_err(|_| Error::Failed("Failed to stage the archive".into()))?;
+            &task_cache
+        } else {
+            state.cache.root()
+        };
+        let staging = match Staging::create(cache) {
             Ok(staging) => staging,
             Err(_) => {
                 return Err(Error::Failed("Failed to stage the archive".into()));
@@ -245,7 +293,7 @@ pub async fn directory(state: &CoreRuntime, id: &str) -> Result<Download, Error>
         } else {
             json_name
         };
-        return build_download(state, items, &name, Some(staging), permit).await;
+        return build_download(state, items, &name, Some(staging), permit, task_download).await;
     }
     let root = PathBuf::from(&path);
     if !root.is_dir() {
@@ -264,7 +312,7 @@ pub async fn directory(state: &CoreRuntime, id: &str) -> Result<Download, Error>
     } else {
         json_name
     };
-    build_download(state, items, &name, None, permit).await
+    build_download(state, items, &name, None, permit, task_download).await
 }
 
 /// Resolve attachment paths against the shared data root.
@@ -491,7 +539,7 @@ pub async fn files(state: &CoreRuntime, id: &str) -> Result<Download, Error> {
     } else {
         request.name
     };
-    build_download(state, items, &name, None, permit).await
+    build_download(state, items, &name, None, permit, false).await
 }
 
 #[cfg(test)]
