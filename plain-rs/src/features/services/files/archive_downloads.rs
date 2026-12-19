@@ -63,15 +63,23 @@ fn split_zip_path(path: &str) -> Option<(PathBuf, String)> {
     Some((archive, inner.to_owned()))
 }
 
+fn check_entry_limit(count: usize) -> Result<(), Error> {
+    if count >= MAX_ENTRIES {
+        return Err(Error::Invalid(format!("A ZIP download can contain at most {MAX_ENTRIES} files")));
+    }
+    Ok(())
+}
+
 fn walk_directory(
     root: &Path,
     prefix: &str,
     out: &mut Vec<(PathBuf, String)>,
-) -> plain_libs::anyhow::Result<()> {
+) -> Result<(), Error> {
+    let unreadable = |_| Error::Invalid("Failed to read the directory".into());
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
-        for entry in std::fs::read_dir(&directory)? {
-            let entry = entry?;
+        for entry in std::fs::read_dir(&directory).map_err(unreadable)? {
+            let entry = entry.map_err(unreadable)?;
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
             let relative = path
@@ -86,7 +94,8 @@ fn walk_directory(
             };
             if path.is_dir() {
                 pending.push(path);
-            } else if out.len() < MAX_ENTRIES {
+            } else {
+                check_entry_limit(out.len())?;
                 out.push((path, entry_name));
             }
         }
@@ -100,15 +109,18 @@ fn collect_archive_entries(
     inner: &str,
     staging: &Staging,
     out: &mut Vec<(PathBuf, String)>,
-) -> plain_libs::anyhow::Result<()> {
-    let file = std::fs::File::open(archive)?;
-    let mut zip = plain_libs::zip::ZipArchive::new(file)?;
+) -> Result<(), Error> {
+    fn unreadable<T>(_: T) -> Error {
+        Error::Invalid("Failed to read the archive".into())
+    }
+    let file = std::fs::File::open(archive).map_err(unreadable)?;
+    let mut zip = plain_libs::zip::ZipArchive::new(file).map_err(unreadable)?;
     for index in 0..zip.len() {
-        let mut entry = zip.by_index(index)?;
+        let mut entry = zip.by_index(index).map_err(unreadable)?;
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name()?.into_owned();
+        let name = entry.name().map_err(unreadable)?.into_owned();
         let relative = if inner.is_empty() {
             name.clone()
         } else if let Some(rest) = name.strip_prefix(&format!("{inner}/")) {
@@ -116,17 +128,18 @@ fn collect_archive_entries(
         } else {
             continue;
         };
-        if relative.is_empty() || relative.contains("..") || out.len() >= MAX_ENTRIES {
+        if relative.is_empty() || relative.contains("..") {
             continue;
         }
-        let mut target = std::fs::File::create(staging.entry_path(out.len()))?;
+        check_entry_limit(out.len())?;
+        let mut target = std::fs::File::create(staging.entry_path(out.len())).map_err(unreadable)?;
         let mut buffer = vec![0; 64 * 1024];
         loop {
-            let read = entry.read(&mut buffer)?;
+            let read = entry.read(&mut buffer).map_err(unreadable)?;
             if read == 0 {
                 break;
             }
-            target.write_all(&buffer[..read])?;
+            target.write_all(&buffer[..read]).map_err(unreadable)?;
         }
         out.push((staging.entry_path(out.len()), relative));
     }
@@ -277,9 +290,7 @@ async fn directory_at(
             }
         };
         let mut items = Vec::new();
-        if collect_archive_entries(&archive, &inner, &staging, &mut items).is_err() {
-            return Err(Error::Invalid("Failed to read the archive".into()));
-        }
+        collect_archive_entries(&archive, &inner, &staging, &mut items)?;
         let folder = if inner.is_empty() {
             archive
                 .file_name()
@@ -300,9 +311,7 @@ async fn directory_at(
         return Err(Error::Missing);
     }
     let mut items = Vec::new();
-    if walk_directory(&root, "", &mut items).is_err() {
-        return Err(Error::Invalid("Failed to read the directory".into()));
-    }
+    walk_directory(&root, "", &mut items)?;
     let folder = root
         .file_name()
         .map(|value| value.to_string_lossy().to_string())

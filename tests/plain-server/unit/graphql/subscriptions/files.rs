@@ -26,7 +26,7 @@ async fn file_task_returns_at_admission_and_subscription_restores_its_state() {
         (vec![], Ok(()))
     }).unwrap();
     let response = tokio::time::timeout(std::time::Duration::from_secs(2), executor.execute(
-        plain_graphql::Request::new("mutation($source:[String!]!,$destination:String!){copyFiles(src:$source,dstDir:$destination){id status sourcePaths completedPaths}}")
+        plain_graphql::Request::new("mutation($source:[String!]!,$destination:String!){copyFiles(src:$source,dstDir:$destination){id status sourcePaths completedPaths createdAt}}")
             .variables(plain_graphql::Variables::from_json(json!({"source":[source], "destination":destination}))),
     )).await.expect("copy must return while the worker is busy");
     assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -35,12 +35,14 @@ async fn file_task_returns_at_admission_and_subscription_restores_its_state() {
     assert_eq!(task["status"], "QUEUED");
     assert_eq!(task["sourcePaths"], json!([source]));
     assert_eq!(task["completedPaths"], json!([]));
+    let created_at = task["createdAt"].as_str().expect("createdAt is exposed").to_owned();
+    created_at.parse::<plain_rs::infrastructure::types::Instant>().expect("createdAt is an Instant");
     assert!(!destination.join("source.txt").exists());
 
     let handle = executor.open_subscriptions(Default::default()).unwrap();
     let session = executor.subscription_session(handle).unwrap();
     let subscribe = |id: &str| session.send(&json!({"type":"subscribe","id":id,"payload":{
-        "query":"subscription { fileTasksChanged { id status sourcePaths completedPaths } }"
+        "query":"subscription { fileTasksChanged { id status sourcePaths completedPaths createdAt } }"
     }}).to_string()).unwrap();
     let foreign_id = foreign.id.as_str();
     let next = |id: &'static str, status: &'static str| {
@@ -63,9 +65,13 @@ async fn file_task_returns_at_admission_and_subscription_restores_its_state() {
         }
     };
     subscribe("in-progress");
-    assert_eq!(next("in-progress", "QUEUED").await["sourcePaths"], json!([source]));
+    let queued = next("in-progress", "QUEUED").await;
+    assert_eq!(queued["sourcePaths"], json!([source]));
+    assert_eq!(queued["createdAt"], json!(created_at));
     release.send(()).unwrap();
-    assert_eq!(next("in-progress", "DONE").await["completedPaths"], json!([source]));
+    let done = next("in-progress", "DONE").await;
+    assert_eq!(done["completedPaths"], json!([source]));
+    assert_eq!(done["createdAt"], json!(created_at), "createdAt is preserved across completion");
     assert_eq!(std::fs::read(destination.join("source.txt")).unwrap(), b"fixture");
     session.send(r#"{"type":"complete","id":"in-progress"}"#).unwrap();
     subscribe("reattached");

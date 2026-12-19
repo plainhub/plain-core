@@ -4,6 +4,7 @@ pub mod query;
 use plain_graphql::{Context, ID, Result, SimpleObject};
 use plain_rs::features::access_error::AccessErrorCode;
 use plain_rs::features::files::tasks::{FileTask, FileTaskStatus, FileTaskType};
+use plain_rs::infrastructure::types::Instant;
 
 #[derive(SimpleObject)]
 #[graphql(name = "FileTask")]
@@ -14,6 +15,7 @@ pub(crate) struct FileTaskResult {
     error: String,
     source_paths: Vec<String>,
     completed_paths: Vec<String>,
+    created_at: Instant,
 }
 
 impl From<FileTask> for FileTaskResult {
@@ -29,6 +31,7 @@ impl From<FileTask> for FileTaskResult {
                 .into_iter()
                 .chain(t.completed_ops.into_iter().map(|op| op.src))
                 .collect(),
+            created_at: Instant(t.created_at),
         }
     }
 }

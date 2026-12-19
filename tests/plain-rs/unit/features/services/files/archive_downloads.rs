@@ -182,3 +182,27 @@ fn attachment_archive_batches_ids_and_keeps_requested_order() {
     assert_eq!(files.iter().map(|(path,_)|path.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>(),["b.txt","a.txt","b.txt"]);
     assert_eq!(one,many);
 }
+
+#[test]
+fn directory_download_rejects_the_first_file_beyond_the_limit() {
+    let root = plain_libs::temporary::tempdir().unwrap();
+    std::fs::write(root.path().join("last"), b"data").unwrap();
+    let mut items = vec![(PathBuf::new(), String::new()); MAX_ENTRIES - 1];
+    walk_directory(root.path(), "", &mut items).unwrap();
+    assert_eq!(items.len(), MAX_ENTRIES);
+    let error = walk_directory(root.path(), "", &mut items).unwrap_err();
+    assert!(matches!(error, Error::Invalid(message) if message.contains("100000")));
+}
+
+#[test]
+fn nested_archive_download_rejects_overflow_before_staging_an_extra_file() {
+    let root = plain_libs::temporary::tempdir().unwrap();
+    let archive = root.path().join("source.zip");
+    write_archive(&archive, &[("folder/last", b"a"), ("folder/extra", b"b")]);
+    let staging = Staging::create(root.path()).unwrap();
+    let mut items = vec![(PathBuf::new(), String::new()); MAX_ENTRIES - 1];
+    let error = collect_archive_entries(&archive, "folder", &staging, &mut items).unwrap_err();
+    assert!(matches!(error, Error::Invalid(message) if message.contains("100000")));
+    assert_eq!(items.len(), MAX_ENTRIES);
+    assert!(!staging.entry_path(MAX_ENTRIES).exists());
+}

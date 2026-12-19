@@ -63,6 +63,7 @@ type FileTask {
 	error: String!
 	sourcePaths: [String!]!
 	completedPaths: [String!]!
+	createdAt: Instant!
 }
 
 enum FileTaskStatus {
