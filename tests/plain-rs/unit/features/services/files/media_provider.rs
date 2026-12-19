@@ -17,7 +17,7 @@ fn trash_selection_preserves_idempotence_missing_rows_and_document_filtering() {
     let b = row("2", Path::new("/two"), true, None);
     let mut c = row("3", Path::new("/three"), false, None);
     c.mime_type = "image/jpeg".into();
-    let (planned, failed) = plan(
+    let (planned, _, failed) = plan(
         DataType::Doc,
         Action::Trash,
         &ids,
@@ -35,7 +35,7 @@ fn trash_selection_preserves_idempotence_missing_rows_and_document_filtering() {
 #[test]
 fn delete_selection_matches_the_requested_trash_state() {
     let ids = vec!["1".into(), "2".into()];
-    let (planned, failed) = plan(
+    let (planned, _, failed) = plan(
         DataType::Image,
         Action::Delete,
         &ids,
@@ -66,7 +66,7 @@ fn move_names_consider_existing_files_and_every_other_item_in_the_batch() {
         std::fs::write(path, b"data").unwrap();
     }
     let ids = vec!["1".into(), "2".into()];
-    let (planned, failed) = plan(
+    let (planned, _, failed) = plan(
         DataType::Doc,
         Action::Move,
         &ids,
@@ -102,7 +102,7 @@ fn cross_volume_moves_are_rejected_before_any_sdk_write() {
     std::fs::create_dir(&destination).unwrap();
     let source = source_root.join("note.txt");
     std::fs::write(&source, b"source").unwrap();
-    let (planned, failed) = plan(
+    let (planned, _, failed) = plan(
         DataType::Doc,
         Action::Move,
         &["1".into()],
@@ -123,7 +123,7 @@ fn delete_receipt_requires_a_changed_count_and_an_absent_provider_row() {
         .iter()
         .map(|id| row(id, Path::new("/file"), false, None))
         .collect();
-    let (planned, mut failed) =
+    let (planned, _, mut failed) =
         plan(DataType::Doc, Action::Delete, &ids, false, None, rows).unwrap();
     let successful = evaluate(
         Action::Delete,
@@ -215,4 +215,147 @@ async fn provider_delete_uses_two_batch_exchanges_and_no_business_action_on_host
     let stale = run(&host, &platform, DataType::Doc, Action::Delete, &["2".into()], true, "", Some("/two")).await;
     assert!(matches!(stale, Err(error) if error == "Selected media path changed"));
     worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn provider_move_into_the_current_folder_completes_without_calling_the_provider_write() {
+    use std::sync::Arc;
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    std::fs::create_dir(directory.path().join("media")).unwrap();
+    let root = directory.path().join("media").canonicalize().unwrap();
+    let source = root.join("note.txt");
+    std::fs::write(&source, b"same").unwrap();
+    std::fs::create_dir(directory.path().join("cache")).unwrap();
+    let host = Arc::new(Host::default());
+    let db =
+        Arc::new(crate::infrastructure::db::Db::open(&directory.path().join("plain.db")).unwrap());
+    let platform = super::super::platform::FilePlatform::new(
+        host.clone(),
+        db,
+        directory.path().to_path_buf(),
+        directory.path().join("cache"),
+        #[cfg(not(feature = "runtime-media"))]
+        tokio::sync::broadcast::channel(8).0,
+        #[cfg(feature = "runtime-media")]
+        Arc::new(super::super::media_scans::MediaScans::new(
+            tokio::sync::broadcast::channel(8).0,
+            std::env::temp_dir().join("plain-media-scan-cache"),
+        )),
+    );
+    let (generation, mut requests) = host.connect();
+    let worker = {
+        let host = host.clone();
+        let source = source.clone();
+        let root = root.clone();
+        tokio::spawn(async move {
+            let request = requests.recv().await.unwrap();
+            assert_eq!(request["method"], "mediaProviderRows");
+            host.reply(
+                generation,
+                json!({"id":request["id"],"result":[{"id":"1","path":source,"trashed":false,"mimeType":"text/plain","volumeRoot":root}]}),
+            )
+            .unwrap();
+            // No mediaProviderWrite must follow; answer anything else so a regression fails loudly instead of hanging.
+            if let Ok(Some(extra)) =
+                tokio::time::timeout(std::time::Duration::from_millis(300), requests.recv()).await
+            {
+                host.reply(generation, json!({"id":extra["id"],"error":"unexpected provider write"})).unwrap();
+            }
+        })
+    };
+    let outcome = run(
+        &host,
+        &platform,
+        DataType::Doc,
+        Action::Move,
+        &["1".into()],
+        false,
+        root.to_str().unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(outcome.failed_ids.is_empty());
+    assert_eq!(outcome.successful.len(), 1);
+    assert_eq!(outcome.successful[0].id, "1");
+    assert_eq!(outcome.successful[0].destination_path, source.to_string_lossy());
+    assert_eq!(std::fs::read(&source).unwrap(), b"same");
+    worker.await.unwrap();
+}
+
+#[test]
+fn moving_into_the_current_folder_is_a_no_op_success_without_a_provider_write() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let source_dir = root.join("a");
+    let destination = root.join("target");
+    std::fs::create_dir(&source_dir).unwrap();
+    std::fs::create_dir(&destination).unwrap();
+    let same = source_dir.join("note.txt");
+    let other = destination.join("other.txt");
+    std::fs::write(&same, b"same").unwrap();
+    std::fs::write(&other, b"other").unwrap();
+    let ids = vec!["1".into(), "2".into()];
+    let (planned, unchanged, failed) = plan(
+        DataType::Doc,
+        Action::Move,
+        &ids,
+        false,
+        Some(&source_dir),
+        vec![
+            row("1", &same, false, Some(&root)),
+            row("2", &other, false, Some(&root)),
+        ],
+    )
+    .unwrap();
+    assert!(failed.is_empty());
+    assert_eq!(unchanged.len(), 1);
+    assert_eq!(unchanged[0].id, "1");
+    assert_eq!(unchanged[0].path, same.to_string_lossy());
+    assert_eq!(unchanged[0].destination_path, same.to_string_lossy());
+    assert_eq!(planned.len(), 1);
+    assert_eq!(planned[0].before.id, "2");
+    assert_eq!(std::fs::read(&same).unwrap(), b"same");
+    assert!(!source_dir.join("note (1).txt").exists());
+}
+
+#[test]
+fn moving_only_items_already_in_the_folder_plans_no_provider_write() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let source = root.join("note.txt");
+    std::fs::write(&source, b"same").unwrap();
+    let (planned, unchanged, failed) = plan(
+        DataType::Doc,
+        Action::Move,
+        &["1".into()],
+        false,
+        Some(&root),
+        vec![row("1", &source, false, Some(&root))],
+    )
+    .unwrap();
+    assert!(planned.is_empty());
+    assert!(failed.is_empty());
+    assert_eq!(unchanged.len(), 1);
+    assert_eq!(std::fs::read(&source).unwrap(), b"same");
+}
+
+#[test]
+fn trashed_items_in_the_destination_folder_are_still_rejected() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let source = root.join("note.txt");
+    std::fs::write(&source, b"same").unwrap();
+    let (planned, unchanged, failed) = plan(
+        DataType::Doc,
+        Action::Move,
+        &["1".into()],
+        false,
+        Some(&root),
+        vec![row("1", &source, true, Some(&root))],
+    )
+    .unwrap();
+    assert!(planned.is_empty());
+    assert!(unchanged.is_empty());
+    assert_eq!(failed, vec!["1"]);
 }

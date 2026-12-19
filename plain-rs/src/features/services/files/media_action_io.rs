@@ -221,20 +221,22 @@ fn files(
                         .map_err(|error| error.to_string())?
                         == *target
                     {
-                        return Err("Media parent unchanged".into());
-                    }
-                    let base = target.join(source.file_name().ok_or("Media file name required")?);
-                    loop {
-                        let candidate = plain_libs::utils::unique_path::unique_sibling(&base)
-                            .map_err(|error| error.to_string())?;
-                        match tokio::runtime::Handle::current()
-                            .block_on(plain_libs::filesystem::rename(source, &candidate))
-                        {
-                            Ok(()) => break candidate.to_string_lossy().into_owned(),
-                            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                                continue;
+                        // Already in the destination folder: a no-op success that leaves the file untouched.
+                        path.clone()
+                    } else {
+                        let base = target.join(source.file_name().ok_or("Media file name required")?);
+                        loop {
+                            let candidate = plain_libs::utils::unique_path::unique_sibling(&base)
+                                .map_err(|error| error.to_string())?;
+                            match tokio::runtime::Handle::current()
+                                .block_on(plain_libs::filesystem::rename(source, &candidate))
+                            {
+                                Ok(()) => break candidate.to_string_lossy().into_owned(),
+                                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                                    continue;
+                                }
+                                Err(error) => return Err(error.to_string()),
                             }
-                            Err(error) => return Err(error.to_string()),
                         }
                     }
                 }

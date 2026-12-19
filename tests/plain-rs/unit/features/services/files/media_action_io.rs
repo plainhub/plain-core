@@ -297,3 +297,90 @@ async fn native_media_move_is_declared_without_a_host_exchange() {
     let host = Host::default();
     assert!(capability_list(&host).await.unwrap().contains(&Capability::MediaMove));
 }
+
+fn files_operation(kind: DataType, ids: Vec<String>, destination: &Path) -> Operation {
+    Operation {
+        kind,
+        action: Action::Move,
+        ids,
+        backend: Backend::Files {
+            trash: None,
+            from_trash: false,
+            destination: destination.to_string_lossy().into_owned(),
+            #[cfg(feature = "runtime-media")]
+            scans: scans(),
+        },
+    }
+}
+
+fn catalog_path(db: &Db, id: &str) -> String {
+    db.with_conn(|connection| {
+        connection.query_row("SELECT path FROM file_catalog WHERE id=?1", [id], |row| {
+            row.get::<_, String>(0)
+        })
+    })
+    .unwrap()
+}
+
+#[test]
+fn native_move_into_the_current_folder_succeeds_as_a_no_op_and_commits_the_unchanged_path() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _runtime = runtime.enter();
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let source_dir = directory.path().join("source");
+    std::fs::create_dir(&source_dir).unwrap();
+    let source = source_dir.join("note.txt");
+    std::fs::write(&source, b"document").unwrap();
+    let db = Db::open(&directory.path().join("plain.db")).unwrap();
+    let id = seed(&db, &source);
+    let before = catalog_path(&db, &id);
+    let modified = std::fs::metadata(&source).unwrap().modified().unwrap();
+    // Same folder spelled differently (trailing separator and a "." component).
+    let destination = PathBuf::from(format!("{}/", source_dir.display()));
+    let outcome = files_operation(DataType::Doc, vec![id.clone()], &destination)
+        .complete(&db, |outcome| {
+            crate::features::media::actions::cleanup(&db, DataType::Doc, Action::Move, &outcome.successful)?;
+            Ok(outcome)
+        })
+        .unwrap();
+    assert!(outcome.failed_ids.is_empty());
+    assert_eq!(outcome.successful.len(), 1);
+    assert_eq!(outcome.successful[0].id, id);
+    assert_eq!(outcome.successful[0].destination_path, outcome.successful[0].path);
+    assert_eq!(std::fs::read(&source).unwrap(), b"document");
+    assert_eq!(std::fs::metadata(&source).unwrap().modified().unwrap(), modified);
+    assert!(!source_dir.join("note (1).txt").exists());
+    assert_eq!(std::fs::read_dir(&source_dir).unwrap().count(), 1);
+    assert_eq!(catalog_path(&db, &id), before);
+}
+
+#[test]
+fn native_move_into_another_folder_still_deduplicates_colliding_names() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _runtime = runtime.enter();
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let source_dir = directory.path().join("source");
+    let target = directory.path().join("target");
+    std::fs::create_dir(&source_dir).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    let source = source_dir.join("note.txt");
+    std::fs::write(&source, b"document").unwrap();
+    std::fs::write(target.join("note.txt"), b"keep original").unwrap();
+    let db = Db::open(&directory.path().join("plain.db")).unwrap();
+    let id = seed(&db, &source);
+    let outcome = files_operation(DataType::Doc, vec![id.clone()], &target)
+        .complete(&db, |outcome| {
+            crate::features::media::actions::cleanup(&db, DataType::Doc, Action::Move, &outcome.successful)?;
+            Ok(outcome)
+        })
+        .unwrap();
+    assert!(outcome.failed_ids.is_empty());
+    assert_eq!(outcome.successful.len(), 1);
+    assert!(!source.exists());
+    assert_eq!(std::fs::read(target.join("note.txt")).unwrap(), b"keep original");
+    assert_eq!(std::fs::read(target.join("note (1).txt")).unwrap(), b"document");
+    assert_eq!(
+        catalog_path(&db, &id),
+        target.join("note (1).txt").canonicalize().unwrap().to_string_lossy()
+    );
+}

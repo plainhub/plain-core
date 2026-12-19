@@ -78,14 +78,14 @@ pub async fn run(
         None
     };
     let ids = ids.to_vec();
-    let (planned, mut failed) = tokio::task::spawn_blocking(move || {
+    let (planned, unchanged, mut failed) = tokio::task::spawn_blocking(move || {
         plan(kind, action, &ids, from_trash, destination.as_deref(), rows)
     })
     .await
     .map_err(|error| error.to_string())??;
     if planned.is_empty() {
         return Ok(Outcome {
-            successful: Vec::new(),
+            successful: unchanged,
             failed_ids: failed,
         });
     }
@@ -99,9 +99,12 @@ pub async fn run(
     )
     .map_err(|error| error.to_string())?;
     let successful = tokio::task::spawn_blocking(move || {
-        evaluate(action, planned, receipts, &mut failed).map(|successful| Outcome {
-            successful,
-            failed_ids: failed,
+        evaluate(action, planned, receipts, &mut failed).map(|mut successful| {
+            successful.extend(unchanged);
+            Outcome {
+                successful,
+                failed_ids: failed,
+            }
         })
     })
     .await
@@ -133,7 +136,7 @@ pub(super) async fn source_paths(
 ) -> Result<Vec<String>, String> {
     let mut paths = Vec::with_capacity(ids.len());
     for batch in ids.chunks(500) {
-        let (planned, failed) = plan(
+        let (planned, _, failed) = plan(
             kind,
             action,
             batch,
@@ -156,7 +159,7 @@ fn plan(
     from_trash: bool,
     destination: Option<&Path>,
     rows: Vec<Row>,
-) -> Result<(Vec<Planned>, Vec<String>), String> {
+) -> Result<(Vec<Planned>, Vec<Item>, Vec<String>), String> {
     let expected: HashSet<_> = ids.iter().collect();
     let mut facts = HashMap::new();
     for row in rows {
@@ -165,10 +168,11 @@ fn plan(
         }
     }
     let mut planned = Vec::new();
+    let mut unchanged = Vec::new();
     let mut failed = Vec::new();
     let mut reserved = HashSet::new();
     for id in ids {
-        let item = (|| -> Result<Planned, String> {
+        let item = (|| -> Result<Option<Planned>, String> {
             let before = facts.remove(id).ok_or("Media row not found")?;
             if !Path::new(&before.path).is_absolute()
                 || (kind == DataType::Doc
@@ -200,16 +204,23 @@ fn plan(
                 Action::Move => {
                     let source = Path::new(&before.path);
                     let destination = destination.ok_or("Media destination required")?;
-                    if before.trashed
-                        || !source.is_file()
-                        || source
-                            .parent()
-                            .ok_or("Media source parent required")?
-                            .canonicalize()
-                            .map_err(|error| error.to_string())?
-                            == destination
-                    {
+                    if before.trashed || !source.is_file() {
                         return Err("Media source is not movable".into());
+                    }
+                    if source
+                        .parent()
+                        .ok_or("Media source parent required")?
+                        .canonicalize()
+                        .map_err(|error| error.to_string())?
+                        == destination
+                    {
+                        // Already in the destination folder: a no-op success without any provider write.
+                        unchanged.push(Item {
+                            id: before.id,
+                            destination_path: before.path.clone(),
+                            path: before.path,
+                        });
+                        return Ok(None);
                     }
                     let root = Path::new(
                         before
@@ -245,18 +256,22 @@ fn plan(
                 }
                 _ => {}
             }
-            Ok(Planned {
+            Ok(Some(Planned {
                 before,
                 write,
                 destination: target,
-            })
+            }))
         })();
         match item {
-            Ok(item) => planned.push(item),
-            Err(_) => failed.push(id.clone()),
+            Ok(Some(item)) => planned.push(item),
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("Media operation failed for {id}: {error}");
+                failed.push(id.clone());
+            }
         }
     }
-    Ok((planned, failed))
+    Ok((planned, unchanged, failed))
 }
 
 fn evaluate(
