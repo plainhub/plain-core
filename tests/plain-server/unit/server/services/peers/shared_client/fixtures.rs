@@ -86,7 +86,7 @@ pub(super) async fn tls() -> (
         let resource=plain_rs::features::files::resource_link::open(&scope,&[8;32],payload).unwrap();
         if params.get("action").map(String::as_str) == Some("DESCRIBE") {
             let root = resource.id == "root";
-            let child_id = plain_rs::features::files::resource_link::seal(&scope, &[8;32], &plain_rs::features::files::resource_link::Resource { r#type: plain_rs::features::files::resource_link::ResourceType::SharedFile, id: "folder/ +?#中文%".into() }).unwrap();
+            let child_id = plain_rs::features::files::resource_link::seal(&scope, &[8;32], &plain_rs::features::files::resource_link::Resource { r#type: plain_rs::features::files::resource_link::ResourceType::SharedFile, id: "folder/ +?#中文%".into(), name: None }).unwrap();
             let child = json!({"url":plain_rs::features::services::files::links::download_url(&child_id),"name":"a 中文.txt","isDir":false,"sizeBytes":8});
             let entry = if root { json!({"url":plain_rs::features::services::files::links::download_url(&params["id"]),"name":"Root","isDir":true,"sizeBytes":0}) } else { child.clone() };
             return plain_libs::axum::Json(json!({"entry":entry,"children":if root { vec![child] } else { vec![] }})).into_response();

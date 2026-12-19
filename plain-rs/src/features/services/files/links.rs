@@ -126,6 +126,7 @@ async fn resolve_resource(
     let state = state.clone();
     tokio::task::spawn_blocking(move || -> plain_libs::anyhow::Result<File> {
         let mut file = media;
+        let download_name = resource.download_name().map(str::to_owned);
         let authorize = matches!(
             resource.r#type,
             ResourceType::SharedFile
@@ -184,6 +185,9 @@ async fn resolve_resource(
                     &resource.id,
                 )?;
             }
+        }
+        if let Some(name) = download_name {
+            file.name = name;
         }
         if authorize {
             let preview_scope =

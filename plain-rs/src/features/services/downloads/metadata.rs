@@ -120,6 +120,7 @@ pub async fn describe(state: &CoreRuntime, id: &str) -> Result<Metadata> {
                 let child = Resource {
                     r#type: parent_resource.r#type,
                     id,
+                    name: None,
                 };
                 let id = resource_link::seal(&scope, &key, &child)?;
                 entries.push(Entry {

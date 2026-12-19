@@ -61,6 +61,7 @@ impl DownloadSource {
                 seal(Resource {
                     r#type: ResourceType::Media,
                     id: id.clone(),
+                    name: None,
                 })?,
             ),
         })

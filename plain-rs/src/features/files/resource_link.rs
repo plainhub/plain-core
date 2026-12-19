@@ -37,6 +37,10 @@ pub enum ResourceType {
 pub struct Resource {
     pub r#type: ResourceType,
     pub id: String,
+    /// Download name chosen by the client, e.g. "AppName-package.apk" for an
+    /// installed app whose file on disk is "base.apk".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl Resource {
@@ -51,6 +55,7 @@ impl Resource {
         Self {
             r#type,
             id: id.into(),
+            name: None,
         }
     }
 
@@ -138,6 +143,20 @@ pub fn open(scope: &Scope, key: &[u8], payload: &str) -> Result<Resource> {
     let resource: Resource = plain_libs::serde_json::from_slice(&decrypt(scope, ResourcePurpose::Fs, key, payload)?)?;
     resource.validate(scope)?;
     Ok(resource)
+}
+
+impl Resource {
+    /// The requested download name, only when it is a plain file name.
+    pub fn download_name(&self) -> Option<&str> {
+        self.name.as_deref().filter(|name| {
+            !name.is_empty()
+                && name.len() <= 255
+                && *name != "."
+                && *name != ".."
+                && !name.contains(['/', '\\', '\0'])
+                && !name.chars().any(char::is_control)
+        })
+    }
 }
 
 #[cfg(test)]

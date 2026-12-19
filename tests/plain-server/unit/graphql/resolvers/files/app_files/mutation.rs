@@ -40,6 +40,7 @@ async fn attachment_upload_dedupe_release_and_restart_use_core_storage() {
         &plain_rs::features::files::resource_link::Resource {
             r#type: plain_rs::features::files::resource_link::ResourceType::AppFile,
             id: id.to_owned(),
+            name: None,
         },
     )
     .unwrap();

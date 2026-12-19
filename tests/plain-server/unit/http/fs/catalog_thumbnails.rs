@@ -70,6 +70,7 @@ async fn listed_system_media_thumbnails_skip_host_lookups_and_reuse_rust_decodes
             &Resource {
                 r#type: ResourceType::Media,
                 id: id.into(),
+                name: None,
             },
         )
         .unwrap();

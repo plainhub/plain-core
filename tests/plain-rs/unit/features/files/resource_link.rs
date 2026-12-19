@@ -42,6 +42,7 @@ fn scopes_roundtrip_variable_identifiers_and_encode_only_binary_payload() {
                 ResourceType::File
             },
             id: "旅行/照片.jpg".into(),
+            name: None,
         };
         let envelope = seal(&scope, &[7; 32], &resource).unwrap();
         let (decoded, payload) = parse(&envelope).unwrap();
@@ -126,5 +127,43 @@ fn native_reference_input_requires_its_session() {
         r#"{"path":"/document","clientId":""}"#,
     ] {
         assert!(seal_reference(&[7; 32], input).is_err());
+    }
+}
+
+#[test]
+fn optional_download_name_roundtrips_and_is_absent_from_unnamed_links() {
+    let scope = Scope::Session("706c6169-3e41-8320-8ca4-ff94dfb3a1dd".into());
+    let key = [7; 32];
+    let unnamed = Resource::reference("/data/app/com.android.chrome/base.apk");
+    assert_eq!(unnamed.name, None);
+    // Unnamed resources serialize exactly as before the optional name existed.
+    assert_eq!(
+        plain_libs::serde_json::to_string(&unnamed).unwrap(),
+        r#"{"type":"FILE","id":"/data/app/com.android.chrome/base.apk"}"#
+    );
+    let id = seal(&scope, &key, &unnamed).unwrap();
+    assert_eq!(open(&scope, &key, parse(&id).unwrap().1).unwrap(), unnamed);
+
+    let named = Resource {
+        name: Some("Chrome-com.android.chrome.apk".into()),
+        ..unnamed.clone()
+    };
+    let id = seal(&scope, &key, &named).unwrap();
+    assert_eq!(open(&scope, &key, parse(&id).unwrap().1).unwrap(), named);
+    assert_ne!(id, seal(&scope, &key, &unnamed).unwrap());
+}
+
+#[test]
+fn download_name_accepts_plain_file_names_and_ignores_unsafe_ones() {
+    let base = Resource::reference("/data/app/com.tencent.mm/base.apk");
+    let with = |name: &str| Resource {
+        name: Some(name.into()),
+        ..base.clone()
+    };
+    assert_eq!(base.download_name(), None);
+    assert_eq!(with("微信-com.tencent.mm.apk").download_name(), Some("微信-com.tencent.mm.apk"));
+    assert_eq!(with("Chrome-com.android.chrome.apk").download_name(), Some("Chrome-com.android.chrome.apk"));
+    for unsafe_name in ["", ".", "..", "../evil.apk", "a/b.apk", "a\\b.apk", "a\0b.apk", "a\nb.apk", &"x".repeat(256)] {
+        assert_eq!(with(unsafe_name).download_name(), None, "{unsafe_name:?}");
     }
 }

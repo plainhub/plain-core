@@ -53,7 +53,8 @@ fn guest_wire_and_file_ids_use_existing_xchacha_contract_and_exact_query_encodin
         file,
         crate::features::files::resource_link::Resource {
             r#type: crate::features::files::resource_link::ResourceType::SharedFile,
-            id: "folder/+/?#中文%".into()
+            id: "folder/+/?#中文%".into(),
+            name: None,
         }
     );
     assert!(link.file_url("bad", "").is_err());

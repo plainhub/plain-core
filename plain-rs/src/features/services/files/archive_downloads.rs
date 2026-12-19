@@ -388,11 +388,29 @@ async fn package_entries(
     Ok(items
         .iter()
         .filter_map(|item| {
-            let name = item["name"].as_str().unwrap_or_default().replace(' ', "");
-            let id = item["id"].as_str().unwrap_or_default();
+            // "<AppName>-<package>-<version>.apk", matching the web client's app downloads.
+            let clean = |value: &str| {
+                value
+                    .chars()
+                    .filter(|c| {
+                        !(c.is_whitespace()
+                            || c.is_control()
+                            || matches!(c, '/' | '\\' | '?' | '*' | ':' | '"' | '<' | '>' | '|'))
+                    })
+                    .collect::<String>()
+            };
+            let name = [
+                clean(item["name"].as_str().unwrap_or_default()),
+                clean(item["id"].as_str().unwrap_or_default()),
+                clean(item["version"].as_str().unwrap_or_default()),
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
             Some((
                 PathBuf::from(item["path"].as_str()?),
-                format!("{name}-{id}.apk"),
+                format!("{name}.apk"),
             ))
         })
         .collect())

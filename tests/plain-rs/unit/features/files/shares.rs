@@ -302,6 +302,7 @@ fn encrypted_file_ids_are_share_bound_and_roots_are_fresh() {
             &crate::features::files::resource_link::Resource {
                 r#type: crate::features::files::resource_link::ResourceType::SharedFile,
                 id: "a/x".into(),
+                name: None,
             },
         )
         .unwrap()
@@ -393,6 +394,7 @@ fn browse_and_archive_exclude_escaping_symlinks() {
         &crate::features::files::resource_link::Resource {
             r#type: crate::features::files::resource_link::ResourceType::SharedFile,
             id: "root".into(),
+            name: None,
         },
     )
     .unwrap();

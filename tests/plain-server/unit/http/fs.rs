@@ -795,7 +795,7 @@ async fn fs_readable_images_share_authorization_for_paths_media_and_preview_size
             &[path.to_string_lossy().into_owned()],
             Some(plain_rs::infrastructure::db::FileKind::Image),
         ).unwrap().remove(0);
-        for resource in [Resource::reference(path.to_str().unwrap()), Resource { r#type: ResourceType::Media, id: row.id }] {
+        for resource in [Resource::reference(path.to_str().unwrap()), Resource { r#type: ResourceType::Media, id: row.id, name: None }] {
             for (scope, key) in [
                 (Scope::Session(state.native_client_id().unwrap()), &key),
                 (Scope::Session(session.client_id.clone()), &remote_key),
@@ -951,6 +951,7 @@ async fn fs_share_links_use_the_share_key_and_become_unavailable_after_deletion(
         &plain_rs::features::files::resource_link::Resource {
             r#type: plain_rs::features::files::resource_link::ResourceType::SharedFile,
             id: "shared.txt".into(),
+            name: None,
         },
     )
     .unwrap();
@@ -1505,6 +1506,7 @@ async fn fs_serves_300_authenticated_media_hits_with_the_sqlite_connection_held(
         &Resource {
             r#type: ResourceType::Media,
             id: row.id,
+            name: None,
         },
     )
     .unwrap();
@@ -1656,7 +1658,7 @@ async fn fs_previews_trashed_images_by_system_media_id() {
     });
     let scope = Scope::Session(state.native_client_id().unwrap());
     let id = |id: &str| {
-        resource_link::seal(&scope, &key, &Resource { r#type: ResourceType::Media, id: id.into() })
+        resource_link::seal(&scope, &key, &Resource { r#type: ResourceType::Media, id: id.into(), name: None })
             .unwrap()
     };
     let query = format!("id={}&action=PREVIEW", id("17"));
@@ -2034,7 +2036,7 @@ async fn fs_previews_a_photokit_heic_by_its_catalog_filename() {
     let id = resource_link::seal(
         &Scope::Session(state.native_client_id().unwrap()),
         &key,
-        &Resource { r#type: ResourceType::Media, id: "photos:fixture/L0/001".into() },
+        &Resource { r#type: ResourceType::Media, id: "photos:fixture/L0/001".into(), name: None },
     ).unwrap();
     let (generation, mut requests) = state.host.connect();
     let mut preview = {
@@ -2088,7 +2090,7 @@ async fn fs_streams_a_native_video_after_moving_it_to_trash() {
     let id = resource_link::seal(
         &Scope::Session(state.native_client_id().unwrap()),
         &key,
-        &Resource { r#type: ResourceType::Media, id: "native-video".into() },
+        &Resource { r#type: ResourceType::Media, id: "native-video".into(), name: None },
     )
     .unwrap();
     let query = format!("id={id}&action=PREVIEW");
@@ -2127,3 +2129,84 @@ async fn fs_streams_a_native_video_after_moving_it_to_trash() {
 #[cfg(feature = "media")]
 #[path = "fs/catalog_thumbnails.rs"]
 mod catalog_thumbnails;
+
+#[tokio::test]
+async fn fs_download_names_installed_apps_after_the_requested_name_in_the_resource() {
+    use plain_rs::features::files::resource_link::{Resource, Scope, seal};
+
+    let (_root, _core, state, key) = test_state();
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    // Installed apps live at .../<package>/base.apk on disk.
+    let path = dir.path().join("base.apk");
+    std::fs::write(&path, b"apk-bytes").unwrap();
+    let scope = Scope::Session(state.native_client_id().unwrap());
+    let link = |name: Option<&str>| {
+        seal(
+            &scope,
+            &key,
+            &Resource {
+                name: name.map(str::to_owned),
+                ..Resource::reference(&path.to_string_lossy())
+            },
+        )
+        .unwrap()
+    };
+    let disposition = |response: &Response| {
+        response.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    let response = call_fs(&state, &format!("id={}&action=DOWNLOAD", link(None)), &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        disposition(&response),
+        "attachment; filename=\"base.apk\"; filename*=utf-8''base.apk"
+    );
+
+    let name = "Chrome-com.android.chrome.apk";
+    let id = link(Some(name));
+    let response = call_fs(&state, &format!("id={id}&action=DOWNLOAD"), &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        disposition(&response),
+        format!("attachment; filename=\"{name}\"; filename*=utf-8''{name}")
+    );
+    assert_eq!(body_bytes(response).await, b"apk-bytes");
+
+    // Range requests keep the requested name too.
+    let response = call_fs(&state, &format!("id={id}&action=DOWNLOAD"), &[range_header("bytes=0-2")]).await;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(disposition(&response).contains(name));
+
+    let name = "微信-com.tencent.mm.apk";
+    let response = call_fs(
+        &state,
+        &format!("id={}&action=DOWNLOAD", link(Some(name))),
+        &[],
+    )
+    .await;
+    let encoded = plain_libs::utils::query::url_encode(name);
+    assert_eq!(
+        disposition(&response),
+        format!("attachment; filename=\"{encoded}\"; filename*=utf-8''{encoded}")
+    );
+
+    // Unsafe requested names fall back to the stored file name.
+    for bad in ["", "..", "../evil.apk", "a/b.apk", "a\\b.apk"] {
+        let response = call_fs(
+            &state,
+            &format!("id={}&action=DOWNLOAD", link(Some(bad))),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "{bad:?}");
+        assert_eq!(
+            disposition(&response),
+            "attachment; filename=\"base.apk\"; filename*=utf-8''base.apk",
+            "{bad:?}"
+        );
+        assert_eq!(body_bytes(response).await, b"apk-bytes");
+    }
+}

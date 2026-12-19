@@ -246,6 +246,7 @@ async fn shared_directory_download_preserves_empty_directories_and_excludes_outs
             &plain_rs::features::files::resource_link::Resource {
                 r#type: plain_rs::features::files::resource_link::ResourceType::SharedFile,
                 id: "photos".into(),
+                name: None,
             },
         )
         .unwrap();

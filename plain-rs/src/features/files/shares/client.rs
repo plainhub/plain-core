@@ -139,6 +139,7 @@ impl Link {
             &crate::features::files::resource_link::Resource {
                 r#type: crate::features::files::resource_link::ResourceType::SharedFile,
                 id: relative_path.into(),
+                name: None,
             },
         )?;
         let mut url = self.url("/fs")?;
