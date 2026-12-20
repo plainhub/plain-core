@@ -68,6 +68,7 @@ pref_keys! {
         IMAGE_GRID_CELLS_PER_ROW = "image_grid_cells_per_row",
         VIDEO_GRID_CELLS_PER_ROW = "video_grid_cells_per_row",
         HTTPS = "https",
+        LAST_ROOT_TAB = "last_root_tab",
         WEB_ADDRESS_BAR_EXPANDED = "web_address_bar_expanded",
         PASSWORD = "password",
         PASSWORD_TYPE = "password_type",

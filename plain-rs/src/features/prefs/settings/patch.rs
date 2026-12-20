@@ -17,6 +17,7 @@ pub struct SettingsPatch {
     pub allow_any_host: Option<bool>,
     pub device_name: Option<String>,
     pub https: Option<bool>,
+    pub last_root_tab: Option<i32>,
     pub web_address_bar_expanded: Option<bool>,
     pub screen_mirror_quality: Option<Value>,
     pub audio_play_mode: Option<MediaPlayMode>,

@@ -8,7 +8,7 @@ pub mod query;
 use plain_graphql::Context;
 use plain_rs::features::prefs::Prefs;
 use plain_rs::features::prefs::pref_keys::{
-    DESKTOP_DOWNLOAD_DIRS, HARDWARE_SHARING_DEVICES, HTTP_SERVER_ENABLED,
+    DESKTOP_DOWNLOAD_DIRS, HARDWARE_SHARING_DEVICES, HTTP_SERVER_ENABLED, LAST_ROOT_TAB,
 };
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ fn prefs<'a>(ctx: &'a Context<'_>) -> &'a Arc<Prefs> {
 mod tests;
 
 fn local_only_in_developer_mode(key: &str) -> bool {
-    matches!(key, DESKTOP_DOWNLOAD_DIRS | HARDWARE_SHARING_DEVICES | HTTP_SERVER_ENABLED)
+    matches!(key, DESKTOP_DOWNLOAD_DIRS | HARDWARE_SHARING_DEVICES | HTTP_SERVER_ENABLED | LAST_ROOT_TAB)
 }
 
 fn is_local(ctx: &Context<'_>) -> bool {

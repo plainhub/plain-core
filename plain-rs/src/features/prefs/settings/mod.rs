@@ -63,6 +63,9 @@ pub fn snapshot(prefs: &Prefs) -> Result<Settings> {
     if let Some(value) = entries.get(keys::HTTPS) {
         settings.https = plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode)?;
     }
+    if let Some(value) = entries.get(keys::LAST_ROOT_TAB) {
+        settings.last_root_tab = plain_libs::serde_json::from_value(value.clone()).unwrap_or(settings.last_root_tab);
+    }
     if let Some(value) = entries.get(keys::WEB_ADDRESS_BAR_EXPANDED) {
         settings.web_address_bar_expanded =
             plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode)?;
@@ -266,6 +269,13 @@ pub fn patch(prefs: &Prefs, patch: SettingsPatch) -> plain_libs::anyhow::Result<
             let value = plain_libs::serde_json::to_value(value).map_err(PrefsError::Encode)?;
             if entries.get(keys::HTTPS) != Some(&value) {
                 entries.insert(keys::HTTPS.into(), value);
+                changed = true;
+            }
+        }
+        if let Some(tab) = patch.last_root_tab {
+            let value = Value::from(tab);
+            if entries.get(keys::LAST_ROOT_TAB) != Some(&value) {
+                entries.insert(keys::LAST_ROOT_TAB.into(), value);
                 changed = true;
             }
         }

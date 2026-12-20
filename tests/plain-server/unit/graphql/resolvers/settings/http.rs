@@ -512,3 +512,25 @@ async fn hardware_sharing_devices_are_local_even_in_developer_mode() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn last_root_tab_is_local_even_in_developer_mode() {
+    let (_directory, device, headers) = device(false);
+    let state = device.runtime_state();
+    state.prefs.set("developer_mode", true).unwrap();
+    let native = device.native_management().unwrap();
+    assert_eq!(native.preferences().unwrap()["last_root_tab"], 1);
+    native.set_pref("last_root_tab", json!(3)).await.unwrap();
+    let (_, all) = call(state.clone(), &headers, "{prefs}").await;
+    assert!(all["data"]["prefs"].is_object());
+    assert!(all["data"]["prefs"].get("last_root_tab").is_none());
+    for operation in [
+        r#"{prefs(keys:["last_root_tab"])}"#,
+        r#"mutation{setPref(key:"last_root_tab",value:2)}"#,
+        r#"mutation{removePref(key:"last_root_tab")}"#,
+    ] {
+        let (_, response) = call(state.clone(), &headers, operation).await;
+        assert!(response.get("errors").is_some(), "{response}");
+    }
+    assert_eq!(native.preferences().unwrap()["last_root_tab"], 3);
+}

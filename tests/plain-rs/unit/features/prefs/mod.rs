@@ -16,6 +16,22 @@ fn tmp_prefs(tag: &str) -> (std::path::PathBuf, Prefs) {
 }
 
 #[test]
+fn last_root_tab_survives_reopening_and_defaults_to_chat() {
+    let (dir, prefs) = tmp_prefs("root-tab");
+    let key = pref_keys::LAST_ROOT_TAB;
+    assert_eq!(settings::values(&prefs).unwrap()[key], 1);
+    for tab in [0, 3, 2, 1] {
+        assert_eq!(settings::set_entry(&prefs, key, tab.into()).unwrap(), Some(true));
+        let reopened = Prefs::load(&dir.join("prefs.json")).unwrap();
+        assert_eq!(settings::values(&reopened).unwrap()[key], tab);
+        assert_eq!(settings::set_entry(&reopened, key, tab.into()).unwrap(), Some(false));
+    }
+    assert!(settings::set_entry(&prefs, key, "invalid".into()).is_err());
+    prefs.set(key, "invalid").unwrap();
+    assert_eq!(settings::values(&prefs).unwrap()[key], 1);
+}
+
+#[test]
 fn missing_file_starts_empty_and_creates_on_first_set() {
     let (dir, prefs) = tmp_prefs("missing");
     assert_eq!(prefs.get::<String>("device_name").unwrap(), None);

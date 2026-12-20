@@ -12,7 +12,7 @@ fn every_registered_key_has_the_expected_read_and_write_policy() {
             pomodoro_settings screen_mirror_quality recent_selected_dirs mdns_hostname"),
         (PrefAccess::LocalOnly, "desktop_download_dirs clipboard_directions hardware_sharing_devices http_server_enabled http_port https_port remote_access developer_mode
             allow_any_host nearby_discoverable notification_filter launcher_shortcuts
-            image_grid_cells_per_row video_grid_cells_per_row https web_address_bar_expanded
+            image_grid_cells_per_row video_grid_cells_per_row https last_root_tab web_address_bar_expanded
             password password_type login_require_approval
             api_permissions dev_token log_level auto_check_update skip_version"),
         (PrefAccess::RemoteReadOnly, "app_home_features"),
@@ -93,6 +93,7 @@ fn exported_constants_match_the_registered_keys() {
         IMAGE_GRID_CELLS_PER_ROW,
         VIDEO_GRID_CELLS_PER_ROW,
         HTTPS,
+        LAST_ROOT_TAB,
         WEB_ADDRESS_BAR_EXPANDED,
         PASSWORD,
         PASSWORD_TYPE,

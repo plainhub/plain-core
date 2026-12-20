@@ -47,6 +47,7 @@ settings_keys! {
     ALLOW_ANY_HOST => allow_any_host,
     DEVICE_NAME => device_name,
     HTTPS => https,
+    LAST_ROOT_TAB => last_root_tab,
     WEB_ADDRESS_BAR_EXPANDED => web_address_bar_expanded,
     SCREEN_MIRROR_QUALITY => screen_mirror_quality,
     AUDIO_PLAY_MODE => audio_play_mode,
