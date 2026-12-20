@@ -46,6 +46,15 @@ async fn queue_mutations_preserve_duplicates_and_order_through_the_main_schema()
     server.shutdown().await;
 }
 
+#[cfg(feature = "http_transport")]
+async fn sender_server(directory: &std::path::Path) -> crate::server::ContentServer {
+    let server = crate::server::ContentServer::open(directory).unwrap();
+    let (cert, key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
+    server.start_public(0, 0, cert, key).await.unwrap();
+    server
+}
+
+#[cfg(feature = "http_transport")]
 #[tokio::test]
 async fn sender_controls_use_soap_and_release_the_original_subscription() {
     use plain_libs::axum::{Router, body::to_bytes, extract::Request, routing::any};
@@ -99,17 +108,10 @@ async fn sender_controls_use_soap_and_release_the_original_subscription() {
         plain_libs::axum::serve(listener, router).await.unwrap();
     });
     let dir = plain_libs::temporary::tempdir().unwrap();
-    let prefs =
-        Arc::new(plain_rs::features::prefs::Prefs::load(&dir.path().join("system.json")).unwrap());
-    let server = crate::server::ContentServer::start(
-        dir.path(),
-        &plain_libs::utils::base64::base64_encode(&[3; 32]),
-        prefs,
-    )
-    .unwrap();
+    let server = sender_server(dir.path()).await;
     let state = server.runtime_state();
     let host = state.host.clone();
-    let (_generation, mut requests) = crate::test_support::HostRequests::connect(&host);
+    let (generation, mut requests) = crate::test_support::HostRequests::connect(&host);
     let device = DiscoveredDevice {
         udn: "uuid:renderer".into(),
         location: format!("{base}/description.xml"),
@@ -279,11 +281,17 @@ async fn sender_controls_use_soap_and_release_the_original_subscription() {
             .iter()
             .any(|row| row.1.contains("#Stop"))
     );
-    assert!(requests.try_recv().is_err());
+    while let Ok(request) = requests.try_recv() {
+        assert_eq!(request["method"], "mdnsMulticast");
+        assert_eq!(request["params"]["acquire"], true);
+        host.reply(generation, json!({"id": request["id"], "result": false}))
+            .unwrap();
+    }
     server.shutdown().await;
     renderer.abort();
 }
 
+#[cfg(feature = "http_transport")]
 #[tokio::test]
 async fn stop_during_pending_poll_does_not_advance_the_queue() {
     use plain_libs::axum::{Router, extract::Request, routing::any};
@@ -330,14 +338,7 @@ async fn stop_during_pending_poll_does_not_advance_the_queue() {
         plain_libs::axum::serve(listener, router).await.unwrap();
     });
     let dir = plain_libs::temporary::tempdir().unwrap();
-    let prefs =
-        Arc::new(plain_rs::features::prefs::Prefs::load(&dir.path().join("system.json")).unwrap());
-    let server = crate::server::ContentServer::start(
-        dir.path(),
-        &plain_libs::utils::base64::base64_encode(&[3; 32]),
-        prefs,
-    )
-    .unwrap();
+    let server = sender_server(dir.path()).await;
     let state = server.runtime_state();
     let device = DiscoveredDevice {
         udn: "uuid:poll-renderer".into(),
