@@ -16,6 +16,12 @@ use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
 pub use tokio_rustls::rustls::ServerConfig;
 
+pub async fn accept_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    config: Arc<ServerConfig>, stream: S,
+) -> io::Result<TlsStream<S>> {
+    time::timeout(Duration::from_secs(10), TlsAcceptor::from(config).accept(stream)).await?
+}
+
 pub fn bind_dual_stack(port: u16) -> io::Result<net::TcpListener> {
     use socket2::{Domain, Protocol, Socket, Type};
 
@@ -40,11 +46,7 @@ pub async fn accept_tls(
     {
         return Err(error);
     }
-    let tls = time::timeout(
-        Duration::from_secs(10),
-        TlsAcceptor::from(config).accept(stream),
-    )
-    .await??;
+    let tls = accept_stream(config, stream).await?;
     #[cfg(any(target_os = "linux", target_os = "android"))]
     if tls.get_ref().1.alpn_protocol() == Some(b"h2") {
         // Unacknowledged bytes from a canceled stream also block later streams on this connection.

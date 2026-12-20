@@ -19,6 +19,7 @@ use tokio::{sync::watch, task::JoinHandle};
 pub struct HttpListeners {
     pub http_port: u16,
     pub https_port: u16,
+    pub(crate) tls: std::sync::Arc<ServerConfig>,
     stop: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
     failure: watch::Receiver<Option<String>>,
@@ -92,6 +93,8 @@ impl HttpListeners {
             }
             task_guard.completed = true;
         });
+        let mut usb_tls = tls.clone();
+        usb_tls.alpn_protocols = vec![b"http/1.1".to_vec()];
         let tls_task = tokio::spawn(async move {
             let mut task_guard = ListenerTaskGuard::new("HTTPS", failure_sender.clone());
             if let Err(error) = https::serve(
@@ -109,6 +112,7 @@ impl HttpListeners {
             task_guard.completed = true;
         });
         let listeners = Self {
+            tls: std::sync::Arc::new(usb_tls),
             http_port,
             https_port,
             stop,

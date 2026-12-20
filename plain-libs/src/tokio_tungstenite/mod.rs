@@ -31,6 +31,7 @@ use std::{
     task::{Context, Poll},
 };
 pub use stream::MaybeTlsStream;
+pub type ClientStream = MaybeTlsStream<crate::protocols::network::Connection>;
 pub use tls::Connector;
 pub use tls::{client_async_tls, client_async_tls_with_config};
 use tokio::io::{AsyncRead, AsyncWrite};

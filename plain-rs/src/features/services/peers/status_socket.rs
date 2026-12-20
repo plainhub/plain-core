@@ -63,7 +63,7 @@ pub fn config() -> plain_libs::anyhow::Result<rustls::ClientConfig> {
 pub async fn connect(
     url: &str,
 ) -> plain_libs::anyhow::Result<
-    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::ClientStream>,
 > {
     let ws_config = plain_libs::tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(64 * 1024))
@@ -74,7 +74,7 @@ pub async fn connect(
 pub async fn connect_management(
     url: &str,
 ) -> plain_libs::anyhow::Result<
-    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::ClientStream>,
 > {
     connect_management_with_pin(url, None).await
 }
@@ -83,7 +83,7 @@ pub(super) async fn connect_management_with_pin(
     url: &str,
     pin: Option<[u8; 32]>,
 ) -> plain_libs::anyhow::Result<
-    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::ClientStream>,
 > {
     let mut url = http_client::Url::parse(url)?;
     url.set_path("/graphql");
@@ -102,7 +102,7 @@ async fn connect_with_config(
     ws_config: plain_libs::tokio_tungstenite::tungstenite::protocol::WebSocketConfig,
     pin: Option<[u8; 32]>,
 ) -> plain_libs::anyhow::Result<
-    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::ClientStream>,
 > {
     let config = match pin {
         Some(pin) => http_client::pinned_tls_config(pin)?,

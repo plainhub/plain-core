@@ -84,7 +84,7 @@ impl Harness {
                     let router = public_usb_router(router);
                     loop {
                         let (link, _route, streams) = Link::new(LOCAL, &peer);
-                        let Some(next) = drive(link, &mut usb_in, &mut usb_out, streams, router.clone(), true).await? else { return Ok(()) };
+                        let Some(next) = drive(link, &mut usb_in, &mut usb_out, streams, router.clone(), None, true).await? else { return Ok(()) };
                         usb::acknowledge(&mut usb_out, LOCAL, &next).await?;
                         peer = next;
                     }

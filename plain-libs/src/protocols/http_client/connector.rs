@@ -9,6 +9,8 @@ use crate::hyper_util::{
     },
     rt::TokioIo,
 };
+use crate::protocols::network;
+use crate::tower::Service;
 use rustls::ClientConfig;
 use std::{
     future::Future,
@@ -19,7 +21,6 @@ use std::{
     time::Duration,
 };
 use tokio_rustls::TlsConnector;
-use crate::tower::Service;
 
 pub(super) type NativeHttp = HttpConnector<Resolver>;
 
@@ -76,6 +77,24 @@ pub(super) struct Connector {
     user_agent: Option<HeaderValue>,
 }
 
+impl Connection for network::Connection {
+    fn connected(&self) -> Connected {
+        Connected::new()
+    }
+}
+
+fn endpoint(dst: &Uri) -> Option<std::net::SocketAddr> {
+    network::endpoint(
+        dst.host()?,
+        dst.port_u16()
+            .unwrap_or(if dst.scheme() == Some(&Scheme::HTTPS) {
+                443
+            } else {
+                80
+            }),
+    )
+}
+
 impl Connector {
     pub(super) fn new(
         http: NativeHttp,
@@ -98,7 +117,8 @@ impl Connector {
     }
 
     pub(super) fn authorize_proxy(&self, dst: &Uri, headers: &mut HeaderMap) {
-        if dst.scheme() == Some(&Scheme::HTTP)
+        if endpoint(dst).is_none()
+            && dst.scheme() == Some(&Scheme::HTTP)
             && !headers.contains_key(header::PROXY_AUTHORIZATION)
             && let Some(proxy) = self
                 .matcher
@@ -112,6 +132,17 @@ impl Connector {
     }
 
     async fn connect(mut self, dst: Uri) -> Result<Socket, Error> {
+        if let Some(address) = endpoint(&dst) {
+            let transport = crate::tower::service_fn(move |_: Uri| async move {
+                network::open(address).await.map(TokioIo::new)
+            });
+            let io = HttpsConnector::from((transport, self.tls))
+                .call(dst).await.map_err(Error::connect)?;
+            return Ok(Socket {
+                io: Box::new(io),
+                proxied: false,
+            });
+        }
         let Some(proxy) = self
             .matcher
             .as_ref()

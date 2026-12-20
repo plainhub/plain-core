@@ -68,19 +68,20 @@ async fn route(state: &ServerState, target: &str) -> Result<Arc<Route>> {
         .or_default()
         .clone();
     let mut cached = slot.lock().await;
+    let base = http_client::Url::parse(
+        &peer
+            .base_url()
+            .ok_or_else(|| plain_libs::anyhow::anyhow!("No peer address"))?,
+    )?;
     if let Some(route) = cached.as_ref().filter(|route| {
         route.expires > Instant::now()
+            && route.base == base
             && route.peer.ip == peer.ip
             && route.peer.port == peer.port
             && peer_address::same_identity(&route.peer, &peer)
     }) {
         return Ok(route.clone());
     }
-    let base = http_client::Url::parse(
-        &peer
-            .base_url()
-            .ok_or_else(|| plain_libs::anyhow::anyhow!("No peer address"))?,
-    )?;
     let response = state
         .lan
         .client

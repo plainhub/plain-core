@@ -411,7 +411,7 @@ async fn peer(
 }
 
 pub(super) type PeerSocket = plain_libs::tokio_tungstenite::WebSocketStream<
-    plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    plain_libs::tokio_tungstenite::ClientStream,
 >;
 
 pub(super) async fn connect_peer(

@@ -917,7 +917,7 @@ impl PasswordKeys {
 #[cfg(feature = "http_transport")]
 async fn password_keys(
     socket: &mut plain_libs::tokio_tungstenite::WebSocketStream<
-        plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        plain_libs::tokio_tungstenite::ClientStream,
     >,
     state: &ServerState,
     client_id: &str,
