@@ -106,6 +106,21 @@ pub fn thumbnail_mime(bytes: &[u8]) -> &'static str {
     }
 }
 
+enum Preview {
+    Directory,
+    Original,
+    Video,
+    Other,
+}
+
+fn has_image_brand(path: &str) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut header = [0; 12];
+    std::fs::File::open(path)?.read_exact(&mut header)?;
+    Ok(&header[4..8] == b"ftyp"
+        && matches!(&header[8..], b"heic" | b"heix" | b"hevc" | b"hevx" | b"avif"))
+}
+
 pub async fn read(
     state: &CoreRuntime,
     file: links::File,
@@ -249,25 +264,39 @@ pub async fn read(
     }
     let mime = plain_libs::utils::mime::mime_from_ext(&path);
     let inspect_path = path.clone();
-    let (is_dir, animated) = match tokio::task::spawn_blocking(move || {
-        let is_dir = std::fs::metadata(&inspect_path)?.is_dir();
-        let animated = !is_dir
-            && preview
-            && mime.starts_with("image/")
-            && !matches!(mime, "image/jpeg" | "image/x-icon")
-            && plain_libs::filesystem::image_format::is_animated_image_or_svg(
-                std::path::Path::new(&inspect_path),
-            );
-        Ok::<_, std::io::Error>((is_dir, animated))
+    let browser = state.browser.clone();
+    let full_video = preview && options.size.is_none() && mime.starts_with("video/");
+    let kind = match tokio::task::spawn_blocking(move || -> std::io::Result<Preview> {
+        let metadata = std::fs::metadata(&inspect_path)?;
+        if metadata.is_dir() {
+            return Ok(Preview::Directory);
+        }
+        if full_video && metadata.is_file() {
+            if browser.streams_original(&inspect_path, &metadata) {
+                return Ok(Preview::Original);
+            }
+            if metadata.len() < 12 || !has_image_brand(&inspect_path)? {
+                return Ok(Preview::Video);
+            }
+        }
+        if mime == "image/x-icon"
+            || (preview
+                && mime.starts_with("image/")
+                && mime != "image/jpeg"
+                && plain_libs::filesystem::image_format::is_animated_image_or_svg(
+                    std::path::Path::new(&inspect_path),
+                ))
+        {
+            return Ok(Preview::Original);
+        }
+        Ok(Preview::Other)
     })
     .await?
     {
-        Ok(facts) => facts,
+        Ok(Preview::Directory) => return Ok(Content::Directory),
+        Ok(kind) => kind,
         Err(_) => return Ok(Content::NotFound),
     };
-    if is_dir {
-        return Ok(Content::Directory);
-    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if options.starts_view && !matches!(options.size, Some(Size::ExtraSmall | Size::Small)) {
         state.file_platform.recent_files.add(&path);
@@ -289,7 +318,7 @@ pub async fn read(
     if options.action == Action::Transcode && !mime.starts_with("video/") {
         return Ok(Content::TranscodingUnavailable);
     }
-    if !download && !animated && mime != "image/x-icon" {
+    if !download && !matches!(kind, Preview::Original) {
         if let Some(size) = options.size {
             let short_edge = size.edge();
             let bytes = state
@@ -313,7 +342,9 @@ pub async fn read(
                 name: filename.to_owned(),
             });
         }
-        if let Some(file) = previews::convert(state, previews::Conversion::Png, &path).await? {
+        if matches!(kind, Preview::Other)
+            && let Some(file) = previews::convert(state, previews::Conversion::Png, &path).await?
+        {
             return Ok(Content::Temporary {
                 file,
                 mime: "image/png",

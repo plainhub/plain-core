@@ -23,6 +23,8 @@ impl Operation {
 struct Source {
     size: u64,
     modified: SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
 }
 impl Source {
     async fn read(path: &Path) -> Result<Self, String> {
@@ -32,9 +34,16 @@ impl Source {
         if !metadata.is_file() {
             return Err("Regular video file required".into());
         }
+        Self::from_metadata(&metadata).map_err(|error| error.to_string())
+    }
+    fn from_metadata(metadata: &std::fs::Metadata) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
         Ok(Self {
             size: metadata.len(),
-            modified: metadata.modified().map_err(|error| error.to_string())?,
+            modified: metadata.modified()?,
+            #[cfg(unix)]
+            identity: (metadata.dev(), metadata.ino(), metadata.ctime(), metadata.ctime_nsec()),
         })
     }
 }
@@ -52,12 +61,27 @@ impl Drop for Output {
 pub struct Runtime {
     cache: PathBuf,
     conversion: tokio::sync::Mutex<()>,
+    direct: std::sync::Mutex<plain_libs::LruCache<String, Source>>,
+    #[cfg(test)]
+    pub(super) png_attempts: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    inspections: std::sync::atomic::AtomicUsize,
 }
 impl Runtime {
     pub fn new(cache: PathBuf) -> Arc<Self> {
         Arc::new(Self {
             cache,
             conversion: tokio::sync::Mutex::new(()),
+            direct: std::sync::Mutex::new(plain_libs::LruCache::new(64)),
+            #[cfg(test)]
+            png_attempts: Default::default(),
+            #[cfg(test)]
+            inspections: Default::default(),
+        })
+    }
+    pub(super) fn streams_original(&self, path: &str, metadata: &std::fs::Metadata) -> bool {
+        Source::from_metadata(metadata).is_ok_and(|current| {
+            self.direct.lock().unwrap().get(path) == Some(&current)
         })
     }
     pub async fn convert(
@@ -139,19 +163,36 @@ impl Runtime {
             return Ok(Some(destination));
         }
         let input = source.clone();
-        let conversion = tokio::task::spawn_blocking(move || match operation {
-            Operation::Remux => isobmff::preview_rewrite(&input).map(Conversion::Remux),
-            Operation::Transcode => {
-                let tracks = isobmff::tracks(&input)?;
-                (matches!(tracks.first_video_codec.as_deref(), Some("hvc1" | "hev1"))
-                    && isobmff::mp4_milliseconds(&input).unwrap_or(0) <= 600_000)
-                    .then_some(Conversion::Transcode)
+        let conversion = match operation {
+            Operation::Remux => {
+                #[cfg(test)]
+                self.inspections.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let inspection = tokio::task::spawn_blocking(move || isobmff::inspect(&input))
+                    .await
+                    .map_err(|error| error.to_string())?;
+                match inspection {
+                    Some((_, Some(rewrite))) => Conversion::Remux(rewrite),
+                    Some((_, None)) => {
+                        self.direct.lock().unwrap().insert(path.to_owned(), before);
+                        return Ok(None);
+                    }
+                    None => return Ok(None),
+                }
             }
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-        let Some(conversion) = conversion else {
-            return Ok(None);
+            Operation::Transcode => {
+                let eligible = tokio::task::spawn_blocking(move || {
+                    let tracks = isobmff::tracks(&input)?;
+                    (matches!(tracks.first_video_codec.as_deref(), Some("hvc1" | "hev1"))
+                        && isobmff::mp4_milliseconds(&input).unwrap_or(0) <= 600_000)
+                        .then_some(Conversion::Transcode)
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+                let Some(conversion) = eligible else {
+                    return Ok(None);
+                };
+                conversion
+            }
         };
         if !supported() {
             return Ok(None);

@@ -290,11 +290,7 @@ pub fn tracks(path: &Path) -> Option<Tracks> {
     inspect(path).map(|(tracks, _)| tracks)
 }
 
-pub fn preview_rewrite(path: &Path) -> Option<PreviewRewrite> {
-    inspect(path)?.1
-}
-
-fn inspect(path: &Path) -> Option<(Tracks, Option<PreviewRewrite>)> {
+pub fn inspect(path: &Path) -> Option<(Tracks, Option<PreviewRewrite>)> {
     let mut file = File::open(path).ok()?;
     let length = file.metadata().ok()?.len();
     let mut offset = 0;
