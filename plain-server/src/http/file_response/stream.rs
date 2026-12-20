@@ -1,5 +1,5 @@
 use plain_libs::axum::{
-    body::Body,
+    body::{Body, Bytes},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -91,27 +91,42 @@ fn range_response(
     if file.seek(SeekFrom::Start(base + start)).is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
+    const BLOCK: usize = 256 * 1024;
     let stream = futures_util::stream::try_unfold(
-        (file, length, guard),
-        move |(mut file, remaining, guard)| async move {
+        (file, length, guard, Bytes::new()),
+        move |(mut file, remaining, guard, spare)| async move {
             if remaining == 0 {
                 return Ok::<_, std::io::Error>(None);
             }
-            let (file, mut buffer, read) = tokio::task::spawn_blocking(move || {
-                let block = if remaining == length { 64 * 1024 } else { 256 * 1024 };
-                let mut buffer = vec![0; remaining.min(block) as usize];
+            let (file, bytes, spare) = tokio::task::spawn_blocking(move || {
+                let block = if remaining == length {
+                    64 * 1024
+                } else {
+                    BLOCK
+                };
+                let limit = remaining.min(block as u64) as usize;
+                let (mut buffer, mut spare) = match spare.try_into_mut() {
+                    Ok(buffer) => (buffer, Bytes::new()),
+                    Err(shared) => (Default::default(), shared),
+                };
+                buffer.resize(limit, 0);
                 let read = file.read(&mut buffer)?;
-                Ok::<_, std::io::Error>((file, buffer, read))
+                if read == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "app file truncated",
+                    ));
+                }
+                buffer.truncate(read);
+                let bytes = buffer.freeze();
+                if spare.is_empty() && read == BLOCK && remaining > read as u64 {
+                    spare = bytes.clone();
+                }
+                Ok((file, bytes, spare))
             })
             .await??;
-            if read == 0 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "app file truncated",
-                ));
-            }
-            buffer.truncate(read);
-            Ok(Some((buffer, (file, remaining - read as u64, guard))))
+            let remaining = remaining - bytes.len() as u64;
+            Ok(Some((bytes, (file, remaining, guard, spare))))
         },
     );
     let mut response = Body::from_stream(stream).into_response();

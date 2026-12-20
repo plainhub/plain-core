@@ -186,3 +186,36 @@ async fn sequential_video_ranges_batch_reads_after_the_first_frame() {
     assert_eq!(offset, 1048593);
     assert_eq!(frames, 5);
 }
+
+#[tokio::test]
+async fn range_stream_reuses_a_block_only_after_http_releases_its_last_slice() {
+    use futures_util::StreamExt;
+
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let path = dir.path().join("movie.mp4");
+    let data: Vec<_> = (0..1_048_576).map(|n| (n % 251) as u8).collect();
+    std::fs::write(&path, &data).unwrap();
+    let response = Source::Path(path)
+        .respond("video/mp4", &HeaderMap::new())
+        .await;
+    let mut stream = response.into_body().into_data_stream();
+    let first = stream.next().await.unwrap().unwrap();
+    let block = stream.next().await.unwrap().unwrap();
+    let address = block.as_ptr();
+    let held = block.slice(17..);
+    drop(block);
+    let next = stream.next().await.unwrap().unwrap();
+    assert_ne!(next.as_ptr(), address);
+    assert_eq!(&held[..], &data[first.len() + 17..first.len() + next.len()]);
+    assert!(!held.is_unique());
+    drop(held);
+    let reused = stream.next().await.unwrap().unwrap();
+    assert_eq!(reused.as_ptr(), address);
+    let start = first.len() + 2 * next.len();
+    assert_eq!(&reused[..], &data[start..start + reused.len()]);
+    drop(reused);
+    let tail = stream.next().await.unwrap().unwrap();
+    assert_eq!(tail.as_ptr(), address);
+    assert_eq!(&tail[..], &data[start + next.len()..]);
+    assert!(stream.next().await.is_none());
+}
