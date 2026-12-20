@@ -1,0 +1,1 @@
+import{Nc as e,al as t,kc as n,ou as r,su as i}from"./chunk-full-app-C_m_I2zT.js";function a(a,o,s=r()){return s?n(e(t()),o,``,{mode:`c`,id:i()}):n(a,o)}export{a as t};
