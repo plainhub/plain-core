@@ -1,18 +1,9 @@
+use super::super::address::active_port;
 #[cfg(not(target_os = "android"))]
 use crate::features::services::casting::dlna_sender_runtime::acquire_permission;
 #[cfg(not(target_os = "android"))]
 use crate::features::services::casting::dlna_sender_runtime::release_permission;
 use crate::runtime::Runtime as CoreRuntime;
-use std::sync::atomic::Ordering;
-
-fn active_port(state: &CoreRuntime) -> Option<u16> {
-    if *state.stop.borrow() || !state.peer_status.public_active.load(Ordering::SeqCst) {
-        return None;
-    }
-    u16::try_from(state.http_server.snapshot().http_port)
-        .ok()
-        .filter(|port| *port > 0)
-}
 
 pub async fn stop_locked(state: &CoreRuntime) {
     state.dlna.stop().await;

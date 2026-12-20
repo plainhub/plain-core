@@ -34,3 +34,16 @@ async fn native_default_name_never_asks_for_a_combined_address_report() {
     assert!(!host.startup().name.is_empty());
     assert!(requests.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn configured_port_does_not_make_a_stopped_cast_server_available() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::test_runtime::Core::open(directory.path()).unwrap();
+    let state = core.runtime_state();
+    state.prefs.set("http_port", 8080).unwrap();
+    assert_eq!(
+        http_address(&state).await.unwrap_err(),
+        "Active HTTP port required for casting"
+    );
+    core.stop_core().await;
+}

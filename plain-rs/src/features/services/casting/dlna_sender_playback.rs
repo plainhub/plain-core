@@ -14,7 +14,7 @@ pub async fn soap(
     action: &str,
     params: &str,
 ) -> Result<String, String> {
-    let (_, name) = crate::features::services::casting::address::http_address(state).await?;
+    let name = super::address::device_name(state).await?;
     protocol::soap_response(device, action, params, &name).await
 }
 async fn mime_type(state: &CoreRuntime, path: &str) -> String {
