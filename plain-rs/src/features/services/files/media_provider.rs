@@ -3,8 +3,8 @@ use crate::features::{
     media::actions::{Action, Item, Outcome},
 };
 use crate::infrastructure::host::bridge::Host;
-use serde::{Deserialize, Serialize};
 use plain_libs::serde_json::json;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -22,20 +22,29 @@ struct Row {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Write {
-    id: String,
-    expected_path: String,
+struct Write<'a> {
+    id: &'a str,
+    expected_path: &'a str,
     expected_trash: bool,
     delete: bool,
     set_trash: Option<bool>,
-    relative_path: Option<String>,
-    display_name: Option<String>,
 }
 struct Planned {
     before: Row,
-    write: Write,
     destination: String,
 }
+impl Planned {
+    fn write(&self, action: Action) -> Write<'_> {
+        Write {
+            id: &self.before.id,
+            expected_path: &self.before.path,
+            expected_trash: self.before.trashed,
+            delete: action == Action::Delete,
+            set_trash: (action != Action::Delete).then_some(action == Action::Trash),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Receipt {
@@ -61,8 +70,10 @@ pub async fn run(
         }
     }
     let destination = if action == Action::Move {
+        let mut paths = rows.iter().map(|row| row.path.clone()).collect::<Vec<_>>();
+        paths.push(destination.to_owned());
         platform
-            .authorize(destination, true)
+            .authorize_paths(&paths, true)
             .await
             .map_err(|error| error.to_string())?;
         let path = PathBuf::from(destination);
@@ -89,7 +100,19 @@ pub async fn run(
             failed_ids: failed,
         });
     }
-    let writes: Vec<_> = planned.iter().map(|item| &item.write).collect();
+    if action == Action::Move {
+        return move_files(
+            platform,
+            kind,
+            planned,
+            Outcome {
+                successful: unchanged,
+                failed_ids: failed,
+            },
+        )
+        .await;
+    }
+    let writes: Vec<_> = planned.iter().map(|item| item.write(action)).collect();
     let receipts: Vec<Receipt> = plain_libs::serde_json::from_value(
         host.call(
             "mediaProviderWrite",
@@ -110,6 +133,105 @@ pub async fn run(
     .await
     .map_err(|error| error.to_string())??;
     Ok(successful)
+}
+
+async fn move_files(
+    platform: &super::platform::FilePlatform,
+    kind: DataType,
+    planned: Vec<Planned>,
+    mut outcome: Outcome,
+) -> Result<Outcome, String> {
+    use crate::features::files::moves::{Binding, rebind_with_aliases};
+
+    let mut bindings = Vec::new();
+    for group in planned.chunks(64) {
+        let mut batch = Vec::new();
+        for item in group {
+            let source = Path::new(&item.before.path);
+            let destination = Path::new(&item.destination);
+            match plain_libs::filesystem::rename(source, destination).await {
+                Ok(()) => batch.push(item),
+                Err(error) => {
+                    log::warn!("Media move failed for {}: {error}", item.before.id);
+                    outcome.failed_ids.push(item.before.id.clone());
+                }
+            }
+        }
+        if batch.is_empty() {
+            continue;
+        }
+        let paths = batch
+            .iter()
+            .flat_map(|item| [item.destination.clone(), item.before.path.clone()])
+            .collect::<Vec<_>>();
+        platform
+            .scan(&paths)
+            .await
+            .map_err(|error| error.to_string())?;
+        let rows = platform
+            .identities(&paths)
+            .await
+            .map_err(|error| error.to_string())?;
+        for item in batch {
+            let id = &item.before.id;
+            let source = &item.before.path;
+            let destination = &item.destination;
+            let target = rows
+                .iter()
+                .find(|row| row.path == *destination && row.media_type == kind.kind());
+            let Some(target) = target.filter(|_| !rows.iter().any(|row| row.path == *source))
+            else {
+                log::warn!("Media index did not confirm move for {id}");
+                outcome.failed_ids.push(id.clone());
+                continue;
+            };
+            if !tokio::fs::metadata(destination)
+                .await
+                .is_ok_and(|info| info.is_file())
+                || tokio::fs::try_exists(source)
+                    .await
+                    .map_err(|error| error.to_string())?
+            {
+                outcome.failed_ids.push(id.clone());
+                continue;
+            }
+            if target.file_id != *id {
+                bindings.push(Binding {
+                    media_type: kind.kind(),
+                    source_id: id.clone(),
+                    destination_id: target.file_id.clone(),
+                    source_path: source.clone(),
+                    destination_path: destination.clone(),
+                });
+            }
+            outcome.successful.push(Item {
+                id: id.clone(),
+                path: source.clone(),
+                destination_path: destination.clone(),
+            });
+        }
+    }
+    if !bindings.is_empty() {
+        let db = platform.db.clone();
+        tokio::task::spawn_blocking(move || {
+            let first = &bindings[0];
+            let aliases = bindings[1..]
+                .iter()
+                .map(|b| (b.source_path.clone(), b.destination_path.clone()))
+                .collect::<Vec<_>>();
+            rebind_with_aliases(
+                &db,
+                &bindings,
+                &first.source_path,
+                &first.destination_path,
+                &aliases,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(outcome)
 }
 
 async fn rows(
@@ -180,15 +302,6 @@ fn plan(
             {
                 return Err("Invalid media provider row".into());
             }
-            let mut write = Write {
-                id: id.clone(),
-                expected_path: before.path.clone(),
-                expected_trash: before.trashed,
-                delete: action == Action::Delete,
-                set_trash: None,
-                relative_path: None,
-                display_name: None,
-            };
             let mut target = String::new();
             match action {
                 Action::Delete if before.trashed != from_trash => {
@@ -199,12 +312,12 @@ fn plan(
                     if before.trashed == trashed {
                         return Err("Media trash state unchanged".into());
                     }
-                    write.set_trash = Some(trashed);
                 }
                 Action::Move => {
                     let source = Path::new(&before.path);
                     let destination = destination.ok_or("Media destination required")?;
-                    if before.trashed || !source.is_file() {
+                    if before.trashed || !source.symlink_metadata().is_ok_and(|info| info.is_file())
+                    {
                         return Err("Media source is not movable".into());
                     }
                     if source
@@ -230,35 +343,21 @@ fn plan(
                     )
                     .canonicalize()
                     .map_err(|error| error.to_string())?;
-                    let relative = destination
-                        .strip_prefix(&root)
-                        .map_err(|_| "Media move must stay in its storage volume")?;
+                    if !source.starts_with(&root) || !destination.starts_with(&root) {
+                        return Err("Media move must stay in its storage volume".into());
+                    }
                     let path = plain_libs::utils::unique_path::unique_sibling_excluding(
                         &destination.join(source.file_name().ok_or("Media file name required")?),
                         |path| reserved.contains(path),
                     )
                     .map_err(|error| error.to_string())?;
                     reserved.insert(path.clone());
-                    write.relative_path = Some(format!(
-                        "{}/",
-                        relative
-                            .to_string_lossy()
-                            .replace('\\', "/")
-                            .trim_end_matches('/')
-                    ));
-                    write.display_name = Some(
-                        path.file_name()
-                            .ok_or("Media target name required")?
-                            .to_string_lossy()
-                            .into_owned(),
-                    );
                     target = path.to_string_lossy().into_owned();
                 }
                 _ => {}
             }
             Ok(Some(Planned {
                 before,
-                write,
                 destination: target,
             }))
         })();
@@ -297,12 +396,7 @@ fn evaluate(
                 Action::Trash | Action::Restore => receipt.row.as_ref().is_some_and(|row| {
                     row.id == item.before.id && row.trashed == (action == Action::Trash)
                 }),
-                Action::Move => {
-                    receipt.row.as_ref().is_some_and(|row| {
-                        row.id == item.before.id && !row.trashed && row.path == item.destination
-                    }) && Path::new(&item.destination).is_file()
-                        && !Path::new(&item.before.path).exists()
-                }
+                Action::Move => unreachable!(),
             });
         if changed {
             successful.push(Item {

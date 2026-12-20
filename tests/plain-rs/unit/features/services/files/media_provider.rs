@@ -27,8 +27,8 @@ fn trash_selection_preserves_idempotence_missing_rows_and_document_filtering() {
     )
     .unwrap();
     assert_eq!(planned.len(), 1);
-    assert_eq!(planned[0].write.set_trash, Some(true));
-    assert!(!planned[0].write.delete);
+    assert_eq!(planned[0].write(Action::Trash).set_trash, Some(true));
+    assert!(!planned[0].write(Action::Trash).delete);
     assert_eq!(failed, vec!["2", "3", "4"]);
 }
 
@@ -48,7 +48,7 @@ fn delete_selection_matches_the_requested_trash_state() {
     )
     .unwrap();
     assert_eq!(planned[0].before.id, "2");
-    assert!(planned[0].write.delete);
+    assert!(planned[0].write(Action::Delete).delete);
     assert_eq!(failed, vec!["1"]);
 }
 
@@ -80,14 +80,13 @@ fn move_names_consider_existing_files_and_every_other_item_in_the_batch() {
     .unwrap();
     assert!(failed.is_empty());
     assert_eq!(
-        planned[0].write.display_name.as_deref(),
-        Some("note (1).txt")
+        Path::new(&planned[0].destination),
+        destination.join("note (1).txt")
     );
     assert_eq!(
-        planned[1].write.display_name.as_deref(),
-        Some("note (2).txt")
+        Path::new(&planned[1].destination),
+        destination.join("note (2).txt")
     );
-    assert_eq!(planned[0].write.relative_path.as_deref(), Some("target/"));
     assert!(!destination.join("note (1).txt").exists());
     assert!(!destination.join("note (2).txt").exists());
 }
@@ -212,7 +211,17 @@ async fn provider_delete_uses_two_batch_exchanges_and_no_business_action_on_host
     .unwrap();
     assert_eq!(outcome.successful.len(), 1);
     assert_eq!(outcome.failed_ids, vec!["2"]);
-    let stale = run(&host, &platform, DataType::Doc, Action::Delete, &["2".into()], true, "", Some("/two")).await;
+    let stale = run(
+        &host,
+        &platform,
+        DataType::Doc,
+        Action::Delete,
+        &["2".into()],
+        true,
+        "",
+        Some("/two"),
+    )
+    .await;
     assert!(matches!(stale, Err(error) if error == "Selected media path changed"));
     worker.await.unwrap();
 }
@@ -259,7 +268,11 @@ async fn provider_move_into_the_current_folder_completes_without_calling_the_pro
             if let Ok(Some(extra)) =
                 tokio::time::timeout(std::time::Duration::from_millis(300), requests.recv()).await
             {
-                host.reply(generation, json!({"id":extra["id"],"error":"unexpected provider write"})).unwrap();
+                host.reply(
+                    generation,
+                    json!({"id":extra["id"],"error":"unexpected provider write"}),
+                )
+                .unwrap();
             }
         })
     };
@@ -278,7 +291,10 @@ async fn provider_move_into_the_current_folder_completes_without_calling_the_pro
     assert!(outcome.failed_ids.is_empty());
     assert_eq!(outcome.successful.len(), 1);
     assert_eq!(outcome.successful[0].id, "1");
-    assert_eq!(outcome.successful[0].destination_path, source.to_string_lossy());
+    assert_eq!(
+        outcome.successful[0].destination_path,
+        source.to_string_lossy()
+    );
     assert_eq!(std::fs::read(&source).unwrap(), b"same");
     worker.await.unwrap();
 }
@@ -358,4 +374,126 @@ fn trashed_items_in_the_destination_folder_are_still_rejected() {
     assert!(planned.is_empty());
     assert!(unchanged.is_empty());
     assert_eq!(failed, vec!["1"]);
+}
+
+#[tokio::test]
+async fn provider_move_changes_files_before_indexing_and_checks_both_paths() {
+    check_move_index("1", false).await;
+}
+
+#[tokio::test]
+async fn provider_move_accepts_a_new_media_id_but_rejects_a_stale_source_row() {
+    check_move_index("2", false).await;
+    check_move_index("2", true).await;
+}
+
+async fn check_move_index(target_id: &str, stale: bool) {
+    use std::sync::Arc;
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let source = root.join("camera.jpg");
+    let target = root.join("Pictures");
+    let moved = target.join("camera.jpg");
+    std::fs::write(&source, b"camera image").unwrap();
+    for name in ["data", "cache"] {
+        std::fs::create_dir(root.join(name)).unwrap();
+    }
+    let host = Arc::new(
+        Host::with_startup_config(crate::infrastructure::host::startup::StartupConfig {
+            system_media_catalog: true,
+            system_media_trash: true,
+            ..crate::infrastructure::platform::startup::config()
+        })
+        .unwrap(),
+    );
+    let platform = super::super::platform::FilePlatform::new(
+        host.clone(),
+        Arc::new(crate::infrastructure::db::Db::open(&root.join("data/plain.db")).unwrap()),
+        root.join("data"),
+        root.join("cache"),
+        #[cfg(not(feature = "runtime-media"))]
+        tokio::sync::broadcast::channel(8).0,
+        #[cfg(feature = "runtime-media")]
+        Arc::new(super::super::media_scans::MediaScans::new(
+            tokio::sync::broadcast::channel(8).0,
+            root.join("cache"),
+        )),
+    );
+    let (generation, mut requests) = host.connect();
+    let worker = async {
+        let mut calls = Vec::new();
+        while let Some(request) = requests.recv().await {
+            let method = request["method"].as_str().unwrap();
+            calls.push(method.to_owned());
+            let result = match method {
+                "mediaProviderRows" => {
+                    json!([{"id":"1","path":source,"trashed":false,"mimeType":"image/jpeg","volumeRoot":root}])
+                }
+                "mediaProviderWrite" => {
+                    json!([{"id":"1","count":1,"row":{"id":"1","path":moved,"trashed":false,"mimeType":"image/jpeg","volumeRoot":null}}])
+                }
+                "fileTaskScan" => {
+                    assert!(!source.exists());
+                    assert_eq!(std::fs::read(&moved).unwrap(), b"camera image");
+                    assert_eq!(request["params"]["paths"], json!([moved, source]));
+                    json!(true)
+                }
+                "fileTaskMediaSnapshot" => {
+                    assert_eq!(request["params"]["paths"], json!([moved, source]));
+                    let mut rows = vec![
+                        json!({"id":target_id,"path":moved,"providerType":1,"mimeType":"image/jpeg"}),
+                    ];
+                    if stale {
+                        rows.push(json!({"id":"1","path":source,"providerType":1,"mimeType":"image/jpeg"}));
+                    }
+                    json!(rows)
+                }
+                _ => panic!("unexpected call {method}"),
+            };
+            host.reply(generation, json!({"id":request["id"],"result":result}))
+                .unwrap();
+            if method == "mediaProviderWrite" || method == "fileTaskMediaSnapshot" {
+                break;
+            }
+        }
+        calls
+    };
+    let ids = ["1".into()];
+    let (outcome, calls) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            run(
+                &host,
+                &platform,
+                DataType::Image,
+                Action::Move,
+                &ids,
+                false,
+                target.to_str().unwrap(),
+                None
+            ),
+            worker
+        )
+    })
+    .await
+    .unwrap();
+    let outcome = outcome.unwrap();
+    assert!(
+        !source.exists(),
+        "source still exists after the provider changed its index"
+    );
+    assert_eq!(std::fs::read(&moved).unwrap(), b"camera image");
+    assert_eq!(
+        calls,
+        ["mediaProviderRows", "fileTaskScan", "fileTaskMediaSnapshot"]
+    );
+    if stale {
+        assert_eq!(outcome.failed_ids, ids);
+        assert!(outcome.successful.is_empty());
+    } else {
+        assert!(outcome.failed_ids.is_empty());
+        assert_eq!(
+            outcome.successful[0].destination_path,
+            moved.to_str().unwrap()
+        );
+    }
 }
