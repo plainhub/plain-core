@@ -145,3 +145,26 @@ fn release_metadata_uses_source_page_and_creation_time_only_when_missing() {
     release.tag_name = "invalid".into();
     assert!(release_info(&release, &source).is_err());
 }
+
+#[test]
+fn only_canonical_release_tags_can_be_offered() {
+    let mut release = release();
+    for tag in [
+        "untagged-7822c6e003a6d9e00ebd",
+        "v4.0",
+        "4.0.11",
+        "v04.0.11",
+        "v4.0.11-beta",
+        "v4.0.11.1",
+        "v999999999999.0.0",
+    ] {
+        release.tag_name = tag.into();
+        let mut info = UpdateInfo::default();
+        assert!(release_info(&release, &source()).is_err(), "{tag}");
+        assert!(
+            !apply_release(&mut info, "3.0.0", "", &[], &source(), &release),
+            "{tag}"
+        );
+        assert_eq!(info, UpdateInfo::default());
+    }
+}

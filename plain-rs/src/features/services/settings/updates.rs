@@ -36,6 +36,7 @@ pub fn info(state: &CoreRuntime) -> Result<UpdateInfo> {
         .store
         .get()?
         .get_json("update_info")?
+        .filter(|info| super::update_download::validate_offer(info).is_ok())
         .unwrap_or_default())
 }
 
@@ -46,6 +47,10 @@ pub fn update(state: &CoreRuntime, patch: plain_libs::serde_json::Value) -> Resu
         .store
         .get()?
         .update_json("update_info", |info: &mut UpdateInfo| {
+            if patch.download_url.is_none() && super::update_download::validate_offer(info).is_err()
+            {
+                *info = UpdateInfo::default();
+            }
             patch.apply(info);
             Ok(())
         })?;
@@ -206,6 +211,7 @@ async fn fetch(state: &CoreRuntime) -> Result<AppUpdateStatus> {
     );
     let mut patch = plain_libs::serde_json::json!({"latestRelease":latest});
     if available {
+        super::update_download::validate_offer(&info)?;
         patch.as_object_mut().unwrap().extend(plain_libs::serde_json::json!({"newVersion":info.new_version,"log":info.log,"publishDate":info.publish_date,"size":info.size,"downloadUrl":info.download_url}).as_object().unwrap().clone());
     }
     let previous = crate::features::services::settings::updates::info(state)?;

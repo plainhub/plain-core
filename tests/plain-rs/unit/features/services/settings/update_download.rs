@@ -484,3 +484,22 @@ async fn install_request_rechecks_the_exact_cached_bytes_without_starting_a_new_
     assert!(state.update_checks.download.command.lock().await.is_none());
     core.stop_core().await;
 }
+
+#[tokio::test]
+async fn cached_offer_with_temporary_release_tag_is_discarded() {
+    let (_dir, core, state, _) = setup();
+    updates::update(&state, json!({
+        "newVersion": "7822.0.0",
+        "downloadUrl": "https://github.com/plainhub/plain-app/releases/download/untagged-7822c6e003a6d9e00ebd/PlainApp-4.0.11-64bit-Recommended.apk",
+        "checkUpdateTime": 123
+    })).unwrap();
+    let info = updates::info(&state).unwrap();
+    assert!(!crate::features::updates::available(&info, "4.0.10", ""));
+    assert!(info.download_url.is_empty());
+    assert_eq!(info.check_update_time, 0);
+    updates::update(&state, json!({"checkUpdateTime": 456})).unwrap();
+    let refreshed = updates::info(&state).unwrap();
+    assert_eq!(refreshed.check_update_time, 456);
+    assert!(refreshed.new_version.is_empty());
+    core.stop_core().await;
+}

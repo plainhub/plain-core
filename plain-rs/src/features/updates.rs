@@ -51,6 +51,11 @@ pub struct Asset {
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Version([i32; 3]);
 impl Version {
+    fn release(tag: &str) -> Option<Self> {
+        let version = tag.strip_prefix('v')?;
+        let parsed = Self::parse(version);
+        (parsed.text() == version).then_some(parsed)
+    }
     fn parse(text: &str) -> Self {
         let token = numeric_version(text).unwrap_or("");
         let mut parts = token.split('.');
@@ -87,12 +92,10 @@ pub fn release_info(
     release: &Release,
     source: &Source,
 ) -> plain_libs::anyhow::Result<crate::features::prefs::security::ReleaseInfo> {
-    plain_libs::anyhow::ensure!(
-        numeric_version(&release.tag_name).is_some(),
-        "Invalid release version"
-    );
+    let version = Version::release(&release.tag_name)
+        .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid release version"))?;
     Ok(crate::features::prefs::security::ReleaseInfo {
-        version: Version::parse(&release.tag_name).text(),
+        version: version.text(),
         name: release.name.clone(),
         url: if release.html_url.trim().is_empty() {
             source.page_url.clone()
@@ -126,12 +129,9 @@ pub fn apply_release(
     source: &Source,
     release: &Release,
 ) -> bool {
-    let latest = Version::parse(
-        release
-            .tag_name
-            .strip_prefix('v')
-            .unwrap_or(&release.tag_name),
-    );
+    let Some(latest) = Version::release(&release.tag_name) else {
+        return false;
+    };
     if latest <= Version::parse(current) || latest <= Version::parse(skip) {
         return false;
     }

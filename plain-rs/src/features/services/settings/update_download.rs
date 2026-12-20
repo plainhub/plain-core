@@ -62,6 +62,13 @@ impl From<&UpdateInfo> for Identity {
         }
     }
 }
+pub(super) fn validate_offer(info: &UpdateInfo) -> Result<()> {
+    if !info.download_url.is_empty() {
+        Asset::for_update(&Identity::from(info))?;
+    }
+    Ok(())
+}
+
 struct Task {
     cancel: watch::Sender<bool>,
     join: tokio::task::JoinHandle<()>,
