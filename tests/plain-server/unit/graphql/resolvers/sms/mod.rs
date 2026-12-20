@@ -153,9 +153,6 @@ async fn bulk_sms_mutations_select_ids_in_rust_and_delete_only_provider_rows() {
             assert!(params.get("sms").is_some());
             json!(["1", "2"])
         }
-        "systemSmsRowsFacts" => {
-            json!({"items":[sms_fact("1"), sms_fact("2")],"canonicalAddresses":[],"ownNumbers":[]})
-        }
         "systemDeleteSmsRows" => {
             assert_eq!(params, json!({"ids":["1", "2"]}));
             json!({"deletedIds":["1", "2"],"failedIds":[]})

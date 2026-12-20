@@ -277,11 +277,7 @@ impl Runtime {
         let app_files =
             crate::features::files::app_files::FileStore::new(db.clone(), directory.clone());
         let shares = crate::features::files::shares::Service::new(db.clone(), prefs.clone());
-        let sms = crate::features::services::sms::mutations::Mutations::new(
-            db.clone(),
-            host.clone(),
-            prefs.clone(),
-        );
+        let sms = crate::features::services::sms::mutations::Mutations::new(db.clone(), host.clone());
         let sms_sends = crate::features::services::sms::send_runtime::Runtime::new(
             store.clone(),
             events.clone(),

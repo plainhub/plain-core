@@ -13,8 +13,6 @@ pub enum Request {
         query: String,
         offset: i32,
         limit: i32,
-        #[serde(rename = "includeTrashed")]
-        include_trashed: bool,
     },
     Count {
         query: String,
@@ -474,12 +472,11 @@ pub async fn execute(
             query,
             offset,
             limit,
-            include_trashed,
         } => {
             if limit <= 0 {
                 return Ok(json!({"items":[]}));
             }
-            let plans = prepare(db, host, &query, include_trashed, false).await?;
+            let plans = prepare(db, host, &query, false, false).await?;
             let receipt = host
                 .call(
                     "systemSmsRowsFacts",

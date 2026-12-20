@@ -1,4 +1,5 @@
 use super::*;
+use plain_libs::serde_json::Value;
 use std::sync::Mutex as StdMutex;
 
 struct Fixture {
@@ -17,9 +18,8 @@ impl Fixture {
     ) -> Self {
         let directory = plain_libs::temporary::tempdir().unwrap();
         let db = Arc::new(Db::open(&directory.path().join("data.db")).unwrap());
-        let prefs = Arc::new(Prefs::load(&directory.path().join("prefs.json")).unwrap());
         let host = Arc::new(Host::default());
-        let service = Mutations::new(db, host.clone(), prefs);
+        let service = Mutations::new(db, host.clone());
         let (generation, mut requests) = host.connect();
         let replies = host.clone();
         let calls = Arc::new(StdMutex::new(Vec::new()));
@@ -31,9 +31,6 @@ impl Fixture {
                 let result = match method {
                     "systemCapabilities" => Some(Ok(json!(["TELEPHONY"]))),
                     "systemSmsIdsFacts" => Some(Ok(json!(ids))),
-                    "systemSmsRowsFacts" => Some(Ok(
-                        json!({"items":ids.iter().map(|id| json!({"id":id,"body":"archived","address":"sender","addressCandidates":[{"value":"sender","isSender":true}],"parts":[{"path":"text","contentType":"text/plain","name":"","fileName":"","hasData":false,"text":"archived"}],"date":"2026-01-01T00:00:00Z","threadId":"9","isMms":id.starts_with("mms_")})).collect::<Vec<_>>(),"canonicalAddresses":[],"ownNumbers":[]}),
-                    )),
                     "systemDeleteSmsRows" => {
                         assert_eq!(request["params"]["ids"], json!(ids));
                         delete()
@@ -83,7 +80,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn partial_deletion_archives_once_batches_the_sdk_and_preserves_existing_trash() {
+async fn partial_deletion_skips_backups_batches_ids_and_preserves_existing_trash() {
     let fixture = Fixture::new(vec!["1".into(), "2".into(), "mms_8".into()], || {
         Some(Ok(json!({"deletedIds":["1"],"failedIds":["2","mms_8"]})))
     });
@@ -109,21 +106,14 @@ async fn partial_deletion_archives_once_batches_the_sdk_and_preserves_existing_t
         })
         .unwrap();
     assert_eq!(stamp, "2026-01-01T00:00:00.000Z");
+    assert!(!fixture.directory.path().join("sms-trash").exists());
     assert_eq!(
         *fixture.calls.lock().unwrap(),
         [
             "systemCapabilities",
             "systemSmsIdsFacts",
-            "systemCapabilities",
-            "systemSmsRowsFacts",
             "systemDeleteSmsRows"
         ]
-    );
-    assert_eq!(
-        std::fs::read_dir(fixture.directory.path().join("sms-trash"))
-            .unwrap()
-            .count(),
-        2
     );
     fixture.finish().await;
 }
@@ -175,20 +165,28 @@ async fn cancellation_rolls_back_new_shadow_rows_before_releasing_the_mutation_l
 }
 
 #[tokio::test]
-async fn an_archive_failure_never_marks_or_deletes_provider_rows() {
+async fn permanent_deletion_leaves_existing_backups_untouched() {
     let fixture = Fixture::new(vec!["1".into()], || {
-        panic!("provider deletion must not run before the archive exists")
+        Some(Ok(json!({"deletedIds":["1"],"failedIds":[]})))
     });
-    std::fs::write(fixture.directory.path().join("sms-trash"), b"blocked").unwrap();
-    assert!(
+    let directory = fixture.directory.path().join("sms-trash");
+    std::fs::create_dir(&directory).unwrap();
+    let previous = directory.join("deleted_1.json");
+    std::fs::write(&previous, b"[]").unwrap();
+    std::fs::File::open(&previous)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(
         fixture
             .service
-            .execute(Action::Delete, "all:true".into())
+            .execute(Action::Delete, "ids:1".into())
             .await
-            .is_err()
+            .unwrap(),
+        1
     );
-    assert!(fixture.trashed().is_empty());
-    assert_eq!(fixture.calls.lock().unwrap().len(), 4);
+    assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
+    assert_eq!(std::fs::read(previous).unwrap(), b"[]");
     fixture.finish().await;
 }
 
@@ -231,9 +229,8 @@ async fn trash_and_restore_change_rust_state_without_a_host_mutation_or_http_cal
 async fn missing_capability_does_not_read_or_mutate_provider_rows() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let db = Arc::new(Db::open(&directory.path().join("data.db")).unwrap());
-    let prefs = Arc::new(Prefs::load(&directory.path().join("prefs.json")).unwrap());
     let host = Arc::new(Host::default());
-    let service = Mutations::new(db.clone(), host.clone(), prefs);
+    let service = Mutations::new(db.clone(), host.clone());
     let (generation, mut requests) = host.connect();
     let replies = host.clone();
     let worker = tokio::spawn(async move {

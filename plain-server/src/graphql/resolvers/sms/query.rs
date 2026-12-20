@@ -51,7 +51,6 @@ impl SmsQuery {
                 query,
                 offset,
                 limit,
-                include_trashed: false,
             },
         )
         .await

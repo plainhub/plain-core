@@ -1,4 +1,3 @@
-use crate::features::prefs::Prefs;
 use crate::features::services::sms::query;
 use crate::features::services::sms::query::Request;
 use crate::infrastructure::db::Db;
@@ -6,7 +5,7 @@ use crate::infrastructure::db::TrashedMessageRow;
 use crate::infrastructure::host::bridge::Host;
 use plain_libs::anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
-use plain_libs::serde_json::{Value, json};
+use plain_libs::serde_json::json;
 use std::{collections::HashSet, sync::Arc};
 use tokio::sync::Mutex;
 
@@ -20,7 +19,6 @@ pub enum Action {
 pub struct Mutations {
     db: Arc<Db>,
     host: Arc<Host>,
-    prefs: Arc<Prefs>,
     lock: Mutex<()>,
 }
 
@@ -65,11 +63,10 @@ impl Drop for PendingTrash {
 }
 
 impl Mutations {
-    pub fn new(db: Arc<Db>, host: Arc<Host>, prefs: Arc<Prefs>) -> Arc<Self> {
+    pub fn new(db: Arc<Db>, host: Arc<Host>) -> Arc<Self> {
         Arc::new(Self {
             db,
             host,
-            prefs,
             lock: Mutex::new(()),
         })
     }
@@ -109,45 +106,7 @@ impl Mutations {
         if ids.is_empty() {
             return Ok(0);
         }
-        let facts = query::execute(
-            &self.db,
-            &self.host,
-            Request::Search {
-                query: format!("ids:{}", ids.join(",")),
-                offset: 0,
-                limit: i32::try_from(ids.len())?,
-                include_trashed: true,
-            },
-        )
-        .await?;
-        let messages: Vec<Value> = plain_libs::serde_json::from_value(facts["items"].clone())?;
         let selected = ids.iter().map(String::as_str).collect::<HashSet<_>>();
-        let mut found = HashSet::new();
-        for row in &messages {
-            let id = row["id"]
-                .as_str()
-                .ok_or_else(|| anyhow!("SMS archive identity missing"))?;
-            if !selected.contains(id) || !found.insert(id) {
-                bail!("invalid SMS archive provider rows");
-            }
-        }
-        if found != selected {
-            bail!("SMS archive provider rows incomplete");
-        }
-        let directory = self
-            .prefs
-            .path()
-            .parent()
-            .ok_or_else(|| anyhow!("private preferences directory unavailable"))?
-            .join("sms-trash");
-        tokio::task::spawn_blocking(move || {
-            crate::features::services::sms::archives::write(
-                &directory,
-                &messages,
-                plain_libs::utils::dbtime::now_millis(),
-            )
-        })
-        .await??;
         let known = self
             .db
             .trashed_message_ids()?
