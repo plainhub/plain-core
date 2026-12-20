@@ -264,20 +264,17 @@ pub async fn read(
     }
     let mime = plain_libs::utils::mime::mime_from_ext(&path);
     let inspect_path = path.clone();
-    let browser = state.browser.clone();
     let full_video = preview && options.size.is_none() && mime.starts_with("video/");
     let kind = match tokio::task::spawn_blocking(move || -> std::io::Result<Preview> {
         let metadata = std::fs::metadata(&inspect_path)?;
         if metadata.is_dir() {
             return Ok(Preview::Directory);
         }
-        if full_video && metadata.is_file() {
-            if browser.streams_original(&inspect_path, &metadata) {
-                return Ok(Preview::Original);
-            }
-            if metadata.len() < 12 || !has_image_brand(&inspect_path)? {
-                return Ok(Preview::Video);
-            }
+        if full_video
+            && metadata.is_file()
+            && (metadata.len() < 12 || !has_image_brand(&inspect_path)?)
+        {
+            return Ok(Preview::Video);
         }
         if mime == "image/x-icon"
             || (preview

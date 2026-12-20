@@ -1,5 +1,5 @@
 use plain_libs::axum::{
-    body::{Body, Bytes},
+    body::Body,
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -12,7 +12,6 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::PathBuf,
-    sync::{Arc, Mutex},
 };
 
 pub(crate) enum Source {
@@ -61,27 +60,6 @@ impl Source {
     }
 }
 
-const FIRST_BLOCK: u64 = 64 * 1024;
-const STREAM_BLOCK: u64 = 256 * 1024;
-
-struct FileBlock {
-    bytes: Vec<u8>,
-    spare: Arc<Mutex<Vec<u8>>>,
-}
-
-impl AsRef<[u8]> for FileBlock {
-    fn as_ref(&self) -> &[u8] {
-        &self.bytes
-    }
-}
-
-impl Drop for FileBlock {
-    fn drop(&mut self) {
-        // HTTP/2 can retain several frames. Only recycle storage after the last slice is gone.
-        std::mem::swap(&mut self.bytes, &mut self.spare.lock().unwrap());
-    }
-}
-
 fn range_response(
     mut file: impl Read + Seek + Send + 'static,
     base: u64,
@@ -113,41 +91,27 @@ fn range_response(
     if file.seek(SeekFrom::Start(base + start)).is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let spare = (length > FIRST_BLOCK + STREAM_BLOCK).then(|| Arc::new(Mutex::new(Vec::new())));
     let stream = futures_util::stream::try_unfold(
         (file, length, guard),
-        move |(mut file, remaining, guard)| {
-            let first = remaining == length;
-            let recycle = if first { None } else { spare.clone() };
-            async move {
-                if remaining == 0 {
-                    return Ok::<_, std::io::Error>(None);
-                }
-                let limit = remaining.min(if first { FIRST_BLOCK } else { STREAM_BLOCK }) as usize;
-                let (file, bytes) = tokio::task::spawn_blocking(move || {
-                    let mut buffer = recycle
-                        .as_ref()
-                        .map(|slot| std::mem::take(&mut *slot.lock().unwrap()))
-                        .filter(|bytes| bytes.len() >= limit)
-                        .unwrap_or_else(|| vec![0; limit]);
-                    let read = file.read(&mut buffer[..limit])?;
-                    if read == 0 {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::UnexpectedEof,
-                            "app file truncated",
-                        ));
-                    }
-                    buffer.truncate(read);
-                    let bytes = match recycle {
-                        Some(spare) => Bytes::from_owner(FileBlock { bytes: buffer, spare }),
-                        None => Bytes::from(buffer),
-                    };
-                    Ok((file, bytes))
-                })
-                .await??;
-                let remaining = remaining - bytes.len() as u64;
-                Ok(Some((bytes, (file, remaining, guard))))
+        move |(mut file, remaining, guard)| async move {
+            if remaining == 0 {
+                return Ok::<_, std::io::Error>(None);
             }
+            let (file, mut buffer, read) = tokio::task::spawn_blocking(move || {
+                let block = if remaining == length { 64 * 1024 } else { 256 * 1024 };
+                let mut buffer = vec![0; remaining.min(block) as usize];
+                let read = file.read(&mut buffer)?;
+                Ok::<_, std::io::Error>((file, buffer, read))
+            })
+            .await??;
+            if read == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "app file truncated",
+                ));
+            }
+            buffer.truncate(read);
+            Ok(Some((buffer, (file, remaining - read as u64, guard))))
         },
     );
     let mut response = Body::from_stream(stream).into_response();

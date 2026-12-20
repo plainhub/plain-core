@@ -48,8 +48,6 @@ fn cache_identity_includes_operation_size_and_full_modification_time() {
     let root = Path::new("/cache");
     let source = Source {
         size: 100,
-        #[cfg(unix)]
-        identity: (0, 0, 0, 0),
         modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_nanos(100),
     };
     let first = cache_path(root, "/video", &source, Operation::Transcode);
@@ -59,8 +57,8 @@ fn cache_identity_includes_operation_size_and_full_modification_time() {
     );
     assert_ne!(first, cache_path(root, "/video", &source, Operation::Remux));
     let changed = Source {
+        size: 100,
         modified: source.modified + std::time::Duration::from_nanos(1),
-        ..source
     };
     assert_ne!(
         first,
@@ -442,7 +440,7 @@ async fn indexed_fragments_and_unrepresentable_fragment_timing_use_the_original(
 }
 
 #[tokio::test]
-async fn repeated_video_previews_skip_png_and_only_inspect_unchanged_movies_once() {
+async fn video_previews_skip_png_but_still_detect_replaced_files() {
     use crate::features::services::files::{content, links};
 
     let dir = plain_libs::temporary::tempdir().unwrap();
@@ -468,18 +466,13 @@ async fn repeated_video_previews_skip_png_and_only_inspect_unchanged_movies_once
     for _ in 0..3 {
         assert!(matches!(preview().await.unwrap(), content::Content::File { path, .. } if path == input));
     }
-    let counts = || (
-        state.browser.png_attempts.load(Ordering::Relaxed),
-        state.browser.inspections.load(Ordering::Relaxed),
-    );
-    assert_eq!(counts(), (0, 1));
+    assert_eq!(state.browser.png_attempts.load(Ordering::Relaxed), 0);
 
     std::fs::write(&input, movie(b"avc1", 3000, true)).unwrap();
     assert!(matches!(preview().await.unwrap(), content::Content::File { path, .. } if path != input));
-    assert_eq!(counts(), (0, 2));
 
     std::fs::write(&input, atom(b"ftyp", b"heic")).unwrap();
     let _ = preview().await.unwrap();
-    assert_eq!(counts().0, 1);
+    assert_eq!(state.browser.png_attempts.load(Ordering::Relaxed), 1);
     core.stop_core().await;
 }

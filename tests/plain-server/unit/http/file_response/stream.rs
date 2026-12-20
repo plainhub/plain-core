@@ -184,52 +184,5 @@ async fn sequential_video_ranges_batch_reads_after_the_first_frame() {
         frames += 1;
     }
     assert_eq!(offset, 1048593);
-    assert!(frames <= 9, "too many blocking reads: {frames}");
-}
-
-#[tokio::test]
-async fn video_stream_reuses_released_storage_while_later_frames_are_in_flight() {
-    use futures_util::StreamExt;
-    use std::{io, sync::{Arc, Mutex}};
-
-    struct Reader {
-        file: File,
-        initial_bytes: Arc<Mutex<Vec<u8>>>,
-    }
-    impl Read for Reader {
-        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            self.initial_bytes.lock().unwrap().push(buffer[0]);
-            self.file.read(buffer)
-        }
-    }
-    impl Seek for Reader {
-        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-            self.file.seek(pos)
-        }
-    }
-
-    let dir = plain_libs::temporary::tempdir().unwrap();
-    let path = dir.path().join("movie.mp4");
-    let mut data = vec![1; 64 * 1024];
-    for value in 2..=5 {
-        data.extend(std::iter::repeat_n(value, 256 * 1024));
-    }
-    std::fs::write(&path, &data).unwrap();
-    let initial_bytes = Arc::new(Mutex::new(Vec::new()));
-    let reader = Reader {
-        file: File::open(path).unwrap(),
-        initial_bytes: initial_bytes.clone(),
-    };
-    let response = range_response(reader, 0, data.len() as u64, None, "video/mp4", None);
-    let mut stream = response.into_body().into_data_stream();
-    let first = stream.next().await.unwrap().unwrap();
-    let second = stream.next().await.unwrap().unwrap();
-    let third = stream.next().await.unwrap().unwrap();
-    drop(second);
-    let fourth = stream.next().await.unwrap().unwrap();
-    assert!(first.iter().all(|&v| v == 1));
-    assert!(third.iter().all(|&v| v == 3));
-    assert!(fourth.iter().all(|&v| v == 4));
-    drop(stream);
-    assert_eq!(initial_bytes.lock().unwrap().as_slice(), &[0, 0, 0, 2]);
+    assert_eq!(frames, 5);
 }
