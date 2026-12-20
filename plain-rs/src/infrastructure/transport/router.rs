@@ -103,7 +103,7 @@ impl Router {
                 .into_iter()
                 .filter(|kind| {
                     available.contains(kind)
-                        && (*kind != TransportType::Lan || !peer.ip.trim().is_empty())
+                        && (*kind != TransportType::Lan || peer.base_url().is_some())
                 })
                 .collect(),
             cursor: 0,

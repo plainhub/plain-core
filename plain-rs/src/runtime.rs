@@ -64,7 +64,6 @@ pub struct Runtime {
     pub db: Arc<Db>,
     pub audit_events: crate::features::services::audit_events::AuditEvents,
     pub lan: Arc<crate::features::services::peers::peer_lan::Lan>,
-    pub usb_routes: crate::infrastructure::transport::usb::Routes,
     pub transport: Arc<crate::infrastructure::transport::router::Router>,
     pub(crate) transport_delivery: Arc<std::sync::Mutex<bool>>,
     pub previews: Arc<crate::features::services::link_preview::Schedule>,
@@ -397,7 +396,6 @@ impl Runtime {
                 std::collections::BTreeMap::new(),
             )),
             lan,
-            usb_routes: Default::default(),
             aware: Arc::new(crate::features::services::peers::aware::Runtime::default()),
             peer_status: Arc::new(
                 crate::features::services::peers::status_runtime::Runtime::default(),

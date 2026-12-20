@@ -1,4 +1,4 @@
-use super::{ServerState, UsbIdentity};
+use super::{Route, ServerState};
 use plain_libs::{
     protocols::{https, network},
     serde_json,
@@ -19,13 +19,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub(super) struct Network {
     state: ServerState,
-    peer: UsbIdentity,
+    client_id: String,
+    route: Route,
     pub tls: Arc<https::ServerConfig>,
     registration: OnceLock<network::Registration>,
 }
 
 impl Network {
-    pub async fn new(state: &ServerState, peer: UsbIdentity) -> Option<Arc<Self>> {
+    pub async fn new(state: &ServerState, client_id: &str, route: Route) -> Option<Arc<Self>> {
         let tls = state
             .public_server
             .lock()
@@ -36,14 +37,15 @@ impl Network {
             .clone();
         Some(Arc::new(Self {
             state: state.clone(),
-            peer,
+            client_id: client_id.into(),
+            route,
             tls,
             registration: OnceLock::new(),
         }))
     }
 
     pub fn remote(&self) -> IpAddr {
-        plain_rs::infrastructure::transport::usb::address(&self.peer.client_id)
+        plain_rs::infrastructure::transport::connector::virtual_address(&self.client_id)
             .expect("validated USB identity")
     }
 
@@ -52,7 +54,7 @@ impl Network {
     }
 
     pub async fn announce(&self) -> io::Result<()> {
-        let mut stream = self.peer.route.open().await?;
+        let mut stream = self.route.open().await?;
         stream.write_u8(0).await?;
         self.exchange(&mut stream, true).await
     }
@@ -79,11 +81,11 @@ impl Network {
         let mut data = vec![0; len];
         stream.read_exact(&mut data).await?;
         let reply: DiscoverReply = serde_json::from_slice(&data).map_err(io::Error::other)?;
-        if reply.id != self.peer.client_id || reply.port == 0 {
+        if reply.id != self.client_id || reply.port == 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let address = self.remote();
-        let route = self.peer.route.clone();
+        let route = self.route.clone();
         let registration = network::register(SocketAddr::new(address, reply.port), move || {
             let route = route.clone();
             Box::pin(async move { Ok(Box::new(route.open().await?) as network::Connection) })

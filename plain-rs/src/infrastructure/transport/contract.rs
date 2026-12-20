@@ -8,8 +8,6 @@
 use super::graphql_request::SignedEnvelope;
 use plain_libs::serde_json::{self, Value, json};
 
-use plain_libs::utils::http_url::build_url;
-
 use crate::infrastructure::db::DPeer;
 
 pub(crate) const CHAT_DELIVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -107,15 +105,7 @@ impl<T: PeerTransport> PeerTransport for std::sync::Arc<T> {
 /// Build all candidate URLs for a peer's /peer_graphql endpoint,
 /// ordered with the most-recently-seen IP first.
 pub fn peer_graphql_urls(peer: &DPeer) -> Vec<String> {
-    let Some(port) = peer.port.filter(|port| *port > 0) else {
-        return Vec::new();
-    };
-    peer.ip
-        .split(',')
-        .map(str::trim)
-        .filter(|ip| !ip.is_empty())
-        .map(|ip| build_url("https", ip, port, "/peer_graphql"))
-        .collect()
+    super::connector::urls(peer, "https", "/peer_graphql").collect()
 }
 
 async fn deliver_signed<T: PeerTransport + ?Sized>(
