@@ -44,7 +44,7 @@ async fn start(server: &ContentServer) {
 }
 
 #[tokio::test]
-async fn paired_chat_is_bidirectional_without_ip_and_marks_only_authenticated_routes() {
+async fn paired_chat_uses_the_network_connector_in_both_directions_without_saved_ips() {
     let _mdns = TEST_LOCK.lock().await;
     let desktop_dir = plain_libs::temporary::tempdir().unwrap();
     let phone_dir = plain_libs::temporary::tempdir().unwrap();
@@ -71,18 +71,15 @@ async fn paired_chat_is_bidirectional_without_ip_and_marks_only_authenticated_ro
     let mut closed = desktop_link.closed();
     assert_eq!(desktop_link.client_id(), phone_peer.id);
     desktop_link.probe_remote_access().await.unwrap();
-    assert!(
-        desktop_runtime
-            .usb_routes
-            .candidate(&phone_peer, false)
-            .is_none()
-    );
-    assert!(
-        phone_runtime
-            .usb_routes
-            .candidate(&desktop_peer, false)
-            .is_none()
-    );
+    use plain_rs::infrastructure::transport::router::TransportType;
+    for (state, peer) in [(desktop_runtime, &phone_peer), (phone_runtime, &desktop_peer)] {
+        let step = state.transport.begin(peer, &[TransportType::Lan]).unwrap();
+        let ticket = step.ticket.expect("The network connector must work without a saved IP");
+        state.transport.abort(&ticket);
+        let mut other = peer.clone();
+        other.id = "706c6169-4444-8678-9abc-0123456789cd".into();
+        assert!(other.base_url().is_none());
+    }
 
     let content =
         r#"{"type":"MESSAGE","value":{"text":"USB fixture","format":"PLAIN","items":[]}}"#;
@@ -104,36 +101,13 @@ async fn paired_chat_is_bidirectional_without_ip_and_marks_only_authenticated_ro
         received.unwrap()["data"]["createChatItem"]["id"],
         incoming_id
     );
-    assert!(
-        desktop_runtime
-            .usb_routes
-            .candidate(&phone_peer, false)
-            .is_some()
-    );
-    assert!(
-        phone_runtime
-            .usb_routes
-            .candidate(&desktop_peer, false)
-            .is_some()
-    );
-
     stop.send(true).unwrap();
     let _ = timeout(Duration::from_secs(2), closed.wait_for(|closed| *closed))
         .await
         .unwrap();
     phone_server.await.unwrap().unwrap();
-    assert!(
-        desktop_runtime
-            .usb_routes
-            .candidate(&phone_peer, true)
-            .is_none()
-    );
-    assert!(
-        phone_runtime
-            .usb_routes
-            .candidate(&desktop_peer, true)
-            .is_none()
-    );
+    assert!(phone_peer.base_url().is_none());
+    assert!(desktop_peer.base_url().is_none());
     desktop.stop_core().await;
     phone.stop_core().await;
 }
@@ -143,9 +117,7 @@ async fn paired_chat_is_bidirectional_without_ip_and_marks_only_authenticated_ro
 async fn authenticated_usb_upload_round_trips_through_real_file_routes() {
     use crate::http::upload::tests::multipart_fixture;
     use plain_libs::{
-        axum::body::{Body, to_bytes},
-        http::{Request, StatusCode, header},
-        http_body_util::Full,
+        http::{StatusCode, header},
         serde_json::json,
         utils::base64::base64_decode,
     };
@@ -164,7 +136,7 @@ async fn authenticated_usb_upload_round_trips_through_real_file_routes() {
         "706c6169-12ab-8345-9cde-0123456789ab",
         4,
     );
-    let (phone, _) = fixture(phone_dir.path(), "706c6169-34cd-8678-9abc-0123456789cd", 5);
+    let (phone, remote) = fixture(phone_dir.path(), "706c6169-34cd-8678-9abc-0123456789cd", 5);
     start(&desktop).await;
     start(&phone).await;
     let state = phone.runtime_state();
@@ -179,7 +151,7 @@ async fn authenticated_usb_upload_round_trips_through_real_file_routes() {
         phone_link.serve(input, output).await
     });
     let (stop, cancellation) = watch::channel(false);
-    let link = desktop.connect_usb_host(host, cancellation).await.unwrap();
+    let _link = desktop.connect_usb_host(host, cancellation).await.unwrap();
 
     timeout(Duration::from_secs(15), async {
         let data = (0..2 * 1024 * 1024 + 17)
@@ -192,18 +164,19 @@ async fn authenticated_usb_upload_round_trips_through_real_file_routes() {
             &data,
             false,
         );
-        let upload = Request::post("/upload")
-            .header(header::HOST, "plainapp-usb")
+        let client = &desktop.runtime().lan.client;
+        let base = remote.base_url().unwrap();
+        let response = client.post(format!("{base}/upload"))
             .header("c-id", &session.client_id)
             .header(header::CONTENT_TYPE, content_type)
-            .header(header::TRANSFER_ENCODING, "chunked")
-            .body(Full::new(body.into()))
-            .unwrap();
-        let response = link.route.request(upload).await.unwrap();
+            .body(plain_libs::protocols::http_client::Body::wrap_stream(
+                futures_util::stream::once(async move {
+                    Ok::<_, std::io::Error>(plain_libs::axum::body::Bytes::from(body))
+                }),
+            ))
+            .send().await.unwrap();
         assert_eq!(response.status(), StatusCode::CREATED);
-        let _ = to_bytes(Body::new(response.into_body()), 1024)
-            .await
-            .unwrap();
+        assert!(response.bytes().await.unwrap().len() <= 1024);
 
         let path = files.path().join("part.bin");
         assert_eq!(std::fs::read(&path).unwrap(), data);
@@ -213,17 +186,13 @@ async fn authenticated_usb_upload_round_trips_through_real_file_routes() {
             &Resource::reference(path.to_str().unwrap()),
         )
         .unwrap();
-        let url = format!("/fs?id={token}&action=DOWNLOAD");
+        let url = format!("{base}/fs?id={token}&action=DOWNLOAD");
         for range in [None, Some("bytes=65533-196615")] {
-            let mut request = Request::get(&url).header(header::HOST, "plainapp-usb");
+            let mut request = client.get(&url);
             if let Some(range) = range {
                 request = request.header(header::RANGE, range);
             }
-            let response = link
-                .route
-                .request(request.body(Full::default()).unwrap())
-                .await
-                .unwrap();
+            let response = request.send().await.unwrap();
             let expected = if range.is_some() {
                 assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
                 assert_eq!(
@@ -235,12 +204,7 @@ async fn authenticated_usb_upload_round_trips_through_real_file_routes() {
                 assert_eq!(response.status(), StatusCode::OK);
                 &data[..]
             };
-            assert_eq!(
-                to_bytes(Body::new(response.into_body()), data.len())
-                    .await
-                    .unwrap(),
-                expected
-            );
+            assert_eq!(response.bytes().await.unwrap(), expected);
         }
     })
     .await

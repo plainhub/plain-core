@@ -1,7 +1,6 @@
 use crate::features::chat::enums::DeviceType;
 use crate::features::chat::enums::PeerStatus;
 use crate::infrastructure::db::now_iso;
-use plain_libs::utils::http_url::build_url;
 
 /// Matches plain-app `DPeer` entity.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -64,18 +63,7 @@ impl DPeer {
     }
 
     pub fn base_url(&self) -> Option<String> {
-        self.transport_url("https", "")
-    }
-
-    pub(crate) fn transport_url(&self, scheme: &str, path: &str) -> Option<String> {
-        #[cfg(feature = "runtime")]
-        if let Some(endpoint) = crate::infrastructure::transport::usb::address(&self.id)
-            .and_then(plain_libs::protocols::network::registered)
-        {
-            return Some(build_url(scheme, &endpoint.ip().to_string(), endpoint.port(), path));
-        }
-        let port = self.port.filter(|port| *port > 0)?;
-        (!self.ip.is_empty()).then(|| build_url(scheme, &self.ip, port, path))
+        crate::infrastructure::transport::connector::urls(self, "https", "").next()
     }
 
     pub fn peer_graphql_url(&self) -> Option<String> {

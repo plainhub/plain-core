@@ -7,7 +7,7 @@ use self::{
     stream::{Channel, Event},
 };
 pub use self::{
-    routes::{Route, Routes, UsbError},
+    routes::Route,
     stream::UsbStream,
 };
 use std::{collections::HashMap, io};
@@ -20,12 +20,6 @@ const MAX_STREAMS: usize = 32;
 const WINDOW: u32 = 128 * 1024;
 const QUANTUM: u32 = 32 * 1024;
 type Open = oneshot::Sender<io::Result<UsbStream>>;
-
-pub fn address(client_id: &str) -> Option<std::net::IpAddr> {
-    let mut bytes = *crate::features::client_identity::parse(client_id)?.as_bytes();
-    bytes[0] = 0xfd;
-    Some(std::net::Ipv6Addr::from(bytes).into())
-}
 
 pub async fn handshake(
     reader: &mut (impl AsyncRead + Unpin),

@@ -1,6 +1,6 @@
 mod network;
 use crate::{
-    http::{ConnectionScheme, graphql::UsbIdentity},
+    http::ConnectionScheme,
     server::ServerState,
 };
 use network::Network;
@@ -66,12 +66,9 @@ impl Accessory {
                 let mut peer_id = usb::handshake(&mut reader, &mut writer, &local, false).await?;
                 loop {
                     let (link, route, streams) = Link::new(&local, &peer_id);
-                    let registered = self.state.usb_routes.register(&peer_id, route.clone());
-                    let identity = UsbIdentity { client_id: peer_id, route };
-                    let network = Network::new(&self.state, identity.clone()).await;
-                    let router = router(self.state.clone(), identity, public.clone());
+                    let network = Network::new(&self.state, &peer_id, route).await;
+                    let router = router(self.state.clone(), public.clone());
                     let next = drive(link, &mut reader, &mut writer, streams, router, network, true).await?;
-                    drop(registered);
                     let Some(next) = next else { return Ok(()) };
                     usb::acknowledge(&mut writer, &local, &next).await?;
                     peer_id = next;
@@ -95,17 +92,12 @@ impl Accessory {
             }
         };
         let (link, route, streams) = Link::new(&local_id, &client_id);
-        let registered = self.state.usb_routes.register(&client_id, route.clone());
         let (closed_tx, closed) = watch::channel(false);
-        let identity = UsbIdentity {
-            client_id: client_id.clone(),
-            route: route.clone(),
-        };
         let mut public = public_stop(&self.state).await;
-        let network = Network::new(&self.state, identity.clone()).await;
+        let network = Network::new(&self.state, &client_id, route.clone()).await;
         let host_network = network.clone();
         let router = match &public {
-            Some(stop) => router(self.state, identity, stop.clone()),
+            Some(stop) => router(self.state, stop.clone()),
             None => Router::new().fallback(|| async { StatusCode::SERVICE_UNAVAILABLE }),
         };
         let task = tokio::spawn(async move {
@@ -123,7 +115,7 @@ impl Accessory {
             if let Err(error) = result {
                 log::debug!("USB transport closed: {error}");
             }
-            drop(registered);
+
             closed_tx.send_replace(true);
         });
         let peer = UsbPeer {
@@ -159,11 +151,15 @@ impl UsbPeer {
                 .header(header::HOST, HOST)
                 .header(header::CONNECTION, "close")
                 .header("c-id", &self.local_id)
-                .body(Full::default())
+                .body(Full::<plain_libs::axum::body::Bytes>::default())
                 .map_err(|_| "usb_invalid_request")?;
-            let result = self
-                .route
-                .request(request)
+            let stream = self.route.open().await.map_err(|_| "usb_transfer_failed")?;
+            let (mut client, io) = plain_libs::hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                .await
+                .map_err(|_| "usb_transfer_failed")?;
+            tokio::spawn(io);
+            let result = client
+                .send_request(request)
                 .await
                 .map_err(|_| "usb_transfer_failed")?;
             match result.status() {
@@ -199,8 +195,8 @@ async fn public_stop(state: &ServerState) -> Option<watch::Receiver<bool>> {
     Some(state.public_server.lock().await.as_ref()?.stop.subscribe())
 }
 
-fn router(state: ServerState, peer: UsbIdentity, stop: watch::Receiver<bool>) -> Router {
-    public_usb_router(crate::http::router::build_router(state, stop)).layer(Extension(peer))
+fn router(state: ServerState, stop: watch::Receiver<bool>) -> Router {
+    public_usb_router(crate::http::router::build_router(state, stop))
 }
 
 fn public_usb_router(router: Router) -> Router {

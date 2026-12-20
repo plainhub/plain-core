@@ -192,7 +192,10 @@ impl Outgoing {
             .get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)?
             .filter(|id| !id.is_empty())
             .ok_or_else(|| plain_libs::anyhow::anyhow!("Missing identity"))?;
-        let url = peer.transport_url("wss", &format!("/status?cid={actor}"))
+        let url = crate::infrastructure::transport::connector::urls(
+            peer, "wss", &format!("/status?cid={actor}"),
+        )
+            .next()
             .ok_or_else(|| plain_libs::anyhow::anyhow!("No peer address"))?;
         let mut socket = tokio::time::timeout(
             Duration::from_secs(10),
