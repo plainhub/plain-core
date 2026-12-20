@@ -34,7 +34,7 @@ use plain_libs::tokio_tungstenite::tungstenite::{
 
 async fn resource_handshake(
     socket: &mut plain_libs::tokio_tungstenite::WebSocketStream<
-        plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        plain_libs::tokio_tungstenite::ClientStream,
     >,
     key: &[u8],
     client: &str,

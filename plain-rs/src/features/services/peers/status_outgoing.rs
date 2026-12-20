@@ -185,11 +185,6 @@ impl Outgoing {
         }
     }
     async fn attempt(&self, state: &CoreRuntime, peer: &DPeer, epoch: u64) -> Result<()> {
-        ensure!(!peer.ip.is_empty(), "No peer address");
-        let port = peer
-            .port
-            .filter(|port| *port > 0)
-            .ok_or_else(|| plain_libs::anyhow::anyhow!("No peer address"))?;
         let permit = self.setup.clone().acquire_owned().await?;
         ensure!(self.current(epoch), "Status runtime stopped");
         let actor = state
@@ -197,13 +192,8 @@ impl Outgoing {
             .get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)?
             .filter(|id| !id.is_empty())
             .ok_or_else(|| plain_libs::anyhow::anyhow!("Missing identity"))?;
-        let selected_ip = peer.ip.clone();
-        let url = plain_libs::utils::build_url::build_url(
-            "wss",
-            &selected_ip,
-            port,
-            &format!("/status?cid={actor}"),
-        );
+        let url = peer.transport_url("wss", &format!("/status?cid={actor}"))
+            .ok_or_else(|| plain_libs::anyhow::anyhow!("No peer address"))?;
         let mut socket = tokio::time::timeout(
             Duration::from_secs(10),
             crate::features::services::peers::status_socket::connect(&url),
@@ -281,10 +271,7 @@ impl Outgoing {
     }
 }
 fn fingerprint(peer: &DPeer) -> String {
-    format!(
-        "{}:{}:{}:{:?}",
-        peer.key, peer.public_key, peer.ip, peer.port
-    )
+    format!("{}:{}:{:?}", peer.key, peer.public_key, peer.base_url())
 }
 pub async fn ensure_aware(state: &CoreRuntime) -> Result<()> {
     state.aware.ensure(state).await

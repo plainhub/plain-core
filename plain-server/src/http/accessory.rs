@@ -1,7 +1,9 @@
+mod network;
 use crate::{
     http::{ConnectionScheme, graphql::UsbIdentity},
     server::ServerState,
 };
+use network::Network;
 use plain_libs::{
     axum::{
         Extension, Router,
@@ -18,7 +20,9 @@ use plain_rs::{
     features::services::peers::peer_lan::{incoming_chunks, limited_chunks},
     infrastructure::transport::usb::{self, Link, Route},
 };
+use std::sync::Arc;
 use std::{io, net::SocketAddr, time::Duration};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::{
     io::{AsyncRead, AsyncWrite, split},
     sync::watch,
@@ -63,8 +67,10 @@ impl Accessory {
                 loop {
                     let (link, route, streams) = Link::new(&local, &peer_id);
                     let registered = self.state.usb_routes.register(&peer_id, route.clone());
-                    let router = router(self.state.clone(), UsbIdentity { client_id: peer_id, route }, public.clone());
-                    let next = drive(link, &mut reader, &mut writer, streams, router, true).await?;
+                    let identity = UsbIdentity { client_id: peer_id, route };
+                    let network = Network::new(&self.state, identity.clone()).await;
+                    let router = router(self.state.clone(), identity, public.clone());
+                    let next = drive(link, &mut reader, &mut writer, streams, router, network, true).await?;
                     drop(registered);
                     let Some(next) = next else { return Ok(()) };
                     usb::acknowledge(&mut writer, &local, &next).await?;
@@ -96,6 +102,8 @@ impl Accessory {
             route: route.clone(),
         };
         let mut public = public_stop(&self.state).await;
+        let network = Network::new(&self.state, identity.clone()).await;
+        let host_network = network.clone();
         let router = match &public {
             Some(stop) => router(self.state, identity, stop.clone()),
             None => Router::new().fallback(|| async { StatusCode::SERVICE_UNAVAILABLE }),
@@ -110,7 +118,7 @@ impl Accessory {
                         None => std::future::pending().await,
                     }
                 } => Ok(()),
-                result = drive(link, reader, writer, streams, router, false) => result.map(|_| ()),
+                result = drive(link, reader, writer, streams, router, network, false) => result.map(|_| ()),
             };
             if let Err(error) = result {
                 log::debug!("USB transport closed: {error}");
@@ -118,13 +126,17 @@ impl Accessory {
             drop(registered);
             closed_tx.send_replace(true);
         });
-        Ok(UsbPeer {
+        let peer = UsbPeer {
             client_id,
             local_id,
             route,
             closed,
             task,
-        })
+        };
+        if let Some(network) = host_network {
+            timeout(SESSION_TIMEOUT, network.announce()).await??;
+        }
+        Ok(peer)
     }
 }
 
@@ -192,10 +204,7 @@ fn router(state: ServerState, peer: UsbIdentity, stop: watch::Receiver<bool>) ->
 }
 
 fn public_usb_router(router: Router) -> Router {
-    router
-        .layer(from_fn(origin_form))
-        .layer(Extension(ConnectInfo(SocketAddr::from(([0, 0, 0, 0], 0)))))
-        .layer(Extension(ConnectionScheme("http")))
+    router.layer(from_fn(origin_form))
 }
 
 async fn origin_form(mut request: Request, next: Next) -> Response {
@@ -224,26 +233,81 @@ async fn origin_form(mut request: Request, next: Next) -> Response {
     response
 }
 
+async fn serve_stream(
+    stream: usb::UsbStream,
+    router: Router,
+    network: Option<Arc<Network>>,
+    peripheral: bool,
+) -> io::Result<()> {
+    let mut stream = BufReader::new(stream);
+    let first = timeout(SESSION_TIMEOUT, stream.fill_buf())
+        .await??
+        .first()
+        .copied();
+    if let Some(network) = network {
+        if first == Some(0) && peripheral {
+            stream.read_u8().await?;
+            return timeout(SESSION_TIMEOUT, network.exchange(&mut stream, false)).await?;
+        }
+        if first == Some(0x16) {
+            let address = SocketAddr::new(network.remote(), 0);
+            let tls =
+                plain_libs::protocols::https::accept_stream(network.tls.clone(), stream).await?;
+            let router = router
+                .layer(Extension(ConnectInfo(address)))
+                .layer(Extension(ConnectionScheme("https")));
+            return serve_http(tls, router).await;
+        }
+    }
+    let router = router
+        .layer(Extension(ConnectInfo(SocketAddr::from(([0, 0, 0, 0], 0)))))
+        .layer(Extension(ConnectionScheme("http")));
+    serve_http(stream, router).await
+}
+
+async fn serve_http(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    router: Router,
+) -> io::Result<()> {
+    http1::Builder::new()
+        .half_close(true)
+        .max_buf_size(64 * 1024)
+        .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router))
+        .with_upgrades()
+        .await
+        .map_err(io::Error::other)
+}
+
 async fn drive(
     link: Link,
     reader: impl AsyncRead + Unpin,
     writer: impl AsyncWrite + Unpin,
     mut streams: tokio::sync::mpsc::Receiver<usb::UsbStream>,
     router: Router,
+    network: Option<Arc<Network>>,
     peripheral: bool,
 ) -> io::Result<Option<String>> {
     let server = async {
-        while let Some(stream) = streams.recv().await {
-            let router = router.clone();
-            tokio::spawn(async move {
-                let mut closed = stream.closed();
-                let mut builder = http1::Builder::new();
-                builder.half_close(true).max_buf_size(64 * 1024);
-                tokio::select! {
-                    _ = closed.changed() => {}
-                    _ = builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(router)).with_upgrades() => {}
+        let mut tasks = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                Some(stream) = streams.recv() => {
+                    let router = router.clone();
+                    let network = network.clone();
+                    tasks.spawn(async move {
+                        let mut closed = stream.closed();
+                        tokio::select! {
+                            _ = closed.changed() => Ok(()),
+                            result = serve_stream(stream, router, network, peripheral) => result,
+                        }
+                    });
                 }
-            });
+                Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+                    if let Err(error) = result.map_err(io::Error::other).and_then(|r| r) {
+                        log::debug!("USB stream closed: {error}");
+                    }
+                }
+            }
         }
     };
     tokio::select! {

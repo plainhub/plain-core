@@ -107,7 +107,7 @@ async fn scanning_with_300_http_requests_and_page_changes_preserves_the_encrypte
 }
 
 type TestSocket = plain_libs::tokio_tungstenite::WebSocketStream<
-    plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    plain_libs::tokio_tungstenite::ClientStream,
 >;
 
 async fn heartbeat(socket: &mut TestSocket, cipher: &mut graphql::Stream, key: &[u8]) {

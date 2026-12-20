@@ -1513,3 +1513,73 @@ async fn idle_peer_subscription_serializes_concurrent_commands_over_tls() {
     local.stop_core().await;
     remote.stop_core().await;
 }
+
+#[tokio::test]
+async fn managed_data_switches_cached_lan_route_to_usb_and_back() {
+    let _mdns = plain_rs::features::services::discovery::mdns_runtime::TEST_LOCK.lock().await;
+    let root = plain_libs::temporary::tempdir().unwrap();
+    let a = start(&root.path().join("a"), "706c6169-874b-82ac-a831-2bb118a44eac");
+    let b = start(&root.path().join("b"), "706c6169-61dc-86b4-85da-510f4313b154");
+    for server in [&a, &b] {
+        let (cert, key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
+        server.start_public(0, 0, cert, key).await.unwrap();
+        server.runtime().management.shutdown().await;
+    }
+    let state = a.runtime();
+    let id = b.runtime().native_client_id().unwrap();
+    let port = b.http_ports().await.unwrap().1;
+    let mut peer = DPeer::new(&id, "Fixture", "127.0.0.1", Some(port), DeviceType::Phone);
+    peer.status = PeerStatus::Paired;
+    peer.public_key = plain_libs::utils::base64::base64_encode(&[7; 32]);
+    peer.token = login(&b.runtime_state(), &state.native_client_id().unwrap()).token;
+    peers::save(&state.db, &[peer], SaveMode::Insert).unwrap();
+    let route = || state.managed_resources.route(state, &id);
+    assert_eq!(route().await.unwrap().base.host_str(), Some("127.0.0.1"));
+    let (host, phone) = tokio::io::duplex(4096);
+    let accessory = b.usb_accessory();
+    let service = tokio::spawn(async move {
+        let (read, write) = tokio::io::split(phone);
+        accessory.serve(read, write).await
+    });
+    let (stop, cancel) = tokio::sync::watch::channel(false);
+    let link = a.connect_usb_host(host, cancel).await.unwrap();
+    let selected = route().await.unwrap();
+    assert_eq!(selected.base.host_str(), Some("[fd6c:6169:61dc:86b4:85da:510f:4313:b154]"));
+    let result = a.native_graphql().unwrap().execute_peer_scoped(
+        &id, plain_graphql::Request::new("{ app { clientId } }"), Default::default(), Duration::from_secs(5),
+    ).await.unwrap();
+    assert_eq!(plain_libs::serde_json::to_value(result).unwrap()["data"]["app"]["clientId"], id);
+    assert_eq!(peers::get(&state.db, &id).unwrap().unwrap().ip, "127.0.0.1");
+    let file = root.path().join("sample.bin");
+    let data: Vec<u8> = (0..300_000).map(|index| (index % 251) as u8).collect();
+    std::fs::write(&file, &data).unwrap();
+    let resource = crate::managed_peers::resource::PeerResource::open(
+        a.runtime_state(), &id, file.to_str().unwrap(), None,
+    ).await.unwrap();
+    assert_eq!(resource.read_range(1024, 262144).await.unwrap(), &data[1024..263168]);
+    let scope = Scope::Session(selected.client_id.clone());
+    let ticket = resource_link::encrypt(
+        &scope,
+        ResourcePurpose::Fs,
+        &plain_rs::features::sessions::token_key(&a.native_url_token().unwrap()).unwrap(),
+        &plain_libs::serde_json::to_vec(&json!({"peerId": id})).unwrap(),
+    ).unwrap();
+    let file_id = resource_link::seal(
+        &scope, &selected.url_key, &Resource::reference(file.to_str().unwrap()),
+    ).unwrap();
+    let http = http_client::builder().no_proxy().build().unwrap();
+    let port = a.http_ports().await.unwrap().0;
+    let response = http.get(format!("http://127.0.0.1:{port}/proxy/{ticket}/fs?id={file_id}&action=PREVIEW"))
+        .header(header::ORIGIN, "tauri://localhost")
+        .header(header::RANGE, "bytes=1024-263167")
+        .send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(&response.bytes().await.unwrap()[..], &data[1024..263168]);
+    let mut closed = link.closed();
+    stop.send_replace(true);
+    closed.wait_for(|done| *done).await.unwrap();
+    service.await.unwrap().unwrap();
+    assert_eq!(route().await.unwrap().base.host_str(), Some("127.0.0.1"));
+    a.stop_core().await;
+    b.stop_core().await;
+}

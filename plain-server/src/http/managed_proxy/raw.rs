@@ -220,8 +220,9 @@ pub(super) async fn native_socket(state: ServerState, target: &str, request: Req
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct NativeTarget {
-    base: String,
+enum NativeTarget {
+    Base(String),
+    PeerId(String),
 }
 
 pub(super) async fn native(state: ServerState, ticket: &str, request: Request) -> Response {
@@ -238,21 +239,30 @@ pub(super) async fn native(state: ServerState, ticket: &str, request: Request) -
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let Ok(plain) =
-        resource_link::decrypt(&Scope::Session(owner), ResourcePurpose::Fs, &key, payload)
+        resource_link::decrypt(&Scope::Session(owner.clone()), ResourcePurpose::Fs, &key, payload)
     else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let Ok(target) = plain_libs::serde_json::from_slice::<NativeTarget>(&plain) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let Ok(base) = http_client::Url::parse(&target.base) else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let base = match target {
+        NativeTarget::PeerId(id) => match native_peer(&state, &owner, &id) {
+            Ok(base) => base,
+            Err(status) => return status.into_response(),
+        },
+        NativeTarget::Base(origin) => {
+            let Ok(base) = http_client::Url::parse(&origin) else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            if !matches!(base.scheme(), "http" | "https")
+                || base.origin().ascii_serialization() != origin
+            {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            base
+        }
     };
-    if !matches!(base.scheme(), "http" | "https")
-        || base.origin().ascii_serialization() != target.base
-    {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
     native_relay(state, base, request, false).await
 }
 

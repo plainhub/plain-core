@@ -251,3 +251,85 @@ async fn authenticated_usb_upload_round_trips_through_real_file_routes() {
     desktop.stop_core().await;
     phone.stop_core().await;
 }
+
+#[tokio::test]
+async fn usb_network_serves_both_https_directions_and_expires_on_disconnect() {
+    let _mdns = TEST_LOCK.lock().await;
+    let a = plain_libs::temporary::tempdir().unwrap();
+    let b = plain_libs::temporary::tempdir().unwrap();
+    let (desktop, local) = fixture(a.path(), "706c6169-12ab-8345-9cde-0123456789ab", 4);
+    let (phone, remote) = fixture(b.path(), "706c6169-34cd-8678-9abc-0123456789cd", 5);
+    start(&desktop).await;
+    start(&phone).await;
+    let (host, accessory) = duplex(4096);
+    let peripheral = phone.usb_accessory();
+    let service = tokio::spawn(async move {
+        let (read, write) = split(accessory);
+        peripheral.serve(read, write).await
+    });
+    let (stop, cancellation) = watch::channel(false);
+    let link = desktop.connect_usb_host(host, cancellation).await.unwrap();
+    link.probe_remote_access().await.unwrap();
+    let client = plain_libs::protocols::http_client::builder()
+        .no_proxy().danger_accept_invalid_certs(true).timeout(Duration::from_secs(3)).build().unwrap();
+    let mut urls = Vec::new();
+    for (server, id) in [(&desktop, &remote.id), (&phone, &local.id)] {
+        let snapshot = server.runtime().nearby_devices.snapshot();
+        let device = snapshot.devices.iter().find(|device| device.id == *id)
+            .expect("USB endpoint must be discoverable without a network advertisement");
+        let address = plain_rs::infrastructure::transport::lan::best(&device.ips, &[]);
+        assert!(address.starts_with("fd"));
+        let url = format!("https://[{address}]:{}/health", device.port);
+        assert!(client.get(&url).send().await.unwrap().status().is_success());
+        let socket = format!("wss://[{address}]:{}/auth?cid={}", device.port, server.runtime().native_client_id().unwrap());
+        let ws = plain_rs::features::services::peers::status_socket::connect(&socket).await.unwrap();
+        drop(ws);
+        let candidates = vec!["192.0.2.1".to_string(), address.clone()];
+        assert_eq!(plain_rs::infrastructure::transport::lan::best_host(&candidates, &[]), address);
+        urls.push((url, candidates));
+    }
+    use plain_rs::features::services::discovery::{pairing_attempts, pairing_confirmation};
+    let mut incoming = phone.runtime().events.subscribe();
+    let mut outgoing = desktop.runtime().events.subscribe();
+    pairing_attempts::start(desktop.runtime(), remote.id.clone(), pairing_attempts::Mode::Chat, None, None).await.unwrap();
+    timeout(Duration::from_secs(10), async {
+        let request = loop {
+            let event = incoming.recv().await.unwrap();
+            if event.event_type == "PAIRING_REQUESTED" {
+                break plain_libs::serde_json::from_str::<plain_libs::serde_json::Value>(&event.payload).unwrap();
+            }
+        };
+        assert_eq!(request["fromId"], local.id);
+        assert!(request["fromIp"].as_str().unwrap().starts_with("fd"));
+        assert!(peers::get(&phone.runtime().db, &local.id).unwrap().is_none());
+        loop {
+            let event = outgoing.recv().await.unwrap();
+            assert_ne!(event.event_type, "PAIRING_FAILED", "{}", event.payload);
+            if event.event_type == "PAIRING_STARTED" {
+                let started = plain_libs::serde_json::from_str::<plain_libs::serde_json::Value>(&event.payload).unwrap();
+                assert!(started["verificationCode"].is_string());
+                assert_eq!(request["verificationCode"], started["verificationCode"]);
+                break;
+            }
+        }
+        pairing_confirmation::respond(phone.runtime(), &local.id, true, true).await.unwrap();
+        loop {
+            let event = outgoing.recv().await.unwrap();
+            assert_ne!(event.event_type, "PAIRING_FAILED", "{}", event.payload);
+            if event.event_type == "PAIRING_COMPLETED" { break; }
+        }
+    }).await.unwrap();
+    assert!(peers::get(&desktop.runtime().db, &remote.id).unwrap().unwrap().is_paired());
+    assert!(peers::get(&phone.runtime().db, &local.id).unwrap().unwrap().is_paired());
+    let mut closed = link.closed();
+    stop.send_replace(true);
+    timeout(Duration::from_secs(3), closed.wait_for(|done| *done)).await.unwrap().unwrap();
+    service.await.unwrap().unwrap();
+    for (url, candidates) in urls {
+        assert_eq!(plain_rs::infrastructure::transport::lan::best_host(&candidates, &[]), candidates[0]);
+        assert_eq!(plain_rs::infrastructure::transport::lan::best_host(&candidates[1..], &[]), "");
+        assert!(client.get(url).send().await.is_err());
+    }
+    desktop.stop_core().await;
+    phone.stop_core().await;
+}

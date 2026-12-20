@@ -43,7 +43,7 @@ async fn public_status_auth_scoped_connections_key_rotation_and_stop_use_rust_wi
     }
     async fn wire(
         socket: &mut plain_libs::tokio_tungstenite::WebSocketStream<
-            plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            plain_libs::tokio_tungstenite::ClientStream,
         >,
         key: &[u8],
         kp: &[u8],
@@ -66,7 +66,7 @@ async fn public_status_auth_scoped_connections_key_rotation_and_stop_use_rust_wi
     }
     async fn confirmed(
         socket: &mut plain_libs::tokio_tungstenite::WebSocketStream<
-            plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            plain_libs::tokio_tungstenite::ClientStream,
         >,
         stream: &mut crypto::Stream,
         key: &[u8],

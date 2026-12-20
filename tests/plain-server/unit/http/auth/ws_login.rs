@@ -62,7 +62,7 @@ fn login_attempts_are_rate_limited_per_key() {
 
 #[cfg(feature = "http_transport")]
 type LoginSocket = plain_libs::tokio_tungstenite::WebSocketStream<
-    plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    plain_libs::tokio_tungstenite::ClientStream,
 >;
 
 #[cfg(feature = "http_transport")]

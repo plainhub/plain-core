@@ -5,7 +5,7 @@ use plain_libs::serde_json::{Value, json};
 use plain_libs::tokio_tungstenite::tungstenite::Message;
 
 type Socket =
-    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+    plain_libs::tokio_tungstenite::WebSocketStream<plain_libs::tokio_tungstenite::ClientStream>;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()

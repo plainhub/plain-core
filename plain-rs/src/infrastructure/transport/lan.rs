@@ -50,15 +50,23 @@ pub fn best_host(hosts: &[String], local: &[Interface]) -> String {
     }
     hosts
         .iter()
-        .find(|host| valid_host(host))
+        .find(|host| host.parse::<IpAddr>().is_err() && valid_host(host))
         .cloned()
         .unwrap_or_default()
 }
 pub fn best(ips: &[String], local: &[Interface]) -> String {
-    let valid: Vec<_> = ips
-        .iter()
-        .filter_map(|ip| ip.parse::<IpAddr>().ok().map(|parsed| (ip, parsed)))
-        .collect();
+    let mut valid = Vec::new();
+    for ip in ips {
+        let Ok(parsed) = ip.parse::<IpAddr>() else { continue };
+        #[cfg(feature = "runtime")]
+        if plain_libs::protocols::network::reserved(parsed) {
+            if plain_libs::protocols::network::registered(parsed).is_some() {
+                return ip.clone();
+            }
+            continue;
+        }
+        valid.push((ip, parsed));
+    }
     for (ip, parsed) in &valid {
         if let IpAddr::V4(address) = parsed {
             if local.iter().any(|interface| {

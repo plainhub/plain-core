@@ -64,8 +64,12 @@ impl ManagedPeerRoutes {
             .or_default()
             .clone();
         let mut cached = slot.lock().await;
+        let base = http_client::Url::parse(&peer.base_url().ok_or(
+            crate::features::peers::error::PeerConnectionErrorCode::PeerAddressUnavailable,
+        )?)?;
         if let Some(route) = cached.as_ref().filter(|route| {
             route.expires > Instant::now()
+                && route.base == base
                 && route.peer.ip == peer.ip
                 && route.peer.port == peer.port
                 && route.peer.token == peer.token
@@ -73,9 +77,6 @@ impl ManagedPeerRoutes {
         }) {
             return Ok(route.clone());
         }
-        let base = http_client::Url::parse(&peer.base_url().ok_or(
-            crate::features::peers::error::PeerConnectionErrorCode::PeerAddressUnavailable,
-        )?)?;
         let key = decode_key(&peer.token)?;
         let data = management_http::query(
             state,

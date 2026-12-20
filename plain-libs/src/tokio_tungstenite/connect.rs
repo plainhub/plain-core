@@ -1,15 +1,16 @@
 use crate::tokio_tungstenite::{
-    Connector, IntoClientRequest, WebSocketStream, domain, stream::MaybeTlsStream,
+    Connector, IntoClientRequest, WebSocketStream, domain, ClientStream,
 };
 use crate::tungstenite::{
     error::{Error, UrlError},
     handshake::client::{Request, Response},
     protocol::WebSocketConfig,
 };
+use crate::protocols::network;
 use tokio::net::TcpStream;
 pub async fn connect_async<R>(
     request: R,
-) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), Error>
+) -> Result<(WebSocketStream<ClientStream>, Response), Error>
 where
     R: IntoClientRequest + Unpin,
 {
@@ -19,7 +20,7 @@ pub async fn connect_async_with_config<R>(
     request: R,
     config: Option<WebSocketConfig>,
     disable_nagle: bool,
-) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), Error>
+) -> Result<(WebSocketStream<ClientStream>, Response), Error>
 where
     R: IntoClientRequest + Unpin,
 {
@@ -30,7 +31,7 @@ pub async fn connect_async_tls_with_config<R>(
     config: Option<WebSocketConfig>,
     disable_nagle: bool,
     connector: Option<Connector>,
-) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), Error>
+) -> Result<(WebSocketStream<ClientStream>, Response), Error>
 where
     R: IntoClientRequest + Unpin,
 {
@@ -47,7 +48,7 @@ async fn connect(
     config: Option<WebSocketConfig>,
     disable_nagle: bool,
     connector: Option<Connector>,
-) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), Error> {
+) -> Result<(WebSocketStream<ClientStream>, Response), Error> {
     let domain = domain(&request)?;
     let port = request
         .uri()
@@ -58,11 +59,15 @@ async fn connect(
             _ => None,
         })
         .ok_or(Error::Url(UrlError::UnsupportedUrlScheme))?;
-    let addr = format!("{domain}:{port}");
-    let socket = TcpStream::connect(addr).await.map_err(Error::Io)?;
-    if disable_nagle {
-        socket.set_nodelay(true)?;
-    }
+    let socket: network::Connection = if let Some(address) = network::endpoint(&domain, port) {
+        network::open(address).await?
+    } else {
+        let socket = TcpStream::connect((domain.as_str(), port)).await?;
+        if disable_nagle {
+            socket.set_nodelay(true)?;
+        }
+        Box::new(socket)
+    };
     crate::tokio_tungstenite::tls::client_async_tls_with_config(request, socket, config, connector)
         .await
 }
