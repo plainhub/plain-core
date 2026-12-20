@@ -47,3 +47,28 @@ fn decodes_key_and_delta_frames_across_lens_changes() {
         assert_eq!(decoder.decode(delta, false, turns).unwrap(), rgb);
     }
 }
+
+#[test]
+fn camera_uses_sps_video_range_for_dark_pixels() {
+    use crate::h264::decoder::Sps;
+    // Baseline 16x16 SPS RBSP, without VUI, limited, full, then full with
+    // extended aspect ratio and overscan information before the signal type.
+    let cases: &[(&[u8], bool)] = &[
+        (&[0xfb, 0xc8], false),
+        (&[0xfb, 0xd3, 0x40, 0x80], false),
+        (&[0xfb, 0xd3, 0x60, 0x80], true),
+        (&[0xfb, 0xdf, 0xf8, 0, 8, 0, 0x0d, 0xb0, 0x40], true),
+    ];
+    for &(suffix, full) in cases {
+        let rbsp = [&[66, 0, 10][..], suffix].concat();
+        let sps = Sps::parse(&rbsp).unwrap();
+        assert_eq!(sps.full_range, full);
+        let mut frame = YuvFrame::black(4, 2);
+        frame.full_range = sps.full_range;
+        frame.y[..4].copy_from_slice(&[0, 8, 16, 235]);
+        let mut row = [0; 12];
+        avc_rgb_row(&frame, 0, 0, &mut row);
+        let levels = if full { [0, 8, 16, 235] } else { [0, 0, 0, 255] };
+        assert_eq!(row, levels.map(|y| [y; 3]).as_flattened());
+    }
+}

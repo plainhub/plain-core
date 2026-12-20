@@ -7481,6 +7481,7 @@ impl FrameDecoder {
     pub fn into_frame(self, crop_r: usize, crop_b: usize) -> YuvFrame {
         if crop_r == 0 && crop_b == 0 {
             return YuvFrame {
+                full_range: false,
                 width: self.cw,
                 height: self.ch,
                 y: self.rec_y,
@@ -7506,6 +7507,7 @@ impl FrameDecoder {
         }
         let _ = self.cch;
         YuvFrame {
+            full_range: false,
             width: dw,
             height: dh,
             y,

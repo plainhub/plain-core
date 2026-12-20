@@ -962,7 +962,8 @@ impl Decoder {
             }
         }
         self.sc_mmco = mmco_ops;
-        let (frame, pool) = fd.into_frame_recycle(crop_r, crop_b);
+        let (mut frame, pool) = fd.into_frame_recycle(crop_r, crop_b);
+        frame.full_range = sps.full_range;
         self.grid_pool = pool;
         self.reclaim_retired();
         Ok(Some(frame))
