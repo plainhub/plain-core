@@ -193,29 +193,40 @@ async fn range_stream_reuses_a_block_only_after_http_releases_its_last_slice() {
 
     let dir = plain_libs::temporary::tempdir().unwrap();
     let path = dir.path().join("movie.mp4");
-    let data: Vec<_> = (0..1_048_576).map(|n| (n % 251) as u8).collect();
+    const SLOTS: usize = 4;
+    const BLOCK: usize = 256 * 1024;
+    let data: Vec<_> = (0..65536 + (SLOTS * 2 + 1) * BLOCK + 37)
+        .map(|n| (n % 251) as u8)
+        .collect();
     std::fs::write(&path, &data).unwrap();
     let response = Source::Path(path)
         .respond("video/mp4", &HeaderMap::new())
         .await;
     let mut stream = response.into_body().into_data_stream();
-    let first = stream.next().await.unwrap().unwrap();
-    let block = stream.next().await.unwrap().unwrap();
-    let address = block.as_ptr();
-    let held = block.slice(17..);
-    drop(block);
-    let next = stream.next().await.unwrap().unwrap();
-    assert_ne!(next.as_ptr(), address);
-    assert_eq!(&held[..], &data[first.len() + 17..first.len() + next.len()]);
-    assert!(!held.is_unique());
-    drop(held);
-    let reused = stream.next().await.unwrap().unwrap();
-    assert_eq!(reused.as_ptr(), address);
-    let start = first.len() + 2 * next.len();
-    assert_eq!(&reused[..], &data[start..start + reused.len()]);
-    drop(reused);
+    let mut offset = stream.next().await.unwrap().unwrap().len();
+    let mut held = Vec::new();
+    for _ in 0..SLOTS {
+        let block = stream.next().await.unwrap().unwrap();
+        let slice = block.slice(17..);
+        held.push((block.as_ptr(), slice, offset));
+        offset += BLOCK;
+    }
+    let extra = stream.next().await.unwrap().unwrap();
+    assert_eq!(&extra[..], &data[offset..offset + BLOCK]);
+    assert!(extra.is_unique());
+    offset += BLOCK;
+    let first_address = held[0].0;
+    while let Some((address, slice, start)) = held.pop() {
+        assert_eq!(&slice[..], &data[start + 17..start + BLOCK]);
+        assert!(!slice.is_unique());
+        drop(slice);
+        let reused = stream.next().await.unwrap().unwrap();
+        assert_eq!(reused.as_ptr(), address);
+        assert_eq!(&reused[..], &data[offset..offset + BLOCK]);
+        offset += BLOCK;
+    }
     let tail = stream.next().await.unwrap().unwrap();
-    assert_eq!(tail.as_ptr(), address);
-    assert_eq!(&tail[..], &data[start + next.len()..]);
+    assert_eq!(tail.as_ptr(), first_address);
+    assert_eq!(&tail[..], &data[offset..]);
     assert!(stream.next().await.is_none());
 }

@@ -91,25 +91,22 @@ fn range_response(
     if file.seek(SeekFrom::Start(base + start)).is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
+    const FIRST: usize = 64 * 1024;
     const BLOCK: usize = 256 * 1024;
     let stream = futures_util::stream::try_unfold(
-        (file, length, guard, Bytes::new()),
-        move |(mut file, remaining, guard, spare)| async move {
+        (file, length, guard, [const { Bytes::new() }; 4]),
+        move |(mut file, remaining, guard, mut spares)| async move {
             if remaining == 0 {
                 return Ok::<_, std::io::Error>(None);
             }
-            let (file, bytes, spare) = tokio::task::spawn_blocking(move || {
-                let block = if remaining == length {
-                    64 * 1024
-                } else {
-                    BLOCK
-                };
-                let limit = remaining.min(block as u64) as usize;
-                let (mut buffer, mut spare) = match spare.try_into_mut() {
-                    Ok(buffer) => (buffer, Bytes::new()),
-                    Err(shared) => (Default::default(), shared),
-                };
-                buffer.resize(limit, 0);
+            let (file, bytes, spares) = tokio::task::spawn_blocking(move || {
+                let block = if remaining == length { FIRST } else { BLOCK };
+                let mut slot = spares.iter_mut().find(|b| b.is_empty() || b.is_unique());
+                let mut buffer = slot
+                    .as_deref_mut()
+                    .and_then(|b| std::mem::take(b).try_into_mut().ok())
+                    .unwrap_or_default();
+                buffer.resize(remaining.min(block as u64) as usize, 0);
                 let read = file.read(&mut buffer)?;
                 if read == 0 {
                     return Err(std::io::Error::new(
@@ -119,14 +116,17 @@ fn range_response(
                 }
                 buffer.truncate(read);
                 let bytes = buffer.freeze();
-                if spare.is_empty() && read == BLOCK && remaining > read as u64 {
-                    spare = bytes.clone();
+                if read == BLOCK
+                    && remaining > read as u64
+                    && let Some(slot) = slot
+                {
+                    *slot = bytes.clone();
                 }
-                Ok((file, bytes, spare))
+                Ok((file, bytes, spares))
             })
             .await??;
             let remaining = remaining - bytes.len() as u64;
-            Ok(Some((bytes, (file, remaining, guard, spare))))
+            Ok(Some((bytes, (file, remaining, guard, spares))))
         },
     );
     let mut response = Body::from_stream(stream).into_response();
