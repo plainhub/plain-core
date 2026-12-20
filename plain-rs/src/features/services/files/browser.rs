@@ -52,12 +52,16 @@ impl Drop for Output {
 pub struct Runtime {
     cache: PathBuf,
     conversion: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    pub(super) png_attempts: std::sync::atomic::AtomicUsize,
 }
 impl Runtime {
     pub fn new(cache: PathBuf) -> Arc<Self> {
         Arc::new(Self {
             cache,
             conversion: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            png_attempts: Default::default(),
         })
     }
     pub async fn convert(

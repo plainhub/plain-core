@@ -2304,3 +2304,56 @@ async fn prepared_directory_zip_is_owner_only_and_deleted_after_the_last_reader(
     assert_eq!(contents, [0, 255, 1, 0]);
     assert_eq!(call_fs(&state, &download, &[]).await.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+#[ignore]
+async fn benchmark_video_preview_ranges() {
+    use futures_util::StreamExt;
+    use std::{io::Write, time::Instant};
+
+    let (_root, core, state, _) = test_state();
+    let files = plain_libs::temporary::tempdir().unwrap();
+    let path = files.path().join("stream.mp4");
+    let mut file = std::fs::File::create(&path).unwrap();
+    let video = include_bytes!("../../../../plain-rs/testdata/video-h264-high.mp4");
+    file.write_all(video).unwrap();
+    let size = 64 * 1024 * 1024;
+    let padding = size - video.len();
+    file.write_all(&(padding as u32).to_be_bytes()).unwrap();
+    file.write_all(b"free").unwrap();
+    file.write_all(&vec![0x5a; padding - 8]).unwrap();
+    drop(file);
+    let query = format!("id={}&action=PREVIEW", file_id(&state, path.to_str().unwrap()));
+    for run in 0..10 {
+        let start = Instant::now();
+        let mut response = call_fs(&state, &query, &[range_header("bytes=0-")]).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        let mut stream = response.into_body().into_data_stream();
+        let mut chunks = 0;
+        let mut total = 0;
+        let mut first = 0;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.unwrap();
+            if chunks == 0 {
+                first = start.elapsed().as_micros();
+            }
+            total += chunk.len();
+            chunks += 1;
+        }
+        assert_eq!(total, size);
+        let elapsed = start.elapsed();
+        let mut seeks = Vec::new();
+        for i in 1..=100 {
+            let start = (i * 577_777) % (size - 65536);
+            let range = format!("bytes={start}-{}", start + 65535);
+            let now = Instant::now();
+            response = call_fs(&state, &query, &[range_header(&range)]).await;
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(body_bytes(response).await.len(), 65536);
+            seeks.push(now.elapsed().as_micros());
+        }
+        seeks.sort_unstable();
+        println!("preview run={run} blocks={chunks} first_us={first} total_us={} seek_p50_us={} seek_p95_us={}", elapsed.as_micros(), seeks[49], seeks[94]);
+    }
+    core.stop_core().await;
+}

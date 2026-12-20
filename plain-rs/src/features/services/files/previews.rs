@@ -21,6 +21,10 @@ pub async fn convert(
     conversion: Conversion,
     path: &str,
 ) -> plain_libs::anyhow::Result<Option<Temporary>> {
+    #[cfg(test)]
+    if matches!(conversion, Conversion::Png) {
+        state.browser.png_attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let output = Temporary(state.directory.join(format!(
         ".resource_{}",
         plain_libs::utils::uuid::Uuid::new_v4()

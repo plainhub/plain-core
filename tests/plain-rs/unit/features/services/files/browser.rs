@@ -438,3 +438,41 @@ async fn indexed_fragments_and_unrepresentable_fragment_timing_use_the_original(
         assert_eq!(std::fs::read(&source).unwrap(), data);
     }
 }
+
+#[tokio::test]
+async fn video_previews_skip_png_but_still_detect_replaced_files() {
+    use crate::features::services::files::{content, links};
+
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::test_runtime::Core::open(dir.path()).unwrap();
+    let state = core.runtime_state();
+    let input = dir.path().join("original.mp4");
+    let preview = || content::read(
+        &state,
+        links::File {
+            path: input.to_str().unwrap().into(),
+            name: "original.mp4".into(),
+            media_id: String::new(),
+        },
+        content::Options {
+            access_order: 0,
+            action: content::Action::Preview,
+            size: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            starts_view: false,
+        },
+    );
+    std::fs::write(&input, movie(b"avc1", 3000, false)).unwrap();
+    for _ in 0..3 {
+        assert!(matches!(preview().await.unwrap(), content::Content::File { path, .. } if path == input));
+    }
+    assert_eq!(state.browser.png_attempts.load(Ordering::Relaxed), 0);
+
+    std::fs::write(&input, movie(b"avc1", 3000, true)).unwrap();
+    assert!(matches!(preview().await.unwrap(), content::Content::File { path, .. } if path != input));
+
+    std::fs::write(&input, atom(b"ftyp", b"heic")).unwrap();
+    let _ = preview().await.unwrap();
+    assert_eq!(state.browser.png_attempts.load(Ordering::Relaxed), 1);
+    core.stop_core().await;
+}

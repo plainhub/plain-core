@@ -516,6 +516,22 @@ fn management_credentials_require_exact_key_and_certificate_lengths() {
     assert!(decode_pin(&"g".repeat(64)).is_err());
 }
 
+#[cfg(feature = "http_transport")]
+fn test_tls() -> (rustls::ServerConfig, [u8; 32]) {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    let (cert, key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
+    let tls = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from_pem_slice(&cert).unwrap()],
+            PrivateKeyDer::from_pem_slice(&key).unwrap(),
+        )
+        .unwrap();
+    let digest = plain_rs::infrastructure::tls_identity::certificate_sha256(&cert).unwrap();
+    (tls, decode_pin(&digest).unwrap())
+}
+
+#[cfg(feature = "http_transport")]
 #[tokio::test]
 async fn native_request_budgets_outlive_shared_timeouts_and_cancel_without_retry() {
     use plain_libs::axum::{body::Bytes, routing::post};
@@ -525,10 +541,9 @@ async fn native_request_budgets_outlive_shared_timeouts_and_cancel_without_retry
     let dir = plain_libs::temporary::tempdir().unwrap();
     let server = start(dir.path(), "706c6169-0001-8000-8000-000000000001");
     let state = server.runtime_state();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let mut peer = peer("remote");
-    peer.port = Some(address.port());
+    peer.port = Some(listener.local_addr().unwrap().port());
     peers::save(&state.db, &[peer.clone()], SaveMode::Insert).unwrap();
     let key = decode_key(&peer.token).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -565,17 +580,21 @@ async fn native_request_budgets_outlive_shared_timeouts_and_cancel_without_retry
             }
         }),
     );
-    let upstream =
-        tokio::spawn(async move { plain_libs::axum::serve(listener, router).await.unwrap() });
+    let (tls, pin) = test_tls();
+    let (stop, receiver) = tokio::sync::watch::channel(false);
+    let upstream = tokio::spawn(plain_libs::protocols::https::serve(
+        listener, router, tls, receiver, None, None,
+    ));
     let route = Arc::new(PeerRoute {
+        base: http_client::Url::parse(&peer.base_url().unwrap()).unwrap(),
         peer,
-        base: http_client::Url::parse(&format!("http://{address}")).unwrap(),
         client_id: "706c6169-0001-8000-8000-000000000001".into(),
         key,
         url_key: vec![9; 32],
-        pin: [1; 32],
+        pin,
         client: http_client::builder()
             .no_proxy()
+            .pin_certificate(pin)
             .connect_timeout(Duration::from_secs(5))
             .read_timeout(Duration::from_secs(30))
             .build()
@@ -636,8 +655,8 @@ async fn native_request_budgets_outlive_shared_timeouts_and_cancel_without_retry
     assert_eq!(calls.load(Ordering::SeqCst), 4);
     assert!(requests.try_recv().is_err());
     server.stop_core().await;
-    upstream.abort();
-    let _ = upstream.await;
+    stop.send(true).unwrap();
+    upstream.await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -668,7 +687,6 @@ async fn request_timeout_errors_use_the_native_timeout_contract() {
 #[tokio::test]
 async fn stale_bootstrap_unauthorized_cannot_revoke_a_replacement_management_session() {
     use plain_libs::axum::{body::Bytes, http::StatusCode, routing::post};
-    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     use tokio::sync::{mpsc, oneshot, watch};
     let dir = plain_libs::temporary::tempdir().unwrap();
     let local = start(dir.path(), "706c6169-0001-8000-8000-000000000001");
@@ -705,14 +723,7 @@ async fn stale_bootstrap_unauthorized_cannot_revoke_a_replacement_management_ses
             }
         }),
     );
-    let (cert, key) = plain_libs::tls::generate_pem(&["localhost".into()]).unwrap();
-    let tls = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![CertificateDer::from_pem_slice(&cert).unwrap()],
-            PrivateKeyDer::from_pem_slice(&key).unwrap(),
-        )
-        .unwrap();
+    let (tls, _) = test_tls();
     let (stop, receiver) = watch::channel(false);
     let upstream = tokio::spawn(plain_libs::protocols::https::serve(
         listener, router, tls, receiver, None, None,

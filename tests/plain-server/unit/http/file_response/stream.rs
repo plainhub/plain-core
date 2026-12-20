@@ -158,3 +158,75 @@ async fn range_body_transfers_the_read_buffer_directly_and_stops_reading_when_dr
     drop(stream);
     assert_eq!(reads.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn sequential_video_ranges_batch_reads_after_the_first_frame() {
+    use futures_util::StreamExt;
+
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let path = dir.path().join("movie.mp4");
+    let data: Vec<_> = (0..1_048_599).map(|n| (n % 251) as u8).collect();
+    std::fs::write(&path, &data).unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::RANGE, "bytes=13-1048592".parse().unwrap());
+    let response = Source::Path(path).respond("video/mp4", &headers).await;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    let mut stream = response.into_body().into_data_stream();
+    let mut offset = 13;
+    let mut frames = 0;
+    while let Some(frame) = stream.next().await {
+        let bytes = frame.unwrap();
+        if frames == 0 {
+            assert_eq!(bytes.len(), 65536);
+        }
+        assert_eq!(&bytes[..], &data[offset..offset + bytes.len()]);
+        offset += bytes.len();
+        frames += 1;
+    }
+    assert_eq!(offset, 1048593);
+    assert_eq!(frames, 5);
+}
+
+#[tokio::test]
+async fn range_stream_reuses_a_block_only_after_http_releases_its_last_slice() {
+    use futures_util::StreamExt;
+
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let path = dir.path().join("movie.mp4");
+    const SLOTS: usize = 4;
+    const BLOCK: usize = 256 * 1024;
+    let data: Vec<_> = (0..65536 + (SLOTS * 2 + 1) * BLOCK + 37)
+        .map(|n| (n % 251) as u8)
+        .collect();
+    std::fs::write(&path, &data).unwrap();
+    let response = Source::Path(path)
+        .respond("video/mp4", &HeaderMap::new())
+        .await;
+    let mut stream = response.into_body().into_data_stream();
+    let mut offset = stream.next().await.unwrap().unwrap().len();
+    let mut held = Vec::new();
+    for _ in 0..SLOTS {
+        let block = stream.next().await.unwrap().unwrap();
+        let slice = block.slice(17..);
+        held.push((block.as_ptr(), slice, offset));
+        offset += BLOCK;
+    }
+    let extra = stream.next().await.unwrap().unwrap();
+    assert_eq!(&extra[..], &data[offset..offset + BLOCK]);
+    assert!(extra.is_unique());
+    offset += BLOCK;
+    let first_address = held[0].0;
+    while let Some((address, slice, start)) = held.pop() {
+        assert_eq!(&slice[..], &data[start + 17..start + BLOCK]);
+        assert!(!slice.is_unique());
+        drop(slice);
+        let reused = stream.next().await.unwrap().unwrap();
+        assert_eq!(reused.as_ptr(), address);
+        assert_eq!(&reused[..], &data[offset..offset + BLOCK]);
+        offset += BLOCK;
+    }
+    let tail = stream.next().await.unwrap().unwrap();
+    assert_eq!(tail.as_ptr(), first_address);
+    assert_eq!(&tail[..], &data[offset..]);
+    assert!(stream.next().await.is_none());
+}
