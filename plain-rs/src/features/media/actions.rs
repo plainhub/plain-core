@@ -85,8 +85,15 @@ pub fn cleanup(
         .map_err(|e| invalid(&e.to_string()))?;
     db.audio_transaction(|tx, state| {
         update_catalog(tx,kind,action,successful,&ids)?;
+        // Image tag counts include every relation, so unlink on successful trash before returning.
+        if action == Action::Delete || (kind == DataType::Image && action == Action::Trash) {
+            tx.execute(
+                "DELETE FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1)
+                 AND target_key IN (SELECT value FROM json_each(?2))",
+                params![kind, ids],
+            )?;
+        }
         if action==Action::Delete {
-            tx.execute("DELETE FROM tag_relations WHERE EXISTS(SELECT 1 FROM tags WHERE id=tag_relations.tag_id AND type=?1) AND target_key IN (SELECT value FROM json_each(?2))",params![kind,ids])?;
             if kind==DataType::Audio {
                 let paths = successful.iter().map(|item| item.path.clone()).collect::<Vec<_>>();
                 audio_queue::remove_paths_conn(tx,&paths,state,successful.iter().map(|item|item.id.clone()))?;

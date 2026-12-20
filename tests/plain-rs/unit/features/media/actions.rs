@@ -280,3 +280,38 @@ fn stale_receipts_and_catalog_sql_failures_do_not_commit_partial_updates() {
             .is_some()
     );
 }
+
+#[test]
+fn image_trash_removes_only_successful_tag_links_and_restore_does_not_recreate_them() {
+    use crate::features::tags;
+
+    let db = test_db("image_trash_tag_lifetime");
+    let images = tags::create_tag(&db, DataType::Image, "photos").unwrap();
+    let video = tags::create_tag(&db, DataType::Video, "clips").unwrap();
+    tags::add_relations(
+        &db,
+        &[
+            (images.id.clone(), "selected".into()),
+            (images.id.clone(), "neighbor".into()),
+            (video.id.clone(), "selected".into()),
+        ],
+    )
+    .unwrap();
+    let assert_images = |keys: &[&str]| {
+        let tag = tags::tag_by_id(&db, &images.id).unwrap().unwrap();
+        assert_eq!(tag.count as usize, keys.len());
+        assert_eq!(tags::keys_for_tag(&db, &images.id).unwrap(), keys);
+        assert_eq!(tags::keys_for_tag(&db, &video.id).unwrap(), ["selected"]);
+    };
+
+    cleanup(&db, DataType::Image, Action::Trash, &[]).unwrap();
+    assert_images(&["selected", "neighbor"]);
+    let trashed = "/Pictures/.trashed-1800356918-photo.png";
+    let mut receipt = item("selected", "/Pictures/photo.png");
+    receipt.destination_path = trashed.into();
+    cleanup(&db, DataType::Image, Action::Trash, &[receipt]).unwrap();
+    assert_images(&["neighbor"]);
+    let restored = item("selected", trashed);
+    cleanup(&db, DataType::Image, Action::Restore, &[restored]).unwrap();
+    assert_images(&["neighbor"]);
+}
