@@ -132,3 +132,36 @@ async fn rendering_control_does_not_enter_the_transport_handler() {
         500
     );
 }
+
+#[tokio::test]
+async fn queued_play_reports_transitioning_until_the_receiver_decides() {
+    let state = Arc::new(RwLock::new(DlnaRendererState::default()));
+    let (commands, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let soap = async |action: &str, body: &str| {
+        let headers = HashMap::from([(
+            "soapaction".to_owned(),
+            format!("urn:schemas-upnp-org:service:AVTransport:1#{action}"),
+        )]);
+        handle_soap(&state, &headers, body, "192.0.2.1", &commands, &[], &[])
+            .await
+            .body
+    };
+    soap("SetAVTransportURI", "<SetAVTransportURI><CurrentURI>http://192.0.2.1/video.mp4</CurrentURI></SetAVTransportURI>").await;
+    soap("Play", "").await;
+    assert!(state.read().await.pending_play_queued);
+    for _ in 0..3 {
+        assert!(
+            soap("GetTransportInfo", "")
+                .await
+                .contains("<CurrentTransportState>TRANSITIONING</CurrentTransportState>")
+        );
+    }
+    assert!(receiver.try_recv().is_err());
+    assert!(state.read().await.media_uri.is_empty());
+    state.write().await.reset();
+    assert!(
+        soap("GetTransportInfo", "")
+            .await
+            .contains("<CurrentTransportState>NO_MEDIA_PRESENT</CurrentTransportState>")
+    );
+}

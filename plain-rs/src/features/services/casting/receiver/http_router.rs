@@ -179,7 +179,17 @@ async fn handle_soap(
         }
         "GetTransportInfo" => {
             let s = state.read().await;
-            soap_handler::build_transport_info_response(upnp_transport_state(s.playback_state))
+            // A queued Play has not ended while the user is deciding whether to accept it.
+            let pending = s
+                .pending_cast_request
+                .as_ref()
+                .is_some_and(|request| request.sender_ip == sender_ip);
+            let status = if pending && s.pending_play_queued {
+                DlnaPlaybackState::Transitioning
+            } else {
+                s.playback_state
+            };
+            soap_handler::build_transport_info_response(upnp_transport_state(status))
         }
         "GetPositionInfo" => {
             let s = state.read().await;
