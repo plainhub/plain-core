@@ -167,7 +167,6 @@ pub(crate) fn error_codes(mut response: Response) -> Response {
             classify!(plain_rs::features::feeds::error::FeedOperationErrorCode);
             classify!(plain_rs::features::media::audio::error::AudioQueueErrorCode);
             classify!(plain_rs::features::prefs::error::PreferenceErrorCode);
-            classify!(plain_rs::infrastructure::db::key_value_error::KeyValueErrorCode);
             classify!(plain_rs::features::services::notifications::error::NotificationErrorCode);
             classify!(plain_rs::infrastructure::platform::mount_error::MountErrorCode);
             classify!(plain_rs::features::services::disk_format_error::DiskFormatErrorCode);

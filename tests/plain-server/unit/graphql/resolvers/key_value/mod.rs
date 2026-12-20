@@ -46,7 +46,7 @@ async fn key_values_use_kv_and_drafts_are_scoped_to_the_full_target() {
 }
 
 #[tokio::test]
-async fn key_values_report_changes_reject_null_and_enforce_encoded_byte_limit() {
+async fn key_values_report_changes_reject_null_and_preserve_large_drafts() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let core = crate::server::ContentServer::open(directory.path()).unwrap();
     let schema = core.native_graphql().unwrap();
@@ -66,25 +66,23 @@ async fn key_values_report_changes_reject_null_and_enforce_encoded_byte_limit() 
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         assert_eq!(response.data.into_json().unwrap()["setKeyValue"], changed);
     }
-    let boundary = "a".repeat(65534);
-    for (value, accepted) in [(boundary.clone(), true), ("界".repeat(22000), false)] {
-        let response = schema
-            .execute(plain_graphql::Request::new(format!(
-                r#"mutation {{setKeyValue(key:"quick_note_draft",value:{value:?})}}"#
-            )))
-            .await;
-        if accepted {
+    let draft = "界".repeat(22000);
+    for key in ["quick_note_draft", "chat_input_text:peer:local"] {
+        for value in ["a".repeat(65534), "a".repeat(65535), draft.clone()] {
+            let response = schema
+                .execute(plain_graphql::Request::new(format!(
+                    r#"mutation {{setKeyValue(key:{key:?},value:{value:?})}}"#
+                )))
+                .await;
             assert!(response.errors.is_empty(), "{:?}", response.errors);
-        } else {
-            assert_eq!(response.errors[0].message, "INVALID_KEY_VALUE");
+            assert_eq!(response.data.into_json().unwrap()["setKeyValue"], true);
+            let response = schema
+                .execute(plain_graphql::Request::new(format!(r#"{{keyValue(key:{key:?})}}"#)))
+                .await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            assert_eq!(response.data.into_json().unwrap()["keyValue"], value);
         }
     }
-    let response = schema
-        .execute(plain_graphql::Request::new(
-            r#"{keyValue(key:"quick_note_draft")}"#,
-        ))
-        .await;
-    assert_eq!(response.data.into_json().unwrap()["keyValue"], boundary);
     let response = schema
         .execute(plain_graphql::Request::new(
             r#"mutation {setKeyValue(key:"quick_note_draft",value:null)}"#,
@@ -98,7 +96,7 @@ async fn key_values_report_changes_reject_null_and_enforce_encoded_byte_limit() 
             .unwrap()
             .get_json::<String>("quick_note_draft")
             .unwrap(),
-        Some(boundary)
+        Some(draft)
     );
     for name in ["savedValue", "setSavedValue"] {
         let operation = if name == "savedValue" {

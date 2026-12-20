@@ -1,6 +1,6 @@
 extend type Mutation {
 	"""
-	Save JSON application data up to 65,536 encoded bytes; returns whether the stored value changed.
+	Save JSON application data and return whether the stored value changed.
 	"""
 	setKeyValue(key: String!, value: JSON!): Boolean!
 }
