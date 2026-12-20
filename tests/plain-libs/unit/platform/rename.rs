@@ -29,6 +29,7 @@ fn no_replace_renames_and_keeps_existing_destination() {
 }
 
 #[test]
+#[cfg(unix)]
 fn fallback_reserves_the_destination_before_publishing() {
     let src = test_dir().join(format!(".plain-fallback-{}-source", std::process::id()));
     let dst = src.with_extension("target");
@@ -43,6 +44,7 @@ fn fallback_reserves_the_destination_before_publishing() {
 }
 
 #[test]
+#[cfg(unix)]
 fn failed_publication_releases_only_the_reserved_name() {
     for directory in [false, true] {
         let src = test_dir().join(format!(".plain-release-{}-source", std::process::id()));

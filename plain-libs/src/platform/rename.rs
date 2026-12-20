@@ -82,7 +82,7 @@ pub(crate) fn move_file_wide(src: &WidePath, dst: &WidePath, overwrite: bool) ->
         fn MoveFileExW(src: *const u16, dst: *const u16, flags: u32) -> i32;
     }
     // SAFETY: both paths come from wide_path and are NUL-terminated.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), u32::from(overwrite)) } != 0 {
+    if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), u32::from(overwrite)) } != 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
@@ -113,6 +113,6 @@ pub(crate) fn wide_path(path: &Path) -> io::Result<WidePath> {
     Ok(WidePath(encoded))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "../../../tests/plain-libs/unit/platform/rename.rs"]
 mod tests;
