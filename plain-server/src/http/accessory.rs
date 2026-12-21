@@ -87,9 +87,7 @@ impl Accessory {
         let (mut reader, mut writer) = split(io);
         let client_id = tokio::select! {
             _ = stop.wait_for(|stopped| *stopped) => return Err(io::ErrorKind::Interrupted.into()),
-            result = timeout(SESSION_TIMEOUT, usb::handshake(&mut reader, &mut writer, &local_id, true)) => {
-                result.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??
-            }
+            result = usb::handshake(&mut reader, &mut writer, &local_id, true) => result?,
         };
         let (link, route, streams) = Link::new(&local_id, &client_id);
         let (closed_tx, closed) = watch::channel(false);

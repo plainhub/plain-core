@@ -297,3 +297,85 @@ async fn usb_network_serves_both_https_directions_and_expires_on_disconnect() {
     desktop.stop_core().await;
     phone.stop_core().await;
 }
+
+#[tokio::test]
+async fn usb_host_waits_for_late_phone_on_the_same_attachment() {
+    let _mdns = TEST_LOCK.lock().await;
+    let desktop_dir = plain_libs::temporary::tempdir().unwrap();
+    let phone_dir = plain_libs::temporary::tempdir().unwrap();
+    let (desktop, _) = fixture(
+        desktop_dir.path(),
+        "706c6169-12ab-8345-9cde-0123456789ab",
+        4,
+    );
+    let (phone, peer) = fixture(phone_dir.path(), "706c6169-34cd-8678-9abc-0123456789cd", 5);
+    start(&phone).await;
+    let (host, accessory) = duplex(256);
+    let (_stop, cancel) = watch::channel(false);
+    tokio::time::pause();
+    let mut connection = std::pin::pin!(desktop.connect_usb_host(host, cancel));
+    assert!(
+        timeout(Duration::from_secs(13), &mut connection)
+            .await
+            .is_err(),
+        "host released the attached phone before it was ready"
+    );
+    tokio::time::resume();
+    let service = phone.usb_accessory();
+    let task = tokio::spawn(async move {
+        let (read, write) = split(accessory);
+        service.serve(read, write).await
+    });
+    let link = timeout(Duration::from_secs(3), connection)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(link.client_id(), peer.id);
+    link.probe_remote_access().await.unwrap();
+    drop(link);
+    task.await.unwrap().unwrap();
+    desktop.stop_core().await;
+    phone.stop_core().await;
+}
+
+#[tokio::test]
+async fn usb_host_releases_pending_handshake_on_cancel_or_unplug() {
+    let desktop_dir = plain_libs::temporary::tempdir().unwrap();
+    let (desktop, _) = fixture(
+        desktop_dir.path(),
+        "706c6169-12ab-8345-9cde-0123456789ab",
+        4,
+    );
+    for unplug in [false, true] {
+        let (host, mut accessory) = duplex(256);
+        let (stop, cancel) = watch::channel(false);
+        let connection = desktop.connect_usb_host(host, cancel);
+        let interrupt = async {
+            use tokio::io::AsyncReadExt;
+            let mut prefix = [0; 6];
+            accessory.read_exact(&mut prefix).await.unwrap();
+            assert_eq!(&prefix, b"PUSB\x01\x01");
+            if unplug {
+                drop(accessory);
+            } else {
+                stop.send_replace(true);
+                accessory.read_to_end(&mut Vec::new()).await.unwrap();
+            }
+        };
+        let (result, ()) = timeout(Duration::from_secs(3), async {
+            tokio::join!(connection, interrupt)
+        })
+        .await
+        .unwrap();
+        let error = result.err().expect("handshake should stop");
+        assert_eq!(
+            error.kind(),
+            if unplug {
+                std::io::ErrorKind::InvalidData
+            } else {
+                std::io::ErrorKind::Interrupted
+            }
+        );
+    }
+    desktop.stop_core().await;
+}
