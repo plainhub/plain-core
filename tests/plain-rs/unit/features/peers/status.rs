@@ -25,20 +25,15 @@ fn peer_list_snapshot_uses_supplied_rows_without_any_database_access() {
         "Fixture",
         "127.0.0.1",
         Some(8443),
-        crate::features::chat::enums::DeviceType::Phone,
+        DeviceType::Phone,
     );
     peer.key = plain_libs::utils::base64::base64_encode(&[1; 32]);
     peer.public_key = plain_libs::utils::base64::base64_encode(&[2; 32]);
-    peer.status = crate::features::chat::enums::PeerStatus::Paired;
-    crate::infrastructure::db::chat_store::peers::save(
-        &db,
-        &[peer.clone()],
-        crate::infrastructure::db::chat_store::SaveMode::Insert,
-    )
-    .unwrap();
+    peer.status = PeerStatus::Paired;
+    peers::save(&db, &[peer.clone()], SaveMode::Insert).unwrap();
     let connections = Connections::default();
     connections.hint(&db, &peer.id).unwrap();
-    connections.admit(&db, peer.clone()).unwrap();
+    let (first, _) = connections.admit(&db, peer.clone()).unwrap();
     db.with_conn(|_| {
         assert_eq!(
             connections.snapshot_peers(&[peer.clone()])["online"],
@@ -49,4 +44,15 @@ fn peer_list_snapshot_uses_supplied_rows_without_any_database_access() {
         assert_eq!(connections.snapshot_peers(&[rotated])["online"], json!([]));
         assert_eq!(connections.snapshot_peers(&[])["online"], json!([]));
     });
+    let (second, changed) = connections.admit(&db, peer.clone()).unwrap();
+    assert!(!changed);
+    assert_eq!(
+        connections.close(&db, &first),
+        Some((peer.id.clone(), true))
+    );
+    assert_eq!(
+        connections.close(&db, &second),
+        Some((peer.id.clone(), false))
+    );
+    assert_eq!(connections.snapshot_peers(&[peer])["online"], json!([]));
 }

@@ -1,5 +1,4 @@
 use crate::features::services::peers::status_runtime::ConnectionGuard;
-use crate::features::services::peers::status_runtime::emit;
 use crate::infrastructure::db::DPeer;
 use crate::infrastructure::db::chat_store::peers;
 use crate::infrastructure::protocols::websocket as crypto;
@@ -248,22 +247,12 @@ impl Outgoing {
         .await??;
         ensure!(self.current(epoch), "Status runtime stopped");
         crate::features::services::peers::peer_address::current(&state.db, &peer.id, peer)?;
-        let (lease, changed) = state
-            .peer_status
-            .connections
-            .admit(&state.db, peer.clone())?;
-        let _guard = ConnectionGuard {
-            state: state.clone(),
-            lease: lease.clone(),
-        };
+        let guard = ConnectionGuard::admit(state, peer.clone())?;
         drop(permit);
-        if changed {
-            emit(state, &peer.id, true);
-        }
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tokio::select! {
-                _=tick.tick()=>ensure!(state.peer_status.connections.valid(&state.db,&lease) && state.prefs.get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)?.as_deref()==Some(&actor),"Peer changed"),
+                _=tick.tick()=>ensure!(state.peer_status.connections.valid(&state.db,&guard.lease) && state.prefs.get::<String>(crate::features::prefs::pref_keys::CLIENT_ID)?.as_deref()==Some(&actor),"Peer changed"),
                 frame=socket.next()=>match frame {
                     Some(Ok(plain_libs::tokio_tungstenite::tungstenite::Message::Binary(frame))) => ensure!(stream.decode(&frame, &key).is_some(), "Invalid status frame"),
                     Some(Ok(plain_libs::tokio_tungstenite::tungstenite::Message::Ping(_) | plain_libs::tokio_tungstenite::tungstenite::Message::Pong(_))) => {},

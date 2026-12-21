@@ -39,6 +39,20 @@ pub struct ConnectionGuard {
     pub state: CoreRuntime,
     pub lease: String,
 }
+impl ConnectionGuard {
+    pub fn admit(
+        state: &CoreRuntime,
+        peer: crate::infrastructure::db::DPeer,
+    ) -> plain_libs::anyhow::Result<Self> {
+        let id = peer.id.clone();
+        let (lease, changed) = state.peer_status.connections.admit(&state.db, peer)?;
+        let guard = Self { state: state.clone(), lease };
+        if changed {
+            emit(state, &id, true);
+        }
+        Ok(guard)
+    }
+}
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
         if let Some((peer, online)) = self

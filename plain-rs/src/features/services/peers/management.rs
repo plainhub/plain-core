@@ -436,6 +436,20 @@ async fn connection_loop(
                     .encode(&[], &key)
                     .ok_or_else(|| anyhow!("Invalid management confirmation"))?;
                 socket.send(Message::Binary(confirmation.into())).await?;
+                let peer = peers::get(&state.db, &id)?
+                    .filter(|peer| peer.token == identity.token && peer.ip == identity.ip && peer.port == identity.port)
+                    .ok_or_else(|| anyhow!("Management peer changed"))?;
+                let _presence = if peer.is_paired() {
+                    match super::status_runtime::ConnectionGuard::admit(&state, peer) {
+                        Ok(guard) => Some(guard),
+                        Err(error) => {
+                            log::warn!("Could not register management connection: {error}");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
                 let mut local_events = state.events.subscribe();
                 let clipboard_spec = management_wire::operations()
                     .find(|spec| spec.event == "CLIPBOARD_CHANGED")

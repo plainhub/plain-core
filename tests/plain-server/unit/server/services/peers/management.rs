@@ -1,5 +1,3 @@
-use futures_util::SinkExt;
-use futures_util::StreamExt;
 use plain_libs::serde_json::json;
 use plain_rs::features::chat::enums::{DeviceType, PeerStatus};
 use plain_rs::infrastructure::db::DPeer;
@@ -104,11 +102,33 @@ async fn actual_management_socket_authenticates_and_relays_only_decrypted_native
     peers::save(&remote_state.db, &[reverse], SaveMode::Insert).unwrap();
     remote_state
         .prefs
-        .set("clipboard_directions", json!({session.client_id.as_str():"SEND"}))
+        .set(
+            "clipboard_directions",
+            json!({session.client_id.as_str():"SEND"}),
+        )
         .unwrap();
     assert!(
-        plain_rs::features::services::peers::clipboard::can_publish(&remote_state, &session.client_id)
+        plain_rs::features::services::peers::clipboard::can_publish(
+            &remote_state,
+            &session.client_id
+        )
+        .unwrap()
+    );
+    let executor = manager.native_graphql().unwrap();
+    let scope = plain_rs::infrastructure::host::request_scope::NativeRequestScope::default();
+    let handle = executor.open_subscriptions(scope.clone()).unwrap();
+    let updates = executor.subscription_session(handle).unwrap();
+    updates.send(r#"{"type":"subscribe","id":"devices","payload":{"query":"subscription { peersChanged }"}}"#).unwrap();
+    let next = || async {
+        let message = tokio::time::timeout(Duration::from_secs(5), updates.read())
+            .await
             .unwrap()
+            .unwrap();
+        plain_libs::serde_json::from_str::<plain_libs::serde_json::Value>(&message).unwrap()
+    };
+    assert_eq!(
+        next().await["payload"]["extensions"]["subscriptionReady"],
+        true
     );
     peers::save(&state.db, &[peer.clone()], SaveMode::Insert).unwrap();
     tokio::time::timeout(Duration::from_secs(10), ready_rx.recv())
@@ -135,6 +155,32 @@ async fn actual_management_socket_authenticates_and_relays_only_decrypted_native
         relayed["params"],
         json!({"peerIds":[peer.id],"refreshAll":false})
     );
+    assert_eq!(
+        state
+            .peer_status
+            .connections
+            .snapshot_peers(std::slice::from_ref(&peer))["online"],
+        json!([peer.id]),
+        "authenticated management alone must bring a paired device online"
+    );
+    assert_eq!(next().await["payload"]["data"]["peersChanged"], true);
+    let online = || async {
+        let response = executor
+            .execute_scoped(
+                plain_graphql::Request::new("{ peers { online } }"),
+                scope.clone(),
+            )
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        response.data.into_json().unwrap()["peers"][0]["online"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(online().await);
+    state.management.shutdown().await;
+    assert!(!online().await);
+    assert_eq!(next().await["payload"]["data"]["peersChanged"], true);
+    scope.close();
     state.host.disconnect(host_generation);
     manager.stop_core().await;
     responder.abort();
