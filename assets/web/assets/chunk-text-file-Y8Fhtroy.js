@@ -1,0 +1,1 @@
+import{Ac as e,Pc as t,cu as n,ol as r,su as i}from"./chunk-full-app-CPLDI4VC.js";function a(a,o,s=i()){return s?e(t(r()),o,``,{mode:`c`,id:n()}):e(a,o)}export{a as t};

@@ -1,1 +1,0 @@
-import{Ca as e,Ta as t,Va as n,wa as r}from"./chunk-full-app-Bs0AjeVL.js";function i(i){let{items:a,getName:o,openTextFile:s,openBrowserFile:c,viewMedia:l,download:u}=i;function d(d){let f=o(d);r(f)&&s?s(d):e(f)?c(d):n(f)&&i.playAudio?i.playAudio(d):t(f)?l(a.value,d):u(d)}return{openFile:d}}export{i as t};
