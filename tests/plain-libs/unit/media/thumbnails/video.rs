@@ -138,6 +138,7 @@ fn yuv_to_rgb_known_colors() {
     // Limited-range BT.601 anchors (see yuv420_to_rgb). 4×2 frame: left
     // half red, right half white — luma per pixel, chroma per 2×2 block.
     let mut f = YuvFrame {
+        full_range: false,
         width: 4,
         height: 2,
         y: vec![81, 81, 235, 235, 81, 81, 235, 235],
@@ -162,6 +163,7 @@ fn yuv_to_rgb_known_colors() {
     );
     // Black anchor in a separate 2×2 frame.
     let black = YuvFrame {
+        full_range: false,
         width: 2,
         height: 2,
         y: vec![16, 16, 16, 16],

@@ -2,6 +2,7 @@ use std::vec;
 use std::vec::Vec;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YuvFrame {
+    pub full_range: bool,
     pub width: usize,
     pub height: usize,
     pub y: Vec<u8>,
@@ -14,6 +15,7 @@ impl YuvFrame {
         let cw = width / 2;
         let ch = height / 2;
         Self {
+            full_range: false,
             width,
             height,
             y: vec![0; width * height],

@@ -48,6 +48,7 @@ fn parse_scaling_list(r: &mut BitReader, out: &mut [u8], size: usize) -> Result<
 }
 #[derive(Debug, Clone)]
 pub struct Sps {
+    pub full_range: bool,
     pub profile_idc: u8,
     pub level_idc: u8,
     pub seq_parameter_set_id: u32,
@@ -187,7 +188,23 @@ impl Sps {
                 return Err(DecodeError::Unsupported("crop exceeds frame"));
             }
         }
+        // VUI video_signal_type defaults to limited range when absent.
+        let mut full_range = false;
+        if r.read_bit()? {
+            if r.read_bit()? && r.read_bits(8)? == 255 {
+                r.read_bits(16)?;
+                r.read_bits(16)?;
+            }
+            if r.read_bit()? {
+                r.read_bit()?;
+            }
+            if r.read_bit()? {
+                r.read_bits(3)?;
+                full_range = r.read_bit()?;
+            }
+        }
         Ok(Self {
+            full_range,
             profile_idc,
             level_idc,
             seq_parameter_set_id,

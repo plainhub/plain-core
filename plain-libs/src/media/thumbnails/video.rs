@@ -337,11 +337,16 @@ pub(crate) fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8
     let chroma = (y / 2) * frame.chroma_width() + left / 2;
     let u = &frame.u[chroma..];
     let v = &frame.v[chroma..];
+    let (offset, scale, rv, gu, gv, bu) = if frame.full_range {
+        (0, 256, 359, 88, 183, 454)
+    } else {
+        (16, 298, 409, 100, 208, 516)
+    };
     let pixel = |y: u8, u: u8, v: u8| {
-        let c = 298 * (i32::from(y) - 16) + 128;
+        let c = scale * (i32::from(y) - offset) + 128;
         let d = i32::from(u) - 128;
         let e = i32::from(v) - 128;
-        [c + 409 * e, c - 100 * d - 208 * e, c + 516 * d].map(|n| (n >> 8).clamp(0, 255) as u8)
+        [c + rv * e, c - gu * d - gv * e, c + bu * d].map(|n| (n >> 8).clamp(0, 255) as u8)
     };
 
     let odd = left % 2;
