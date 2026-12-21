@@ -216,7 +216,7 @@ impl NativeMediaCatalog {
                     },
                     metadata = self.read_file(data_type, &reference) => metadata?,
                 };
-                session.record_when_running(1,|| self.persist_file_reads(&[metadata], policy.scope.as_ref())).await?;
+                session.record_when_running(1,|| self.persist_file_reads(&[metadata], policy.scope.as_ref(), None)).await?;
 
             }
             Ok(())
@@ -297,11 +297,14 @@ impl NativeMediaCatalog {
     pub async fn refresh_scope(&self, volume_id: &str) -> Result<(), String> {
         self.state.media_scans.cancel(Some(volume_id))?;
         self.state.media_scans.wait_volume(volume_id).await?;
-        self.state
+        let watcher = self.state
             .media_watch
             .lock()
             .map_err(|_| "Media watcher unavailable")?
             .remove(volume_id);
+        if let Some(watcher) = watcher {
+            watcher.stop().await?;
+        }
         self.configure_policy((*self.state.media_scans.policy()?).clone())?;
         self.watch_source_directories()?;
         self.start_volume_scan(Some(volume_id))?;
@@ -403,17 +406,24 @@ impl NativeMediaCatalog {
             if !self.state.media_scans.wait_idle().await? {
                 return Ok(());
             }
-            // A watcher reports only its roots. Ignore roots removed from the current scope.
             let policy = self.state.media_scans.policy()?;
-            use crate::features::files::index_scope::{component_eq, normalized};
-            let roots = event.paths.iter().map(|path| normalized(path)).collect::<Vec<_>>();
-            let sources = policy
-                .scope
-                .iter()
-                .flat_map(|scope| &scope.directories)
-                .filter(|source| roots.iter().any(|root| component_eq(root, source)))
-                .cloned()
-                .collect::<Vec<_>>();
+            let Some(scope) = policy.scope.as_ref() else {
+                return Ok(());
+            };
+            let mut sources = Vec::new();
+            for path in &event.paths {
+                if !scope.contains_entry(path, true) {
+                    continue;
+                }
+                let source = if path.is_dir() {
+                    path.as_path()
+                } else if let Some(parent) = path.parent().filter(|parent| scope.contains_entry(parent, true)) {
+                    parent
+                } else {
+                    path.as_path()
+                };
+                sources.push(source.to_string_lossy().into_owned());
+            }
             if !sources.is_empty() {
                 self.scan_directories(sources, Purpose::Reconcile).await?;
             }
@@ -625,7 +635,7 @@ impl NativeMediaCatalog {
     #[cfg(feature = "runtime-media")]
     async fn scan_directory_session(
         &self,
-        references: Vec<String>,
+        mut references: Vec<String>,
         policy: std::sync::Arc<crate::features::services::files::media_scan_policy::Policy>,
         session: crate::features::services::files::media_scans::Session,
         background: bool,
@@ -639,6 +649,8 @@ impl NativeMediaCatalog {
             services::files::media_scans::CoverageState,
         };
         session.wait_running().await?;
+        references.sort();
+        references.dedup();
         session.sources(&references)?;
         let mut volume_scans =
             volume_scans::VolumeScans::new(policy.scope.as_ref(), &references, background);
@@ -680,6 +692,7 @@ impl NativeMediaCatalog {
             let scan_id = crate::features::record_id::generate();
             let mut skipped_scan_roots = Vec::new();
             let mut media_queue = Vec::new();
+            use crate::features::files::deletes::{scan_candidates, reconcile_scan_batch};
             let mut errors = Vec::new();
             let mut discovery_failed = false;
             for reference in references {
@@ -719,7 +732,9 @@ impl NativeMediaCatalog {
                 if crate::features::media::catalog_paths::scan_excluded_root(&canonical_root).is_some() {
                     volume_scans.discovered_root(&volume_id, &canonical_root);
                     session.source_state(&reference, CoverageState::Excluded, None)?;
-                    completed_roots.push((canonical_root, current_volume, volume_id));
+                    let candidates = scan_candidates(&self.state.db, &volume_id, &canonical_root)
+                        .map_err(|error| error.to_string())?;
+                    completed_roots.push((canonical_root, current_volume, volume_id, candidates.into_iter().collect::<Vec<_>>()));
                 } else {
                     prepared_roots.push((reference, canonical_root, current_volume, volume_id));
                 }
@@ -727,7 +742,16 @@ impl NativeMediaCatalog {
             let directory = tokio::fs::canonicalize(&self.state.directory)
                 .await
                 .map_err(|error| error.to_string())?;
+            prepared_roots.sort_by_key(|(_, root, _, _)| root.components().count());
             for (reference, canonical_root, volume, volume_id) in prepared_roots {
+                if completed_roots.iter().any(|(parent, _, id, _)| {
+                    id == &volume_id && canonical_root.starts_with(parent)
+                }) {
+                    session.source_state(&reference, CoverageState::Completed, None)?;
+                    continue;
+                }
+                let mut candidates = scan_candidates(&self.state.db, &volume_id, &canonical_root)
+                    .map_err(|error| error.to_string())?;
                 let mut root_policy = (*policy).clone();
                 if let Some(scope) = &policy.scope {
                     root_policy.scope = Some(scope.for_volume(&volume_id)?);
@@ -789,7 +813,7 @@ impl NativeMediaCatalog {
                     if paths.len() == SCAN_BATCH_SIZE {
                         session
                             .record_when_running(processed, || {
-                                self.persist_scan_paths(&paths, &scan_id)?;
+                                self.persist_scan_paths(&paths, &scan_id, &mut candidates, &mut media_queue)?;
                                 volume_scans.processed(&processed_paths)
                             })
                             .await?;
@@ -797,14 +821,11 @@ impl NativeMediaCatalog {
                         processed_paths.clear();
                         processed = 0;
                     }
-                    if data_type != DataType::File {
-                        media_queue.push((data_type, actual));
-                    }
                 }
                 if !paths.is_empty() {
                     session
                         .record_when_running(processed, || {
-                            self.persist_scan_paths(&paths, &scan_id)?;
+                            self.persist_scan_paths(&paths, &scan_id, &mut candidates, &mut media_queue)?;
                             volume_scans.processed(&processed_paths)
                         })
                         .await?;
@@ -827,7 +848,7 @@ impl NativeMediaCatalog {
                     }
                 };
                 session.source_state(&reference, CoverageState::Completed, None)?;
-                completed_roots.push((canonical_root, volume, volume_id));
+                completed_roots.push((canonical_root, volume, volume_id, candidates.into_iter().collect()));
             }
             if !discovery_failed {
                 session.discovered(total_files)?;
@@ -850,6 +871,7 @@ impl NativeMediaCatalog {
                                     self.persist_scan_metadata(
                                         &metadata_batch,
                                         policy.scope.as_ref(),
+                                        &scan_id,
                                     )
                                 })
                                 .await?;
@@ -865,11 +887,11 @@ impl NativeMediaCatalog {
             if !metadata_batch.is_empty() {
                 session
                     .record_when_running(0, || {
-                        self.persist_scan_metadata(&metadata_batch, policy.scope.as_ref())
+                        self.persist_scan_metadata(&metadata_batch, policy.scope.as_ref(), &scan_id)
                     })
                     .await?;
             }
-            for (root, volume, volume_id) in completed_roots {
+            for (root, volume, volume_id, candidates) in completed_roots {
                 if !tokio::fs::metadata(&root)
                     .await
                     .map_err(|error| error.to_string())?
@@ -884,34 +906,18 @@ impl NativeMediaCatalog {
                 {
                     return Err("Media source volume changed during reconciliation".into());
                 }
-                let mut after = String::new();
-                loop {
-                    let mut removed = 0;
+                for batch in candidates.chunks(SCAN_BATCH_SIZE) {
                     session
                         .record_when_running(0, || {
-                            let types = crate::features::files::deletes::reconcile_scan_batch(
-                                &self.state.db,
-                                &volume_id,
-                                &root,
-                                &scan_id,
-                                &skipped_scan_roots,
-                                SCAN_BATCH_SIZE as u32,
-                                &after,
-                            )
-                            .map_err(|error| error.to_string())?;
-                            removed = types.len();
-                            if let Some(last) = types.last() {
-                                after = last.id.clone();
-                            }
-                            self.state
-                                .media_scans
-                                .publish_catalog_types(types.iter().map(|item| item.media_type));
+                            let removed = reconcile_scan_batch(
+                                &self.state.db, &volume_id, batch, &skipped_scan_roots,
+                            ).map_err(|error| error.to_string())?;
+                            self.state.media_scans.publish_catalog_types(
+                                removed.iter().map(|item| item.media_type),
+                            );
                             Ok(())
                         })
                         .await?;
-                    if removed < SCAN_BATCH_SIZE {
-                        break;
-                    }
                     tokio::task::yield_now().await;
                 }
                 volume_scans.completed_root(&volume_id, &root);
@@ -999,9 +1005,9 @@ impl NativeMediaCatalog {
         let rows = self
             .state
             .media_scans
-            .record_with_scope(|scope| self.persist_file_reads(files, scope))?;
+            .record_with_scope(|scope| self.persist_file_reads(files, scope, None))?;
         #[cfg(not(feature = "runtime-media"))]
-        let rows = self.persist_file_reads(files, None)?;
+        let rows = self.persist_file_reads(files, None, None)?;
         crate::features::services::files::catalog_events::publish(
             &self.state.events,
             rows.iter().map(|row| row.data_type),
@@ -1014,14 +1020,22 @@ impl NativeMediaCatalog {
         &self,
         paths: &[(String, crate::infrastructure::db::FileKind)],
         scan_id: &str,
+        candidates: &mut std::collections::HashMap<String, String>,
+        media_queue: &mut Vec<(DataType, std::path::PathBuf)>,
     ) -> Result<(), String> {
-        self.state
-            .db
-            .record_scan_paths(paths, scan_id)
-            .map_err(|error| error.to_string())?;
-        self.state
-            .media_scans
-            .publish_catalog_types(paths.iter().map(|(_, kind)| kind.data_type().kind()));
+        let records = self.state.db.record_scan_paths(paths, scan_id).map_err(|error| error.to_string())?;
+        let mut changed_types = Vec::new();
+        for ((path, kind), (id, changed)) in paths.iter().zip(records) {
+            let data_type = kind.data_type();
+            candidates.remove(&id);
+            if changed {
+                changed_types.push(data_type.kind());
+                if data_type != DataType::File {
+                    media_queue.push((data_type, path.into()));
+                }
+            }
+        }
+        self.state.media_scans.publish_catalog_types(changed_types);
         Ok(())
     }
 
@@ -1030,8 +1044,9 @@ impl NativeMediaCatalog {
         &self,
         files: &[crate::infrastructure::db::MediaFileMetadataRead],
         scope: Option<&crate::features::files::index_scope::Scope>,
+        scan_id: &str,
     ) -> Result<(), String> {
-        let rows = self.persist_file_reads(files, scope)?;
+        let rows = self.persist_file_reads(files, scope, Some(scan_id))?;
         self.state
             .media_scans
             .publish_catalog_types(rows.iter().map(|row| row.data_type));
@@ -1042,12 +1057,13 @@ impl NativeMediaCatalog {
         &self,
         files: &[crate::infrastructure::db::MediaFileMetadataRead],
         scope: Option<&crate::features::files::index_scope::Scope>,
+        scan_id: Option<&str>,
     ) -> Result<Vec<MediaFileRow>, String> {
         self.state.native_client_id()?;
         let rows = self
             .state
             .db
-            .record_media_file_reads(files)
+            .record_scanned_media(files, scan_id)
             .map_err(|error| error.to_string())?;
         if let Some(scope) = scope {
             let paths = files

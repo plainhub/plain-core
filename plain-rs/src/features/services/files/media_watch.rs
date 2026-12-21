@@ -131,6 +131,13 @@ pub struct WatcherHandle {
     pub(super) ready: tokio::sync::watch::Receiver<bool>,
 }
 
+impl WatcherHandle {
+    pub(super) async fn stop(mut self) -> Result<(), String> {
+        self.stop.send_replace(true);
+        (&mut self.task).await.map_err(|error| error.to_string())
+    }
+}
+
 impl Drop for WatcherHandle {
     fn drop(&mut self) {
         self.stop.send_replace(true);

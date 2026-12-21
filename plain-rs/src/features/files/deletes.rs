@@ -8,7 +8,7 @@ use crate::infrastructure::db::files::{
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
 use plain_libs::utils::file_path::index_text;
-use plain_libs::rusqlite::{OptionalExtension, params, params_from_iter};
+use plain_libs::rusqlite::{params, params_from_iter};
 #[derive(Clone, serde::Serialize)]
 pub struct Item {
     pub media_type: i32,
@@ -103,58 +103,62 @@ pub fn retire_identity(db: &Db, item: &Item) -> DomainResult<()> {
     })
 }
 
-pub(crate) fn reconcile_scan_batch(
+pub(crate) fn scan_candidates(
     db: &Db,
     volume_id: &str,
     root: &std::path::Path,
-    scan_id: &str,
-    skipped: &[std::path::PathBuf],
-    limit: u32,
-    after: &str,
-) -> DomainResult<Vec<Item>> {
+) -> DomainResult<std::collections::HashMap<String, String>> {
     let root = root.to_str()
         .ok_or_else(|| DomainError::Other("Invalid scan root encoding".into()))?;
-    let skipped = skipped
-        .iter()
-        .map(|path| {
-            path.to_str()
-                .ok_or_else(|| DomainError::Other("Invalid skipped path encoding".into()))?;
-            Ok(normalized(path))
-        })
-        .collect::<DomainResult<Vec<_>>>()?;
-    db.audio_transaction(|tx, state| {
-        let volume: Option<String> = tx.query_row(
+    db.with_reader(|conn| {
+        let volume: String = conn.query_row(
             "SELECT path FROM volumes WHERE id=?1 AND is_available=1", [volume_id], |row| row.get(0),
-        ).optional()?;
-        let Some(volume) = volume else { return Ok(Vec::new()); };
-        if limit == 0 { return Ok(Vec::new()); }
-        let ranges = path_ranges(&volume, root, "f.path");
-        let mut rows = Vec::new();
-        for (predicate, args) in ranges {
-            let start = rows.len();
-            let mut statement = tx.prepare_cached(&format!(
-                "SELECT c.data_type,c.id,c.path FROM files AS f INDEXED BY idx_files_volume_id_path
-                 CROSS JOIN file_catalog AS c ON c.file_id=f.id
-                 WHERE f.volume_id=? AND f.id>? AND f.last_seen_scan_id IS NOT ?
-                   AND f.trashed_at IS NULL{predicate} ORDER BY f.id"
+        )?;
+        let mut candidates = std::collections::HashMap::new();
+        for (predicate, args) in path_ranges(&volume, root, "path") {
+            let mut statement = conn.prepare_cached(&format!(
+                "SELECT id,path FROM files INDEXED BY idx_files_volume_id_path
+                 WHERE volume_id=? AND trashed_at IS NULL{predicate}"
             ))?;
-            for row in statement.query_map(
-                params_from_iter([volume_id, after, scan_id].into_iter().chain(args.iter().map(String::as_str))),
-                |row| Ok(Item { media_type: row.get(0)?, id: row.get(1)?, path: row.get(2)? }),
-            )? {
-                let row = row?;
-                let path = normalized(std::path::Path::new(&row.path));
-                if skipped.iter().any(|skip| under(&path, skip)) {
-                    continue;
-                }
-                rows.push(row);
-                if rows.len() - start == limit as usize {
-                    break;
-                }
+            let mut rows = statement.query(params_from_iter(
+                std::iter::once(volume_id).chain(args.iter().map(String::as_str))
+            ))?;
+            while let Some(row) = rows.next()? {
+                candidates.insert(row.get(0)?, row.get(1)?);
             }
         }
-        rows.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-        rows.truncate(limit as usize);
+        Ok(candidates)
+    })
+}
+
+pub(crate) fn reconcile_scan_batch(
+    db: &Db,
+    volume_id: &str,
+    candidates: &[(String, String)],
+    skipped: &[std::path::PathBuf],
+) -> DomainResult<Vec<Item>> {
+    let skipped = skipped.iter().map(|path| {
+        path.to_str().ok_or_else(|| DomainError::Other("Invalid skipped path encoding".into()))?;
+        Ok(normalized(path))
+    }).collect::<DomainResult<Vec<_>>>()?;
+    let encoded = plain_libs::serde_json::to_string(candidates)
+        .map_err(|error| DomainError::Other(error.to_string()))?;
+    db.audio_transaction(|tx, state| {
+        let mut rows = Vec::new();
+        let mut statement = tx.prepare_cached(
+            "SELECT c.data_type,c.id,c.path FROM json_each(?1) j
+             CROSS JOIN file_catalog c ON c.id=j.value->>0 AND c.relative_path=j.value->>1
+             WHERE c.volume_id=?2 AND c.is_available=1 AND c.trashed_at IS NULL"
+        )?;
+        for row in statement.query_map(params![encoded, volume_id], |row| Ok(Item {
+            media_type: row.get(0)?, id: row.get(1)?, path: row.get(2)?,
+        }))? {
+            let row = row?;
+            let path = normalized(std::path::Path::new(&row.path));
+            if !skipped.iter().any(|skip| under(&path, skip)) {
+                rows.push(row);
+            }
+        }
         if rows.is_empty() { return Ok(Vec::new()); }
         if rows.iter().any(|item| state.current_file_id.as_deref() == Some(item.id.as_str())) {
             state.select("")?;

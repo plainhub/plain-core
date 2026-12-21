@@ -145,3 +145,30 @@ fn empty_native_batch_does_not_read_null_event_arrays() {
     );
     assert_eq!(Arc::strong_count(&context), 1);
 }
+
+#[test]
+fn coalesced_events_keep_the_subtree_but_stream_loss_requires_all_roots() {
+    let (send, receive) = std::sync::mpsc::channel();
+    let context = Arc::new(StreamContextInfo {
+        active: AtomicBool::new(true),
+        recursive_info: HashMap::from([(PathBuf::from("/watch"), true)]),
+        event_handler: Arc::new(Mutex::new(move |event: Result<Event>| {
+            send.send(event.unwrap()).unwrap();
+        })),
+    });
+    let paths = [c"/watch/nested".as_ptr(), c"/".as_ptr(), c"/watch".as_ptr()];
+    let flags = [0x101, 0x03, 0x05];
+    let weak = Arc::downgrade(&context);
+    for (path, flag) in paths.iter().zip(flags.iter()) {
+        callback(ptr::null_mut(), ptr::from_ref(&weak).cast_mut().cast(), 1,
+            ptr::from_ref(path).cast_mut().cast(), flag, ptr::null());
+    }
+    let local = receive.try_recv().unwrap();
+    assert!(!local.need_rescan(), "local recovery must not mark the entire stream dirty");
+    assert_eq!(local.paths, [PathBuf::from("/watch/nested")]);
+    assert!(matches!(local.kind, EventKind::Other));
+    for _ in 0..2 {
+        assert!(receive.try_recv().unwrap().need_rescan());
+    }
+    assert!(receive.try_recv().is_err());
+}

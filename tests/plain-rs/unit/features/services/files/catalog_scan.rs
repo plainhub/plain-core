@@ -109,12 +109,92 @@ async fn watcher_recovery_rescans_only_the_reported_root() {
         }).unwrap()
     };
     let before = paths.each_ref().map(|path| scan_id(path));
+    std::fs::write(&paths[0], b"changed in reporting root").unwrap();
+    std::fs::write(&paths[1], b"changed outside reporting root").unwrap();
     let event = plain_libs::file_events::Event::new(plain_libs::file_events::EventKind::Other)
         .add_path(std::path::PathBuf::from(&sources[0]));
     catalog.apply_watch_event(event).await.unwrap();
 
     assert_ne!(scan_id(&paths[0]), before[0], "the reporting root must be reconciled");
     assert_eq!(scan_id(&paths[1]), before[1], "another index root must not be rescanned");
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn local_recovery_scans_only_the_affected_subtree() {
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("source");
+    let nested = root.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    let root = root.canonicalize().unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    let catalog = NativeMediaCatalog::new(state.clone());
+    state.media_scans.set_defaults(crate::features::files::index_scope::Defaults::default()).unwrap();
+    crate::features::services::files::indexing::set_directories(&state.db, &[root.to_str().unwrap().into()]).unwrap();
+    catalog.configure_scan_directories(None).unwrap();
+    std::fs::write(nested.join("inside.rs"), b"generated").unwrap();
+    std::fs::write(root.join("outside.rs"), b"generated").unwrap();
+    let event = plain_libs::file_events::Event::new(plain_libs::file_events::EventKind::Other)
+        .add_path(nested.canonicalize().unwrap());
+    catalog.apply_watch_event(event).await.unwrap();
+    let names = state.db.with_conn(|conn| conn.prepare("SELECT file_name FROM files WHERE kind='FILE'").unwrap()
+        .query_map([], |row| row.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap());
+    assert_eq!(names, ["inside.rs"]);
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn global_scan_walks_overlapping_roots_once() {
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("source");
+    let child = root.join("child");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::write(child.join("inside.rs"), b"generated").unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let catalog = NativeMediaCatalog::new(core.runtime_state());
+    let sources = [&child, &root, &child].map(|path| path.canonicalize().unwrap().to_str().unwrap().to_owned());
+    let result = catalog.scan_directories(sources.into(), Purpose::Rebuild).await.unwrap();
+    assert_eq!(catalog.directory_walks.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(result.processed_files, 1);
+    assert_eq!(result.sources.len(), 2);
+    assert!(result.sources.iter().all(|source| matches!(source.state, crate::features::services::files::media_scans::CoverageState::Completed)));
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn repeated_global_scan_skips_unchanged_rows_and_media_reads() {
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("source");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    let mut catalog = NativeMediaCatalog::new(state.clone());
+    let gate = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Semaphore::new(5)));
+    catalog.read_gate = Some(gate.clone());
+    std::fs::write(root.join("keep.txt"), b"generated").unwrap();
+    std::fs::write(root.join("remove.rs"), b"generated").unwrap();
+    let reference = root.to_str().unwrap();
+    catalog.scan_directory(reference).await.unwrap();
+    assert_eq!(gate.1.available_permits(), 4);
+    state.db.with_conn(|conn| conn.execute_batch("CREATE TEMP TRIGGER reject_rewrite BEFORE UPDATE ON files
+        WHEN OLD.file_name IN ('keep.txt','remove.rs') BEGIN SELECT RAISE(ABORT,'unchanged file rewritten'); END;")).unwrap();
+    let second = catalog.scan_directory(reference).await.unwrap();
+    assert_eq!(second.error, None);
+    assert_eq!(second.processed_files, 2);
+    assert_eq!(gate.1.available_permits(), 4);
+    std::fs::remove_file(root.join("remove.rs")).unwrap();
+    catalog.scan_directory(reference).await.unwrap();
+    let names = state.db.with_conn(|conn| conn.prepare("SELECT file_name FROM files WHERE kind<>'DIRECTORY'").unwrap()
+        .query_map([], |row| row.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap());
+    assert_eq!(names, ["keep.txt"]);
+    assert_eq!(gate.1.available_permits(), 4);
+    state.db.with_conn(|conn| conn.execute_batch("DROP TRIGGER reject_rewrite")).unwrap();
+    std::fs::write(root.join("keep.txt"), b"generated change").unwrap();
+    let changed = catalog.scan_directory(reference).await.unwrap();
+    assert_eq!(changed.error, None);
+    assert_eq!(gate.1.available_permits(), 3);
     core.stop_core().await;
 }
 
@@ -516,6 +596,10 @@ async fn directory_scan_cancellation_preserves_basic_facts_before_metadata() {
         1
     );
     assert!(requests.try_recv().is_err());
+    gate.1.add_permits(2);
+    let resumed = catalog.scan_directory(root.to_str().unwrap()).await.unwrap();
+    assert_eq!(resumed.error, None);
+    assert_eq!(gate.1.available_permits(), 1);
     core.stop_core().await;
 }
 
@@ -1852,5 +1936,40 @@ async fn rebuild_does_not_reconcile_a_redirected_root_outside_the_scope() {
         state.media_scans.snapshot().unwrap().unwrap().status,
         crate::features::services::files::media_scans::Status::Failed
     );
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn reconciliation_preserves_documents_uploaded_after_directory_walk() {
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("source");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    for name in ["generated-one.txt", "generated-two.txt"] {
+        std::fs::write(root.join(name), b"generated document").unwrap();
+    }
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    let mut catalog = NativeMediaCatalog::new(state.clone());
+    let gate = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Semaphore::new(0)));
+    catalog.read_gate = Some(gate.clone());
+    let worker = tokio::spawn({
+        let catalog = catalog.clone();
+        let source = root.to_str().unwrap().to_owned();
+        async move { catalog.scan_directories(vec![source], Purpose::Reconcile).await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), gate.0.notified()).await.unwrap();
+    let path = root.join("generated-three.md");
+    std::fs::write(&path, b"uploaded document").unwrap();
+    catalog.scan_completed_files(plain_libs::serde_json::json!({"paths": [path]})).await.unwrap();
+    let count = || crate::features::services::files::media_catalog::count(
+        &state.db, &state.prefs, DataType::Doc, "text:generated"
+    ).unwrap();
+    let id = catalog.by_path(DataType::Doc, path.to_str().unwrap()).unwrap().unwrap().id;
+    assert_eq!(count(), 3);
+    gate.1.add_permits(2);
+    worker.await.unwrap().unwrap();
+    assert_eq!(count(), 3, "the scan discarded a later upload");
+    assert_eq!(catalog.by_path(DataType::Doc, path.to_str().unwrap()).unwrap().unwrap().id, id);
     core.stop_core().await;
 }

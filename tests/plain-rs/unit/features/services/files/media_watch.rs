@@ -794,3 +794,31 @@ fn configured_repository_root_can_report_marker_removal() {
     enqueue_event(&send, None, removed.clone()).unwrap();
     assert_eq!(receive.try_recv().unwrap(), removed);
 }
+
+#[tokio::test]
+async fn scope_change_waits_for_previous_watcher_reconciliation_to_exit() {
+    use crate::features::services::files::{catalog_scan::NativeMediaCatalog, media_scans::Purpose};
+    let directory = watch_directory_fixture();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    let catalog = NativeMediaCatalog::new(state.clone());
+    let volume = state.db.register_volume(directory.path()).unwrap().unwrap();
+    let session = state.media_scans.begin_discovery(Purpose::Reconcile).unwrap();
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let (_, ready) = tokio::sync::watch::channel(true);
+    let (release, finish) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        stopped.changed().await.unwrap();
+        finish.await.unwrap();
+        drop(session);
+    });
+    state.media_watch.lock().unwrap().insert(volume.clone(), WatcherHandle { task, stop, ready });
+    let change = catalog.refresh_scope(&volume);
+    tokio::pin!(change);
+    let first = futures_util::poll!(change.as_mut());
+    assert!(first.is_pending(), "scope changed before watcher exit: {first:?}");
+    release.send(()).unwrap();
+    change.await.unwrap();
+    assert!(!state.media_watch.lock().unwrap().contains_key(&volume));
+    core.stop_core().await;
+}

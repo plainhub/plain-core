@@ -63,6 +63,7 @@ impl Db {
             files
                 .iter()
                 .map(|file| (file, MediaFileMetadataAvailability::ALL, None)),
+            None,
         )
     }
 
@@ -70,13 +71,21 @@ impl Db {
         &self,
         files: &[MediaFileMetadataRead],
     ) -> plain_libs::rusqlite::Result<Vec<MediaFileRow>> {
+        self.record_scanned_media(files, None)
+    }
+
+    pub(crate) fn record_scanned_media(
+        &self,
+        files: &[MediaFileMetadataRead],
+        scan_id: Option<&str>,
+    ) -> plain_libs::rusqlite::Result<Vec<MediaFileRow>> {
         self.record_media_file_inputs(files.iter().map(|file| {
             (
                 &file.metadata,
                 file.available,
                 file.file_identity.as_deref(),
             )
-        }))
+        }), scan_id)
     }
 
     fn record_media_file_inputs<'a>(
@@ -88,6 +97,7 @@ impl Db {
                 Option<&'a str>,
             ),
         >,
+        scan_id: Option<&str>,
     ) -> plain_libs::rusqlite::Result<Vec<MediaFileRow>> {
         use crate::infrastructure::db::json_param;
         use plain_libs::utils::dbtime::normalize;
@@ -103,12 +113,12 @@ impl Db {
             let tx=conn.unchecked_transaction()?;
             let ids=super::files::upsert(&tx,&inputs,None)?;
             let rows = ids.iter().zip(metadata).collect::<Vec<_>>();
-            tx.execute("UPDATE files SET title=CASE WHEN j.value->1->>0 THEN j.value->1->>1 ELSE title END,
+            tx.execute("UPDATE files SET last_seen_scan_id=coalesce(?2,last_seen_scan_id),title=CASE WHEN j.value->1->>0 THEN j.value->1->>1 ELSE title END,
                 artist=CASE WHEN j.value->1->>0 THEN j.value->1->>2 ELSE artist END,album=CASE WHEN j.value->1->>0 THEN j.value->1->>3 ELSE album END,
                 album_artist=CASE WHEN j.value->1->>0 THEN j.value->1->>4 ELSE album_artist END,duration_ms=CASE WHEN j.value->1->>5 THEN j.value->1->>6 ELSE duration_ms END,
                 width=CASE WHEN j.value->1->>7 THEN j.value->1->>8 ELSE width END,height=CASE WHEN j.value->1->>7 THEN j.value->1->>9 ELSE height END,
                 rotation=CASE WHEN j.value->1->>10 THEN j.value->1->>11 ELSE rotation END,taken_at=CASE WHEN j.value->1->>12 THEN j.value->1->>13 ELSE taken_at END
-                FROM json_each(?) j WHERE files.id=j.value->>0",[json_param(&rows)?])?;
+                FROM json_each(?1) j WHERE files.id=j.value->>0",plain_libs::rusqlite::params![json_param(&rows)?, scan_id])?;
             let fields = COLUMNS.split(',').map(|c|format!("f.{c}")).collect::<Vec<_>>().join(",");
             let rows = tx.prepare(&format!("SELECT {fields} FROM json_each(?) j CROSS JOIN {SOURCE} f ON f.id=j.value ORDER BY j.key"))?
                 .query_map([json_param(&ids)?],from_row)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;

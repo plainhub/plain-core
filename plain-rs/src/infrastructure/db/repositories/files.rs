@@ -230,7 +230,12 @@ pub(super) struct FileInput {
     pub updated: String,
 }
 
-pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], scan: Option<&str>) -> plain_libs::rusqlite::Result<Vec<String>> {
+pub(super) struct ScanBatch<'a> {
+    id: &'a str,
+    records: Vec<(String, bool)>,
+}
+
+pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], mut scan: Option<&mut ScanBatch<'_>>) -> plain_libs::rusqlite::Result<Vec<String>> {
     let mut volumes = VolumeBindings::default();
     let mut keys = Vec::with_capacity(inputs.len());
     for input in inputs {
@@ -240,17 +245,33 @@ pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], scan: Option<&str>
     let encoded = json_param(&keys)?;
     let mut active = HashMap::new();
     let mut candidates = HashMap::new();
-    let mut stmt = conn.prepare("SELECT j.key,f.id,f.file_identity,f.kind FROM json_each(?) j CROSS JOIN files f
+    let mut stmt = conn.prepare("SELECT j.key,f.id,f.file_identity,f.kind,f.size_bytes,f.updated_at,
+        f.indexed AND f.trashed_at IS NULL AND f.last_seen_scan_id IS NOT NULL
+        FROM json_each(?) j CROSS JOIN files f
         ON f.volume_id=j.value->>0 AND f.path=j.value->>1 AND f.missing=0")?;
-    for row in stmt.query_map([&encoded],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,FileKind>(3)?)))? {
-        let (i,id,identity,kind) = row?;
-        active.insert(i,(id,identity,kind));
+    let mut matches = stmt.query([&encoded])?;
+    let mut unchanged = 0;
+    while let Some(row) = matches.next()? {
+        let i = row.get::<_, i64>(0)? as usize;
+        let id = row.get::<_, String>(1)?;
+        let identity = row.get::<_, Option<String>>(2)?;
+        let kind = row.get::<_, FileKind>(3)?;
+        let input = &inputs[i];
+        let reuse = scan.is_some() && row.get::<_, bool>(6)?
+            && input.kind == Some(kind) && input.identity == identity
+            && input.size == row.get::<_, Option<i64>>(4)?
+            && input.updated == row.get::<_, String>(5)?;
+        unchanged += usize::from(reuse);
+        active.insert(i, (id, identity, kind, reuse));
     }
-    let mut stmt = conn.prepare("SELECT j.key,f.id,f.path,v.path,f.kind FROM json_each(?) j CROSS JOIN files f
-        ON f.volume_id=j.value->>0 AND f.file_identity=j.value->>2 JOIN volumes v ON v.id=f.volume_id WHERE f.trashed_at IS NULL")?;
-    for row in stmt.query_map([encoded],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,FileKind>(4)?)))? {
-        let (i,id,path,root,kind) = row?;
-        candidates.entry(i).and_modify(|entry| *entry=None).or_insert(Some((id,path,root,kind)));
+    drop(matches);
+    if unchanged < inputs.len() {
+        let mut stmt = conn.prepare("SELECT j.key,f.id,f.path,v.path,f.kind FROM json_each(?) j CROSS JOIN files f
+            ON f.volume_id=j.value->>0 AND f.file_identity=j.value->>2 JOIN volumes v ON v.id=f.volume_id WHERE f.trashed_at IS NULL")?;
+        for row in stmt.query_map([encoded],|r|Ok((r.get::<_,i64>(0)? as usize,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,FileKind>(4)?)))? {
+            let (i,id,path,root,kind) = row?;
+            candidates.entry(i).and_modify(|entry| *entry=None).or_insert(Some((id,path,root,kind)));
+        }
     }
     let mut replaced = Vec::new();
     let mut moved = Vec::new();
@@ -260,7 +281,11 @@ pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], scan: Option<&str>
     for (i,(input,(volume,path,identity))) in inputs.iter().zip(&keys).enumerate() {
         let mut kind = input.kind;
         let mut id = assigned.get(&(volume,path)).cloned().map(|(id,previous)| { kind=kind.or(previous); id });
-        if id.is_none() && let Some((existing,old,previous)) = active.remove(&i) {
+        if id.is_none() && let Some((existing,old,previous,reuse)) = active.remove(&i) {
+            if reuse && let Some(batch) = scan.as_deref_mut() {
+                batch.records.push((existing, false));
+                continue;
+            }
             if old.is_some() && identity.is_some() && &old!=*identity { replaced.push(existing); }
             else { id=Some(existing); kind.get_or_insert(previous); }
         }
@@ -289,8 +314,12 @@ pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], scan: Option<&str>
             (Some(FileKind::Audio),"video/mp4") => Some("audio/mp4"),
             (_,mime) => Some(mime),
         };
+        if let Some(batch) = scan.as_deref_mut() {
+            batch.records.push((id.clone(), true));
+        }
         rows.push((id,volume,path,name,kind,identity,input.size,&input.created,&input.updated,mime));
     }
+    if rows.is_empty() { return Ok(Vec::new()); }
     if !replaced.is_empty() {
         conn.execute("UPDATE files SET missing=1 WHERE id IN (SELECT value FROM json_each(?))",[json_param(&replaced)?])?;
     }
@@ -299,14 +328,15 @@ pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], scan: Option<&str>
         "path=excluded.path,"
     };
     conn.execute(&format!("INSERT INTO files(id,volume_id,path,file_name,kind,file_identity,size_bytes,created_at,updated_at,mime_type,last_seen_scan_id)
-        SELECT value->>0,value->>1,value->>2,value->>3,coalesce(value->>4,'FILE'),value->>5,value->>6,value->>7,value->>8,value->>9,?2 FROM json_each(?1) WHERE true
+        SELECT value->>0,value->>1,value->>2,value->>3,coalesce(value->>4,'FILE'),value->>5,value->>6,value->>7,value->>8,value->>9,
+        CASE WHEN value->>4 IN ('FILE','DIRECTORY') THEN ?2 END FROM json_each(?1) WHERE true
         ON CONFLICT(id) DO UPDATE SET {path_update}file_name=excluded.file_name,kind=excluded.kind,
         file_identity=coalesce(excluded.file_identity,files.file_identity),size_bytes=coalesce(excluded.size_bytes,files.size_bytes),
         created_at=coalesce(files.created_at,excluded.created_at),updated_at=excluded.updated_at,missing=0,indexed=1,
-        mime_type=excluded.mime_type,last_seen_scan_id=coalesce(excluded.last_seen_scan_id,files.last_seen_scan_id),
+        mime_type=excluded.mime_type,last_seen_scan_id=CASE WHEN ?2 IS NULL THEN files.last_seen_scan_id ELSE excluded.last_seen_scan_id END,
         thumb_hash=CASE WHEN files.updated_at IS NOT excluded.updated_at OR files.size_bytes IS NOT coalesce(excluded.size_bytes,files.size_bytes)
         OR files.kind IS NOT excluded.kind OR files.path IS NOT excluded.path OR files.file_identity IS NOT coalesce(excluded.file_identity,files.file_identity)
-        THEN NULL ELSE files.thumb_hash END"),params![json_param(&rows)?,scan])?;
+        THEN NULL ELSE files.thumb_hash END"),params![json_param(&rows)?,scan.map(|batch| batch.id)])?;
     Ok(rows.into_iter().map(|r|r.0).collect())
 }
 
@@ -712,21 +742,20 @@ impl Db {
         &self,
         paths: &[(String, FileKind)],
         scan_id: &str,
-    ) -> plain_libs::rusqlite::Result<()> {
+    ) -> plain_libs::rusqlite::Result<Vec<(String, bool)>> {
+        let mut batch = ScanBatch { id: scan_id, records: Vec::with_capacity(paths.len()) };
         self.record_file_path_inputs(
-            paths
-                .iter()
-                .map(|(path, kind)| (path.as_str(), Some(*kind))),
-            Some(scan_id),
+            paths.iter().map(|(path, kind)| (path.as_str(), Some(*kind))),
+            Some(&mut batch),
             |_, _| Ok(()),
-        )
-        .map(|_| ())
+        )?;
+        Ok(batch.records)
     }
 
     fn record_file_path_inputs<'a, T>(
         &self,
         paths: impl Iterator<Item = (&'a str, Option<FileKind>)>,
-        scan_id: Option<&str>,
+        scan: Option<&mut ScanBatch<'_>>,
         read: impl Fn(&Connection, &[String]) -> plain_libs::rusqlite::Result<T>,
     ) -> plain_libs::rusqlite::Result<T> {
         let facts = paths
@@ -757,7 +786,7 @@ impl Db {
             .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            let ids = upsert(&tx,&facts,scan_id)?;
+            let ids = upsert(&tx,&facts,scan)?;
             let rows = read(&tx,&ids)?;
             tx.commit()?;
             Ok(rows)

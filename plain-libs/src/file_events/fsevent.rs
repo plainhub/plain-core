@@ -20,6 +20,8 @@ bitflags::bitflags! {
   #[derive(Debug)]
   struct StreamFlags: u32 {
     const MUST_SCAN_SUBDIRS = 0x00000001;
+    const USER_DROPPED = 0x00000002;
+    const KERNEL_DROPPED = 0x00000004;
     const HISTORY_DONE = 0x00000010;
     const ROOT_CHANGED = 0x00000020;
     const MOUNT = 0x00000040;
@@ -57,9 +59,6 @@ fn translate_flags(flags: StreamFlags) -> Vec<Event> {
         return evs;
     }
 
-    if flags.contains(StreamFlags::MUST_SCAN_SUBDIRS) {
-        evs.push(Event::rescan());
-    }
     if flags.contains(StreamFlags::ROOT_CHANGED) {
         evs.push(Event::new(EventKind::Modify(ModifyKind::Name(
             RenameMode::From,
@@ -423,6 +422,7 @@ extern "C" fn callback(
         std::slice::from_raw_parts(event_paths.cast::<*const libc::c_char>(), num_events)
     };
     let flags = unsafe { std::slice::from_raw_parts(event_flags, num_events) };
+    let mut subtrees = Event::new(EventKind::Other);
     for (&path, &flags) in paths.iter().zip(flags) {
         if !info.active.load(Ordering::Acquire) {
             break;
@@ -431,6 +431,11 @@ extern "C" fn callback(
             unsafe { CStr::from_ptr(path) }.to_bytes(),
         ));
         let flags = StreamFlags::from_bits_retain(flags);
+        if flags.intersects(StreamFlags::USER_DROPPED | StreamFlags::KERNEL_DROPPED) {
+            info.event_handler.lock().expect("File watch event handler lock poisoned")
+                .handle_event(Ok(Event::rescan()));
+            return;
+        }
         let watched = info.recursive_info.iter().any(|(root, recursive)| {
             path.starts_with(root)
                 && (*recursive || &path == root || path.parent() == Some(root.as_path()))
@@ -439,6 +444,10 @@ extern "C" fn callback(
             continue;
         }
         log::trace!("FSEvent: path = `{}`, flag = {:?}", path.display(), flags);
+        if flags.contains(StreamFlags::MUST_SCAN_SUBDIRS) && !flags.contains(StreamFlags::HISTORY_DONE) {
+            subtrees.paths.push(path);
+            continue;
+        }
         for event in translate_flags(flags) {
             if !info.active.load(Ordering::Acquire) {
                 break;
@@ -448,6 +457,10 @@ extern "C" fn callback(
                 .expect("File watch event handler lock poisoned")
                 .handle_event(Ok(event.add_path(path.clone())));
         }
+    }
+    if !subtrees.paths.is_empty() && info.active.load(Ordering::Acquire) {
+        info.event_handler.lock().expect("File watch event handler lock poisoned")
+            .handle_event(Ok(subtrees));
     }
 }
 

@@ -442,6 +442,9 @@ fn scan_paths_commit_one_transaction_and_roll_back_a_failed_batch() {
         conn.execute_batch("CREATE TRIGGER reject_scan_record BEFORE UPDATE ON files WHEN NEW.file_name='299.rs' BEGIN SELECT RAISE(ABORT,'rejected'); END;")
     }).unwrap();
     let before = commits.load(std::sync::atomic::Ordering::SeqCst);
+    for i in [0, 299] {
+        std::fs::write(&paths[i].0, b"modified source").unwrap();
+    }
     assert!(db.record_scan_paths(&paths, "FAILED").is_err());
     assert_eq!(commits.load(std::sync::atomic::Ordering::SeqCst), before);
     db.with_conn(|conn| {

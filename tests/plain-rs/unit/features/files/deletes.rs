@@ -380,7 +380,12 @@ INSERT INTO image_embeddings(file_id,path,embedding) VALUES('image','/scan/root_
 CREATE TRIGGER reject_scan_delete BEFORE DELETE ON files BEGIN SELECT RAISE(ABORT,'rejected'); END;" )).unwrap();
     let root = std::path::Path::new("/scan/root_%");
     let gaps = [root.join("denied")];
-    assert!(reconcile_scan_batch(&db, "scan", root, "current", &gaps, 1, "").is_err());
+    let mut candidates = scan_candidates(&db, "scan", root).unwrap();
+    assert!(candidates.remove("seen").is_some());
+    let mut stale = candidates.into_iter().collect::<Vec<_>>();
+    stale.sort();
+    assert_eq!(stale.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["audio", "gap", "image"]);
+    assert!(reconcile_scan_batch(&db, "scan", &stale[..1], &gaps).is_err());
     assert!(db.file("audio").unwrap().is_some());
     db.with_conn(|conn| {
         assert_eq!(
@@ -391,19 +396,14 @@ CREATE TRIGGER reject_scan_delete BEFORE DELETE ON files BEGIN SELECT RAISE(ABOR
         conn.execute_batch("DROP TRIGGER reject_scan_delete")
     })
     .unwrap();
-    let first = reconcile_scan_batch(&db, "scan", root, "current", &gaps, 1, "").unwrap();
-    assert_eq!(first.len(), 1);
-    assert_eq!(
-        reconcile_scan_batch(&db, "scan", root, "current", &gaps, 1, &first[0].id)
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(
-        reconcile_scan_batch(&db, "scan", root, "current", &gaps, 1, "")
-            .unwrap()
-            .is_empty()
-    );
+    let mut removed = Vec::new();
+    for batch in stale.chunks(1) {
+        let rows = reconcile_scan_batch(&db, "scan", batch, &gaps).unwrap();
+        assert!(rows.len() <= 1);
+        removed.extend(rows.into_iter().map(|row| row.id));
+    }
+    assert_eq!(removed, ["audio", "image"]);
+    assert!(reconcile_scan_batch(&db, "scan", &stale, &gaps).unwrap().is_empty());
     for id in ["seen", "gap", "outside", "trash", "offline"] {
         assert!(db.file(id).unwrap().is_some(), "{id}");
     }
@@ -449,7 +449,8 @@ CREATE TRIGGER reject_scan_delete BEFORE DELETE ON files BEGIN SELECT RAISE(ABOR
 fn root_volume_reconciliation_preserves_other_mounted_volumes() {
     let db = Db::open(std::path::Path::new(":memory:")).unwrap();
     db.with_conn(|conn| conn.execute_batch("INSERT INTO volumes(id,identity,path,is_available) VALUES('internal','internal','/fixture',1),('usb','usb','/fixture/mnt/usb1',1); INSERT INTO files(id,volume_id,path,file_name,kind,updated_at,last_seen_scan_id) VALUES('internal-old','internal','old.rs','old.rs','FILE','now','previous'),('usb-keep','usb','keep.txt','keep.txt','DOC','now','previous');")).unwrap();
-    let removed = reconcile_scan_batch(&db, "internal", std::path::Path::new("/fixture"), "current", &[], 256, "").unwrap();
+    let candidates = scan_candidates(&db, "internal", std::path::Path::new("/fixture")).unwrap();
+    let removed = reconcile_scan_batch(&db, "internal", &candidates.into_iter().collect::<Vec<_>>(), &[]).unwrap();
     assert_eq!(removed.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), vec!["internal-old"], "rebuilding a parent volume must not reconcile a mounted child volume");
     assert!(db.file("usb-keep").unwrap().is_some());
 }
@@ -491,8 +492,8 @@ fn scoped_reconciliation_does_not_scan_unrelated_catalog_paths() {
         })))
         .unwrap();
         let root = std::path::Path::new("/fixture/root");
-        let rows = reconcile_scan_batch(&db, "scan", root, "current", &[root.join("gap")], 1, "")
-            .unwrap();
+        let candidates = scan_candidates(&db, "scan", root).unwrap();
+        let rows = reconcile_scan_batch(&db, "scan", &candidates.into_iter().collect::<Vec<_>>(), &[root.join("gap")]).unwrap();
         db.with_conn(|conn| conn.progress_handler(0, None::<fn() -> bool>))
             .unwrap();
         assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["gone"]);
@@ -585,9 +586,11 @@ fn windows_canonical_scan_root_reconciles_only_readable_entries_on_its_drive() {
             ('neighbor','scan-c','root-other/keep','keep','FILE','now',NULL),
             ('other-drive','scan-d','root/gone','gone','FILE','now',NULL);",
     )).unwrap();
+    let mut candidates = scan_candidates(&db, "scan-c", Path::new(r"\\?\C:\root")).unwrap();
+    assert!(candidates.remove("found").is_some());
     let removed = reconcile_scan_batch(
-        &db, "scan-c", Path::new(r"\\?\C:\root"), "current",
-        &[PathBuf::from(r"\\?\C:\root\protected")], 32, "",
+        &db, "scan-c", &candidates.into_iter().collect::<Vec<_>>(),
+        &[PathBuf::from(r"\\?\C:\root\protected")],
     ).unwrap();
     assert_eq!(removed.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["gone"]);
     db.with_conn(|conn| {
