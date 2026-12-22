@@ -12,9 +12,9 @@
 //! metadata simply produces no preview entry.
 
 use plain_libs::protocols::http_client;
+use crate::infrastructure::protocols::outbound_fetch::Client;
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -37,6 +37,7 @@ const MAX_RESPONSE_SIZE: usize = 10 * 1024 * 1024; // 10MB
 const MAX_IMAGE_SIZE: usize = 5 * 1024 * 1024; // 5MB
 /// Fetch timeout for both the page and its preview image.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+const USER_AGENT: &str = "PlainApp-LinkPreview/1.0";
 
 /// Resolve a possibly-relative image URL against `base`. Mirrors
 /// `LinkPreviewHelper.resolveUrl`.
@@ -65,8 +66,6 @@ fn resolve_url(base: &str, url: &str) -> String {
     format!("{protocol}://{host_only}{port_part}{base_path}/{url}")
 }
 
-/// Reject URLs whose host is a loopback / private-LAN address. Mirrors
-/// `LinkPreviewHelper.isValidUrl`.
 /// Host part of `url`, or empty when unparsable. Mirrors
 /// `LinkPreview.extractHost` (ktor `Url(url).host`).
 fn extract_host(url: &str) -> String {
@@ -74,20 +73,6 @@ fn extract_host(url: &str) -> String {
         .ok()
         .and_then(|u| u.host_str().map(String::from))
         .unwrap_or_default()
-}
-
-/// Share the fetch client and its connection pool across requests.
-fn http_client() -> Option<http_client::Client> {
-    static CLIENT: OnceLock<Option<http_client::Client>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| preview_client_builder().build().ok())
-        .clone()
-}
-
-fn preview_client_builder() -> http_client::ClientBuilder {
-    http_client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .user_agent("PlainApp-LinkPreview/1.0")
 }
 
 /// Trim a string, return `None` when it becomes empty. Mirrors the
@@ -120,14 +105,8 @@ fn og_title_or_default(html: &str) -> Option<String> {
 
 /// Fetch one URL and build a link-preview JSON object (same shape as
 /// `plain-app` `DLinkPreview`). Any failure returns `{url, hasError: true}`.
-async fn fetch_link_preview(client: &http_client::Client, url: &str) -> (Value, Option<Image>) {
-    let response = match crate::infrastructure::protocols::outbound_fetch::get_with_client(
-        client,
-        url,
-        |_| preview_client_builder(),
-    )
-    .await
-    {
+async fn fetch_link_preview(client: &Client, url: &str) -> (Value, Option<Image>) {
+    let response = match client.get(url, None, FETCH_TIMEOUT, USER_AGENT).await {
         Ok(r) => r,
         Err(_) => return (error_preview(url), None),
     };
@@ -237,16 +216,10 @@ fn extract_favicon(html: &str, url: &str) -> Option<String> {
 /// return `(fid:..., width, height)` (empty path on failure). Mirrors
 /// `downloadImageWithSize` + `importImageBytesToFid`.
 async fn download_image_with_size(
-    client: &http_client::Client,
+    client: &Client,
     image_url: &str,
 ) -> (Option<Image>, i32, i32) {
-    let response = match crate::infrastructure::protocols::outbound_fetch::get_with_client(
-        client,
-        image_url,
-        |_| preview_client_builder(),
-    )
-    .await
-    {
+    let response = match client.get(image_url, None, FETCH_TIMEOUT, USER_AGENT).await {
         Ok(r) => r,
         Err(_) => return (None, 0, 0),
     };
@@ -309,16 +282,13 @@ pub async fn refresh(
     directory: &Path,
     id: &str,
 ) -> plain_libs::anyhow::Result<Option<crate::infrastructure::db::DChat>> {
-    let Some(client) = http_client() else {
-        return Ok(None);
-    };
-    refresh_with(db, directory, id, &client).await
+    refresh_with(db, directory, id, Client::shared()?).await
 }
 async fn refresh_with(
     db: &Db,
     directory: &Path,
     id: &str,
-    client: &http_client::Client,
+    client: &Client,
 ) -> plain_libs::anyhow::Result<Option<crate::infrastructure::db::DChat>> {
     let Some(row) = crate::infrastructure::db::chat_store::messages::get(db, id)? else {
         return Ok(None);

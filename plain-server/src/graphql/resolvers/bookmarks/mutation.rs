@@ -63,7 +63,7 @@ impl BookmarkMutation {
         let favicon_path = match input.favicon_url.as_deref() {
             None => None,
             Some("") => Some(String::new()),
-            Some(url) => Some(assets.cache_bookmark_icon(url).await?),
+            Some(url) => Some(assets.cache_bookmark_icon(url, &bookmark.url).await?),
         };
         let saved = bookmark_db::update_fields(db, &bookmark, favicon_path.as_deref())
             .map_err(plain_graphql::Error::from)

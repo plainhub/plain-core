@@ -66,11 +66,14 @@ fn validates_literal_urls_without_dns() {
         "ftp://example.com/".to_string(),
         "http://user:pass@example/".to_string(),
     ] {
-        assert!(validate_url_strict(&url(&value)).is_err(), "{value} must be rejected");
+        assert!(
+            validate_url(&url(&value), false).is_err(),
+            "{value} must be rejected"
+        );
     }
-    assert!(validate_url_strict(&url("https://example.com/feed.xml")).is_ok());
-    assert!(validate_url_strict(&url("http://8.8.8.8/")).is_ok());
-    assert!(validate_url_strict(&url("http://localhost/")).is_err());
+    assert!(validate_url(&url("https://example.com/feed.xml"), false).is_ok());
+    assert!(validate_url(&url("http://8.8.8.8/"), false).is_ok());
+    assert!(validate_url(&url("http://localhost/"), false).is_err());
 }
 
 #[test]
@@ -89,28 +92,69 @@ fn rejects_redirects_to_private_or_non_http_targets() {
         "file:///etc/passwd".to_string(),
     ] {
         assert!(
-            redirect_target_strict(&base, &location).is_err(),
+            base.join(&location)
+                .map_err(Into::into)
+                .and_then(|url| validate_url(&url, false))
+                .is_err(),
             "redirect to {location} must be rejected"
         );
     }
-    assert!(redirect_target_strict(&base, "/other").is_ok());
-    assert!(redirect_target_strict(&base, "https://example.org/next").is_ok());
+    assert!(validate_url(&base.join("/other").unwrap(), false).is_ok());
+    assert!(validate_url(&base.join("https://example.org/next").unwrap(), false).is_ok());
+}
+
+#[test]
+fn configured_sources_allow_private_addresses_but_not_link_local_or_special_ranges() {
+    for host in ["10.0.0.1", "[fd00::1]", "127.0.0.1", "[::1]"] {
+        let target = url(&format!("http://{host}/"));
+        assert!(validate_url(&target, true).is_ok());
+        assert!(validate_url(&target, false).is_err());
+    }
+    for host in ["169.254.169.254", "[fe80::1]", "0.0.0.0", "224.0.0.1"] {
+        assert!(validate_url(&url(&format!("http://{host}/")), true).is_err());
+    }
 }
 
 #[tokio::test]
-async fn rejects_hosts_resolving_to_loopback_or_private_addresses() {
-    // `localhost` resolves to loopback through the system resolver.
-    for value in ["http://localhost:9/", "http://127.0.0.1:9/", "http://[::1]:9/"] {
-        let result = resolve_pinned(&url(value)).await;
-        // Loopback fixtures are permitted only in test builds; the strict
-        // classifier still rejects the resolved address.
-        assert!(!is_public_address(ip("127.0.0.1")));
-        if !allow_loopback_fixtures() {
-            assert!(result.is_err(), "{value} must be rejected");
-        }
-    }
-    for value in ["http://10.255.255.1/", "http://169.254.169.254/", "http://[fd00::1]/"] {
-        assert!(resolve_pinned(&url(value)).await.is_err(), "{value} must be rejected");
-        assert!(get(value, |builder| builder).await.is_err(), "{value} must not be fetched");
-    }
+async fn configured_feed_uses_remaining_approved_addresses() {
+    let mut addresses = tokio::net::lookup_host(("localhost", 0)).await.unwrap();
+    let first = addresses.next().unwrap();
+    let endpoint = addresses
+        .find(|address| address.is_ipv4() != first.is_ipv4())
+        .unwrap_or(first);
+    let listener = tokio::net::TcpListener::bind(endpoint).await.unwrap();
+    let url = format!(
+        "http://localhost:{}/",
+        listener.local_addr().unwrap().port()
+    );
+    let server = plain_libs::axum::Router::new()
+        .route("/", plain_libs::axum::routing::get(|| async { "feed" }));
+    let task =
+        tokio::spawn(async move { plain_libs::axum::serve(listener, server).await.unwrap() });
+    let client = Client::shared().unwrap();
+    assert!(client.public.get(&url).send().await.is_err());
+    let result = crate::features::services::feeds::fetch_text(&url, 64).await;
+    task.abort();
+    assert_eq!(result.unwrap(), "feed");
+}
+
+#[tokio::test]
+async fn configured_bookmark_cannot_redirect_to_another_local_origin() {
+    use plain_libs::axum::{Router, response::Redirect, routing::get};
+    let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = format!("http://{}/", other.local_addr().unwrap());
+    let server = Router::new().route("/", get(|| async { "<title>Other</title>" }));
+    let second = tokio::spawn(async move { plain_libs::axum::serve(other, server).await.unwrap() });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let redirect = Router::new().route(
+        "/",
+        get(move || async move { Redirect::temporary(&target) }),
+    );
+    let first =
+        tokio::spawn(async move { plain_libs::axum::serve(listener, redirect).await.unwrap() });
+    let result = crate::features::services::bookmarks::fetch_page_metadata(&url).await;
+    first.abort();
+    second.abort();
+    assert!(result.err().unwrap().to_string().contains("disallowed address"));
 }

@@ -34,13 +34,18 @@ mod resolver {
     #[derive(Clone)]
     pub(in super::super) struct Resolver {
         system: GaiResolver,
+        allowed: Option<fn(std::net::IpAddr) -> bool>,
         overrides: Arc<HashMap<String, SocketAddr>>,
     }
 
     impl Resolver {
-        pub(in super::super) fn new(overrides: HashMap<String, SocketAddr>) -> Self {
+        pub(in super::super) fn new(
+            overrides: HashMap<String, SocketAddr>,
+            allowed: Option<fn(std::net::IpAddr) -> bool>,
+        ) -> Self {
             Self {
                 system: GaiResolver::new(),
+                allowed,
                 overrides: Arc::new(overrides),
             }
         }
@@ -62,7 +67,18 @@ mod resolver {
                 });
             }
             let future = self.system.call(name);
-            Box::pin(async move { Ok(Box::new(future.await?) as Self::Response) })
+            let allowed = self.allowed;
+            Box::pin(async move {
+                let addresses = future.await?;
+                if let Some(check) = allowed {
+                    let addresses: Vec<_> = addresses.collect();
+                    if addresses.iter().any(|address| !check(address.ip())) {
+                        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Disallowed DNS address"));
+                    }
+                    return Ok(Box::new(addresses.into_iter()) as Self::Response);
+                }
+                Ok(Box::new(addresses) as Self::Response)
+            })
         }
     }
 }

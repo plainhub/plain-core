@@ -28,7 +28,7 @@ pub fn start_metadata_update(state: Runtime, items: Vec<DBookmark>) -> tokio::ta
 async fn update(state: &Runtime, item: &DBookmark) -> plain_libs::anyhow::Result<()> {
     let metadata = fetch_page_metadata(&item.url).await?;
     let favicon = match metadata.favicon_url {
-        Some(url) => match state.feed_assets.cache_bookmark_icon(&url).await {
+        Some(url) => match state.feed_assets.cache_bookmark_icon(&url, &item.url).await {
             Ok(path) => Some(path),
             Err(error) => {
                 log::warn!("Bookmark favicon fetch failed: {error}");

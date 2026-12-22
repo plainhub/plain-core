@@ -47,6 +47,7 @@ pub fn builder() -> ClientBuilder {
         keepalive: Duration::from_secs(15),
         max_idle: usize::MAX,
         dns: Default::default(),
+        address_filter: None,
     }
 }
 
@@ -64,6 +65,7 @@ pub struct ClientBuilder {
     keepalive: Duration,
     max_idle: usize,
     dns: std::collections::HashMap<String, std::net::SocketAddr>,
+    address_filter: Option<fn(std::net::IpAddr) -> bool>,
 }
 
 impl ClientBuilder {
@@ -133,6 +135,11 @@ impl ClientBuilder {
         self
     }
 
+    pub fn dns_filter(mut self, allowed: fn(std::net::IpAddr) -> bool) -> Self {
+        self.address_filter = Some(allowed);
+        self
+    }
+
     pub fn resolve(mut self, host: &str, address: std::net::SocketAddr) -> Self {
         self.dns.insert(host.to_ascii_lowercase(), address);
         self
@@ -150,7 +157,7 @@ impl ClientBuilder {
             self.verify_certificates,
             self.certificate_sha256,
         )?;
-        let mut http = NativeHttp::new_with_resolver(connector::Resolver::new(self.dns));
+        let mut http = NativeHttp::new_with_resolver(connector::Resolver::new(self.dns, self.address_filter));
         http.enforce_http(false);
         http.set_connect_timeout(self.connect_timeout);
         http.set_nodelay(true);

@@ -1,21 +1,12 @@
-//! Outbound HTTP(S) fetches of untrusted URLs (feeds, feed/bookmark assets,
-//! chat link previews) with SSRF protection.
-//!
-//! Each hop resolves the host, rejects the request when any resolved address
-//! is loopback, private, link-local, unique-local, multicast, unspecified or
-//! otherwise non-public, pins the connection to the validated address (no
-//! second DNS lookup, so no rebinding window), disables proxies and automatic
-//! redirects, and re-validates every redirect target before following it.
-
 use plain_libs::anyhow::{Result, anyhow, bail};
 use plain_libs::protocols::http_client;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Maximum redirects followed manually.
-pub const MAX_REDIRECTS: usize = 5;
+const MAX_REDIRECTS: usize = 5;
 
 /// Whether `ip` is a public unicast address that untrusted URLs may reach.
-pub fn is_public_address(ip: IpAddr) -> bool {
+fn is_public_address(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(ip) => is_public_v4(ip),
         IpAddr::V6(ip) => is_public_v6(ip),
@@ -57,168 +48,125 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         || (segments[0] == 0x2001 && segments[1] == 0x0db8))
 }
 
-fn allow_loopback_fixtures() -> bool {
-    cfg!(any(test, feature = "test-seams"))
+fn configured_address(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || is_public_v4(v4),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || is_public_v6(v6),
+    }
 }
 
-fn address_allowed(ip: IpAddr) -> bool {
-    is_public_address(ip) || (allow_loopback_fixtures() && ip.to_canonical().is_loopback())
-}
-
-/// Validate scheme, credentials and literal-IP hosts of `url` without DNS.
-pub fn validate_url(url: &http_client::Url) -> Result<()> {
-    validate_url_with(url, allow_loopback_fixtures())
-}
-
-fn validate_url_with(url: &http_client::Url, allow_loopback: bool) -> Result<()> {
+fn validate_url(url: &http_client::Url, configured: bool) -> Result<()> {
     if !matches!(url.scheme(), "http" | "https") {
         bail!("outbound URL scheme is not allowed");
     }
     if !url.username().is_empty() || url.password().is_some() {
         bail!("outbound URL credentials are not allowed");
     }
-    let Some(host) = url.host_str() else {
-        bail!("outbound URL has no host");
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow!("outbound URL has no host"))?;
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.');
+    if !configured && (host == "localhost" || host.ends_with(".localhost")) {
+        bail!("outbound URL targets a non-public address");
+    }
+    let allowed = if configured {
+        configured_address
+    } else {
+        is_public_address
     };
-    let host = host.trim_matches(['[', ']']);
-    if host.is_empty() {
-        bail!("outbound URL has no host");
-    }
     if let Ok(ip) = host.parse::<IpAddr>()
-        && !(is_public_address(ip) || (allow_loopback && ip.to_canonical().is_loopback()))
+        && !allowed(ip)
     {
-        bail!("outbound URL targets a non-public address");
-    }
-    let lowered = host.trim_end_matches('.').to_ascii_lowercase();
-    if !allow_loopback && (lowered == "localhost" || lowered.ends_with(".localhost")) {
-        bail!("outbound URL targets a non-public address");
+        bail!("outbound URL targets a disallowed address");
     }
     Ok(())
 }
 
-/// Strict (production) literal validation, independent of test fixtures.
-#[cfg(test)]
-pub fn validate_url_strict(url: &http_client::Url) -> Result<()> {
-    validate_url_with(url, false)
-}
-
-#[cfg(test)]
-pub fn redirect_target_strict(
-    base: &http_client::Url,
-    location: &str,
-) -> Result<http_client::Url> {
-    redirect_target_with(base, location, false)
-}
-
-async fn resolve_pinned(url: &http_client::Url) -> Result<SocketAddr> {
-    validate_url(url)?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| anyhow!("outbound URL has no host"))?
-        .trim_matches(['[', ']'])
-        .to_owned();
-    let port = url
-        .port_or_known_default()
-        .ok_or_else(|| anyhow!("outbound URL has no port"))?;
-    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+pub(crate) async fn source_get(
+    url: &str,
+    source: &str,
+    seconds: u64,
+) -> Result<http_client::Response> {
+    Client::shared()?
+        .get(
+            url,
+            Some(source),
+            std::time::Duration::from_secs(seconds),
+            "PlainHub",
+        )
         .await
-        .map_err(|error| anyhow!("DNS: {error}"))?
-        .collect();
-    if addresses.is_empty() {
-        bail!("DNS: no addresses for outbound host");
+}
+
+pub(crate) struct Client {
+    public: http_client::Client,
+    configured: http_client::Client,
+}
+
+impl Client {
+    pub(crate) fn shared() -> Result<&'static Self> {
+        static CLIENT: std::sync::OnceLock<Result<Client>> = std::sync::OnceLock::new();
+        CLIENT
+            .get_or_init(|| Self::new(http_client::builder()))
+            .as_ref()
+            .map_err(|e| anyhow!("{e}"))
     }
-    if addresses.iter().any(|address| !address_allowed(address.ip())) {
-        bail!("outbound host resolves to a non-public address");
+
+    pub(crate) fn new(public: http_client::ClientBuilder) -> Result<Self> {
+        let build = |builder: http_client::ClientBuilder, allowed| {
+            builder
+                .no_proxy()
+                .redirect(http_client::redirect::Policy::none())
+                .dns_filter(allowed)
+                .build()
+        };
+        Ok(Self {
+            public: build(public, is_public_address)?,
+            configured: build(http_client::builder(), configured_address)?,
+        })
     }
-    Ok(addresses[0])
-}
 
-fn is_redirect(status: http_client::StatusCode) -> bool {
-    matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
-}
-
-/// GET `url` with SSRF checks on the initial URL and on every redirect hop.
-/// `configure` customizes each per-hop client (timeouts, user agent).
-pub async fn get(
-    url: &str,
-    configure: impl Fn(http_client::ClientBuilder) -> http_client::ClientBuilder,
-) -> Result<http_client::Response> {
-    get_with_fallback(url, None, configure).await
-}
-
-async fn get_with_fallback(
-    url: &str,
-    fallback: Option<&http_client::Client>,
-    configure: impl Fn(http_client::ClientBuilder) -> http_client::ClientBuilder,
-) -> Result<http_client::Response> {
-    let mut current = http_client::Url::parse(url).map_err(|error| anyhow!("invalid URL: {error}"))?;
-    for _ in 0..=MAX_REDIRECTS {
-        let pinned = match resolve_pinned(&current).await {
-            Ok(pinned) => Some(pinned),
-            Err(error) => {
-                // Test fixtures use names such as `fixture.example` that only
-                // the injected test client's custom resolver knows.
-                if allow_loopback_fixtures() && fallback.is_some() && validate_url(&current).is_ok() {
-                    None
-                } else {
-                    return Err(error);
-                }
+    pub(crate) async fn get(
+        &self,
+        url: &str,
+        source: Option<&str>,
+        timeout: std::time::Duration,
+        user_agent: &str,
+    ) -> Result<http_client::Response> {
+        let mut current = http_client::Url::parse(url)?;
+        let mut origin = source
+            .map(http_client::Url::parse)
+            .transpose()?
+            .map(|u| u.origin());
+        let deadline = tokio::time::Instant::now() + timeout;
+        for _ in 0..=MAX_REDIRECTS {
+            if origin
+                .as_ref()
+                .is_some_and(|allowed| *allowed != current.origin())
+            {
+                origin = None;
             }
-        };
-        let response = match (pinned, fallback) {
-            (None, Some(client)) => client.get(current.clone()).send().await?,
-            (pinned, _) => {
-                let mut builder = http_client::builder()
-                    .no_proxy()
-                    .redirect(http_client::redirect::Policy::none());
-                if let Some(address) = pinned {
-                    builder = builder.resolve(
-                        current.host_str().unwrap_or_default().trim_matches(['[', ']']),
-                        address,
-                    );
-                }
-                configure(builder).build()?.get(current.clone()).send().await?
+            let client = if origin.is_some() {
+                &self.configured
+            } else {
+                &self.public
+            };
+            validate_url(&current, origin.is_some())?;
+            let response = client
+                .get(current.clone())
+                .header(http_client::header::USER_AGENT, user_agent)
+                .timeout(deadline.saturating_duration_since(tokio::time::Instant::now()))
+                .send()
+                .await?;
+            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                return Ok(response);
             }
-        };
-        if !is_redirect(response.status()) {
-            return Ok(response);
+            let Some(location) = response.headers().get(http_client::header::LOCATION) else {
+                return Ok(response);
+            };
+            current = current.join(location.to_str()?)?;
         }
-        let Some(location) = response
-            .headers()
-            .get(http_client::header::LOCATION)
-            .and_then(|value| value.to_str().ok())
-        else {
-            return Ok(response);
-        };
-        current = redirect_target(&current, location)?;
+        bail!("too many redirects")
     }
-    bail!("too many redirects")
-}
-
-/// Like [`get`], but lets unit-test fixtures serve from a custom client.
-pub async fn get_with_client(
-    client: &http_client::Client,
-    url: &str,
-    configure: impl Fn(http_client::ClientBuilder) -> http_client::ClientBuilder,
-) -> Result<http_client::Response> {
-    get_with_fallback(url, Some(client), configure).await
-}
-
-/// Resolve a redirect `Location` against `base` and validate it (no DNS).
-pub fn redirect_target(base: &http_client::Url, location: &str) -> Result<http_client::Url> {
-    redirect_target_with(base, location, allow_loopback_fixtures())
-}
-
-fn redirect_target_with(
-    base: &http_client::Url,
-    location: &str,
-    allow_loopback: bool,
-) -> Result<http_client::Url> {
-    let next = base
-        .join(location)
-        .map_err(|error| anyhow!("invalid redirect target: {error}"))?;
-    validate_url_with(&next, allow_loopback)?;
-    Ok(next)
 }
 
 #[cfg(test)]

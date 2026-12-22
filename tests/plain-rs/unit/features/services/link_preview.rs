@@ -8,10 +8,18 @@ use plain_libs::axum::{
     routing::get,
 };
 async fn fixture_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let server=Router::new().route("/", get(fixture_page))
+    let mut server=Router::new().route("/", get(fixture_page))
         .route("/missing-image",get(||async{Html("<title>Missing image</title><meta property='og:image' content='/missing.png'>")}))
         .route("/favicon.png",get(||async{Response::builder().header(header::CONTENT_TYPE,"image/png").body(Body::from(plain_libs::utils::base64::base64_decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lYUAAAAASUVORK5CYII="))).unwrap()}))
         .route("/chunked",get(||async{Response::builder().header(header::CONTENT_TYPE,"text/html").body(Body::from_stream(futures_util::stream::iter((0..4).map(|_|Ok::<_,std::io::Error>(vec![b'x';16]))))).unwrap()}));
+    for hop in 1..=6 {
+        for (path, end) in [("page", "/"), ("favicon", "/favicon.png")] {
+            let location = if hop == 1 { end.to_owned() } else { format!("/{path}/{}", hop - 1) };
+            server = server.route(&format!("/{path}/{hop}"), get(move || async move {
+                plain_libs::axum::response::Redirect::temporary(&location)
+            }));
+        }
+    }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
@@ -37,11 +45,7 @@ async fn fixture_page(headers: HeaderMap) -> (StatusCode, Html<&'static str>) {
 #[tokio::test]
 async fn html_image_fetch_and_atomic_message_commit_use_same_rust_pipeline() {
     let (addr, server) = fixture_server().await;
-    let client = preview_client_builder()
-        .no_proxy()
-        .resolve("fixture.example", addr)
-        .build()
-        .unwrap();
+    let client = Client::new(http_client::builder().resolve("fixture.example", addr)).unwrap();
     let url = format!("http://fixture.example:{}/", addr.port());
     let dir = plain_libs::temporary::tempdir().unwrap();
     let db = Db::open(&dir.path().join("plain.db")).unwrap();
@@ -134,4 +138,18 @@ async fn missing_content_length_cannot_bypass_body_limit() {
         .unwrap();
     assert!(read_bounded(response, 32).await.is_err());
     server.abort();
+}
+
+#[tokio::test]
+async fn preview_enforces_redirect_budget_for_page_and_image() {
+    let (addr, task) = fixture_server().await;
+    let client = Client::new(http_client::builder().resolve("fixture.example", addr)).unwrap();
+    let base = format!("http://fixture.example:{}", addr.port());
+    for (hops, allowed) in [(5, true), (6, false)] {
+        let (page, _) = fetch_link_preview(&client, &format!("{base}/page/{hops}")).await;
+        assert_eq!(page["hasError"], !allowed);
+        let (image, _, _) = download_image_with_size(&client, &format!("{base}/favicon/{hops}")).await;
+        assert_eq!(image.is_some(), allowed);
+    }
+    task.abort();
 }

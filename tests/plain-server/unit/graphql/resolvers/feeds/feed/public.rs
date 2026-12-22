@@ -618,11 +618,15 @@ async fn synchronized_entry_images_use_fid_in_mutation_and_queries() {
         updated_at: NOW.into(),
     }])
     .unwrap();
-    let synchronized = query(
-        &schema,
-        r#"mutation { syncFeedEntryContent(id: "generated-entry") { id image } }"#,
-    )
-    .await;
+    let sync = r#"mutation { syncFeedEntryContent(id: "generated-entry") { id image } }"#;
+    let denied = query(&schema, sync).await;
+    assert_eq!(denied["errors"][0]["message"], "outbound URL targets a disallowed address");
+    let unchanged = db.feed_entry_get("generated-entry").unwrap().unwrap();
+    assert!(unchanged.content.is_empty() && unchanged.image.is_empty());
+
+    db.feed_update("images", None, Some(&format!("http://{address}/feed.xml")), None, NOW)
+        .unwrap().unwrap();
+    let synchronized = query(&schema, sync).await;
     assert!(synchronized["errors"].is_null(), "{synchronized}");
     let reference = synchronized["data"]["syncFeedEntryContent"]["image"]
         .as_str()

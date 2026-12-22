@@ -3,7 +3,6 @@ use crate::infrastructure::db::Db;
 use crate::infrastructure::error::DomainError;
 use crate::infrastructure::error::DomainResult;
 use futures_util::StreamExt;
-use plain_libs::protocols::http_client;
 use plain_libs::utils::html_to_markdown::dom::Dom;
 use plain_libs::utils::http_url::join;
 use plain_libs::utils::http_url::parse_http_url;
@@ -106,20 +105,18 @@ impl FeedAssets {
         .map_err(|error| DomainError::Other(error.to_string()))
     }
 
-    pub async fn cache(&self, url: &str) -> DomainResult<String> {
-        self.cache_formats(url, false).await
+    pub(super) async fn cache(&self, url: &str, source: &str) -> DomainResult<String> {
+        self.cache_formats(url, source, false).await
     }
-    pub async fn cache_bookmark_icon(&self, url: &str) -> DomainResult<String> {
-        self.cache_formats(url, true).await
+    pub async fn cache_bookmark_icon(&self, url: &str, source: &str) -> DomainResult<String> {
+        self.cache_formats(url, source, true).await
     }
-    async fn cache_formats(&self, url: &str, bookmark: bool) -> DomainResult<String> {
-        let response = crate::infrastructure::protocols::outbound_fetch::get(url, |builder| {
-            builder.timeout(std::time::Duration::from_secs(15))
-        })
-        .await
-        .map_err(|e| DomainError::Other(e.to_string()))?
-        .error_for_status()
-        .map_err(|e| DomainError::Other(e.to_string()))?;
+    async fn cache_formats(&self, url: &str, source: &str, bookmark: bool) -> DomainResult<String> {
+        let response = crate::infrastructure::protocols::outbound_fetch::source_get(url, source, 15)
+            .await
+            .map_err(|e| DomainError::Other(e.to_string()))?
+            .error_for_status()
+            .map_err(|e| DomainError::Other(e.to_string()))?;
         let mime = response
             .headers()
             .get("content-type")
