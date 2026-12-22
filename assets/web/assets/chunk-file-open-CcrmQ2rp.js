@@ -1,1 +1,0 @@
-import{Da as e,Ea as t,Ta as n,Ua as r}from"./chunk-full-app-BnQWVg50.js";function i(i){let{items:a,getName:o,openTextFile:s,openBrowserFile:c,viewMedia:l,download:u}=i;function d(d){let f=o(d);t(f)&&s?s(d):n(f)?c(d):r(f)&&i.playAudio?i.playAudio(d):e(f)?l(a.value,d):u(d)}return{openFile:d}}export{i as t};
