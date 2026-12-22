@@ -44,7 +44,7 @@ fn is_link_local(ip: &Ipv6Addr) -> bool {
     ip.segments()[0] & 0xffc0 == 0xfe80
 }
 
-fn interfaces() -> (Vec<Ifv4>, Vec<Ifv6>) {
+pub fn interfaces() -> (Vec<Ifv4>, Vec<Ifv6>) {
     let interfaces = match crate::platform::network::interfaces() {
         Ok(interfaces) => interfaces,
         Err(error) => {

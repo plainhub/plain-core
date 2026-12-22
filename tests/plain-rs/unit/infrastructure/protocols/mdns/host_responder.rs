@@ -85,3 +85,22 @@ fn failed_interface_selection_sends_no_packet_and_next_selection_can_succeed() {
         io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn directed_queries_scope_only_link_local_ipv6() {
+    let interfaces = [7, 7, 9].map(|index| Ifv6 {
+        name: format!("lan{index}"),
+        index,
+        multicast: true,
+        ip: "fe80::1".parse().unwrap(),
+    });
+    let targets = ["fe80::2".into(), "2001:db8::1".into(), "fe80::1".into()];
+    let destinations = unicast_destinations(&targets, (vec![], interfaces.to_vec()));
+    assert_eq!(
+        destinations
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["[fe80::2%7]:5353", "[fe80::2%9]:5353", "[2001:db8::1]:5353"]
+    );
+}

@@ -23,7 +23,7 @@ use plain_libs::protocols::mdns::records::MdnsServiceInfo;
 use plain_libs::protocols::mdns::service_response_builder;
 use std::collections::HashSet;
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::{
     Arc, OnceLock, RwLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -490,38 +490,43 @@ pub fn send_query(bytes: &[u8]) {
     send_ipv6_query(bytes);
 }
 
-/// Sends a query directly to a known peer's `ip:5353` (RFC 6762 §5.5 direct
-/// unicast requery) — the discovery fallback for networks that silently drop
-/// multicast (VPN / AP isolation) while unicast still flows. The QU bit in the
-/// packet asks the peer to answer via unicast, which arrives on the shared
-/// receive loops like any multicast reply.
-pub fn send_unicast_query(bytes: &[u8], ip: &str) {
-    if let Ok(v4) = ip.parse::<Ipv4Addr>() {
-        // Through the ephemeral QU socket: a unicast reply addressed to
-        // :5353 could be delivered to another SO_REUSEPORT peer on this
-        // machine (e.g. the system mDNSResponder), while a reply to the
-        // ephemeral source port always comes back to this exact socket
-        // (RFC 6762 §6.7 legacy-unicast path).
-        if let Some(socket) = ensure_qu_socket() {
-            if let Err(e) = send_recorded(socket.as_ref(), bytes, SocketAddrV4::new(v4, MDNS_PORT))
-            {
-                log::error!("mDNS unicast query to {ip}: {e}");
+pub(super) fn unicast_destinations(
+    targets: &[String],
+    (v4, v6): (
+        Vec<plain_libs::utils::ifaddr::Ifv4>,
+        Vec<plain_libs::utils::ifaddr::Ifv6>,
+    ),
+) -> Vec<SocketAddr> {
+    let local: HashSet<_> = ipv4_interfaces(v4)
+        .into_iter()
+        .map(|i| IpAddr::V4(i.ip))
+        .chain(v6.iter().map(|i| IpAddr::V6(i.ip)))
+        .collect();
+    let scopes = ipv6_interfaces(v6);
+    let mut destinations = Vec::new();
+    for ip in targets.iter().filter_map(|s| s.parse::<IpAddr>().ok()) {
+        if local.contains(&ip) {
+            continue;
+        }
+        match ip {
+            IpAddr::V6(addr) if addr.is_unicast_link_local() => {
+                for &(_, index) in &scopes {
+                    destinations.push(SocketAddrV6::new(addr, MDNS_PORT, 0, index).into());
+                }
             }
-        }
-        return;
-    }
-    if let Ok(v6) = ip.parse::<Ipv6Addr>() {
-        let Some(socket) = IPV6_SOCKET.read().unwrap().clone() else {
-            return;
-        };
-        if let Err(e) = send_recorded(
-            socket.as_ref(),
-            bytes,
-            SocketAddrV6::new(v6, MDNS_PORT, 0, 0),
-        ) {
-            log::error!("mDNS unicast query to {ip}: {e}");
+            _ => destinations.push(SocketAddr::new(ip, MDNS_PORT)),
         }
     }
+    destinations
+}
+
+pub(super) fn send_unicast_query(bytes: &[u8], dst: SocketAddr) -> Option<io::Result<usize>> {
+    // IPv4 replies need an ephemeral port to avoid other SO_REUSEPORT listeners.
+    let socket = match dst {
+        SocketAddr::V4(_) => ensure_qu_socket()?,
+        SocketAddr::V6(_) => IPV6_SOCKET.read().unwrap().clone()?,
+    };
+    Some(send_recorded(&socket, bytes, dst))
 }
 
 /// Sends a QU (unicast-response requested, RFC 6762 §5.4) query through a

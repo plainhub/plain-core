@@ -19,11 +19,12 @@ use plain_libs::protocols::mdns::packet_codec::TYPE_PTR;
 use plain_libs::protocols::mdns::packet_codec::TYPE_SRV;
 use plain_libs::protocols::mdns::packet_codec::TYPE_TXT;
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::{
     Arc, Mutex, RwLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DISCOVER_INTERVAL_MS: u64 = 5_000;
 /// Re-query an incomplete instance at most this often (multicast responses
@@ -96,6 +97,7 @@ struct BrowserState {
     hostname_to_instance: HashMap<String, String>,
     srv_txt_queried_at: HashMap<String, u64>,
     a_queried_at: HashMap<String, u64>,
+    unicast_retries: HashMap<SocketAddr, (Instant, Duration)>,
 }
 
 struct Inner {
@@ -105,8 +107,8 @@ struct Inner {
     client_id: String,
     mdns_hostname: Arc<RwLock<String>>,
     /// Addresses injected by the caller (its own persistence — plain-rs stores
-    /// nothing). Every browse cycle sends each one a directed unicast PTR
-    /// requery so known devices stay discoverable when multicast is dead.
+    /// nothing). Directed PTR queries keep known devices discoverable
+    /// when multicast is unavailable.
     seed_addrs: Mutex<HashSet<String>>,
     on_device: Box<dyn Fn(FoundDevice) + Send + Sync>,
     qu_active: AtomicBool,
@@ -241,7 +243,7 @@ impl MdnsServiceBrowser {
     /// One-shot PTR query used by directed re-discovery of a paired peer.
     pub fn send_ptr_query(&self) {
         dispatch_query(&self.inner, PLAINAPP_SERVICE_TYPE, TYPE_PTR);
-        dispatch_unicast_requery(&self.inner);
+        dispatch_unicast_requery(&self.inner, Instant::now());
     }
 
     /// Read-only snapshot of every currently-known service instance.
@@ -306,7 +308,7 @@ fn browse_once(inner: &Inner) {
     // the responder keeps packet listeners, so discovery resumes seamlessly.
     host_responder::ensure_started(&inner.mdns_hostname.read().unwrap());
     dispatch_query(inner, PLAINAPP_SERVICE_TYPE, TYPE_PTR);
-    dispatch_unicast_requery(inner);
+    dispatch_unicast_requery(inner, Instant::now());
     // Follow up on instances that still lack port / metadata / IPs, re-asking
     // periodically because multicast responses can be dropped. Completed
     // instances refresh from every PTR announcement, which carries SRV/TXT/A
@@ -389,22 +391,71 @@ fn dispatch_query(inner: &Inner, name: &str, qtype: u16) {
 /// networks that drop mDNS multicast this is the only working discovery path —
 /// peers answer with the full PTR+SRV+TXT+A record set in one packet
 /// (RFC 6763 §12), which `handle_packet` digests like any multicast reply.
-fn dispatch_unicast_requery(inner: &Inner) {
+fn dispatch_unicast_requery(inner: &Inner, now: Instant) {
     let targets = {
         let seed = inner.seed_addrs.lock().unwrap().clone();
         let state = inner.state.lock().unwrap();
         unicast_targets(&seed, &state.instances)
     };
     if targets.is_empty() {
+        inner.state.lock().unwrap().unicast_retries.clear();
         return;
     }
-    let bytes = packet_codec::build_query(PLAINAPP_SERVICE_TYPE, TYPE_PTR, true);
-    for ip in targets {
-        if host_responder::is_local_ip(&ip) || host_responder::is_local_ipv6(&ip) {
-            continue;
+    let mut pending =
+        host_responder::unicast_destinations(&targets, plain_libs::utils::ifaddr::interfaces());
+    {
+        let mut state = inner.state.lock().unwrap();
+        let retries = &mut state.unicast_retries;
+        if !retries.is_empty() {
+            let current: HashSet<_> = pending.iter().copied().collect();
+            retries.retain(|dst, _| current.contains(dst));
         }
-        host_responder::send_unicast_query(&bytes, &ip);
+        pending.retain(|dst| {
+            retries
+                .get(dst)
+                .is_none_or(|(deadline, _)| now >= *deadline)
+        });
     }
+    let bytes = packet_codec::build_query(PLAINAPP_SERVICE_TYPE, TYPE_PTR, true);
+    #[cfg(test)]
+    use browser_tests::send;
+    #[cfg(not(test))]
+    use host_responder::send_unicast_query as send;
+    for dst in pending {
+        let Some(result) = send(&bytes, dst) else {
+            continue;
+        };
+        match result {
+            Ok(_) => {
+                inner.state.lock().unwrap().unicast_retries.remove(&dst);
+            }
+            Err(e) => {
+                log::error!("mDNS unicast query to {dst}: {e}");
+                if unreachable(&e) {
+                    let mut state = inner.state.lock().unwrap();
+                    let retries = &mut state.unicast_retries;
+                    let delay = retries
+                        .get(&dst)
+                        .map_or(Duration::from_secs(30), |(_, delay)| {
+                            (*delay * 2).min(Duration::from_secs(300))
+                        });
+                    retries.insert(dst, (now + delay, delay));
+                }
+            }
+        }
+    }
+}
+
+fn unreachable(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::EHOSTDOWN) {
+        return true;
+    }
+    matches!(
+        error.kind(),
+        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown
+    )
 }
 
 /// Union of injected seed addresses and addresses learned from discovered
@@ -758,7 +809,7 @@ fn instance_key_of(fqdn: &str) -> Option<String> {
 
 #[cfg(test)]
 #[path = "../../../../../tests/plain-rs/unit/infrastructure/protocols/mdns/service_browser.rs"]
-mod rename_tests;
+mod browser_tests;
 
 #[cfg(test)]
 mod tests {
