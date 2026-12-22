@@ -18,8 +18,7 @@ impl ChatHostMutation {
     ) -> plain_graphql::Result<Vec<ChatItem>> {
         let state = ctx.data::<ServerState>()?;
         let id = plain_rs::features::record_id::parse(id.as_str())
-            .ok_or_else(|| plain_graphql::Error::new("Expected a UUIDv7 message ID"))?
-            .into_string();
+            .ok_or_else(|| plain_graphql::Error::new("Expected a UUIDv7 message ID"))?;
         let [target] = chat_actions::validate_targets(&targets)?.try_into()
             .map_err(|_| plain_graphql::Error::new("Send one message to one chat target"))?;
         let content = match (content.message, content.share) {
@@ -39,7 +38,7 @@ impl ChatHostMutation {
             }
             _ => return Err("Exactly one chat content field required".into()),
         };
-        Ok(vec![item(&chat_actions::send_with_id(state, &id, target, &content).await?)?])
+        Ok(vec![item(&chat_actions::send_with_id(state, id, target, &content).await?)?])
     }
 
     async fn forward_chat_item(

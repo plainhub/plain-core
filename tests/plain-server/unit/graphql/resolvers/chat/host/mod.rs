@@ -205,23 +205,37 @@ async fn prepared_files_retain_metadata_and_message_owners_after_import_cleanup(
     server.shutdown().await;
 }
 #[tokio::test]
-async fn long_text_remains_text_and_invalid_targets_are_rejected() {
+async fn long_text_becomes_one_file_and_invalid_targets_are_rejected() {
     let dir = plain_libs::temporary::tempdir().unwrap();
     let server = server(dir.path());
-    let text = "😀".repeat(1100);
-    let result = execute(
-        &server,
-        format!(
-            r#"mutation {{sendChatItems(id:"01933aa4-5400-7a00-8000-000000000008",targets:["peer:local"], content:{}) {{content {{ ... on ChatMessageContent {{ __typename text format items {{ type attachment {{ id uri fileName size width height durationMs summary }} }} }} ... on ChatShareContent {{ __typename shareId urlToken peerInfo {{ id ip port }} name itemCount totalSize expiresAt }} }}}}}}"#,
-            content_input(&json!({"type":"MESSAGE","value":{"format":"PLAIN","items":[],"text":text}}).to_string())
-        ),
-    )
-    .await;
-    let content: Value =
-        result["sendChatItems"][0]["content"].clone();
-    assert_eq!(content["__typename"], "ChatMessageContent");
-    assert_eq!(content["text"], text);
-    assert_eq!(content["items"], json!([]));
+    let prefix = "文".repeat(249);
+    let text = format!("{prefix}{}", "😀".repeat(900));
+    let send = |text: &str| format!(
+        r#"mutation {{ sendChatItems(id:"01933aa4-5400-7a00-8000-000000000008",targets:["peer:local"],content:{{message:{{text:{}}}}}) {{content {{ ... on ChatMessageContent {{ text items {{ type attachment {{ id uri fileName size summary }} }} }} }} }} }}"#,
+        json!(text)
+    );
+    let result = execute(&server, send(&text)).await;
+    let content = &result["sendChatItems"][0]["content"];
+    assert_eq!(content["items"].as_array().unwrap().len(), 1);
+    assert!(content["text"].is_null());
+    assert_eq!(content["items"][0]["type"], "FILE");
+    let file = &content["items"][0]["attachment"];
+    assert_eq!(file["summary"], prefix);
+    assert_eq!(file["size"], text.len());
+    let name = file["fileName"].as_str().unwrap();
+    assert!(name.starts_with("message-") && name.ends_with(".txt"));
+    assert_eq!(execute(&server, send(&text)).await, result);
+    let state = server.runtime_state();
+    let conflict = server.graphql_executor()
+        .execute(Request::new(send(&format!("{text}!"))))
+        .await;
+    assert_eq!(conflict.errors[0].message, "Chat message ID is already in use");
+    assert_eq!(state.db.app_file_count("").unwrap(), 1);
+    let suffix = file["uri"].as_str().unwrap().strip_prefix("fid:").unwrap();
+    let hash = suffix.split('.').next().unwrap();
+    let stored = state.db.app_file_get(hash).unwrap().unwrap();
+    assert_eq!(stored.ref_count, 1);
+    assert_eq!(std::fs::read(state.directory.join(stored.real_path)).unwrap(), text.as_bytes());
     let rejected = server
         .graphql_executor()
         .execute(Request::new(
@@ -230,6 +244,8 @@ async fn long_text_remains_text_and_invalid_targets_are_rejected() {
         .await;
     assert!(!rejected.errors.is_empty());
     assert_eq!(server.runtime_state().db.get_all_chats().len(), 1);
+    execute(&server, r#"mutation { deleteChatItems(query:"peer:=local") {affectedCount} }"#.into()).await;
+    assert!(state.db.app_file_get(hash).unwrap().is_none());
     server.shutdown().await;
 }
 

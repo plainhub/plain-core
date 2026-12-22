@@ -1,10 +1,13 @@
+use crate::features::chat::attachments::app_file_store;
 use crate::features::chat::events;
+use crate::features::chat::messages::{content::plain_text, message_lifecycle};
 use crate::features::chat::messages::target as message_target;
 use crate::infrastructure::db::DChat;
 use crate::infrastructure::events::WsEvent;
 use crate::runtime::Runtime as CoreRuntime;
 use plain_libs::anyhow::{Result, ensure};
-use plain_libs::serde_json::json;
+use plain_libs::serde_json::{Value, json};
+use plain_libs::utils::uuid::Uuid;
 pub fn committed(state: &CoreRuntime, chat: &DChat, event: &'static str) {
     state.previews.request(&chat.id);
     let _ = state.events.send(WsEvent::broadcast(
@@ -27,7 +30,7 @@ pub async fn sync_private_edit(state: &CoreRuntime, chat: &DChat) -> Result<()> 
     let peer = peers::get(&state.db, &chat.to_id)?
         .ok_or_else(|| plain_libs::anyhow::anyhow!("Peer unavailable"))?;
     let key = peer.outgoing_key("").map_err(plain_libs::anyhow::Error::msg)?;
-    let content: plain_libs::serde_json::Value = plain_libs::serde_json::from_str(&chat.content)?;
+    let content: Value = plain_libs::serde_json::from_str(&chat.content)?;
     let request = peer_request(
         "mutation UpdateChatItem($id: ID!, $content: ChatContentInput!) { updateChatItem(id: $id, content: $content) { id } }",
         json!({"id":chat.id, "content":{"message":{"text":content["value"]["text"].as_str().unwrap_or(""), "format":content["value"]["format"]}}}),
@@ -41,8 +44,44 @@ pub async fn sync_private_edit(state: &CoreRuntime, chat: &DChat) -> Result<()> 
     Ok(())
 }
 
-pub async fn send_with_id(state: &CoreRuntime, id: &str, target: (String, String), content: &str) -> Result<DChat> {
-    let (row, created) = crate::features::chat::messages::message_lifecycle::create_with_id(&state.db, id, target, content)?;
+fn create_outgoing(
+    state: &CoreRuntime,
+    id: Uuid,
+    target: (String, String),
+    content: &str,
+) -> Result<(DChat, bool)> {
+    let message_id = id.into_string();
+    let envelope: Value = plain_libs::serde_json::from_str(content)?;
+    if let Some(text) = plain_text(&envelope)
+        && envelope["value"]["items"].as_array().is_some_and(Vec::is_empty)
+        && text.encode_utf16().nth(2048).is_some()
+        && !text.trim().is_empty()
+    {
+        let summary: String = text.chars().scan(0, |units, ch| {
+            *units += ch.len_utf16();
+            (*units <= 250).then_some(ch)
+        }).collect();
+        let file = app_file_store::import_bytes(&state.db, &state.directory, text.as_bytes(), "text/plain")?;
+        // The UUIDv7 timestamp keeps the filename stable across retries.
+        let timestamp = id.as_u128() >> 80;
+        let attachment = json!({
+            "id": message_id, "uri": format!("fid:{}", file.fid_suffix),
+            "fileName": format!("message-{timestamp}.txt"), "size": text.len(), "summary": summary,
+        });
+        let converted = json!({"type":"MESSAGE","value":{
+            "format":"PLAIN","items":[{"type":"FILE","attachment":attachment}]
+        }});
+        let result = message_lifecycle::create_with_id(&state.db, &message_id, target, &converted.to_string());
+        if !matches!(result, Ok((_, true))) {
+            app_file_store::release_unbound(&state.db, &state.directory, [(file.id, 1)].into())?;
+        }
+        return result;
+    }
+    message_lifecycle::create_with_id(&state.db, &message_id, target, content)
+}
+
+pub async fn send_with_id(state: &CoreRuntime, id: Uuid, target: (String, String), content: &str) -> Result<DChat> {
+    let (row, created) = create_outgoing(state, id, target, content)?;
     if !created {
         return Ok(row);
     }
@@ -57,7 +96,7 @@ pub fn forward_many(
     note: Option<&str>,
 ) -> Result<Vec<DChat>> {
     let targets = validate_targets(&targets)?;
-    let rows = crate::features::chat::messages::message_lifecycle::forward_many(
+    let rows = message_lifecycle::forward_many(
         &state.db, id, &targets, note,
     )?;
     let mut committed_rows = Vec::new();

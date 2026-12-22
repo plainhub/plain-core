@@ -758,6 +758,7 @@ async fn channel_attachment_links_keep_the_bytes_of_each_actual_send() {
         .no_proxy().danger_accept_invalid_certs(true).build().unwrap();
     let mut links = Vec::new();
     let mut receiver_events = receiver_state.events.subscribe();
+    let message_id = || plain_rs::features::record_id::parse(&plain_rs::features::record_id::generate()).unwrap();
     for (text, bytes) in [("first", b"first"), ("later", b"later"), ("entry", b"entry")] {
         let uri = if text == "entry" {
             use std::io::Write;
@@ -776,12 +777,12 @@ async fn channel_attachment_links_keep_the_bytes_of_each_actual_send() {
         if text == "entry" {
             let duplicate = json!({"type":"MESSAGE","value":{"format":"PLAIN",
                 "items":[attachment.clone(), attachment.clone()]}}).to_string();
-            let err = chat_actions::send_with_id(&sender_state, &plain_rs::features::record_id::generate(), (String::new(), channel.id.clone()), &duplicate)
+            let err = chat_actions::send_with_id(&sender_state, message_id(), (String::new(), channel.id.clone()), &duplicate)
                 .await.unwrap_err();
             assert_eq!(err.to_string(), "Chat attachment IDs must be unique");
         }
         let content = json!({"type":"MESSAGE","value":{"format":"PLAIN","text":text,"items":[attachment]}}).to_string();
-        let sent = chat_actions::send_with_id(&sender_state, &plain_rs::features::record_id::generate(), (String::new(), channel.id.clone()), &content)
+        let sent = chat_actions::send_with_id(&sender_state, message_id(), (String::new(), channel.id.clone()), &content)
             .await.unwrap();
         assert_eq!(sent.status, ChatStatus::Sent, "{:?}", sent.status_data);
         tokio::time::timeout(std::time::Duration::from_secs(8), async {
