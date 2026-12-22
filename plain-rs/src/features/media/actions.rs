@@ -22,6 +22,7 @@ pub struct Item {
     pub id: String,
     pub path: String,
     pub destination_path: String,
+    pub destination_id: Option<String>,
 }
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

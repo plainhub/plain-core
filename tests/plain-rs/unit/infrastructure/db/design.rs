@@ -289,7 +289,7 @@ fn bulk_operations_keep_statement_counts_constant() {
         let scope = Scope { directories:vec![], exclusions:vec!["/".into()], defaults:Default::default(), volumes:vec![] };
         check!(db,"visibility",db.update_index_visibility(&scope,None));
         check!(db,"subtrees",db.update_index_visibility(&scope,Some(&ids.iter().map(|id|format!("/{id}")).collect::<Vec<_>>())));
-        let items: Vec<_> = ids.iter().map(|id| actions::Item{id:id.clone(),path:format!("/{id}"),destination_path:String::new()}).collect();
+        let items: Vec<_> = ids.iter().map(|id| actions::Item{id:id.clone(),path:format!("/{id}"),destination_path:String::new(),destination_id:None}).collect();
         assert_eq!(check!(db,"media delete",actions::cleanup(&db,DataType::Image,actions::Action::Delete,&items)),n);
         assert!(db.file("0").unwrap().is_none());
         db.use_platform_audio_catalog().unwrap();
@@ -440,7 +440,7 @@ fn selected_operations_do_not_scan_unrelated_rows() {
             source_path: "/old/a".into(), destination_path: "/new/a".into()
         }], "/old", "/new").unwrap();
         record("move IDs");
-        let item = actions::Item { id:"b".into(), path:"/b".into(), destination_path:String::new() };
+        let item = actions::Item { id:"b".into(), path:"/b".into(), destination_path:String::new(),destination_id:None };
         actions::cleanup(&db, DataType::Audio, actions::Action::Delete, &[item]).unwrap();
         record("delete audio");
         deletes::cleanup(&db, &[], &[], &["/selected".into()]).unwrap();

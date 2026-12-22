@@ -114,6 +114,11 @@ type Location {
 
 union MediaFileInfo = ImageFileInfo | AudioFileInfo | VideoFileInfo
 
+type MediaMoveResult {
+	affectedCount: Int!
+	moved: [MovedMedia!]!
+}
+
 type MergeTask {
 	status: MergeTaskStatus!
 	value: String
@@ -127,6 +132,12 @@ enum MergeTaskStatus {
 	MERGING
 	DONE
 	FAILED
+}
+
+type MovedMedia {
+	sourceId: ID!
+	id: ID!
+	path: String!
 }
 
 type UploadedChunk {
@@ -203,7 +214,7 @@ extend type Mutation {
 	"""
 	mergeChunks(fileId: String!, totalChunks: Int!, path: String!, replace: Boolean!, totalSize: Long!): MergeTask!
 	moveFiles(src: [String!]!, dstDir: String!, overwrite: Boolean! = false, dstPeerId: ID): FileTask!
-	moveMediaItems(type: MediaDataType!, query: String!, destDir: String!): ActionResult!
+	moveMediaItems(type: MediaDataType!, query: String!, destDir: String!): MediaMoveResult!
 	releaseAppFile(fileId: String!): Boolean!
 	renameFile(path: String!, name: String!): String
 	restoreFiles(paths: [String!]!): FileTask!

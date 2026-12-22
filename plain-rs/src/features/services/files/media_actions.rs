@@ -38,17 +38,18 @@ pub struct MediaActions {
 pub struct MediaActionReceipt {
     pub affected_count: i32,
     pub confirmation_id: Option<String>,
+    pub moved: Vec<media_actions::Item>,
 }
 impl MediaActionReceipt {
     pub(super) fn completed(affected_count: i32) -> Self {
-        Self { affected_count, confirmation_id: None }
+        Self { affected_count, confirmation_id: None, moved: Vec::new() }
     }
 }
 
 pub struct Completed {
     pub affected_count: i32,
     pub failed_ids: Vec<String>,
-    pub completed_paths: Vec<String>,
+    pub successful: Vec<media_actions::Item>,
 }
 impl MediaActions {
     pub fn new(
@@ -162,13 +163,13 @@ impl MediaActions {
                     }
                     service.publish_delete_result(&client, event_id, result.is_ok_and(|count| count > 0));
                 });
-                return Ok(MediaActionReceipt { affected_count: 0, confirmation_id: Some(confirmation_id) });
+                return Ok(MediaActionReceipt { confirmation_id: Some(confirmation_id), ..MediaActionReceipt::completed(0) });
             }
             return self.finish_query(kind, action, ids, from_trash, dest_dir)
-                .await.map(MediaActionReceipt::completed);
+                .await;
         }
         self.finish_query(kind, action, ids, from_trash, dest_dir)
-            .await.map(MediaActionReceipt::completed)
+            .await
     }
 
     async fn delete_from_browser(&self, kind: DataType, ids: Vec<String>, client: &str) -> Result<i32> {
@@ -185,7 +186,7 @@ impl MediaActions {
             crate::features::services::device::access::is_enabled(&self.prefs, &[feature]),
             "Browser media access unavailable"
         );
-        self.finish_query(kind, Action::Delete, ids, true, "").await
+        self.finish_query(kind, Action::Delete, ids, true, "").await.map(|receipt| receipt.affected_count)
     }
 
     async fn finish_query(
@@ -195,10 +196,10 @@ impl MediaActions {
         ids: Vec<String>,
         from_trash: bool,
         dest_dir: &str,
-    ) -> Result<i32> {
+    ) -> Result<MediaActionReceipt> {
         if action == Action::Delete && !super::photo_catalog::delete_assets(&self.host, &ids).await
             .map_err(plain_libs::anyhow::Error::msg)? {
-            return Ok(0);
+            return Ok(MediaActionReceipt::completed(0));
         }
         self.run_batches(kind, action, ids, from_trash, dest_dir.to_owned(), None).await
     }
@@ -210,7 +211,7 @@ impl MediaActions {
         from_trash: bool,
         dest_dir: String,
         mut done: Option<&mut Vec<String>>,
-    ) -> Result<i32> {
+    ) -> Result<MediaActionReceipt> {
         if !matches!(
             kind,
             DataType::Audio | DataType::Video | DataType::Image | DataType::Doc
@@ -225,27 +226,29 @@ impl MediaActions {
             .into_iter()
             .filter(|id| seen.insert(id.clone()))
             .collect::<Vec<_>>();
-        let mut affected = 0_i32;
+        let mut receipt = MediaActionReceipt::completed(0);
         let mut failed = 0;
         for batch in ids.chunks(500) {
             if crate::features::files::tasks::deleting() { break; }
             let result = self
                 .apply(kind, action, batch.to_vec(), from_trash, dest_dir.clone(), None)
                 .await?;
-            if let Some(paths) = &mut done {
-                paths.extend(result.completed_paths);
+            if action == Action::Move {
+                receipt.moved.extend(result.successful);
+            } else if let Some(paths) = &mut done {
+                paths.extend(result.successful.into_iter().map(|item| item.path));
             }
-            affected = affected.checked_add(result.affected_count)
+            receipt.affected_count = receipt.affected_count.checked_add(result.affected_count)
                 .ok_or_else(|| plain_libs::anyhow::Error::msg("Media action count overflow"))?;
             failed += result.failed_ids.len();
         }
         if failed != 0 {
             return Err(plain_libs::anyhow::anyhow!(
-                "{}: {failed} media actions failed ({affected} completed)",
-                format!("{action:?}").to_uppercase()
+                "{}: {failed} media actions failed ({} completed)",
+                format!("{action:?}").to_uppercase(), receipt.affected_count
             ));
         }
-        Ok(affected)
+        Ok(receipt)
     }
 
     pub(super) async fn apply_file(
@@ -281,7 +284,7 @@ impl MediaActions {
             return Ok(Completed {
                 affected_count: 0,
                 failed_ids: Vec::new(),
-                completed_paths: Vec::new(),
+                successful: Vec::new(),
             });
         }
         if action == Action::Move && dest_dir.is_empty() {
@@ -372,7 +375,7 @@ impl MediaActions {
         Ok(Completed {
             affected_count: affected.try_into()?,
             failed_ids: outcome.failed_ids,
-            completed_paths: outcome.successful.into_iter().map(|item| item.path).collect(),
+            successful: outcome.successful,
         })
     }
 }

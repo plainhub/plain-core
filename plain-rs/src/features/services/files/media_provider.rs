@@ -28,10 +28,13 @@ struct Write<'a> {
     expected_trash: bool,
     delete: bool,
     set_trash: Option<bool>,
+    relative_path: Option<&'a str>,
+    display_name: Option<&'a str>,
 }
 struct Planned {
     before: Row,
     destination: String,
+    relative_path: Option<String>,
 }
 impl Planned {
     fn write(&self, action: Action) -> Write<'_> {
@@ -40,7 +43,13 @@ impl Planned {
             expected_path: &self.before.path,
             expected_trash: self.before.trashed,
             delete: action == Action::Delete,
-            set_trash: (action != Action::Delete).then_some(action == Action::Trash),
+            set_trash: match action {
+                Action::Trash => Some(true),
+                Action::Restore => Some(false),
+                _ => None,
+            },
+            relative_path: self.relative_path.as_deref(),
+            display_name: Path::new(&self.destination).file_name().and_then(|name| name.to_str()),
         }
     }
 }
@@ -112,15 +121,7 @@ pub async fn run(
         )
         .await;
     }
-    let writes: Vec<_> = planned.iter().map(|item| item.write(action)).collect();
-    let receipts: Vec<Receipt> = plain_libs::serde_json::from_value(
-        host.call(
-            "mediaProviderWrite",
-            json!({"type":kind.kind(),"writes":writes}),
-        )
-        .await?,
-    )
-    .map_err(|error| error.to_string())?;
+    let receipts = write_rows(host, kind, action, &planned).await?;
     let successful = tokio::task::spawn_blocking(move || {
         evaluate(action, planned, receipts, &mut failed).map(|mut successful| {
             successful.extend(unchanged);
@@ -135,6 +136,23 @@ pub async fn run(
     Ok(successful)
 }
 
+async fn write_rows(
+    host: &Host,
+    kind: DataType,
+    action: Action,
+    planned: &[Planned],
+) -> Result<Vec<Receipt>, String> {
+    let writes: Vec<_> = planned.iter().map(|item| item.write(action)).collect();
+    plain_libs::serde_json::from_value(
+        host.call(
+            "mediaProviderWrite",
+            json!({"type":kind.kind(),"writes":writes}),
+        )
+        .await?,
+    )
+    .map_err(|error| error.to_string())
+}
+
 async fn move_files(
     platform: &super::platform::FilePlatform,
     kind: DataType,
@@ -145,17 +163,31 @@ async fn move_files(
 
     let mut bindings = Vec::new();
     for group in planned.chunks(64) {
+        let receipts = write_rows(&platform.host, kind, Action::Move, group).await?;
+        if receipts.len() != group.len() {
+            return Err("Missing media move receipts".into());
+        }
         let mut batch = Vec::new();
-        for item in group {
-            let source = Path::new(&item.before.path);
-            let destination = Path::new(&item.destination);
-            match plain_libs::filesystem::rename(source, destination).await {
-                Ok(()) => batch.push(item),
-                Err(error) => {
-                    log::warn!("Media move failed for {}: {error}", item.before.id);
-                    outcome.failed_ids.push(item.before.id.clone());
+        for (item, receipt) in group.iter().zip(receipts) {
+            if receipt.id != item.before.id {
+                return Err("Unexpected media move receipt".into());
+            }
+            if receipt.count == 0 {
+                let source = Path::new(&item.before.path);
+                let destination = Path::new(&item.destination);
+                if !source.symlink_metadata().is_ok_and(|info| info.is_file())
+                    || !destination.symlink_metadata().is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                {
+                    outcome.failed_ids.push(receipt.id);
+                    continue;
+                }
+                if let Err(error) = tokio::fs::rename(source, destination).await {
+                    log::warn!("Media move failed for {}: {error}", receipt.id);
+                    outcome.failed_ids.push(receipt.id);
+                    continue;
                 }
             }
+            batch.push(item);
         }
         if batch.is_empty() {
             continue;
@@ -208,6 +240,7 @@ async fn move_files(
                 id: id.clone(),
                 path: source.clone(),
                 destination_path: destination.clone(),
+                destination_id: Some(target.file_id.clone()),
             });
         }
     }
@@ -303,6 +336,7 @@ fn plan(
                 return Err("Invalid media provider row".into());
             }
             let mut target = String::new();
+            let mut relative_path = None;
             match action {
                 Action::Delete if before.trashed != from_trash => {
                     return Err("Media trash state changed".into());
@@ -331,6 +365,7 @@ fn plan(
                         unchanged.push(Item {
                             id: before.id,
                             destination_path: before.path.clone(),
+                            destination_id: None,
                             path: before.path,
                         });
                         return Ok(None);
@@ -351,6 +386,8 @@ fn plan(
                         |path| reserved.contains(path),
                     )
                     .map_err(|error| error.to_string())?;
+                    let relative = destination.strip_prefix(&root).map_err(|error| error.to_string())?;
+                    relative_path = Some(format!("{}/", relative.display()));
                     reserved.insert(path.clone());
                     target = path.to_string_lossy().into_owned();
                 }
@@ -359,6 +396,7 @@ fn plan(
             Ok(Some(Planned {
                 before,
                 destination: target,
+                relative_path,
             }))
         })();
         match item {
@@ -403,6 +441,7 @@ fn evaluate(
                 id: item.before.id,
                 path: item.before.path,
                 destination_path: item.destination,
+                destination_id: None,
             });
         } else {
             failed.push(item.before.id);

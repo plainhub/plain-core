@@ -7,6 +7,7 @@ fn item(id: &str, path: &str) -> Item {
         id: id.into(),
         path: path.into(),
         destination_path: String::new(),
+        destination_id: None,
     }
 }
 #[test]
@@ -89,6 +90,7 @@ fn video_cleanup_keeps_other_types_and_move_keeps_user_tags() {
         id: "one".into(),
         path: "/one".into(),
         destination_path: "/new/one".into(),
+        destination_id: None,
     };
     cleanup(
         &db,

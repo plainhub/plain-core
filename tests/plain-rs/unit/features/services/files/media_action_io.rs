@@ -160,6 +160,7 @@ fn invalid_provider_receipts_never_reach_shared_cleanup() {
                 id: "other".into(),
                 path: "/other".into(),
                 destination_path: String::new(),
+                destination_id: None,
             }],
             failed_ids: Vec::new(),
         }),

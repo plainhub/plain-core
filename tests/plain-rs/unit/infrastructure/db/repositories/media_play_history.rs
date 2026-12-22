@@ -242,6 +242,7 @@ fn moving_audio_keeps_its_queue_playlist_history_and_current_reference() {
             id: id.clone(),
             path: track.path,
             destination_path: "/moved/one.mp3".into(),
+            destination_id: None,
         }],
     )
     .unwrap();
@@ -402,6 +403,7 @@ fn explicit_media_type_classifies_history_without_a_loaded_audio_catalog() {
             id: "audio".into(),
             path: "/owned/video.mp4".into(),
             destination_path: String::new(),
+            destination_id: None,
         }],
     )
     .unwrap();

@@ -237,6 +237,19 @@ pub struct DeleteReceipt {
     confirmation_id: Option<String>,
 }
 
+#[derive(plain_graphql::SimpleObject)]
+pub struct MovedMedia {
+    source_id: ID,
+    id: ID,
+    path: String,
+}
+
+#[derive(plain_graphql::SimpleObject)]
+pub struct MediaMoveResult {
+    affected_count: i32,
+    moved: Vec<MovedMedia>,
+}
+
 #[derive(Default)]
 pub struct MediaItemsMutation;
 
@@ -295,13 +308,18 @@ impl MediaItemsMutation {
         r#type: MediaDataType,
         query: String,
         dest_dir: String,
-    ) -> plain_graphql::Result<ActionResult> {
+    ) -> plain_graphql::Result<MediaMoveResult> {
         public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
         require_explicit_query(&query)?;
         require_narrowing_media(ctx, r#type, &query).await?;
-        let affected = media_action(ctx, "move", r#type, &query, json!(dest_dir)).await?;
-        Ok(ActionResult {
-            affected_count: affected.affected_count,
+        let receipt = media_action(ctx, "move", r#type, &query, json!(dest_dir)).await?;
+        Ok(MediaMoveResult {
+            affected_count: receipt.affected_count,
+            moved: receipt.moved.into_iter().map(|item| MovedMedia {
+                id: item.destination_id.unwrap_or_else(|| item.id.clone()).into(),
+                source_id: item.id.into(),
+                path: item.destination_path,
+            }).collect(),
         })
     }
 }

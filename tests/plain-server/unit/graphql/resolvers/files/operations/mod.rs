@@ -303,15 +303,19 @@ async fn moving_media_uses_the_shared_native_commit_and_preserves_destination_co
     std::fs::write(destination.join("x1.pdf"), b"existing").unwrap();
     let response = schema
         .execute(plain_graphql::Request::new(format!(
-            r#"mutation {{moveMediaItems(type:DOC,query:"all:true",destDir:{}){{affectedCount}}}}"#,
+            r#"mutation {{moveMediaItems(type:DOC,query:"all:true",destDir:{}){{affectedCount moved {{sourceId id path}}}}}}"#,
             json!(destination)
         )).data("fixture".to_owned()))
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(
-        response.data.into_json().unwrap()["moveMediaItems"]["affectedCount"],
-        2
-    );
+    let result = response.data.into_json().unwrap();
+    let receipt = &result["moveMediaItems"];
+    assert_eq!(receipt["affectedCount"], 2);
+    let moved = receipt["moved"].as_array().unwrap();
+    assert_eq!(moved.len(), 2);
+    for (row, name) in rows.iter().zip(["x1 (1).pdf", "x2.pdf"]) {
+        assert!(moved.contains(&json!({"sourceId":row.id,"id":row.id,"path":destination.join(name)})));
+    }
     assert_eq!(
         std::fs::read(destination.join("x1.pdf")).unwrap(),
         b"existing"

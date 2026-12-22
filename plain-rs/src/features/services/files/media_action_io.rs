@@ -182,7 +182,7 @@ fn files(
                 if path.strip_prefix("ph://") != Some(asset_id) || action == Action::Move || trashed != from_trash {
                     return Err("Invalid system photo operation".into());
                 }
-                return Ok(Item { id: id.clone(), path, destination_path: String::new() });
+                return Ok(Item { id: id.clone(), path, destination_path: String::new(), destination_id: None });
             }
             let source = Path::new(&path);
             if !source.is_absolute()
@@ -266,6 +266,7 @@ fn files(
                 id: id.clone(),
                 path,
                 destination_path,
+                destination_id: None,
             })
         })();
         match changed {

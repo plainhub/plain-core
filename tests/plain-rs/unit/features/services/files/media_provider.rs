@@ -377,7 +377,7 @@ fn trashed_items_in_the_destination_folder_are_still_rejected() {
 }
 
 #[tokio::test]
-async fn provider_move_changes_files_before_indexing_and_checks_both_paths() {
+async fn provider_move_keeps_the_original_row_and_checks_both_paths() {
     check_move_index("1", false).await;
 }
 
@@ -429,9 +429,14 @@ async fn check_move_index(target_id: &str, stale: bool) {
                 "mediaProviderRows" => {
                     json!([{"id":"1","path":source,"trashed":false,"mimeType":"image/jpeg","volumeRoot":root}])
                 }
-                "mediaProviderWrite" => {
+                "mediaProviderWrite" if target_id == "1" => {
+                    let write = &request["params"]["writes"][0];
+                    assert_eq!(write["relativePath"], "Pictures/");
+                    assert_eq!(write["displayName"], "camera.jpg");
+                    std::fs::rename(&source, &moved).unwrap();
                     json!([{"id":"1","count":1,"row":{"id":"1","path":moved,"trashed":false,"mimeType":"image/jpeg","volumeRoot":null}}])
                 }
+                "mediaProviderWrite" => json!([{"id":"1","count":0,"row":null}]),
                 "fileTaskScan" => {
                     assert!(!source.exists());
                     assert_eq!(std::fs::read(&moved).unwrap(), b"camera image");
@@ -452,7 +457,7 @@ async fn check_move_index(target_id: &str, stale: bool) {
             };
             host.reply(generation, json!({"id":request["id"],"result":result}))
                 .unwrap();
-            if method == "mediaProviderWrite" || method == "fileTaskMediaSnapshot" {
+            if method == "fileTaskMediaSnapshot" {
                 break;
             }
         }
@@ -484,13 +489,15 @@ async fn check_move_index(target_id: &str, stale: bool) {
     assert_eq!(std::fs::read(&moved).unwrap(), b"camera image");
     assert_eq!(
         calls,
-        ["mediaProviderRows", "fileTaskScan", "fileTaskMediaSnapshot"]
+        ["mediaProviderRows", "mediaProviderWrite", "fileTaskScan", "fileTaskMediaSnapshot"]
     );
     if stale {
         assert_eq!(outcome.failed_ids, ids);
         assert!(outcome.successful.is_empty());
     } else {
         assert!(outcome.failed_ids.is_empty());
+        assert_eq!(outcome.successful[0].id, "1");
+        assert_eq!(outcome.successful[0].destination_id.as_deref(), Some(target_id));
         assert_eq!(
             outcome.successful[0].destination_path,
             moved.to_str().unwrap()
