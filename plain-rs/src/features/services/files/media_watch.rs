@@ -58,8 +58,7 @@ pub fn effect_for(path: &Path, kind: &EventKind, is_excluded: bool) -> Effect {
                 Effect::Ignore
             }
         }
-        EventKind::Remove(_) => Effect::Forget,
-        EventKind::Modify(ModifyKind::Name(_)) => {
+        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_)) => {
             if path.is_dir() {
                 Effect::RescanSubtree
             } else if path.is_file() && !is_excluded {
@@ -265,6 +264,11 @@ where
                     event = receive.recv() => match event { Some(event) => Some(event), None => return },
                 };
                 if dirty.swap(false, Ordering::AcqRel) {
+                    // The root scan covers earlier changes. Keep events arriving during the scan.
+                    pending.clear();
+                    for _ in 0..receive.len() {
+                        let _ = receive.try_recv();
+                    }
                     for root in &roots {
                         if let Err(error) = watch_tree(&mut watcher, &mut watched, root, scope.as_ref(), &watch_stop) {
                             log::warn!("File watch reconciliation: {error}");
@@ -278,6 +282,7 @@ where
                         log::warn!("Media watcher reconciliation: {error}");
                         dirty.store(true, Ordering::Release);
                     }
+                    continue;
                 }
                 let Some(event) = event else { continue };
                 for path in &event.paths {

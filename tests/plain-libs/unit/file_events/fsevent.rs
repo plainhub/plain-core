@@ -172,3 +172,39 @@ fn coalesced_events_keep_the_subtree_but_stream_loss_requires_all_roots() {
     }
     assert!(receive.try_recv().is_err());
 }
+
+#[test]
+fn watch_burst_delivers_one_event_per_created_file() {
+    let (send, receive) = std::sync::mpsc::channel();
+    let context = Arc::new(StreamContextInfo {
+        active: AtomicBool::new(true),
+        recursive_info: HashMap::from([(PathBuf::from("/watch"), true)]),
+        event_handler: Arc::new(Mutex::new(move |event: Result<Event>| {
+            send.send(event.unwrap()).unwrap();
+        })),
+    });
+    let names: Vec<_> = (0..100)
+        .map(|i| std::ffi::CString::new(format!("/watch/{i}")).unwrap())
+        .collect();
+    let paths: Vec<_> = names.iter().map(|name| name.as_ptr()).collect();
+    let flags = [(StreamFlags::ITEM_CREATED
+        | StreamFlags::ITEM_MODIFIED
+        | StreamFlags::INODE_META_MOD
+        | StreamFlags::IS_FILE)
+        .bits(); 100];
+    let weak = Arc::downgrade(&context);
+    callback(
+        ptr::null_mut(),
+        ptr::from_ref(&weak).cast_mut().cast(),
+        paths.len(),
+        paths.as_ptr().cast_mut().cast(),
+        flags.as_ptr(),
+        ptr::null(),
+    );
+    let events: Vec<_> = receive.try_iter().collect();
+    assert_eq!(events.len(), names.len());
+    for (i, event) in events.iter().enumerate() {
+        assert_eq!(event.paths, [PathBuf::from(format!("/watch/{i}"))]);
+        assert_eq!(event.kind, EventKind::Create(CreateKind::File));
+    }
+}

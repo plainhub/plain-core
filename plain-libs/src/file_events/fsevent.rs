@@ -36,9 +36,6 @@ bitflags::bitflags! {
     const ITEM_XATTR_MOD = 0x00008000;
     const IS_FILE = 0x00010000;
     const IS_DIR = 0x00020000;
-    const IS_SYMLINK = 0x00040000;
-    const IS_HARDLINK = 0x00100000;
-    const ITEM_CLONED = 0x00400000;
   }
 }
 
@@ -52,95 +49,55 @@ pub struct FsEventWatcher {
 // Controller mutations are exclusive; stop unschedules and drains its serial event queue before changing context.
 unsafe impl Send for FsEventWatcher {}
 
-fn translate_flags(flags: StreamFlags) -> Vec<Event> {
-    let mut evs = Vec::new();
-
+fn translate_flags(flags: StreamFlags) -> Option<EventKind> {
     if flags.contains(StreamFlags::HISTORY_DONE) {
-        return evs;
+        return None;
     }
-
     if flags.contains(StreamFlags::ROOT_CHANGED) {
-        evs.push(Event::new(EventKind::Modify(ModifyKind::Name(
-            RenameMode::From,
-        ))));
-    }
-    if flags.contains(StreamFlags::MOUNT) {
-        evs.push(Event::new(EventKind::Create(CreateKind::Other)));
+        return Some(EventKind::Modify(ModifyKind::Name(RenameMode::From)));
     }
     if flags.contains(StreamFlags::UNMOUNT) {
-        evs.push(Event::new(EventKind::Remove(RemoveKind::Other)));
+        return Some(EventKind::Remove(RemoveKind::Other));
     }
-
-    let link_or_clone = flags
-        .intersects(StreamFlags::IS_SYMLINK | StreamFlags::IS_HARDLINK | StreamFlags::ITEM_CLONED);
-    if flags.contains(StreamFlags::ITEM_CREATED) {
-        evs.push(if flags.contains(StreamFlags::IS_DIR) {
-            Event::new(EventKind::Create(CreateKind::Folder))
-        } else if flags.contains(StreamFlags::IS_FILE) {
-            Event::new(EventKind::Create(CreateKind::File))
-        } else if link_or_clone {
-            Event::new(EventKind::Create(CreateKind::Other))
-        } else {
-            Event::new(EventKind::Create(CreateKind::Any))
-        });
+    if flags.contains(StreamFlags::MOUNT) {
+        return Some(EventKind::Create(CreateKind::Other));
     }
-
-    if flags.contains(StreamFlags::ITEM_REMOVED) {
-        evs.push(if flags.contains(StreamFlags::IS_DIR) {
-            Event::new(EventKind::Remove(RemoveKind::Folder))
-        } else if flags.contains(StreamFlags::IS_FILE) {
-            Event::new(EventKind::Remove(RemoveKind::File))
-        } else if link_or_clone {
-            Event::new(EventKind::Remove(RemoveKind::Other))
-        } else {
-            Event::new(EventKind::Remove(RemoveKind::Any))
-        });
-    }
-
-    // FSEvents provides no mechanism to associate the old and new sides of a
-    // rename event.
     if flags.contains(StreamFlags::ITEM_RENAMED) {
-        evs.push(Event::new(EventKind::Modify(ModifyKind::Name(
-            RenameMode::Any,
-        ))));
+        return Some(EventKind::Modify(ModifyKind::Name(RenameMode::Any)));
     }
-
-    // This is only described as "metadata changed", but it may be that it's
-    // only emitted for some more precise subset of events... if so, will need
-    // amending, but for now we have an Any-shaped bucket to put it in.
-    if flags.contains(StreamFlags::INODE_META_MOD) {
-        evs.push(Event::new(EventKind::Modify(ModifyKind::Metadata(
-            MetadataKind::Any,
-        ))));
+    let directory = flags.contains(StreamFlags::IS_DIR);
+    if flags.contains(StreamFlags::ITEM_REMOVED) {
+        return Some(EventKind::Remove(if directory {
+            RemoveKind::Folder
+        } else if flags.contains(StreamFlags::IS_FILE) {
+            RemoveKind::File
+        } else {
+            RemoveKind::Any
+        }));
     }
-
-    if flags.contains(StreamFlags::FINDER_INFO_MOD) {
-        evs.push(Event::new(EventKind::Modify(ModifyKind::Metadata(
-            MetadataKind::Other,
-        ))));
+    if flags.contains(StreamFlags::ITEM_CREATED) {
+        return Some(EventKind::Create(if directory {
+            CreateKind::Folder
+        } else if flags.contains(StreamFlags::IS_FILE) {
+            CreateKind::File
+        } else {
+            CreateKind::Any
+        }));
     }
-
-    if flags.contains(StreamFlags::ITEM_CHANGE_OWNER) {
-        evs.push(Event::new(EventKind::Modify(ModifyKind::Metadata(
-            MetadataKind::Ownership,
-        ))));
+    if directory {
+        return None;
     }
-
-    if flags.contains(StreamFlags::ITEM_XATTR_MOD) {
-        evs.push(Event::new(EventKind::Modify(ModifyKind::Metadata(
-            MetadataKind::Extended,
-        ))));
-    }
-
-    // This is specifically described as a data change, which we take to mean
-    // is a content change.
     if flags.contains(StreamFlags::ITEM_MODIFIED) {
-        evs.push(Event::new(EventKind::Modify(ModifyKind::Data(
-            DataChange::Content,
-        ))));
+        return Some(EventKind::Modify(ModifyKind::Data(DataChange::Content)));
     }
-
-    evs
+    flags
+        .intersects(
+            StreamFlags::INODE_META_MOD
+                | StreamFlags::FINDER_INFO_MOD
+                | StreamFlags::ITEM_CHANGE_OWNER
+                | StreamFlags::ITEM_XATTR_MOD,
+        )
+        .then_some(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)))
 }
 
 struct StreamContextInfo {
@@ -448,14 +405,11 @@ extern "C" fn callback(
             subtrees.paths.push(path);
             continue;
         }
-        for event in translate_flags(flags) {
-            if !info.active.load(Ordering::Acquire) {
-                break;
-            }
+        if let Some(kind) = translate_flags(flags) {
             info.event_handler
                 .lock()
                 .expect("File watch event handler lock poisoned")
-                .handle_event(Ok(event.add_path(path.clone())));
+                .handle_event(Ok(Event::new(kind).add_path(path)));
         }
     }
     if !subtrees.paths.is_empty() && info.active.load(Ordering::Acquire) {

@@ -1973,3 +1973,33 @@ async fn reconciliation_preserves_documents_uploaded_after_directory_walk() {
     assert_eq!(catalog.by_path(DataType::Doc, path.to_str().unwrap()).unwrap().unwrap().id, id);
     core.stop_core().await;
 }
+
+#[tokio::test]
+async fn watch_burst_replaced_file_does_not_scan_siblings() {
+    use plain_libs::file_events::event::{EventKind, RemoveKind};
+    let directory = directory_scan_fixture();
+    let source = directory.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let file = source.join("replaced.txt");
+    let sibling = source.join("sibling.txt");
+    std::fs::write(&file, b"new").unwrap();
+    std::fs::write(&sibling, b"other").unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let catalog = NativeMediaCatalog::new(core.runtime_state());
+    catalog
+        .apply_watch_event(
+            plain_libs::file_events::Event::new(EventKind::Remove(RemoveKind::File))
+                .add_path(file.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        catalog
+            .directory_walks
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    assert!(catalog.path_identities(&sibling).await.unwrap().is_empty());
+    assert_eq!(catalog.path_identities(&file).await.unwrap().len(), 1);
+    core.stop_core().await;
+}

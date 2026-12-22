@@ -225,7 +225,6 @@ fn dotfiles_are_indexed_and_a_nomedia_marker_rescans() {
 fn removed_files_and_directories_are_forgotten() {
     let dir = plain_libs::temporary::tempdir().unwrap();
     let file = dir.path().join("gone.mp4");
-    std::fs::write(&file, b"x").unwrap();
     assert_eq!(
         effect_for(&file, &EventKind::Remove(RemoveKind::File), false),
         Effect::Forget
@@ -821,4 +820,35 @@ async fn scope_change_waits_for_previous_watcher_reconciliation_to_exit() {
     change.await.unwrap();
     assert!(!state.media_watch.lock().unwrap().contains_key(&volume));
     core.stop_core().await;
+}
+
+#[tokio::test]
+async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
+    let directory = watch_directory_fixture();
+    let root = directory.path();
+    let change = |name| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(name));
+    let (send, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let mut callback = None;
+    let handle = start_with_watcher(
+        &[root.to_owned()],
+        None,
+        |mut notify| {
+            for _ in 0..257 {
+                notify(Ok(change("before.txt")));
+            }
+            callback = Some(notify);
+            Ok(DeniedWatcher::default())
+        },
+        move |event| {
+            send.send(event).unwrap();
+            async { Ok(()) }
+        },
+    )
+    .unwrap();
+    let recovery = events.recv().await.unwrap();
+    assert_eq!(recovery.kind, EventKind::Other);
+    assert_eq!(recovery.paths, [root]);
+    callback.unwrap()(Ok(change("after.txt")));
+    assert_eq!(events.recv().await.unwrap(), change("after.txt"));
+    handle.stop().await.unwrap();
 }
