@@ -105,14 +105,29 @@ impl FeedAssets {
         .map_err(|error| DomainError::Other(error.to_string()))
     }
 
-    pub(super) async fn cache(&self, url: &str, source: &str) -> DomainResult<String> {
-        self.cache_formats(url, source, false).await
+    pub async fn cache(&self, url: &str) -> DomainResult<String> {
+        self.cache_formats(url, None, false).await
     }
-    pub async fn cache_bookmark_icon(&self, url: &str, source: &str) -> DomainResult<String> {
-        self.cache_formats(url, source, true).await
+
+    pub async fn cache_bookmark_icon(&self, url: &str) -> DomainResult<String> {
+        self.cache_formats(url, None, true).await
     }
-    async fn cache_formats(&self, url: &str, source: &str, bookmark: bool) -> DomainResult<String> {
-        let response = crate::infrastructure::protocols::outbound_fetch::source_get(url, source, 15)
+
+    pub(super) async fn cache_feed_image(&self, url: &str, feed: &str) -> DomainResult<String> {
+        self.cache_formats(url, Some(feed), false).await
+    }
+
+    pub async fn cache_bookmark_icon_from(&self, url: &str, page: &str) -> DomainResult<String> {
+        self.cache_formats(url, Some(page), true).await
+    }
+
+    async fn cache_formats(
+        &self,
+        url: &str,
+        source: Option<&str>,
+        bookmark: bool,
+    ) -> DomainResult<String> {
+        let response = crate::infrastructure::protocols::outbound_fetch::get_asset(url, source, 15)
             .await
             .map_err(|e| DomainError::Other(e.to_string()))?
             .error_for_status()

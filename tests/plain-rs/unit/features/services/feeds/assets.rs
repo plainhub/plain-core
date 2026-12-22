@@ -123,7 +123,7 @@ async fn cached_assets_return_resolvable_fid_references_and_release_them() {
     let db = Arc::new(Db::open(&directory.path().join("feeds.db")).unwrap());
     let assets = FeedAssets::new(db.clone(), directory.path().to_owned());
     let image = assets
-        .cache(&format!("http://{address}/image"), &format!("http://{address}"))
+        .cache_feed_image(&format!("http://{address}/image"), &format!("http://{address}"))
         .await
         .unwrap();
     assert!(image.starts_with("fid:"), "{image}");
@@ -133,7 +133,7 @@ async fn cached_assets_return_resolvable_fid_references_and_release_them() {
             .unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"generated image");
     let duplicate = assets
-        .cache(&format!("http://{address}/image"), &format!("http://{address}"))
+        .cache_feed_image(&format!("http://{address}/image"), &format!("http://{address}"))
         .await
         .unwrap();
     assert_eq!(duplicate, image);
@@ -152,19 +152,19 @@ async fn cached_assets_return_resolvable_fid_references_and_release_them() {
     assert!(db.get_app_file(id).is_none());
     assert!(
         assets
-            .cache(&format!("http://{address}/icon"), &format!("http://{address}"))
+            .cache_feed_image(&format!("http://{address}/icon"), &format!("http://{address}"))
             .await
             .is_err()
     );
     assert!(
         assets
-            .cache(&format!("http://{address}/invalid"), &format!("http://{address}"))
+            .cache_feed_image(&format!("http://{address}/invalid"), &format!("http://{address}"))
             .await
             .is_err()
     );
     assert_eq!(db.count_app_files(), 0);
     let icon = assets
-        .cache_bookmark_icon(&format!("http://{address}/icon"), &format!("http://{address}"))
+        .cache_bookmark_icon_from(&format!("http://{address}/icon"), &format!("http://{address}"))
         .await
         .unwrap();
     assert!(icon.starts_with("fid:"), "{icon}");

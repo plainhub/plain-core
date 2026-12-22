@@ -186,3 +186,16 @@ fn failed_import_rolls_back_preview_and_physically_installed_image() {
             .exists()
     );
 }
+
+#[test]
+fn numeric_domain_labels_are_not_ip_literals() {
+    let domains = [
+        "https://10.example.org/news",
+        "https://172.20.example.org/news",
+        "https://127.example.org",
+        "https://192.168.example.org:8080/page",
+        "https://news.example.org/story",
+    ];
+    assert_eq!(extract_urls(&domains.join(" ")), domains);
+    assert!(extract_urls("http://localhost http://127.0.0.1:80").is_empty());
+}

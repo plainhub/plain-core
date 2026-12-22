@@ -82,15 +82,15 @@ fn validate_url(url: &http_client::Url, configured: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn source_get(
+pub(crate) async fn get_asset(
     url: &str,
-    source: &str,
+    source: Option<&str>,
     seconds: u64,
 ) -> Result<http_client::Response> {
     Client::shared()?
         .get(
             url,
-            Some(source),
+            source,
             std::time::Duration::from_secs(seconds),
             "PlainHub",
         )

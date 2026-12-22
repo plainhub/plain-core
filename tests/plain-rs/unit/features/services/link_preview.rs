@@ -45,8 +45,13 @@ async fn fixture_page(headers: HeaderMap) -> (StatusCode, Html<&'static str>) {
 #[tokio::test]
 async fn html_image_fetch_and_atomic_message_commit_use_same_rust_pipeline() {
     let (addr, server) = fixture_server().await;
-    let client = Client::new(http_client::builder().resolve("fixture.example", addr)).unwrap();
-    let url = format!("http://fixture.example:{}/", addr.port());
+    let client = Client::new(
+        http_client::builder()
+            .resolve("10.example.org", addr)
+            .resolve("fixture.example", addr),
+    )
+    .unwrap();
+    let url = format!("http://10.example.org:{}/", addr.port());
     let dir = plain_libs::temporary::tempdir().unwrap();
     let db = Db::open(&dir.path().join("plain.db")).unwrap();
     let attachment = json!({"type":"FILE","attachment":{"id":"attachment","uri":"fsid:fixture","size":1}});
@@ -73,6 +78,7 @@ async fn html_image_fetch_and_atomic_message_commit_use_same_rust_pipeline() {
     db.insert_chat(&markdown).unwrap();
     assert!(refresh_with(&db, dir.path(), &markdown.id, &client).await.unwrap().is_none());
     let preview = &content["value"]["linkPreviews"][0];
+    assert_eq!(preview["url"], url);
     assert_eq!(preview["title"], "Fixture title");
     assert_eq!(preview["description"], "Fixture description");
     assert!(plain_libs::serde_json::from_value::<crate::infrastructure::types::Instant>(

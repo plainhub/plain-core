@@ -250,12 +250,16 @@ fn fetch_error(error_value: http_client::Error) -> DomainError {
 }
 
 pub async fn fetch_text(url: &str, max_bytes: usize) -> DomainResult<String> {
-    fetch_resource(url, url, max_bytes).await
+    fetch_resource(url, url, max_bytes).await.map(|(text, _)| text)
 }
 
-async fn fetch_resource(url: &str, source: &str, max_bytes: usize) -> DomainResult<String> {
+pub(super) async fn fetch_resource(
+    url: &str,
+    source: &str,
+    max_bytes: usize,
+) -> DomainResult<(String, http_client::Url)> {
     require_url(url)?;
-    let response = crate::infrastructure::protocols::outbound_fetch::source_get(url, source, 25)
+    let response = crate::infrastructure::protocols::outbound_fetch::get_asset(url, Some(source), 25)
         .await
         .map_err(|e| match e.downcast::<http_client::Error>() {
             Ok(client_error) => fetch_error(client_error),
@@ -269,6 +273,7 @@ async fn fetch_resource(url: &str, source: &str, max_bytes: usize) -> DomainResu
     {
         return Err(error("response_too_large"));
     }
+    let final_url = response.url().clone();
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
@@ -278,7 +283,7 @@ async fn fetch_resource(url: &str, source: &str, max_bytes: usize) -> DomainResu
         }
         bytes.extend_from_slice(&chunk);
     }
-    String::from_utf8(bytes).map_err(error)
+    Ok((String::from_utf8(bytes).map_err(error)?, final_url))
 }
 
 pub async fn sync_entry_content(db: &Db, id: &str) -> DomainResult<FeedEntryRow> {
@@ -294,7 +299,7 @@ pub async fn sync_entry_content_with_assets(
         .ok_or_else(|| error(format!("Feed entry {id} not found")))?;
     let feed = db.feed_get(&entry.feed_id)?
         .ok_or_else(|| error(format!("Feed {} not found", entry.feed_id)))?;
-    let html = fetch_resource(&entry.url, &feed.url, 4 * 1024 * 1024).await?;
+    let (html, _) = fetch_resource(&entry.url, &feed.url, 4 * 1024 * 1024).await?;
     let article = assets::normalize_html(&article_html(&html), &entry.url);
     let content = html_to_markdown(&article);
     if content.is_empty() || content.len() < entry.description.len() {
@@ -307,7 +312,7 @@ pub async fn sync_entry_content_with_assets(
             } else {
                 Some(entry.image.clone())
             } {
-                if let Ok(image) = assets.cache(&url, &feed.url).await {
+                if let Ok(image) = assets.cache_feed_image(&url, &feed.url).await {
                     db.feed_entry_set_image(id, &image)?;
                 }
             }
@@ -346,7 +351,7 @@ async fn sync_one(db: &Db, feed: &FeedRow, assets: Option<&FeedAssets>) -> Domai
             } else {
                 parsed.site_url
             };
-            if let Ok(html) = fetch_resource(&site, &feed.url, 2 * 1024 * 1024).await {
+            if let Ok((html, _)) = fetch_resource(&site, &feed.url, 2 * 1024 * 1024).await {
                 let dom = Dom::parse(&html);
                 for node in &dom.0 {
                     if node.tag != "link" || !node.attr("rel").contains("icon") {
@@ -358,7 +363,7 @@ async fn sync_one(db: &Db, feed: &FeedRow, assets: Option<&FeedAssets>) -> Domai
                 }
             }
             for url in candidates {
-                if let Ok(logo) = assets.cache(&url, &feed.url).await {
+                if let Ok(logo) = assets.cache_feed_image(&url, &feed.url).await {
                     db.feed_set_logo(&feed.id, &logo)?;
                     break;
                 }
@@ -366,7 +371,7 @@ async fn sync_one(db: &Db, feed: &FeedRow, assets: Option<&FeedAssets>) -> Domai
         }
         for entry in db.feed_entries_list(&format!("feed_id:{}", feed.id), i64::MAX, 0)? {
             if entry.image.starts_with("http") {
-                if let Ok(image) = assets.cache(&entry.image, &feed.url).await {
+                if let Ok(image) = assets.cache_feed_image(&entry.image, &feed.url).await {
                     db.feed_entry_set_image(&entry.id, &image)?;
                 }
             }

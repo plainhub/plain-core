@@ -594,3 +594,17 @@ async fn add_bookmarks_validates_group_and_accepts_null_or_omitted() {
     }
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn unscoped_asset_calls_reject_local_targets() {
+    use plain_rs::features::services::feeds::FeedAssets;
+
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let db = Arc::new(Db::open(&dir.path().join("assets.db")).unwrap());
+    let assets = FeedAssets::new(db.clone(), dir.path().to_owned());
+    let url = "http://localhost/icon.png";
+    for result in [assets.cache(url).await, assets.cache_bookmark_icon(url).await] {
+        assert!(result.unwrap_err().to_string().contains("non-public address"));
+    }
+    assert_eq!(db.count_app_files(), 0);
+}

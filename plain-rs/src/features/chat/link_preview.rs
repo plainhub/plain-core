@@ -27,37 +27,17 @@ pub fn extract_urls(text: &str) -> Vec<String> {
 }
 
 pub fn is_valid_url(url: &str) -> bool {
-    let without_protocol = url.split_once("://").map(|(_, r)| r).unwrap_or("");
-    if without_protocol.is_empty() {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let host = rest.split(['/', ':', '?', '#']).next().unwrap_or_default().trim_end_matches('.');
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
         return false;
     }
-    let host = without_protocol
-        .split(['/', ':'])
-        .next()
-        .unwrap_or("")
-        .to_lowercase();
-    if host.is_empty() {
-        return false;
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => !ip.is_private() && !ip.is_loopback(),
+        Err(_) => true,
     }
-    if host == "localhost"
-        || host.starts_with("127.")
-        || host.starts_with("192.168.")
-        || host.starts_with("10.")
-    {
-        return false;
-    }
-    // 172.16.0.0/12 .. 172.31.255.255
-    if host.starts_with("172.") {
-        let octet: u16 = host
-            .split('.')
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        if (16..=31).contains(&octet) {
-            return false;
-        }
-    }
-    true
 }
 
 use crate::infrastructure::db::CHAT_COLS;

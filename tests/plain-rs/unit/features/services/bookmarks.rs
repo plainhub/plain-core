@@ -160,3 +160,22 @@ async fn unsupported_page_urls_are_rejected_before_fetching() {
         assert!(fetch_page_metadata(url).await.is_err(), "{url}");
     }
 }
+
+#[tokio::test]
+async fn relative_icons_follow_the_final_page_directory() {
+    use plain_libs::axum::{Router, response::Redirect, routing::get};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let routes = Router::new()
+        .route("/go", get(|| async { Redirect::temporary("/reader/index.html") }))
+        .route("/reader/index.html", get(|| async {
+            r#"<title>Reader</title><link rel="icon" href="icons/site.png">"#
+        }));
+    let server = tokio::spawn(async move { plain_libs::axum::serve(listener, routes).await.unwrap() });
+    for path in ["/reader/index.html", "/go"] {
+        let page = fetch_page_metadata(&format!("{origin}{path}")).await.unwrap();
+        assert_eq!(page.title.as_deref(), Some("Reader"));
+        assert_eq!(page.favicon_url, Some(format!("{origin}/reader/icons/site.png")));
+    }
+    server.abort();
+}
