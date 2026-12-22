@@ -16,6 +16,7 @@ pub enum PairingApproval {
 
 #[derive(Clone)]
 pub(crate) struct ServerState {
+    pub(crate) allowed_hosts: Arc<[String]>,
     pub(crate) core: plain_rs::runtime::Runtime,
     pub(crate) terminal: Arc<crate::graphql::subscriptions::terminal::Shells>,
     pub(crate) managed_proxy: Arc<crate::http::managed_proxy::ManagedProxy>,
@@ -233,6 +234,12 @@ impl ContentServer {
         let receiver = core.stop.clone();
         let build_debug = core.host.startup().debug;
         let state = ServerState {
+            allowed_hosts: std::env::var("PLAIN_ALLOWED_HOSTS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|name| name.trim().trim_end_matches('.').to_ascii_lowercase())
+                .filter(|name| !name.is_empty())
+                .collect(),
             core,
             managed_proxy: Arc::default(),
             terminal: Arc::default(),

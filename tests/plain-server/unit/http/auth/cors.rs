@@ -164,7 +164,7 @@ async fn host_status(core: &crate::server::ContentServer, host: Option<&str>) ->
 }
 
 #[tokio::test]
-async fn host_header_validation_blocks_dns_rebinding_unless_allow_any_host() {
+async fn host_header_validation_checks_local_names_and_addresses() {
     let directory = plain_libs::temporary::tempdir().unwrap();
     let core = crate::server::ContentServer::open(directory.path()).unwrap();
     let state = core.runtime_state();
@@ -216,11 +216,27 @@ async fn host_header_validation_blocks_dns_rebinding_unless_allow_any_host() {
             "{host} should be rejected"
         );
     }
-    state.prefs.set("allow_any_host", true).unwrap();
-    assert_ne!(
-        host_status(&core, Some("attacker.example")).await,
-        StatusCode::MISDIRECTED_REQUEST,
-        "allow_any_host should disable Host validation"
-    );
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn proxy_hostname_does_not_grant_cross_origin_access() {
+    if std::env::var("PLAIN_ALLOWED_HOSTS").as_deref() != Ok("one.example, Proxy.Example.") {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("proxy_hostname_does_not_grant_cross_origin_access")
+            .env("PLAIN_ALLOWED_HOSTS", "one.example, Proxy.Example.")
+            .status().unwrap();
+        assert!(status.success());
+        return;
+    }
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::server::ContentServer::open(directory.path()).unwrap();
+    for host in ["proxy.example:8443", "one.example"] {
+        assert_ne!(host_status(&core, Some(host)).await, StatusCode::MISDIRECTED_REQUEST);
+    }
+    assert_eq!(host_status(&core, Some("sub.proxy.example")).await, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(preflight(&core, "https://proxy.example", "https").await.status(), StatusCode::FORBIDDEN);
+    core.runtime_state().prefs.set("allow_any_host", true).unwrap();
+    assert_eq!(host_status(&core, Some("unknown.example")).await, StatusCode::MISDIRECTED_REQUEST);
     core.stop_core().await;
 }

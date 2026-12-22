@@ -77,12 +77,7 @@ const USB_HOST: &str = "plainapp-usb";
 /// Host header used by the peer-aware transport (`peer_sdk::aware_request`).
 const AWARE_PEER_HOST: &str = "plain-aware-peer";
 
-/// Whether `authority` (a `Host` header or request authority) names this
-/// device: a loopback literal, one of this host's interface addresses, the
-/// configured mDNS hostname (or any `.local` name), or the USB host.
-/// Anything else (for example an attacker-controlled DNS name rebound to a
-/// local address) is rejected unless `allow_any_host` is enabled.
-pub(crate) fn host_allowed(state: &ServerState, authority: &str) -> bool {
+fn host_allowed(state: &ServerState, authority: &str) -> bool {
     let Ok(parsed) = http_client::Url::parse(&format!("http://{authority}")) else {
         return false;
     };
@@ -96,7 +91,7 @@ pub(crate) fn host_allowed(state: &ServerState, authority: &str) -> bool {
     if host == "localhost" || host.ends_with(".localhost") || host == USB_HOST || host == AWARE_PEER_HOST {
         return true;
     }
-    if host.ends_with(".local") {
+    if host.ends_with(".local") || state.allowed_hosts.contains(&host) {
         return true;
     }
     if let Ok(Some(configured)) = state
@@ -145,7 +140,6 @@ pub(crate) async fn apply(
         .get::<ConnectionScheme>()
         .map_or("http", |scheme| scheme.0);
     if let Some(authority) = request_authority(&request)
-        && !state.prefs.get_or("allow_any_host", false)
         && !host_allowed(&state, authority)
     {
         return access_failure(StatusCode::MISDIRECTED_REQUEST, AccessErrorCode::OriginMismatch);

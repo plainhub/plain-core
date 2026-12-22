@@ -309,6 +309,8 @@ systemctl show plainapp -p ExecStart -p Environment
 Environment overrides: `PLAINAPP_DATA_DIR`, `PLAINAPP_CACHE_DIR`, `PLAINAPP_TLS_CERT`, `PLAINAPP_TLS_KEY`. Command-line paths take precedence.
 `plainapp install` requires default data/cache paths.
 
+If a reverse proxy forwards the original Host header, set `PLAIN_ALLOWED_HOSTS=proxy.example,other.example` in the server process environment and restart PlainApp. Use comma-separated hostnames without schemes, ports or paths. Each entry allows that exact hostname on any port. Cross-origin access remains a separate setting.
+
 For isolated instances, `run` also accepts repeated `--media-dir` and `--web-root`.
 Use `<command> --help` for options on other commands.
 
