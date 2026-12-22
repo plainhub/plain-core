@@ -1,7 +1,6 @@
 use crate::axum_core::{body::Body, extract::Request, response::Response};
 use crate::hyper::body::Incoming;
-use crate::hyper_util::rt::{TokioExecutor, TokioIo};
-use crate::hyper_util::{server::conn::auto::Builder, service::TowerToHyperService};
+use crate::hyper_util::{rt::TokioIo, server::tokio_builder, service::TowerToHyperService};
 use crate::tower::Service;
 use crate::tower::ServiceExt as _;
 use futures_util::{FutureExt, pin_mut};
@@ -98,6 +97,7 @@ where
                 tcp_nodelay,
                 _marker: _,
             } = self;
+            let builder = tokio_builder();
             loop {
                 let (tcp_stream, remote_addr) = match tcp_accept(&tcp_listener).await {
                     Some(conn) => conn,
@@ -121,8 +121,9 @@ where
                     .unwrap_or_else(|err| match err {})
                     .map_request(|req: Request<Incoming>| req.map(Body::new));
                 let hyper_service = TowerToHyperService::new(tower_service);
+                let builder = builder.clone();
                 tokio::spawn(async move {
-                    match Builder::new(TokioExecutor::new())
+                    match builder
                         .serve_connection_with_upgrades(tcp_stream, hyper_service)
                         .await
                     {
@@ -212,6 +213,7 @@ where
         private::ServeFuture(Box::pin(async move {
             #[cfg(target_os = "ios")]
             let mut tcp_listener = crate::protocols::ios_listener::Listener::new(tcp_listener)?;
+            let builder = tokio_builder();
             loop {
                 #[cfg(target_os = "ios")]
                 let incoming = tcp_listener.accept_with(tcp_accept);
@@ -243,10 +245,10 @@ where
                     .unwrap_or_else(|err| match err {})
                     .map_request(|req: Request<Incoming>| req.map(Body::new));
                 let hyper_service = TowerToHyperService::new(tower_service);
+                let builder = builder.clone();
                 let signal_tx = Arc::clone(&signal_tx);
                 let close_rx = close_rx.clone();
                 tokio::spawn(async move {
-                    let builder = Builder::new(TokioExecutor::new());
                     let conn = builder.serve_connection_with_upgrades(tcp_stream, hyper_service);
                     pin_mut!(conn);
                     let signal_closed = signal_tx.closed().fuse();

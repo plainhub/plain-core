@@ -1,9 +1,7 @@
 // Connection serving adapted from axum-server 0.7.3 (https_axum_server/SOURCE.json).
 use crate::axum::{Extension, Router, extract::ConnectInfo};
 use crate::hyper_util::{
-    rt::{TokioExecutor, TokioIo},
-    server::conn::auto::Builder,
-    service::TowerToHyperService,
+    rt::TokioIo, server::tokio_builder, service::TowerToHyperService,
 };
 use std::{io, net, sync::Arc, time::Duration};
 use tokio::{
@@ -68,7 +66,7 @@ pub async fn serve(
     #[cfg(target_os = "ios")]
     let mut listener = crate::protocols::ios_listener::Listener::new(listener)?;
     let config = Arc::new(config);
-    let builder = Arc::new(Builder::new(TokioExecutor::new()));
+    let builder = tokio_builder();
     let mut connections = JoinSet::new();
     loop {
         #[cfg(target_os = "ios")]

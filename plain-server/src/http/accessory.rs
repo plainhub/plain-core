@@ -14,7 +14,10 @@ use plain_libs::{
     },
     http_body_util::Full,
     hyper::server::conn::http1,
-    hyper_util::{rt::TokioIo, service::TowerToHyperService},
+    hyper_util::{
+        rt::{TokioIo, TokioTimer},
+        service::TowerToHyperService,
+    },
 };
 use plain_rs::{
     features::services::peers::peer_lan::{incoming_chunks, limited_chunks},
@@ -264,6 +267,7 @@ async fn serve_http(
     router: Router,
 ) -> io::Result<()> {
     http1::Builder::new()
+        .timer(TokioTimer::new())
         .half_close(true)
         .max_buf_size(64 * 1024)
         .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router))

@@ -302,3 +302,39 @@ async fn https_connections_disable_nagle_before_application_data() {
     stream.shutdown().await.unwrap();
     assert_eq!(client.await.unwrap(), "ok");
 }
+
+#[tokio::test]
+async fn http1_header_timeout_closes_an_incomplete_request_on_keep_alive() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (cert, key) = certificate();
+    let server = HttpListeners::start(health_router(), 0, 0, cert, key)
+        .await
+        .unwrap();
+    let mut client = tokio::net::TcpStream::connect(("127.0.0.1", server.http_port))
+        .await
+        .unwrap();
+    client
+        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\nGET /health HTTP/1.1\r\nHost: ")
+        .await
+        .unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !response.ends_with(b"\r\n\r\nOK") {
+            response.push(client.read_u8().await.unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    let read = tokio::time::timeout(Duration::from_secs(2), client.read_u8()).await;
+    assert_eq!(
+        read.expect("incomplete header should expire")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::UnexpectedEof
+    );
+    server.shutdown().await;
+}

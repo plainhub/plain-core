@@ -501,3 +501,44 @@ async fn native_stream_fin_drains_but_abort_discards_buffered_bytes() {
     .unwrap();
     task.abort();
 }
+
+#[tokio::test(start_paused = true)]
+async fn http1_header_timeout_expires_only_incomplete_accessory_headers() {
+    let (mut client, stream) = duplex(4096);
+    let server = tokio::spawn(serve_http(stream, Router::new()));
+    client.write_all(b"GET / HTTP/1.1\r\nHost: ").await.unwrap();
+    let started = tokio::time::Instant::now();
+    let error = timeout(Duration::from_secs(31), server)
+        .await
+        .expect("incomplete header should expire")
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        error
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<plain_libs::hyper::Error>()
+            .unwrap()
+            .is_timeout()
+    );
+    assert!(started.elapsed() >= Duration::from_secs(30));
+}
+
+#[tokio::test(start_paused = true)]
+async fn http1_header_timeout_does_not_limit_accessory_body_reads() {
+    let (mut client, stream) = duplex(4096);
+    let router = Router::new().route("/", post(|body: String| async move { body }));
+    let server = tokio::spawn(serve_http(stream, router));
+    client
+        .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nConnection: close\r\n\r\nO")
+        .await
+        .unwrap();
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(31)).await;
+    client.write_all(b"K").await.unwrap();
+    let mut response = String::new();
+    client.read_to_string(&mut response).await.unwrap();
+    server.await.unwrap().unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"));
+    assert!(response.ends_with("\r\n\r\nOK"));
+}
