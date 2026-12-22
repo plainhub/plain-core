@@ -144,3 +144,83 @@ async fn http2_same_origin_uses_uri_authority_without_host_header() {
     }
     core.stop_core().await;
 }
+
+async fn host_status(core: &crate::server::ContentServer, host: Option<&str>) -> StatusCode {
+    let router = crate::http::router::build_router(
+        core.runtime_state(),
+        tokio::sync::watch::channel(false).1,
+    );
+    let mut builder = plain_libs::axum::http::Request::builder()
+        .method("GET")
+        .uri("/health");
+    if let Some(host) = host {
+        builder = builder.header("host", host);
+    }
+    router
+        .oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn host_header_validation_blocks_dns_rebinding_unless_allow_any_host() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::server::ContentServer::open(directory.path()).unwrap();
+    let state = core.runtime_state();
+    let mdns = state
+        .prefs
+        .get::<String>(plain_rs::features::prefs::pref_keys::MDNS_HOSTNAME)
+        .unwrap()
+        .unwrap_or_default();
+    for host in [
+        None,
+        Some("localhost"),
+        Some("localhost:8080"),
+        Some("127.0.0.1:8443"),
+        Some("[::1]:8443"),
+        Some("device.local"),
+        Some("plainapp-usb"),
+        Some("plain-aware-peer"),
+    ] {
+        let status = host_status(&core, host).await;
+        assert_ne!(status, StatusCode::MISDIRECTED_REQUEST, "{host:?} should pass");
+    }
+    if !mdns.is_empty() {
+        assert_ne!(
+            host_status(&core, Some(&mdns)).await,
+            StatusCode::MISDIRECTED_REQUEST,
+            "configured mDNS hostname should pass"
+        );
+    }
+    if let Some(local) = plain_libs::utils::ifaddr::list()
+        .into_iter()
+        .map(|iface| iface.ip)
+        .find(|ip| !ip.is_loopback())
+    {
+        assert_ne!(
+            host_status(&core, Some(&format!("{local}:8443"))).await,
+            StatusCode::MISDIRECTED_REQUEST,
+            "local interface IP should pass"
+        );
+    }
+    for host in [
+        "attacker.example",
+        "rebind.attacker.example:8443",
+        "192.0.2.10",
+        "[2001:db8::1]:8443",
+    ] {
+        assert_eq!(
+            host_status(&core, Some(host)).await,
+            StatusCode::MISDIRECTED_REQUEST,
+            "{host} should be rejected"
+        );
+    }
+    state.prefs.set("allow_any_host", true).unwrap();
+    assert_ne!(
+        host_status(&core, Some("attacker.example")).await,
+        StatusCode::MISDIRECTED_REQUEST,
+        "allow_any_host should disable Host validation"
+    );
+    core.stop_core().await;
+}

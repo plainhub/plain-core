@@ -72,6 +72,69 @@ pub(crate) fn native_loopback(state: &ServerState, request: &Request) -> bool {
         })
 }
 
+/// Host header used by the USB accessory transport.
+const USB_HOST: &str = "plainapp-usb";
+/// Host header used by the peer-aware transport (`peer_sdk::aware_request`).
+const AWARE_PEER_HOST: &str = "plain-aware-peer";
+
+/// Whether `authority` (a `Host` header or request authority) names this
+/// device: a loopback literal, one of this host's interface addresses, the
+/// configured mDNS hostname (or any `.local` name), or the USB host.
+/// Anything else (for example an attacker-controlled DNS name rebound to a
+/// local address) is rejected unless `allow_any_host` is enabled.
+pub(crate) fn host_allowed(state: &ServerState, authority: &str) -> bool {
+    let Ok(parsed) = http_client::Url::parse(&format!("http://{authority}")) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    if host == "localhost" || host.ends_with(".localhost") || host == USB_HOST || host == AWARE_PEER_HOST {
+        return true;
+    }
+    if host.ends_with(".local") {
+        return true;
+    }
+    if let Ok(Some(configured)) = state
+        .prefs
+        .get::<String>(plain_rs::features::prefs::pref_keys::MDNS_HOSTNAME)
+    {
+        let configured = configured.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !configured.is_empty() && (host == configured || host == format!("{configured}.local")) {
+            return true;
+        }
+    }
+    let literal = host.trim_start_matches('[').trim_end_matches(']');
+    let literal = literal.split('%').next().unwrap_or(literal);
+    if let Ok(ip) = literal.parse::<std::net::IpAddr>() {
+        let ip = ip.to_canonical();
+        if ip.is_loopback() {
+            return true;
+        }
+        let text = ip.to_string();
+        return match ip {
+            std::net::IpAddr::V4(_) => {
+                plain_libs::utils::ifaddr::list()
+                    .iter()
+                    .any(|iface| iface.ip == ip)
+                    || plain_rs::infrastructure::protocols::mdns::host_responder::local_ipv4_strs()
+                        .contains(&text)
+            }
+            std::net::IpAddr::V6(_) => {
+                plain_rs::infrastructure::protocols::mdns::host_responder::is_local_ipv6(&text)
+                    || plain_libs::utils::ifaddr::list_v6()
+                        .iter()
+                        .any(|iface| iface.ip.to_canonical() == ip)
+            }
+        };
+    }
+    false
+}
+
 pub(crate) async fn apply(
     State(state): State<ServerState>,
     request: Request,
@@ -81,6 +144,12 @@ pub(crate) async fn apply(
         .extensions()
         .get::<ConnectionScheme>()
         .map_or("http", |scheme| scheme.0);
+    if let Some(authority) = request_authority(&request)
+        && !state.prefs.get_or("allow_any_host", false)
+        && !host_allowed(&state, authority)
+    {
+        return access_failure(StatusCode::MISDIRECTED_REQUEST, AccessErrorCode::OriginMismatch);
+    }
     let trustworthy = is_potentially_trustworthy(scheme, request_authority(&request).unwrap_or_default());
     let origin = request.headers().get(header::ORIGIN).cloned();
     let native_proxy = (request.uri().path() == "/fs" || request.uri().path().starts_with("/proxy/"))
