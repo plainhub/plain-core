@@ -139,3 +139,46 @@ async fn guest_password_protects_entries_and_file_credentials() {
     assert!(!schema.execute("{sharedInfo(password:\"secret\"){entries{name}}}").await.errors.is_empty());
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn guest_schema_rejects_excessive_depth_complexity_aliases_and_directives() {
+    let schema = schema_builder().finish();
+    let ok = schema.execute("{ sharedInfo { urlToken entries { name } } }").await;
+    assert!(
+        !ok.errors.iter().any(|e| e.message.contains("limit")),
+        "{:?}",
+        ok.errors
+    );
+
+    let aliases = (0..40)
+        .map(|i| format!("a{i}: sharedInfo {{ urlToken }}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let directives = format!(
+        "{{ sharedInfo {} {{ urlToken }} }}",
+        "@include(if: true) ".repeat(30)
+    );
+    // Nesting through introspection-like repetition is not available on the guest
+    // schema, so depth is exercised with nested inline fragments.
+    let deep_fragments = format!(
+        "{{ __schema {{ types {{ fields {{ type {{ {}name{} }} }} }} }} }}",
+        "ofType { ".repeat(12),
+        " }".repeat(12)
+    );
+    for (label, query) in [
+        ("aliases", format!("{{ {aliases} }}")),
+        ("directives", directives),
+        ("complexity", format!("{{ {} }}", "sharedInfo { urlToken name readOnly requiresPassword } ".repeat(40))),
+        ("depth", deep_fragments),
+    ] {
+        let response = schema.execute(query).await;
+        assert!(
+            response
+                .errors
+                .iter()
+                .any(|e| (e.message.contains("cannot be greater") || e.message.contains("too complex") || e.message.contains("too deep") || e.message.contains("nested too deep"))),
+            "{label} query should be rejected by a limit: {:?}",
+            response.errors
+        );
+    }
+}

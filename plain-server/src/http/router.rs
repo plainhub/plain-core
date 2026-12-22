@@ -80,9 +80,12 @@ pub(crate) fn build_router(state: ServerState, receiver: watch::Receiver<bool>) 
 pub(crate) fn transfer_routes(state: ServerState) -> Router {
     Router::new()
         .route("/peer_graphql", post(crate::http::graphql::peer))
-        .route("/guest_graphql", post(crate::http::graphql::guest))
         .route("/fs", get(crate::http::fs::get))
         .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
+        .route(
+            "/guest_graphql",
+            post(crate::http::graphql::guest).layer(DefaultBodyLimit::max(256 * 1024)),
+        )
         .with_state(state)
 }
 

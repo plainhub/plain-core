@@ -1194,3 +1194,41 @@ async fn irrelevant_sort_values_fail_before_resolver_context_is_accessed() {
         |error| error.message.contains("FileSortBy") && error.message.contains("TAKEN_AT_DESC")
     ));
 }
+
+#[tokio::test]
+async fn public_schema_rejects_excessive_depth_complexity_aliases_and_directives() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::server::ContentServer::open(directory.path()).unwrap();
+    let schema = core.runtime_state().public.clone();
+    let ok = schema.execute("{ __typename }").await;
+    assert!(ok.errors.is_empty(), "{:?}", ok.errors);
+
+    let aliases = (0..400)
+        .map(|i| format!("a{i}: __typename"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let directives = format!("{{ __typename {} }}", "@include(if: true) ".repeat(100));
+    let complexity = format!("{{ {} }}", "appCacheSize ".repeat(5000));
+    let deep = format!(
+        "{{ __schema {{ types {{ fields {{ type {{ {}name{} }} }} }} }} }}",
+        "ofType { ".repeat(20),
+        " }".repeat(20)
+    );
+    for (label, query) in [
+        ("aliases", format!("{{ {aliases} }}")),
+        ("directives", directives),
+        ("complexity", complexity),
+        ("depth", deep),
+    ] {
+        let response = schema.execute(query).await;
+        assert!(
+            response
+                .errors
+                .iter()
+                .any(|e| (e.message.contains("cannot be greater") || e.message.contains("too complex") || e.message.contains("too deep") || e.message.contains("nested too deep"))),
+            "{label} query should be rejected by a limit: {:?}",
+            response.errors
+        );
+    }
+    core.stop_core().await;
+}
