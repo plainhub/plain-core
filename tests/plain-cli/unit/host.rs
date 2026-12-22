@@ -444,3 +444,22 @@ async fn audio_queue_uses_the_registered_host_and_keeps_unindexed_playback_tempo
     core.stop_core().await;
     runner.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn headless_download_refresh_accepts_the_current_callback_only() {
+    let directory = Directory::new();
+    let core = Arc::new(ContentServer::open(&directory.0).unwrap());
+    let host = Host::new(core.clone(), Vec::new);
+    assert_eq!(
+        host.dispatch("downloadsRefresh", plain_libs::serde_json::json!({}))
+            .await
+            .unwrap(),
+        Value::Null
+    );
+    assert!(
+        host.dispatch("sharedFolderDownloadsRefresh", Value::Null)
+            .await
+            .is_err()
+    );
+    core.stop_core().await;
+}

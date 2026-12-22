@@ -47,7 +47,7 @@ impl Host {
             | "clipboardHistoryRefresh"
             | "dlnaRendererChanged"
             | "dlnaRendererRefresh"
-            | "sharedFolderDownloadsRefresh"
+            | "downloadsRefresh"
             | "peerTransportsChanged"
             | "appUpdateDownloadChanged"
             | "dlnaSenderChanged"
