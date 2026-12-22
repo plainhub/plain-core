@@ -255,3 +255,28 @@ fn mixed_batch_skips_directory_metadata_but_preserves_file_changes_and_renames()
     }
     assert!(receive.try_recv().is_err());
 }
+
+#[test]
+fn native_file_stream_batches_bursts_and_keeps_immediate_first_delivery() {
+    unsafe extern "C" {
+        fn FSEventStreamCopyDescription(stream: fs::FSEventStreamRef) -> *const libc::c_void;
+    }
+    let directory = crate::temporary::tempdir().unwrap();
+    let mut watcher = FsEventWatcher::new(|_| {}).unwrap();
+    watcher
+        .watch(directory.path(), RecursiveMode::Recursive)
+        .unwrap();
+    let stream = watcher.stream.as_ref().unwrap();
+    let description =
+        unsafe { OwnedCF::from_owned(FSEventStreamCopyDescription(stream.pointer)).unwrap() };
+    let settings = unsafe { cf::cf_string(description.as_ptr()).unwrap() };
+    assert!(
+        settings.contains("latency = 200000 (microseconds)"),
+        "{settings}"
+    );
+    let flags = fs::CREATE_FLAG_FILE_EVENTS | fs::CREATE_FLAG_NO_DEFER;
+    assert!(
+        settings.contains(&format!("flags = {flags:#010x}")),
+        "{settings}"
+    );
+}

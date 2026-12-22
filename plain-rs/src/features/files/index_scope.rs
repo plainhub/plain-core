@@ -68,20 +68,28 @@ impl Scope {
     }
 
     pub fn contains(&self, path: &Path) -> bool {
-        self.contains_entry(path, path.is_dir())
+        self.contains_with(path, || {
+            #[cfg(test)]
+            tests::DIRECTORY_PROBES.set(tests::DIRECTORY_PROBES.get() + 1);
+            path.is_dir()
+        })
     }
 
     pub fn contains_entry(&self, path: &Path, is_dir: bool) -> bool {
+        self.contains_with(path, || is_dir)
+    }
+
+    fn contains_with(&self, path: &Path, is_dir: impl FnOnce() -> bool) -> bool {
         let path = normalized(path);
         self.directories.iter().any(|root| under(&path, root))
             && !self.excluded_entry(&path, is_dir)
     }
 
     pub fn excluded(&self, path: &str) -> bool {
-        self.excluded_entry(&normalized(Path::new(path)), Path::new(path).is_dir())
+        self.excluded_entry(&normalized(Path::new(path)), || Path::new(path).is_dir())
     }
 
-    fn excluded_entry(&self, path: &str, is_dir: bool) -> bool {
+    fn excluded_entry(&self, path: &str, is_dir: impl FnOnce() -> bool) -> bool {
         self.exclusions.iter().any(|root| under(path, root))
             || self.defaults.excluded(path, is_dir)
             || self

@@ -114,7 +114,7 @@ fn file_index_rule_matching_benchmark() {
     for _ in 0..100_000 {
         for path in paths {
             matched += usize::from(std::hint::black_box(
-                defaults.excluded(std::hint::black_box(path), false),
+                defaults.excluded(std::hint::black_box(path), || false),
             ));
         }
     }

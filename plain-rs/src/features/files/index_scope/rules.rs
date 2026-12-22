@@ -45,25 +45,21 @@ pub(super) fn resolve_defaults() -> Defaults {
 }
 
 impl Defaults {
-    pub(super) fn excluded(&self, path: &str, is_dir: bool) -> bool {
-        if super::platform::excluded_profile_directory(path) {
-            return true;
-        }
-        self.excluded_directories
-            .iter()
-            .any(|root| under(path, root))
-            || (if is_dir {
-                path
-            } else {
-                path.rsplit_once('/').map_or("", |(parent, _)| parent)
-            })
-            .split('/')
-            .any(|part| {
-                part.starts_with('.')
-                    || self
-                        .excluded_names
-                        .iter()
-                        .any(|name| component_eq(part, name))
-            })
+    pub(super) fn excluded(&self, path: &str, is_dir: impl FnOnce() -> bool) -> bool {
+        let excluded = |part: &str| {
+            part.starts_with('.')
+                || self
+                    .excluded_names
+                    .iter()
+                    .any(|name| component_eq(part, name))
+        };
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        super::platform::excluded_profile_directory(path)
+            || self
+                .excluded_directories
+                .iter()
+                .any(|root| under(path, root))
+            || parent.split('/').any(excluded)
+            || (excluded(name) && is_dir())
     }
 }

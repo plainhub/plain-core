@@ -329,7 +329,7 @@ impl FsEventWatcher {
                 &mut stream_context,
                 self.paths.as_ptr(),
                 fs::EVENT_ID_SINCE_NOW,
-                0.0,
+                0.2,
                 fs::CREATE_FLAG_FILE_EVENTS | fs::CREATE_FLAG_NO_DEFER,
             )
         };

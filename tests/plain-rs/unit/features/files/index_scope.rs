@@ -493,3 +493,40 @@ fn native_exclusions_match_the_same_entries_as_index_paths() {
     }
     assert!(scope.contains_entry(Path::new("D:/skipper/three.txt"), false));
 }
+
+thread_local! {
+    pub(super) static DIRECTORY_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn scope_only_probes_file_type_for_ambiguous_leaf_names() {
+    let dir = plain_libs::temporary::Builder::new()
+        .prefix("scope-")
+        .tempdir()
+        .unwrap();
+    let root = dir.path();
+    let scope = Scope {
+        directories: vec![normalized(root)],
+        exclusions: Vec::new(),
+        volumes: Vec::new(),
+        defaults: Defaults {
+            excluded_directories: vec![normalized(&root.join("private"))],
+            excluded_names: vec!["build".into()],
+        },
+    };
+    DIRECTORY_PROBES.set(0);
+    for _ in 0..100 {
+        assert!(!scope.contains(&root.join("private/session")));
+        assert!(!scope.contains(&root.join("build/artifact")));
+        assert!(!scope.contains(&root.join(".hidden/item")));
+        assert!(scope.contains(&root.join("report.txt")));
+    }
+    assert_eq!(DIRECTORY_PROBES.get(), 0);
+    let build = root.join("build");
+    std::fs::create_dir(&build).unwrap();
+    assert!(!scope.contains(&build));
+    std::fs::remove_dir(&build).unwrap();
+    std::fs::write(&build, b"fixture").unwrap();
+    assert!(scope.contains(&build));
+    assert_eq!(DIRECTORY_PROBES.get(), 2);
+}
