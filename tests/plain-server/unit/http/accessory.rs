@@ -542,3 +542,45 @@ async fn http1_header_timeout_does_not_limit_accessory_body_reads() {
     assert!(response.starts_with("HTTP/1.1 200"));
     assert!(response.ends_with("\r\n\r\nOK"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn http1_keep_alive_expires_normally_only_between_requests() {
+    for (requests, partial) in [(0, false), (2, true), (2, false)] {
+        let (mut client, stream) = duplex(4096);
+        let router = Router::new().route("/", get(|| async { "OK" }));
+        let server = tokio::spawn(serve_http(stream, router));
+        for _ in 0..requests {
+            client
+                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let mut response = Vec::new();
+            while !response.ends_with(b"\r\n\r\nOK") {
+                response.push(client.read_u8().await.unwrap());
+            }
+            assert!(response.starts_with(b"HTTP/1.1 200"));
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        if partial {
+            client.write_all(b"GET / HTTP/1.1\r\nHost: ").await.unwrap();
+        }
+        let result = timeout(Duration::from_secs(31), server)
+            .await
+            .unwrap()
+            .unwrap();
+        if requests == 0 || partial {
+            let error = result.unwrap_err();
+            assert!(
+                error
+                    .get_ref()
+                    .unwrap()
+                    .downcast_ref::<plain_libs::hyper::Error>()
+                    .unwrap()
+                    .is_timeout()
+            );
+        } else {
+            result.expect("idle keep-alive must close successfully");
+        }
+        assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
+    }
+}
