@@ -192,6 +192,8 @@ impl Runtime {
             .map_err(|error| error.to_string())?;
         }
         crate::features::prefs::identity::ensure_identity(&prefs);
+        crate::features::chat::messages::message_lifecycle::fail_interrupted_deliveries(&db)
+            .map_err(|error| error.to_string())?;
         let (stop, receiver) = watch::channel(false);
         let lan = Arc::new(
             crate::features::services::peers::peer_lan::Lan::new().map_err(|e| e.to_string())?,

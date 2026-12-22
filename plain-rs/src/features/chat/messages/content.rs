@@ -12,10 +12,7 @@ pub fn peer_content(
         Some("MESSAGE") => {}
         _ => plain_libs::anyhow::bail!("invalid chat content envelope"),
     }
-    // Link previews and their cached file references are local to each peer.
-    if let Some(message) = value["value"].as_object_mut() {
-        message.remove("linkPreviews");
-    }
+    remove_local_previews(&mut value);
     let items = value
         .get_mut("value")
         .and_then(|v| v.get_mut("items"))
@@ -49,4 +46,11 @@ pub(crate) fn plain_text(content: &Value) -> Option<&str> {
     (content["type"] == "MESSAGE" && content["value"]["format"] == "PLAIN")
         .then(|| content["value"]["text"].as_str())
         .flatten()
+}
+
+// Link previews and their cached file references are local to each peer.
+pub(crate) fn remove_local_previews(content: &mut Value) {
+    if content["type"] == "MESSAGE" && let Some(message) = content["value"].as_object_mut() {
+        message.remove("linkPreviews");
+    }
 }

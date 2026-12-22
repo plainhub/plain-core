@@ -39,9 +39,7 @@ pub fn create_with_id(db: &Db, id: &str, target: (String, String), content: &str
         if let Some(chat) = existing {
             let mut previous: Value = plain_libs::serde_json::from_str(&chat.content)?;
             let next: Value = plain_libs::serde_json::from_str(content)?;
-            if let Some(value) = previous["value"].as_object_mut() {
-                value.remove("linkPreviews");
-            }
+            super::content::remove_local_previews(&mut previous);
             if chat.from_id != "me" || chat.to_id != target.0
                 || chat.channel_id.as_deref().unwrap_or_default() != target.1 || previous != next
             {
@@ -300,6 +298,16 @@ pub fn receive(
     })
 }
 
+pub(crate) fn fail_interrupted_deliveries(db: &Db) -> Result<()> {
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE chats SET status=?1,updated_at=?2 WHERE from_id='me' AND status=?3",
+            params![ChatStatus::Failed, now_iso(), ChatStatus::Pending],
+        )?;
+        Ok(())
+    })
+}
+
 #[derive(serde::Deserialize)]
 struct StatusData {
     results: Option<Vec<ChannelDeliveryResult>>,
@@ -345,8 +353,14 @@ fn delivery_impl(
         else {
             return Ok(None);
         };
-        if expected_content.is_some_and(|content| content != chat.content || chat.from_id != "me") {
-            bail!("Message content changed during delivery");
+        if let Some(expected) = expected_content {
+            let mut current: Value = plain_libs::serde_json::from_str(&chat.content)?;
+            let mut expected: Value = plain_libs::serde_json::from_str(expected)?;
+            super::content::remove_local_previews(&mut current);
+            super::content::remove_local_previews(&mut expected);
+            if current != expected || chat.from_id != "me" {
+                bail!("Message content changed during delivery");
+            }
         }
         let (status, data) = if let Some(mut results) = results {
             let mut ids = std::collections::HashSet::new();

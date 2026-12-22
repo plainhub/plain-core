@@ -109,3 +109,29 @@ async fn host_transport_preserves_signed_wire_and_requires_an_actual_receipt() {
     responder.await.unwrap();
     host.disconnect(generation);
 }
+
+#[tokio::test]
+async fn startup_marks_interrupted_outgoing_messages_failed() {
+    use crate::features::chat::{enums::ChatStatus, messages::message_lifecycle};
+    use crate::infrastructure::db::chat_store::messages;
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let data = directory.path().join("data");
+    let cache = directory.path().join("cache");
+    let core = crate::test_runtime::Core::open_with_cache(&data, &cache).unwrap();
+    let state = core.runtime_state();
+    let content = r#"{"type":"MESSAGE","value":{"text":"fixture","format":"PLAIN","items":[]}}"#;
+    let pending = message_lifecycle::create(&state.db, "peer", "", content).unwrap();
+    let sent = message_lifecycle::create(&state.db, "local", "", content).unwrap();
+    assert_eq!(pending.status, ChatStatus::Pending);
+    drop(state);
+    core.shutdown().await;
+
+    let core = crate::test_runtime::Core::open_with_cache(&data, &cache).unwrap();
+    let state = core.runtime_state();
+    let recovered = messages::get(&state.db, &pending.id).unwrap().unwrap();
+    assert_eq!(recovered.status, ChatStatus::Failed);
+    assert_eq!(recovered.content, pending.content);
+    assert_eq!(messages::get(&state.db, &sent.id).unwrap().unwrap().status, ChatStatus::Sent);
+    drop(state);
+    core.shutdown().await;
+}

@@ -12,6 +12,8 @@ struct Transport {
     calls: AtomicUsize,
     db: Db,
     change_content: bool,
+    #[cfg(feature = "link-preview")]
+    append_preview: bool,
     dispatches: std::sync::Mutex<Vec<(String, String)>>,
 }
 impl PeerTransport for Transport {
@@ -41,6 +43,14 @@ impl PeerTransport for Transport {
         let message = &graphql["variables"]["content"]["message"];
         assert_eq!(message["format"], "PLAIN");
         assert_eq!(message["items"], json!([]));
+        #[cfg(feature = "link-preview")]
+        if self.append_preview {
+            let id = graphql["variables"]["id"].as_str().unwrap();
+            crate::features::chat::link_preview::append(
+                &self.db, id, "https://example.com",
+                &json!({"url":"https://example.com", "title":"Fixture"}),
+            ).unwrap().unwrap();
+        }
         if self.change_content {
             self.db
                 .with_conn(|c| {
@@ -121,6 +131,8 @@ async fn routing_uses_current_db_and_retries_only_current_joined_members() {
         calls: AtomicUsize::new(0),
         db: db.clone(),
         change_content: false,
+        #[cfg(feature = "link-preview")]
+        append_preview: false,
         dispatches: Default::default(),
     };
     let delivery = Delivery::new(db.clone(), Arc::from(plain_libs::crypto::gen_token()));
@@ -238,6 +250,8 @@ async fn changed_content_cannot_be_marked_sent_by_an_older_attempt() {
         calls: AtomicUsize::new(0),
         db: db.clone(),
         change_content: true,
+        #[cfg(feature = "link-preview")]
+        append_preview: false,
         dispatches: Default::default(),
     };
     let chat = message_lifecycle::create(&db, "peer", "", TEXT).unwrap();
@@ -251,6 +265,28 @@ async fn changed_content_cannot_be_marked_sent_by_an_older_attempt() {
     assert_eq!(current.status, ChatStatus::Pending);
     assert!(current.content.contains("newer"));
 }
+#[cfg(feature = "link-preview")]
+#[tokio::test]
+async fn link_preview_arriving_during_delivery_preserves_the_receipt() {
+    let (db, key) = setup();
+    let delivery = Delivery::new(db.clone(), Arc::from(plain_libs::crypto::gen_token()));
+    let transport = Transport {
+        calls: AtomicUsize::new(0),
+        db: db.clone(),
+        change_content: false,
+        append_preview: true,
+        dispatches: Default::default(),
+    };
+    for (peer, status) in [("peer", ChatStatus::Sent), ("offline", ChatStatus::Failed)] {
+        let chat = message_lifecycle::create(&db, peer, "", &TEXT.replace("fixture", "https://example.com")).unwrap();
+        let receipt = delivery.send(&transport, "706c6169-1ac2-825a-8c79-0951ec181d4a", &key, &chat.id, None).await.unwrap();
+        assert_eq!(receipt.chat.unwrap().status, status);
+        let current = messages::get(&db, &chat.id).unwrap().unwrap();
+        assert_eq!(current.status, status);
+        assert!(current.content.contains("Fixture"));
+    }
+}
+
 #[test]
 fn attachment_uris_and_response_receipts_match_mobile_contract() {
     let token = plain_libs::crypto::gen_token();
