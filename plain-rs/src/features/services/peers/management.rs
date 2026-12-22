@@ -350,18 +350,10 @@ async fn follow_data(
     canceled: &watch::Receiver<bool>,
     changed: &tokio::sync::Notify,
 ) {
-    let mut interval = tokio::time::interval_at(
-        tokio::time::Instant::now() + Duration::from_secs(60),
-        Duration::from_secs(60),
-    );
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
+        changed.notified().await;
         if let Err(error) = refresh_data(state, id, identity, canceled).await {
             log::debug!("Peer data refresh failed: {error}");
-        }
-        tokio::select! {
-            _ = interval.tick() => {},
-            _ = changed.notified() => {},
         }
     }
 }
@@ -372,16 +364,14 @@ async fn run(
     identity: Identity,
     mut canceled: watch::Receiver<bool>,
 ) {
-    let changed = tokio::sync::Notify::new();
     let mut stop = state.stop.clone();
     let publication_canceled = canceled.clone();
     tokio::select! {
         biased;
         _ = stop.wait_for(|stopped| *stopped) => {},
         _ = canceled.wait_for(|canceled| *canceled) => {},
-        _ = follow_data(&state, &id, &identity, &publication_canceled, &changed) => {},
         _ = super::clipboard::push_local_changes(&state, &id, &identity, &publication_canceled, state.events.subscribe()) => {},
-        _ = connection_loop(state.clone(), id.clone(), identity.clone(), publication_canceled.clone(), &changed) => {},
+        _ = connection_loop(state.clone(), id.clone(), identity.clone(), publication_canceled.clone()) => {},
     }
 }
 
@@ -390,7 +380,6 @@ async fn connection_loop(
     id: String,
     identity: Identity,
     mut canceled: watch::Receiver<bool>,
-    data_changed: &tokio::sync::Notify,
 ) {
     let key = plain_libs::utils::base64::base64_decode(&identity.token);
     let mut stop = state.stop.clone();
@@ -407,6 +396,7 @@ async fn connection_loop(
         };
         if let Ok(Ok(mut socket)) = connected {
             let publication_canceled = canceled.clone();
+            let data_changed = tokio::sync::Notify::new();
             let exchange = async {
                 use crate::features::services::peers::management_wire;
                 use crate::features::services::peers::management_wire::Incoming;
@@ -603,9 +593,11 @@ async fn connection_loop(
                 biased;
                 _ = stop.changed() => break,
                 _ = canceled.changed() => break,
+                _ = follow_data(&state, &id, &identity, &publication_canceled, &data_changed) => {},
                 result = exchange => if let Err(error) = result { log::debug!("Management peer connection ended: {error}"); },
             }
         }
+        state.management.notifications.disconnected(&id, &identity, &state.host);
         tokio::select! {
             biased;
             _ = stop.changed() => break,
