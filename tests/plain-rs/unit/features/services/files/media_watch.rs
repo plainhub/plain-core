@@ -828,6 +828,8 @@ async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
     let root = directory.path();
     let change = |name| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(name));
     let (send, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let resume = std::sync::Arc::new(tokio::sync::Notify::new());
+    let gate = resume.clone();
     let mut callback = None;
     let handle = start_with_watcher(
         &[root.to_owned()],
@@ -840,15 +842,27 @@ async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
             Ok(DeniedWatcher::default())
         },
         move |event| {
+            let recovering = event.kind == EventKind::Other;
+            let gate = gate.clone();
             send.send(event).unwrap();
-            async { Ok(()) }
+            async move {
+                if recovering {
+                    gate.notified().await;
+                }
+                Ok(())
+            }
         },
     )
     .unwrap();
     let recovery = events.recv().await.unwrap();
     assert_eq!(recovery.kind, EventKind::Other);
     assert_eq!(recovery.paths, [root]);
-    callback.unwrap()(Ok(change("after.txt")));
+    let mut notify = callback.unwrap();
+    notify(Ok(change("during.txt")));
+    resume.notify_one();
+    let next = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv());
+    assert_eq!(next.await.unwrap().unwrap(), change("during.txt"));
+    notify(Ok(change("after.txt")));
     assert_eq!(events.recv().await.unwrap(), change("after.txt"));
     handle.stop().await.unwrap();
 }

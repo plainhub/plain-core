@@ -208,3 +208,50 @@ fn watch_burst_delivers_one_event_per_created_file() {
         assert_eq!(event.kind, EventKind::Create(CreateKind::File));
     }
 }
+
+#[test]
+fn mixed_batch_skips_directory_metadata_but_preserves_file_changes_and_renames() {
+    let (send, receive) = std::sync::mpsc::channel();
+    let context = Arc::new(StreamContextInfo {
+        active: AtomicBool::new(true),
+        recursive_info: HashMap::from([(PathBuf::from("/watch"), true)]),
+        event_handler: Arc::new(Mutex::new(move |event: Result<Event>| {
+            send.send(event.unwrap()).unwrap();
+        })),
+    });
+    let weak = Arc::downgrade(&context);
+    let paths = [
+        c"/watch/folder",
+        c"/watch/photo",
+        c"/watch/doc",
+        c"/watch/moved",
+    ]
+    .map(|path| path.as_ptr());
+    let flags = [
+        StreamFlags::IS_DIR | StreamFlags::INODE_META_MOD,
+        StreamFlags::IS_FILE | StreamFlags::ITEM_XATTR_MOD,
+        StreamFlags::IS_FILE | StreamFlags::ITEM_MODIFIED | StreamFlags::INODE_META_MOD,
+        StreamFlags::IS_DIR | StreamFlags::ITEM_RENAMED | StreamFlags::ITEM_CREATED,
+    ]
+    .map(|flags| flags.bits());
+    callback(
+        ptr::null_mut(),
+        ptr::from_ref(&weak).cast_mut().cast(),
+        paths.len(),
+        paths.as_ptr().cast_mut().cast(),
+        flags.as_ptr(),
+        ptr::null(),
+    );
+    let kinds = [
+        ModifyKind::Metadata(MetadataKind::Any),
+        ModifyKind::Data(DataChange::Content),
+        ModifyKind::Name(RenameMode::Any),
+    ];
+    for (name, kind) in ["photo", "doc", "moved"].into_iter().zip(kinds) {
+        assert_eq!(
+            receive.try_recv().unwrap(),
+            Event::new(EventKind::Modify(kind)).add_path(PathBuf::from("/watch").join(name))
+        );
+    }
+    assert!(receive.try_recv().is_err());
+}
