@@ -64,3 +64,30 @@ fn pem_wraps_after_64_characters_and_preserves_line_endings() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn private_key_is_owner_only_on_unix() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp_dir("mode");
+    let cert = dir.join("cert.pem");
+    let key = dir.join("key.pem");
+    let sans = vec!["localhost".to_string()];
+    ensure_self_signed_pem(&cert, &key, &sans).unwrap();
+    let mode = std::fs::metadata(&key).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "generated key mode {mode:o}");
+
+    // Keys created by older versions with default permissions are tightened.
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+    ensure_self_signed_pem(&cert, &key, &sans).unwrap();
+    let mode = std::fs::metadata(&key).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "existing key mode {mode:o}");
+
+    // Regeneration when the certificate is missing replaces a loose key.
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::remove_file(&cert).unwrap();
+    ensure_self_signed_pem(&cert, &key, &sans).unwrap();
+    let mode = std::fs::metadata(&key).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "regenerated key mode {mode:o}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

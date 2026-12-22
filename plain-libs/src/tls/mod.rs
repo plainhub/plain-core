@@ -14,6 +14,7 @@ pub fn ensure_self_signed_pem(
     san_names: &[String],
 ) -> io::Result<(Vec<u8>, Vec<u8>)> {
     if cert_path.exists() && key_path.exists() {
+        restrict_private_key_permissions(key_path)?;
         let cert_pem = std::fs::read(cert_path)?;
         let key_pem = std::fs::read(key_path)?;
         log::info!("tls: loaded existing cert from {}", cert_path.display());
@@ -34,10 +35,55 @@ pub fn ensure_self_signed_pem(
     let (cert_pem, key_pem) = generate_pem(san_names)?;
 
     std::fs::write(cert_path, &cert_pem)?;
-    std::fs::write(key_path, &key_pem)?;
+    write_private_key(key_path, &key_pem)?;
     log::info!("tls: certificate written to {}", cert_path.display());
 
     Ok((cert_pem, key_pem))
+}
+
+/// Write the private key atomically through a temporary file that is created
+/// with owner-only permissions (`0600`) on Unix, so the key is never readable
+/// by other local users, even briefly.
+fn write_private_key(key_path: &Path, key_pem: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut temp_name = key_path.as_os_str().to_owned();
+    temp_name.push(format!(".{}.tmp", std::process::id()));
+    let temp = std::path::PathBuf::from(temp_name);
+    let _ = std::fs::remove_file(&temp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| {
+        let mut file = options.open(&temp)?;
+        file.write_all(key_pem)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, key_path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result?;
+    restrict_private_key_permissions(key_path)
+}
+
+/// Tighten an existing private key file to `0600` on Unix.
+fn restrict_private_key_permissions(key_path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(key_path)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = key_path;
+    Ok(())
 }
 
 pub fn generate_pem(san_names: &[String]) -> io::Result<(Vec<u8>, Vec<u8>)> {
