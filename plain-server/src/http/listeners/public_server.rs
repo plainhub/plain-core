@@ -1,11 +1,12 @@
+use super::{HttpListeners, Listener, bind, https_binder, tls_config};
 use crate::server::{PublicServer, ServerState};
 use tokio::sync::watch;
 
 impl ServerState {
     pub(crate) async fn start_public_locked(
         &self,
-        http: u16,
-        https: u16,
+        http: Listener,
+        https: Listener,
         cert: Vec<u8>,
         key: Vec<u8>,
     ) -> Result<(u16, u16), String> {
@@ -18,9 +19,14 @@ impl ServerState {
         let router = crate::http::router::build_router(self.clone(), receiver.clone());
         let started = async {
             let fingerprint = plain_rs::infrastructure::tls_identity::certificate_sha256(&cert)?;
-            let listeners =
-                crate::http::listeners::HttpListeners::start(router, http, https, cert, key)
-                    .await?;
+            let listeners = HttpListeners::start_with_https_mode(
+                router,
+                http,
+                https,
+                tls_config(&cert, &key)?,
+                cfg!(target_os = "android"),
+            )
+            .await?;
             Ok::<_, String>((listeners, fingerprint))
         }
         .await;
@@ -94,9 +100,22 @@ impl ServerState {
         Ok((http, https, cert, key))
     }
 
-    pub(crate) async fn restart_public_locked(&self) -> Result<(u16, u16), String> {
+    pub(crate) async fn restart_public_locked(
+        &self,
+        requested_http: Option<u16>,
+        requested_https: Option<u16>,
+    ) -> Result<(u16, u16), String> {
         self.native_client_id()?;
         let (http, https, cert, key) = self.http_configuration().await?;
+        let live = self.public_ports().await;
+        let http =
+            Listener::requested(requested_http, http, live.map(|p| p.0), bind::bind_listener)?;
+        let https = Listener::requested(
+            requested_https,
+            https,
+            live.map(|p| p.1),
+            https_binder(cfg!(target_os = "android")),
+        )?;
         let previous = {
             let mut server = self.public_server.lock().await.take();
             let previous =

@@ -13,23 +13,7 @@ pub(crate) fn restart(
         let state = state.clone();
         tokio::spawn(async move {
             let _shutdown = state.shutdown.lock().await;
-            let result = async {
-                state.native_client_id()?;
-                let preferences =
-                    plain_rs::features::services::settings::preferences::Preferences::from_server(
-                        &state,
-                    );
-                preferences
-                    .patch(plain_rs::features::prefs::settings::SettingsPatch {
-                        http_port: http.map(i32::from),
-                        https_port: https.map(i32::from),
-                        ..Default::default()
-                    })
-                    .await
-                    .map_err(|error| error.to_string())?;
-                state.restart_public_locked().await
-            }
-            .await;
+            let result = state.restart_public_locked(http, https).await;
             state.http_server.finish(revision, result);
             state.publish_http_status();
         });

@@ -15,6 +15,39 @@ pub use plain_rs::infrastructure::tls_identity::config as tls_config;
 use std::{net::SocketAddr, time::Duration};
 use tokio::{sync::watch, task::JoinHandle};
 
+pub(crate) enum Listener {
+    Automatic(u16),
+    Bound(std::net::TcpListener),
+}
+
+impl Listener {
+    #[cfg(feature = "core")]
+    fn requested(
+        requested: Option<u16>,
+        configured: u16,
+        current: Option<u16>,
+        bind: fn(u16) -> std::io::Result<std::net::TcpListener>,
+    ) -> Result<Self, String> {
+        let Some(port) = requested.filter(|port| Some(*port) != current) else {
+            return Ok(Self::Automatic(configured));
+        };
+        bind(port)
+            .map(Self::Bound)
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::AddrInUse => format!("Port {port} is occupied"),
+                _ => format!("Cannot bind port {port}: {error}"),
+            })
+    }
+}
+
+fn https_binder(dual_stack: bool) -> fn(u16) -> std::io::Result<std::net::TcpListener> {
+    if dual_stack {
+        https::bind_dual_stack
+    } else {
+        bind::bind_listener
+    }
+}
+
 /// The supplied router must serve `GET /health` with status 200 for both listeners.
 pub struct HttpListeners {
     pub http_port: u16,
@@ -45,26 +78,35 @@ impl HttpListeners {
         https_port: u16,
         tls: ServerConfig,
     ) -> Result<Self, String> {
-        Self::start_with_https_mode(router, http_port, https_port, tls, cfg!(target_os = "android"))
-            .await
+        Self::start_with_https_mode(
+            router,
+            Listener::Automatic(http_port),
+            Listener::Automatic(https_port),
+            tls,
+            cfg!(target_os = "android"),
+        )
+        .await
     }
 
     async fn start_with_https_mode(
         router: Router,
-        http_port: u16,
-        https_port: u16,
+        http: Listener,
+        https: Listener,
         tls: ServerConfig,
         dual_stack: bool,
     ) -> Result<Self, String> {
-        let http = bind::bind_listener_fallback(http_port, &bind::HTTP_PORTS)
-            .map_err(|e| format!("HTTP bind failed: {e}"))?;
-        let https_bind = if dual_stack {
-            https::bind_dual_stack
-        } else {
-            bind::bind_listener
+        let http = match http {
+            Listener::Bound(socket) => socket,
+            Listener::Automatic(port) => bind::bind_listener_fallback(port, &bind::HTTP_PORTS)
+                .map_err(|e| format!("HTTP bind failed: {e}"))?,
         };
-        let https = bind::bind_with_fallback(https_port, &bind::HTTPS_PORTS, https_bind)
-            .map_err(|e| format!("HTTPS bind failed: {e}"))?;
+        let https = match https {
+            Listener::Bound(socket) => socket,
+            Listener::Automatic(port) => {
+                bind::bind_with_fallback(port, &bind::HTTPS_PORTS, https_binder(dual_stack))
+                    .map_err(|e| format!("HTTPS bind failed: {e}"))?
+            }
+        };
         let http_port = http.local_addr().map_err(|e| e.to_string())?.port();
         let https_port = https.local_addr().map_err(|e| e.to_string())?.port();
         http.set_nonblocking(true).map_err(|e| e.to_string())?;

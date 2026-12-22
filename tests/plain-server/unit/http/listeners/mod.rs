@@ -56,7 +56,13 @@ async fn android_https_accepts_aware_ipv6_and_keeps_ipv4_clients_on_the_same_por
         get(|ConnectInfo(addr): ConnectInfo<SocketAddr>| async move { addr.ip().to_string() }),
     );
     let tls = tls_config(&cert, &key).unwrap();
-    let server = HttpListeners::start_with_https_mode(router, 0, 0, tls, true)
+    let server = HttpListeners::start_with_https_mode(
+        router,
+        super::Listener::Automatic(0),
+        super::Listener::Automatic(0),
+        tls,
+        true,
+    )
         .await
         .unwrap();
     let client = http_client::builder()

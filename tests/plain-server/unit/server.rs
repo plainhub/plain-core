@@ -149,7 +149,7 @@ async fn configured_public_uses_core_settings_and_keeps_listeners_on_tls_preflig
     {
         let state = core.runtime_state();
         let _shutdown = state.shutdown.lock().await;
-        state.restart_public_locked().await.unwrap();
+        state.restart_public_locked(None, None).await.unwrap();
     }
     assert_eq!(core.state.prefs.entries(), preferences);
     let ports = core.http_ports().await.unwrap();
@@ -157,7 +157,7 @@ async fn configured_public_uses_core_settings_and_keeps_listeners_on_tls_preflig
     {
         let state = core.runtime_state();
         let _shutdown = state.shutdown.lock().await;
-        assert!(state.restart_public_locked().await.is_err());
+        assert!(state.restart_public_locked(None, None).await.is_err());
     }
     assert_eq!(core.http_ports().await, Some(ports));
     core.stop_core().await;
@@ -168,7 +168,7 @@ async fn configured_public_uses_core_settings_and_keeps_listeners_on_tls_preflig
     {
         let state = core.runtime_state();
         let _shutdown = state.shutdown.lock().await;
-        assert!(state.restart_public_locked().await.is_err());
+        assert!(state.restart_public_locked(None, None).await.is_err());
     }
 }
 

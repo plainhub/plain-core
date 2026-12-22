@@ -1,3 +1,5 @@
+#[cfg(feature = "http_transport")]
+use crate::http::listeners::Listener;
 use plain_libs::axum::http::HeaderMap;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::net::{Ipv4Addr, TcpListener};
@@ -412,7 +414,9 @@ impl ContentServer {
         key: Vec<u8>,
     ) -> Result<(u16, u16), String> {
         let _core = self.state.shutdown.lock().await;
-        self.state.start_public_locked(http, https, cert, key).await
+        self.state
+            .start_public_locked(Listener::Automatic(http), Listener::Automatic(https), cert, key)
+            .await
     }
 
     pub fn native_url_token(&self) -> Result<String, String> {
@@ -433,7 +437,9 @@ impl ContentServer {
                 return Err(error);
             }
         };
-        self.state.start_public_locked(http, https, cert, key).await
+        self.state
+            .start_public_locked(Listener::Automatic(http), Listener::Automatic(https), cert, key)
+            .await
     }
 
     #[cfg(feature = "http_transport")]

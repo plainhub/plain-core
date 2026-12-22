@@ -191,3 +191,45 @@ async fn state_changes_before_host_attachment_are_delivered_as_the_initial_snaps
     state.host.disconnect(generation);
     core.stop_core().await;
 }
+
+#[cfg(feature = "http_transport")]
+#[tokio::test]
+async fn manual_port_conflicts_preserve_live_listeners_and_preferences() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::server::ContentServer::open(directory.path()).unwrap();
+    let management = core.native_management().unwrap();
+    let initial = management
+        .restart_http_server(Some(0), Some(0))
+        .await
+        .unwrap();
+    assert!(initial.error.is_empty());
+    let busy = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = busy.local_addr().unwrap().port();
+    for (http, https) in [(Some(port), None), (None, Some(port))] {
+        let result = management.restart_http_server(http, https).await.unwrap();
+        assert_eq!(result.error, format!("Port {port} is occupied"));
+        assert_eq!(result.http_port, initial.http_port);
+        assert_eq!(result.https_port, initial.https_port);
+        let prefs = management.preferences().unwrap();
+        assert_eq!(prefs["http_port"], initial.http_port);
+        assert_eq!(prefs["https_port"], initial.https_port);
+        let response = http_client::builder()
+            .build()
+            .unwrap()
+            .get(format!("http://127.0.0.1:{}/health", initial.http_port))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.text().await.unwrap(), "OK");
+    }
+    drop(busy);
+    let changed = management
+        .restart_http_server(None, Some(port))
+        .await
+        .unwrap();
+    assert!(changed.error.is_empty());
+    assert_eq!(changed.http_port, initial.http_port);
+    assert_eq!(changed.https_port, i32::from(port));
+    assert_eq!(management.preferences().unwrap()["https_port"], port);
+    core.stop_core().await;
+}
