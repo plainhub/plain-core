@@ -20,6 +20,8 @@ async fn actual_management_socket_authenticates_and_relays_only_decrypted_native
         .prefs
         .set("api_permissions", vec!["CLIPBOARD"])
         .unwrap();
+    let name_key = plain_rs::features::prefs::pref_keys::DEVICE_NAME;
+    remote_state.prefs.set(name_key, "Initial name").unwrap();
     let remote_host = remote_state.host.clone();
     let (generation, mut remote_requests) = remote_host.connect();
     let (ready, mut ready_rx) = tokio::sync::mpsc::channel(4);
@@ -177,6 +179,47 @@ async fn actual_management_socket_authenticates_and_relays_only_decrypted_native
             .unwrap()
     };
     assert!(online().await);
+    let wait_for_name = async |name: &str| {
+        let mut events = state.events.subscribe();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while peers::get(&state.db, &peer.id).unwrap().unwrap().name != name {
+                events.recv().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    };
+    wait_for_name("Initial name").await;
+    remote_state.prefs.set(name_key, "Updated name").unwrap();
+    remote_state
+        .events
+        .send(WsEvent::broadcast("DEVICE_NAME_UPDATED", json!("Updated name").to_string()))
+        .unwrap();
+    wait_for_name("Updated name").await;
+    let group = || state.management.notifications.snapshot()["groups"][0].clone();
+    assert_eq!(group()["online"], true, "{}", group());
+    let sessions = remote.runtime_state().subscription_sessions.clone();
+    assert!(sessions.snapshot().contains(&session.client_id));
+    sessions.close_client(Some(&session.client_id));
+    assert!(!sessions.snapshot().contains(&session.client_id));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let request = requests.recv().await.unwrap();
+            state.host.reply(host_generation, json!({"id":request["id"],"result":null})).unwrap();
+            if request["method"] == "peerNotificationsChanged"
+                && request["params"]["group"]["online"] == false
+                && request["params"]["group"]["loading"] == false
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(group()["online"], false, "{}", group());
+    assert_eq!(group()["loading"], false);
+    remote_state.prefs.set(name_key, "Reconnected name").unwrap();
+    wait_for_name("Reconnected name").await;
     state.management.shutdown().await;
     assert!(!online().await);
     assert_eq!(next().await["payload"]["data"]["peersChanged"], true);

@@ -188,6 +188,24 @@ impl Store {
         }
     }
 
+    pub(super) fn disconnected(
+        &self,
+        id: &str,
+        identity: &Identity,
+        host: &Arc<crate::infrastructure::host::bridge::Host>,
+    ) {
+        let mut state = self.0.lock().unwrap();
+        if let Some(peer) = state.peers.get_mut(id)
+            && peer.identity == *identity
+            && (peer.group.online || peer.group.loading)
+        {
+            peer.group.online = false;
+            peer.group.loading = false;
+            peer.group.loaded = true;
+            self.publish(&mut state, id, vec![], false, host);
+        }
+    }
+
     pub fn snapshot(&self) -> plain_libs::serde_json::Value {
         self.0.lock().unwrap().snapshot()
     }

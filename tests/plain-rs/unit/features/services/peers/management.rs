@@ -236,3 +236,78 @@ async fn a_canceled_worker_cannot_publish_even_while_credentials_still_match() {
     state.host.disconnect(generation);
     core.stop_core().await;
 }
+
+#[tokio::test]
+async fn management_data_requests_only_follow_subscription_signals() {
+    let (_directory, core, state) = fixture().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut peer = peer();
+    peer.ip = address.ip().to_string();
+    peer.port = Some(address.port());
+    peers::save(&state.db, std::slice::from_ref(&peer), SaveMode::Insert).unwrap();
+    let identity = identity(&peer, "manager", &format!("https://{address}")).unwrap();
+    let changed = tokio::sync::Notify::new();
+    let (cancel, canceled) = watch::channel(false);
+    {
+        let worker = follow_data(&state, &peer.id, &identity, &canceled, &changed);
+        tokio::pin!(worker);
+        for _ in 0..2 {
+            tokio::time::pause();
+            tokio::select! {
+                _ = &mut worker => panic!("worker exited"),
+                _ = listener.accept() => panic!("unexpected request without a subscription signal"),
+                _ = tokio::time::sleep(Duration::from_secs(181)) => {}
+            }
+            tokio::time::resume();
+            changed.notify_one();
+            tokio::select! {
+                _ = &mut worker => panic!("worker exited"),
+                result = tokio::time::timeout(Duration::from_secs(5), listener.accept()) => {
+                    drop(result.unwrap().unwrap());
+                }
+            }
+        }
+        cancel.send_replace(true);
+        changed.notify_one();
+        tokio::time::pause();
+        tokio::select! {
+            _ = &mut worker => panic!("worker exited"),
+            _ = listener.accept() => panic!("canceled peer was queried"),
+            _ = tokio::time::sleep(Duration::from_secs(181)) => {}
+        }
+        tokio::time::resume();
+    }
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn failed_management_connection_finishes_loading_without_a_snapshot() {
+    let (_directory, core, state) = fixture().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut peer = peer();
+    peer.ip = address.ip().to_string();
+    peer.port = Some(address.port());
+    let identity = identity(&peer, "manager", &format!("https://{address}")).unwrap();
+    let store = &state.management.notifications;
+    store.reconcile(
+        std::slice::from_ref(&peer),
+        &HashMap::from([(peer.id.clone(), identity.clone())]),
+        &state.host,
+    );
+    assert_eq!(store.snapshot()["groups"][0]["loading"], true);
+    let (_cancel, canceled) = watch::channel(false);
+    tokio::select! {
+        _ = run(state.clone(), peer.id, identity, canceled) => panic!("worker exited"),
+        _ = async {
+            for _ in 0..2 {
+                drop(tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap());
+            }
+        } => {}
+    }
+    let group = &store.snapshot()["groups"][0];
+    assert_eq!(group["loading"], false);
+    assert_eq!(group["online"], false);
+    core.stop_core().await;
+}
