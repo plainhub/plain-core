@@ -183,6 +183,10 @@ where
                     {
                         if Pin::new(h1_header_read_timeout_fut).poll(cx).is_ready() {
                             self.state.h1_header_read_timeout_running = false;
+                            if self.state.is_idle() && self.io.read_buf().is_empty() {
+                                self.state.close();
+                                return Poll::Ready(None);
+                            }
                             log::warn!("read header from client timeout");
                             return Poll::Ready(Some(Err(
                                 crate::hyper::Error::new_header_timeout(),
