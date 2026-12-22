@@ -121,7 +121,13 @@ fn og_title_or_default(html: &str) -> Option<String> {
 /// Fetch one URL and build a link-preview JSON object (same shape as
 /// `plain-app` `DLinkPreview`). Any failure returns `{url, hasError: true}`.
 async fn fetch_link_preview(client: &http_client::Client, url: &str) -> (Value, Option<Image>) {
-    let response = match client.get(url).send().await {
+    let response = match crate::infrastructure::protocols::outbound_fetch::get_with_client(
+        client,
+        url,
+        |_| preview_client_builder(),
+    )
+    .await
+    {
         Ok(r) => r,
         Err(_) => return (error_preview(url), None),
     };
@@ -234,7 +240,13 @@ async fn download_image_with_size(
     client: &http_client::Client,
     image_url: &str,
 ) -> (Option<Image>, i32, i32) {
-    let response = match client.get(image_url).send().await {
+    let response = match crate::infrastructure::protocols::outbound_fetch::get_with_client(
+        client,
+        image_url,
+        |_| preview_client_builder(),
+    )
+    .await
+    {
         Ok(r) => r,
         Err(_) => return (None, 0, 0),
     };

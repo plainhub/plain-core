@@ -251,18 +251,18 @@ fn fetch_error(error_value: http_client::Error) -> DomainError {
 
 pub async fn fetch_text(url: &str, max_bytes: usize) -> DomainResult<String> {
     require_url(url)?;
-    let client = http_client::builder()
-        .user_agent("PlainHub")
-        .timeout(std::time::Duration::from_secs(25))
-        .build()
-        .map_err(error)?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(fetch_error)?
-        .error_for_status()
-        .map_err(fetch_error)?;
+    let response = crate::infrastructure::protocols::outbound_fetch::get(url, |builder| {
+        builder
+            .user_agent("PlainHub")
+            .timeout(std::time::Duration::from_secs(25))
+    })
+    .await
+    .map_err(|e| match e.downcast::<http_client::Error>() {
+        Ok(client_error) => fetch_error(client_error),
+        Err(other) => error(other),
+    })?
+    .error_for_status()
+    .map_err(fetch_error)?;
     if response
         .content_length()
         .is_some_and(|size| size > max_bytes as u64)

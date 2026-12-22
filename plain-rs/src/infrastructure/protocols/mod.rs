@@ -9,3 +9,6 @@ pub mod websocket;
 
 #[cfg(feature = "crypto")]
 pub mod graphql;
+
+#[cfg(feature = "http-client")]
+pub mod outbound_fetch;

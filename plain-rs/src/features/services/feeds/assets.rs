@@ -113,16 +113,13 @@ impl FeedAssets {
         self.cache_formats(url, true).await
     }
     async fn cache_formats(&self, url: &str, bookmark: bool) -> DomainResult<String> {
-        let response = http_client::builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .build()
-            .map_err(|e| DomainError::Other(e.to_string()))?
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| DomainError::Other(e.to_string()))?
-            .error_for_status()
-            .map_err(|e| DomainError::Other(e.to_string()))?;
+        let response = crate::infrastructure::protocols::outbound_fetch::get(url, |builder| {
+            builder.timeout(std::time::Duration::from_secs(15))
+        })
+        .await
+        .map_err(|e| DomainError::Other(e.to_string()))?
+        .error_for_status()
+        .map_err(|e| DomainError::Other(e.to_string()))?;
         let mime = response
             .headers()
             .get("content-type")
