@@ -55,6 +55,12 @@ fn configured_address(ip: IpAddr) -> bool {
     }
 }
 
+fn configured_dns_address(ip: IpAddr) -> bool {
+    // VPNs can resolve configured hostnames to Fake-IP addresses in 198.18.0.0/15.
+    configured_address(ip)
+        || matches!(ip.to_canonical(), IpAddr::V4(v4) if matches!(v4.octets(), [198, 18 | 19, _, _]))
+}
+
 fn validate_url(url: &http_client::Url, configured: bool) -> Result<()> {
     if !matches!(url.scheme(), "http" | "https") {
         bail!("outbound URL scheme is not allowed");
@@ -121,7 +127,7 @@ impl Client {
         };
         Ok(Self {
             public: build(public, is_public_address)?,
-            configured: build(http_client::builder(), configured_address)?,
+            configured: build(http_client::builder(), configured_dns_address)?,
         })
     }
 

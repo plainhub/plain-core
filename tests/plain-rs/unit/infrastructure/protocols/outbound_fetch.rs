@@ -115,6 +115,19 @@ fn configured_sources_allow_private_addresses_but_not_link_local_or_special_rang
     }
 }
 
+#[test]
+fn vpn_addresses_are_only_allowed_for_configured_dns() {
+    for host in ["198.18.0.0", "198.19.255.255", "[::ffff:198.19.0.1]"] {
+        let address = ip(host.trim_matches(['[', ']']));
+        assert!(configured_dns_address(address));
+        assert!(!is_public_address(address));
+        assert!(validate_url(&url(&format!("https://{host}/")), true).is_err());
+    }
+    for host in ["169.254.169.254", "198.51.100.1", "0.0.0.0", "ff02::1"] {
+        assert!(!configured_dns_address(ip(host)));
+    }
+}
+
 #[tokio::test]
 async fn configured_feed_uses_remaining_approved_addresses() {
     let mut addresses = tokio::net::lookup_host(("localhost", 0)).await.unwrap();

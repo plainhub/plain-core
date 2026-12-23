@@ -235,3 +235,19 @@ fn migrated_character_data_fixtures_preserve_entry_titles_links_and_descriptions
         ("Second ’ title", "https://example.org/two")
     );
 }
+
+#[tokio::test]
+#[ignore = "requires a feed hostname resolved through a Fake-IP VPN"]
+async fn create_feed_through_vpn_dns() {
+    let url = std::env::var("PLAIN_TEST_FEED_URL").unwrap();
+    let target = plain_libs::protocols::http_client::Url::parse(&url).unwrap();
+    let host = target.domain().unwrap();
+    assert!(tokio::net::lookup_host((host, 443)).await.unwrap().any(|addr| {
+        matches!(addr.ip(), std::net::IpAddr::V4(ip) if matches!(ip.octets(), [198, 18 | 19, _, _]))
+    }));
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    let feed = crate::features::services::feeds::create_without_sync(&db, &url, false, None)
+        .await
+        .unwrap();
+    assert_eq!(db.feed_get_by_url(&url).unwrap().unwrap().id, feed.id);
+}
