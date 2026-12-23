@@ -1,1 +1,0 @@
-import{Bc as e,Ic as t,dl as n,fu as r,pu as i}from"./chunk-full-app-v0h20DSM.js";function a(a,o,s=r()){return s?t(e(n()),o,``,{mode:`c`,id:i()}):t(a,o)}export{a as t};
