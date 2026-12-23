@@ -31,13 +31,7 @@ pub fn is_valid_url(url: &str) -> bool {
         return false;
     };
     let host = rest.split(['/', ':', '?', '#']).next().unwrap_or_default().trim_end_matches('.');
-    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
-        return false;
-    }
-    match host.parse::<std::net::Ipv4Addr>() {
-        Ok(ip) => !ip.is_private() && !ip.is_loopback(),
-        Err(_) => true,
-    }
+    !host.is_empty()
 }
 
 use crate::infrastructure::db::CHAT_COLS;

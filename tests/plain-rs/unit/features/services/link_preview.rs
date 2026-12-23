@@ -149,12 +149,12 @@ async fn missing_content_length_cannot_bypass_body_limit() {
 #[tokio::test]
 async fn preview_enforces_redirect_budget_for_page_and_image() {
     let (addr, task) = fixture_server().await;
-    let client = Client::new(http_client::builder().resolve("fixture.example", addr)).unwrap();
-    let base = format!("http://fixture.example:{}", addr.port());
+    let client = Client::shared().unwrap();
+    let base = format!("http://{addr}");
     for (hops, allowed) in [(5, true), (6, false)] {
-        let (page, _) = fetch_link_preview(&client, &format!("{base}/page/{hops}")).await;
+        let (page, _) = fetch_link_preview(client, &format!("{base}/page/{hops}")).await;
         assert_eq!(page["hasError"], !allowed);
-        let (image, _, _) = download_image_with_size(&client, &format!("{base}/favicon/{hops}")).await;
+        let (image, _, _) = download_image_with_size(client, &format!("{base}/favicon/{hops}")).await;
         assert_eq!(image.is_some(), allowed);
     }
     task.abort();

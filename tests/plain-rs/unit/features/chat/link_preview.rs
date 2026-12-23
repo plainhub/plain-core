@@ -197,5 +197,10 @@ fn numeric_domain_labels_are_not_ip_literals() {
         "https://news.example.org/story",
     ];
     assert_eq!(extract_urls(&domains.join(" ")), domains);
-    assert!(extract_urls("http://localhost http://127.0.0.1:80").is_empty());
+}
+
+#[test]
+fn extracts_local_urls() {
+    let urls = ["http://localhost", "http://127.0.0.1:80", "http://10.0.0.2/news"];
+    assert_eq!(extract_urls(&urls.join(" ")), urls);
 }

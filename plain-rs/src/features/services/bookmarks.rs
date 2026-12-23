@@ -133,7 +133,7 @@ pub struct PageMetadata {
 pub async fn fetch_page_metadata(url: &str) -> Result<PageMetadata> {
     let url = parse_bookmark_url(url)?;
     let (html, final_url) =
-        super::feeds::fetch_resource(url.as_str(), url.as_str(), 2 * 1024 * 1024).await?;
+        super::feeds::fetch_resource(url.as_str(), 2 * 1024 * 1024).await?;
     Ok(parse_page_metadata(&html, final_url.as_str()))
 }
 

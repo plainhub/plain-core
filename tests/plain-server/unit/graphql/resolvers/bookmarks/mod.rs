@@ -596,15 +596,25 @@ async fn add_bookmarks_validates_group_and_accepts_null_or_omitted() {
 }
 
 #[tokio::test]
-async fn unscoped_asset_calls_reject_local_targets() {
+async fn feed_and_bookmark_assets_share_a_local_image() {
+    use plain_libs::axum::{Router, routing::get};
     use plain_rs::features::services::feeds::FeedAssets;
 
     let dir = plain_libs::temporary::tempdir().unwrap();
     let db = Arc::new(Db::open(&dir.path().join("assets.db")).unwrap());
     let assets = FeedAssets::new(db.clone(), dir.path().to_owned());
-    let url = "http://localhost/icon.png";
-    for result in [assets.cache(url).await, assets.cache_bookmark_icon(url).await] {
-        assert!(result.unwrap_err().to_string().contains("non-public address"));
-    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://localhost:{}/icon.png", listener.local_addr().unwrap().port());
+    let router = Router::new().route("/icon.png", get(|| async {
+        ([("content-type", "image/png")], b"generated local image".as_slice())
+    }));
+    let server = tokio::spawn(async move { plain_libs::axum::serve(listener, router).await.unwrap() });
+    let image = assets.cache(&url).await.unwrap();
+    let icon = assets.cache_bookmark_icon(&url).await.unwrap();
+    server.abort();
+    assert_eq!(image, icon);
+    assert_eq!(db.count_app_files(), 1);
+    assets.release(&image);
+    assets.release(&icon);
     assert_eq!(db.count_app_files(), 0);
 }

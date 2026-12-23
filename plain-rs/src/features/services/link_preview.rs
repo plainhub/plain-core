@@ -106,7 +106,7 @@ fn og_title_or_default(html: &str) -> Option<String> {
 /// Fetch one URL and build a link-preview JSON object (same shape as
 /// `plain-app` `DLinkPreview`). Any failure returns `{url, hasError: true}`.
 async fn fetch_link_preview(client: &Client, url: &str) -> (Value, Option<Image>) {
-    let response = match client.get(url, None, FETCH_TIMEOUT, USER_AGENT).await {
+    let response = match client.get(url, FETCH_TIMEOUT, USER_AGENT).await {
         Ok(r) => r,
         Err(_) => return (error_preview(url), None),
     };
@@ -219,7 +219,7 @@ async fn download_image_with_size(
     client: &Client,
     image_url: &str,
 ) -> (Option<Image>, i32, i32) {
-    let response = match client.get(image_url, None, FETCH_TIMEOUT, USER_AGENT).await {
+    let response = match client.get(image_url, FETCH_TIMEOUT, USER_AGENT).await {
         Ok(r) => r,
         Err(_) => return (None, 0, 0),
     };
@@ -361,15 +361,6 @@ mod tests {
             .map(|i| format!(" https://c{i}.com"))
             .collect::<String>();
         assert_eq!(extract_urls(&text).len(), 5);
-    }
-
-    #[test]
-    fn extract_urls_rejects_private_hosts() {
-        assert!(extract_urls("http://192.168.1.5/x").is_empty());
-        assert!(extract_urls("http://127.0.0.1").is_empty());
-        assert!(extract_urls("http://10.0.0.2").is_empty());
-        assert!(extract_urls("http://172.20.3.4").is_empty());
-        assert!(extract_urls("http://172.40.3.4/x").len() == 1);
     }
 
     #[test]
