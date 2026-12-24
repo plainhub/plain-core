@@ -823,7 +823,7 @@ async fn scope_change_waits_for_previous_watcher_reconciliation_to_exit() {
 }
 
 #[tokio::test]
-async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
+async fn overflow_reconciliation_preserves_accepted_changes_and_rename_order() {
     let directory = watch_directory_fixture();
     let root = directory.path();
     let change = |name| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(name));
@@ -854,7 +854,16 @@ async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
         },
     )
     .unwrap();
-    let recovery = events.recv().await.unwrap();
+    let mut recovery = None;
+    for _ in 0..257 {
+        let event = events.recv().await.unwrap();
+        if event.kind == EventKind::Other {
+            assert!(recovery.replace(event).is_none());
+        } else {
+            assert_eq!(event, change("before.txt"));
+        }
+    }
+    let recovery = recovery.unwrap();
     assert_eq!(recovery.kind, EventKind::Other);
     assert_eq!(recovery.paths, [root]);
     let mut notify = callback.unwrap();
@@ -882,7 +891,8 @@ async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
     assert_eq!(events.recv().await.unwrap(), change("next.txt"));
     resume.notify_one();
     assert_eq!(events.recv().await.unwrap(), rename);
-    assert_eq!(events.recv().await.unwrap(), subtree);
+    assert_eq!(events.recv().await.unwrap(), merged);
+    notify(Ok(recovery.clone()));
     resume.notify_one();
     assert_eq!(events.recv().await.unwrap(), recovery);
     resume.notify_one();
@@ -1041,5 +1051,209 @@ async fn queued_reconciliations_walk_each_affected_tree_once() {
             .unwrap();
         assert_eq!(row.is_some(), dir != &unrelated);
     }
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn storm_queued_subtrees_stay_local() {
+    exercise_scan_storm(Storm::Repeated).await;
+}
+
+#[tokio::test]
+async fn storm_overflow_and_loss_preserve_file_updates() {
+    exercise_scan_storm(Storm::Overflow).await;
+}
+
+#[tokio::test]
+async fn storm_distinct_paths_overflow_once() {
+    exercise_scan_storm(Storm::Distinct).await;
+}
+
+#[tokio::test]
+async fn storm_loss_after_recovery_starts_needs_another_walk() {
+    exercise_scan_storm(Storm::LateLoss).await;
+}
+
+enum Storm {
+    Repeated,
+    Distinct,
+    Overflow,
+    LateLoss,
+}
+
+async fn exercise_scan_storm(storm: Storm) {
+    use crate::features::{
+        enums::DataType,
+        services::files::{catalog_scan::NativeMediaCatalog, indexing},
+    };
+    use plain_libs::file_events::event::CreateKind;
+    use std::{
+        sync::{Arc, atomic::Ordering},
+        time::Duration,
+    };
+    use tokio::sync::{Notify, Semaphore, mpsc};
+
+    async fn next<T>(receiver: &mut mpsc::UnboundedReceiver<T>) -> T {
+        tokio::time::timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("watcher stopped making progress")
+            .unwrap()
+    }
+
+    let fixture = watch_directory_fixture();
+    let root = fixture.path().join("media");
+    let subtree = root.join("album");
+    let old = subtree.join("old.png");
+    let new = subtree.join("new.png");
+    let missed = root.join("missed.png");
+    std::fs::create_dir_all(&subtree).unwrap();
+    std::fs::write(&old, b"old").unwrap();
+    let core = crate::test_runtime::Core::open(&fixture.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    indexing::set_directories(&state.db, &[root.to_string_lossy().into_owned()]).unwrap();
+    let mut catalog = NativeMediaCatalog::new(state);
+    catalog.configure_scan_directories(None).unwrap();
+    let gate = Arc::new((Notify::new(), Semaphore::new(0)));
+    catalog.read_gate = Some(gate.clone());
+    let worker = catalog.clone();
+    let (send, mut handled) = mpsc::unbounded_channel();
+    let (walks, mut scanned) = mpsc::unbounded_channel();
+    let resume = Arc::new(Notify::new());
+    let pause = resume.clone();
+    let mut callback = None;
+    let handle = start_with_watcher(
+        &[root.clone()],
+        None,
+        |notify| {
+            callback = Some(notify);
+            Ok(DeniedWatcher::default())
+        },
+        move |event| {
+            let catalog = worker.clone();
+            let send = send.clone();
+            let walks = walks.clone();
+            let pause = pause.clone();
+            async move {
+                match event.kind {
+                    EventKind::Other => {
+                        let paths = event.paths.clone();
+                        catalog.apply_watch_event(event).await.unwrap();
+                        walks.send(paths).unwrap();
+                    }
+                    EventKind::Create(_) => {
+                        walks.send(Vec::new()).unwrap();
+                    }
+                    _ if event.paths[0].ends_with("pause") => {
+                        send.send(()).unwrap();
+                        pause.notified().await;
+                    }
+                    _ if event.paths[0].ends_with("checkpoint") => send.send(()).unwrap(),
+                    _ => catalog.apply_watch_event(event).await.unwrap(),
+                }
+                Ok(())
+            }
+        },
+    )
+    .unwrap();
+    let mut notify = callback.unwrap();
+    let change = |path| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path);
+    let indexed = |path: &Path| {
+        catalog
+            .by_path(DataType::Image, path.to_str().unwrap())
+            .unwrap()
+            .is_some()
+    };
+    let request = Event::new(EventKind::Other).add_path(subtree.clone());
+    let dropped = Event {
+        rescan_reason: Some("FSEvents UserDropped"),
+        ..Event::new(EventKind::Other)
+    };
+    notify(Ok(Event::new(EventKind::Other).add_path(root.clone())));
+    let wait = Duration::from_secs(5);
+    tokio::time::timeout(wait, gate.0.notified()).await.unwrap();
+    assert!(indexed(&old));
+    for batch in 0..8 {
+        for i in 0..128 {
+            let event = match storm {
+                Storm::Distinct => {
+                    Event::new(EventKind::Other).add_path(subtree.join(format!("dir-{batch}-{i}")))
+                }
+                _ => request.clone(),
+            };
+            notify(Ok(event));
+        }
+        notify(Ok(change(root.join("checkpoint"))));
+        next(&mut handled).await;
+    }
+    notify(Ok(change(root.join("pause"))));
+    next(&mut handled).await;
+    std::fs::write(&new, b"new").unwrap();
+    std::fs::remove_file(&old).unwrap();
+    notify(Ok(change(new.clone())));
+    notify(Ok(
+        Event::new(EventKind::Remove(RemoveKind::File)).add_path(old.clone())
+    ));
+    let overflow = matches!(storm, Storm::Overflow | Storm::LateLoss);
+    if overflow {
+        for _ in 0..QUEUE_CAPACITY - 3 {
+            notify(Ok(request.clone()));
+        }
+    }
+    notify(Ok(change(root.join("checkpoint"))));
+    if overflow {
+        for _ in QUEUE_CAPACITY - 3..1024 {
+            notify(Ok(request.clone()));
+        }
+        std::fs::write(&missed, b"missed").unwrap();
+        notify(Ok(change(missed.clone())));
+    }
+    resume.notify_one();
+    next(&mut handled).await;
+    if overflow {
+        for _ in 0..8 {
+            for _ in 0..128 {
+                notify(Ok(dropped.clone()));
+            }
+            notify(Ok(change(root.join("checkpoint"))));
+            next(&mut handled).await;
+        }
+    }
+    assert!(indexed(&new) && !indexed(&old) && !indexed(&missed));
+    assert_eq!(catalog.directory_walks.load(Ordering::Relaxed), 1);
+    gate.1.add_permits(1);
+    assert_eq!(next(&mut scanned).await, [root.clone()]);
+    let late = root.join("late.png");
+    let late_loss = matches!(storm, Storm::LateLoss);
+    if late_loss {
+        tokio::time::timeout(wait, gate.0.notified()).await.unwrap();
+        assert_eq!(catalog.directory_walks.load(Ordering::Relaxed), 2);
+        std::fs::write(&late, b"late").unwrap();
+        for _ in 0..1024 {
+            notify(Ok(dropped.clone()));
+        }
+        notify(Ok(change(root.join("checkpoint"))));
+        next(&mut handled).await;
+    }
+    gate.1.add_permits(16);
+    let target = if matches!(storm, Storm::Repeated) {
+        &subtree
+    } else {
+        &root
+    };
+    for _ in 0..=usize::from(late_loss) {
+        assert_eq!(next(&mut scanned).await, [target.clone()]);
+    }
+    notify(Ok(
+        Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.clone())
+    ));
+    assert!(next(&mut scanned).await.is_empty());
+    handle.stop().await.unwrap();
+    assert_eq!(
+        catalog.directory_walks.load(Ordering::Relaxed),
+        2 + usize::from(late_loss)
+    );
+    assert!(indexed(&new) && !indexed(&old));
+    assert_eq!(indexed(&missed), overflow);
+    assert_eq!(indexed(&late), late_loss);
     core.stop_core().await;
 }

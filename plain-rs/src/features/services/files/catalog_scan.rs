@@ -112,7 +112,7 @@ pub struct NativeMediaCatalog {
     #[cfg(test)]
     pub(super) directory_walks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
-    read_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Semaphore)>>,
+    pub(super) read_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Semaphore)>>,
 }
 
 impl NativeMediaCatalog {

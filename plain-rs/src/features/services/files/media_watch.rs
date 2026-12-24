@@ -181,6 +181,72 @@ fn native_exclusions(roots: &[std::path::PathBuf], scope: Option<&Scope>) -> Vec
     plain_libs::filesystem::roots::prune_nested(paths, |_| false)
 }
 
+const QUEUE_CAPACITY: usize = 256;
+
+enum Scan {
+    Full,
+    Paths(std::collections::BTreeSet<std::path::PathBuf>),
+    Change(Event),
+}
+
+#[derive(Default)]
+struct ScanQueue {
+    pending: std::cell::RefCell<std::collections::VecDeque<Scan>>,
+    ready: tokio::sync::Notify,
+}
+
+impl ScanQueue {
+    fn push(&self, event: Event) -> bool {
+        let mut pending = self.pending.borrow_mut();
+        let scan = if event.kind == EventKind::Other {
+            match pending.back_mut() {
+                Some(Scan::Full) => return true,
+                Some(Scan::Paths(paths)) => {
+                    paths.extend(event.paths);
+                    return paths.len() <= QUEUE_CAPACITY;
+                }
+                _ => Scan::Paths(event.paths.into_iter().collect()),
+            }
+        } else {
+            Scan::Change(event)
+        };
+        if pending.len() >= QUEUE_CAPACITY {
+            return false;
+        }
+        pending.push_back(scan);
+        self.ready.notify_one();
+        true
+    }
+
+    fn request_full_scan(&self) -> bool {
+        let mut pending = self.pending.borrow_mut();
+        pending.retain(|scan| !matches!(scan, Scan::Paths(_)));
+        if pending.iter().any(|scan| matches!(scan, Scan::Full)) {
+            return false;
+        }
+        pending.push_back(Scan::Full);
+        self.ready.notify_one();
+        true
+    }
+
+    async fn next(&self, roots: &[std::path::PathBuf]) -> Event {
+        loop {
+            if let Some(scan) = self.pending.borrow_mut().pop_front() {
+                let paths = match scan {
+                    Scan::Change(event) => return event,
+                    Scan::Full => roots.to_vec(),
+                    Scan::Paths(paths) => paths.into_iter().collect(),
+                };
+                return Event {
+                    paths,
+                    ..Event::new(EventKind::Other)
+                };
+            }
+            self.ready.notified().await;
+        }
+    }
+}
+
 fn start_with_watcher<W, F, Pending>(
     roots: &[std::path::PathBuf],
     scope: Option<Scope>,
@@ -201,9 +267,7 @@ where
     };
     use std::time::Duration;
     let runtime = tokio::runtime::Handle::try_current().map_err(|error| error.to_string())?;
-    const QUEUE_CAPACITY: usize = 256;
     let (send, mut receive) = tokio::sync::mpsc::channel::<Event>(QUEUE_CAPACITY);
-    let (scans, mut requests) = tokio::sync::mpsc::channel::<Event>(QUEUE_CAPACITY);
     let dirty = Arc::new(AtomicBool::new(false));
     let changed = Arc::new(tokio::sync::Notify::new());
     let overflow = dirty.clone();
@@ -238,22 +302,13 @@ where
     let watch_stop = stopped.clone();
     let worker_runtime = runtime.clone();
     let task = runtime.spawn_blocking(move || worker_runtime.block_on(async move {
+        let scans = ScanQueue::default();
         let reconcile = async {
-            let mut batch = Vec::new();
-            while requests.recv_many(&mut batch, QUEUE_CAPACITY).await != 0 {
-                let mut queued = batch.drain(..).peekable();
-                while let Some(mut request) = queued.next() {
-                    if request.kind == EventKind::Other {
-                        while let Some(next) = queued.next_if(|event| event.kind == EventKind::Other) {
-                            request.paths.extend(next.paths);
-                        }
-                        request.paths.sort_unstable();
-                        request.paths.dedup();
-                    }
-                    if let Err(error) = on_event(request).await {
-                        log::warn!("Media watcher reconciliation: {error}");
-                        dirty.store(true, Ordering::Release);
-                    }
+            loop {
+                let event = scans.next(&roots).await;
+                if let Err(error) = on_event(event).await {
+                    log::warn!("Media watcher reconciliation: {error}");
+                    dirty.store(true, Ordering::Release);
                 }
             }
         };
@@ -272,6 +327,15 @@ where
             refresh.tick().await;
             let mut pending: Vec<(Event, tokio::time::Instant)> = Vec::new();
             loop {
+                if dirty.swap(false, Ordering::AcqRel) && scans.request_full_scan() {
+                    for root in &roots {
+                        if let Err(error) = watch_tree(&mut watcher, &mut watched, root, scope.as_ref(), &watch_stop) {
+                            log::warn!("File watch reconciliation: {error}");
+                            dirty.store(true, Ordering::Release);
+                        }
+                    }
+                    if *watch_stop.borrow() { return; }
+                }
                 let deadline = pending.iter().map(|(_, deadline)| *deadline).min()
                     .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(60));
                 let event = tokio::select! {
@@ -304,26 +368,6 @@ where
                     },
                     event = receive.recv() => match event { Some(event) => Some(event), None => return },
                 };
-                if dirty.swap(false, Ordering::AcqRel) {
-                    // The root scan covers earlier changes. Keep events arriving during the scan.
-                    pending.clear();
-                    for _ in 0..receive.len() {
-                        let _ = receive.try_recv();
-                    }
-                    for root in &roots {
-                        if let Err(error) = watch_tree(&mut watcher, &mut watched, root, scope.as_ref(), &watch_stop) {
-                            log::warn!("File watch reconciliation: {error}");
-                            dirty.store(true, Ordering::Release);
-                        }
-                    }
-                    if *watch_stop.borrow() { return; }
-                    let mut rescan = Event::new(EventKind::Other);
-                    rescan.paths = roots.clone();
-                    if scans.try_send(rescan).is_err() {
-                        dirty.store(true, Ordering::Release);
-                    }
-                    continue;
-                }
                 let Some(event) = event else { continue };
                 let mut needs_scan = event.kind == EventKind::Other;
                 for path in &event.paths {
@@ -356,7 +400,7 @@ where
                     pending.retain(|(current, _)| current.paths.first() != event.paths.first());
                 }
                 if needs_scan {
-                    if scans.try_send(event).is_err() {
+                    if !scans.push(event) {
                         mark_for_reconciliation(&dirty, "directory scan queue is full");
                     }
                 } else if let Err(error) = on_event(event).await {
