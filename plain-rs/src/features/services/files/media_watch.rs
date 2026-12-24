@@ -241,8 +241,15 @@ where
         let reconcile = async {
             let mut batch = Vec::new();
             while requests.recv_many(&mut batch, QUEUE_CAPACITY).await != 0 {
-                batch.dedup_by(|a, b| a.kind == EventKind::Other && a == b);
-                for request in batch.drain(..) {
+                let mut queued = batch.drain(..).peekable();
+                while let Some(mut request) = queued.next() {
+                    if request.kind == EventKind::Other {
+                        while let Some(next) = queued.next_if(|event| event.kind == EventKind::Other) {
+                            request.paths.extend(next.paths);
+                        }
+                        request.paths.sort_unstable();
+                        request.paths.dedup();
+                    }
                     if let Err(error) = on_event(request).await {
                         log::warn!("Media watcher reconciliation: {error}");
                         dirty.store(true, Ordering::Release);

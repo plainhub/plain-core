@@ -1695,17 +1695,49 @@ async fn configured_scan_walks_each_root_once_and_commits_bounded_batches() {
     state.media_scans.set_defaults(crate::features::files::index_scope::Defaults::default()).unwrap();
     crate::features::services::files::indexing::set_directories(&state.db, &[source.to_str().unwrap().into()]).unwrap();
     catalog.configure_scan_directories(None).unwrap();
-    let commits = Arc::new(AtomicUsize::new(0));
+    use plain_libs::rusqlite::hooks::Action;
+    let commits = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = commits.clone();
-    state.db.with_conn(|conn| conn.commit_hook(Some(move || { observed.fetch_add(1, Ordering::Relaxed); false })));
+    state.db.with_conn(|conn| {
+        conn.execute_batch("CREATE TEMP TABLE enriched(id TEXT);
+            CREATE TEMP TRIGGER count_enrichment AFTER UPDATE OF last_seen_scan_id ON files
+            WHEN OLD.last_seen_scan_id IS NULL AND NEW.last_seen_scan_id IS NOT NULL
+            BEGIN INSERT INTO enriched VALUES (NEW.id); END;").unwrap();
+        let paths = Arc::new(AtomicUsize::new(0));
+        let metadata = Arc::new(AtomicUsize::new(0));
+        let inserted = paths.clone();
+        let enriched = metadata.clone();
+        conn.update_hook(Some(move |action, _: &str, table: &str, _| {
+            match (action, table) {
+                (Action::SQLITE_INSERT, "files") => { inserted.fetch_add(1, Ordering::Relaxed); }
+                (Action::SQLITE_INSERT, "enriched") => { enriched.fetch_add(1, Ordering::Relaxed); }
+                _ => {}
+            }
+        })).unwrap();
+        conn.commit_hook(Some(move || {
+            observed.lock().unwrap().push((
+                paths.swap(0, Ordering::Relaxed), metadata.swap(0, Ordering::Relaxed),
+            ));
+            false
+        })).unwrap();
+    });
     let result = catalog.scan_directory(source.to_str().unwrap()).await.unwrap();
-    state.db.with_conn(|conn| conn.commit_hook(None::<fn() -> bool>));
+    state.db.with_conn(|conn| {
+        conn.commit_hook(None::<fn() -> bool>).unwrap();
+        conn.update_hook(None::<fn(Action, &str, &str, i64)>).unwrap();
+    });
+    let batches = commits.lock().unwrap().clone();
+    let path_tail = (ordinary + documents + 1) % SCAN_BATCH_SIZE;
+    assert_eq!(batches.iter().map(|&(n, _)| n).filter(|&n| n > 0).collect::<Vec<_>>(),
+        [SCAN_BATCH_SIZE, SCAN_BATCH_SIZE, SCAN_BATCH_SIZE, path_tail]);
+    assert_eq!(batches.iter().map(|&(_, n)| n).filter(|&n| n > 0).collect::<Vec<_>>(),
+        [SCAN_BATCH_SIZE, documents % SCAN_BATCH_SIZE]);
     assert_eq!(catalog.directory_walks.load(Ordering::Relaxed), 1, "one configured scan must not enumerate its root twice");
     assert_eq!(result.status, crate::features::services::files::media_scans::Status::Completed);
     assert_eq!(result.total_files, Some(ordinary + documents));
     assert_eq!(result.processed_files, ordinary + documents);
     let bound = ((ordinary + documents + 1).div_ceil(SCAN_BATCH_SIZE) + documents.div_ceil(SCAN_BATCH_SIZE)) * 2 + 2;
-    let actual = commits.load(Ordering::Relaxed);
+    let actual = batches.len();
     assert!(actual <= bound, "{actual} commits exceed bounded scan batches ({bound})");
     let rows = state.db.with_conn(|conn| conn.query_row("SELECT count(*) FROM files WHERE kind<>'DIRECTORY' AND last_seen_scan_id IS NOT NULL", [], |row| row.get::<_, i64>(0))).unwrap();
     assert_eq!(rows, (ordinary + documents) as i64, "the final partial batch must persist");
@@ -2099,8 +2131,10 @@ async fn watcher_updates_images_before_reconciliation_finishes() {
     assert_eq!(catalog.path_identities(&new).await.unwrap().len(), 1);
     assert!(catalog.path_identities(&old).await.unwrap().is_empty());
     assert!(!scan.is_finished());
+    assert_eq!(catalog.directory_walks.load(std::sync::atomic::Ordering::Relaxed), 1);
     gate.1.add_permits(1);
     scan.await.unwrap().unwrap();
+    assert_eq!(catalog.directory_walks.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert!(catalog.path_identities(&old).await.unwrap().is_empty());
     assert_eq!(catalog.path_identities(&new).await.unwrap().len(), 1);
     core.stop_core().await;

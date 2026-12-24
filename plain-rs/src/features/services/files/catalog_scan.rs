@@ -110,7 +110,7 @@ struct CompletedFilesRequest {
 pub struct NativeMediaCatalog {
     state: CoreRuntime,
     #[cfg(test)]
-    directory_walks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) directory_walks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
     read_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Semaphore)>>,
 }
@@ -372,7 +372,7 @@ impl NativeMediaCatalog {
     }
 
     #[cfg(feature = "runtime-media")]
-    async fn apply_watch_event(&self, event: plain_libs::file_events::Event) -> Result<(), String> {
+    pub(super) async fn apply_watch_event(&self, event: plain_libs::file_events::Event) -> Result<(), String> {
         use super::media_watch::{Effect, effect_for, event_target};
         use plain_libs::file_events::event::{EventKind, ModifyKind, RenameMode};
         let uses_sdk = self.state.file_platform.uses_sdk();

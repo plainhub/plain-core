@@ -862,6 +862,11 @@ async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
     notify(Ok(recovery.clone()));
     notify(Ok(recovery.clone()));
     notify(Ok(subtree.clone()));
+    let rename = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+        .add_path(root.join("old"))
+        .add_path(root.to_owned());
+    notify(Ok(rename.clone()));
+    notify(Ok(subtree.clone()));
     notify(Ok(change("during.txt")));
     let next = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv());
     assert_eq!(next.await.unwrap().unwrap(), change("during.txt"));
@@ -870,9 +875,16 @@ async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
     ));
     assert_eq!(events.recv().await.unwrap().paths, [root.join("gone.png")]);
     resume.notify_one();
-    assert_eq!(events.recv().await.unwrap(), recovery);
+    let merged = recovery.clone().add_path(root.join("subtree"));
+    assert_eq!(events.recv().await.unwrap(), merged);
+    notify(Ok(recovery.clone()));
+    notify(Ok(change("next.txt")));
+    assert_eq!(events.recv().await.unwrap(), change("next.txt"));
     resume.notify_one();
+    assert_eq!(events.recv().await.unwrap(), rename);
     assert_eq!(events.recv().await.unwrap(), subtree);
+    resume.notify_one();
+    assert_eq!(events.recv().await.unwrap(), recovery);
     resume.notify_one();
     notify(Ok(change("after.txt")));
     assert_eq!(events.recv().await.unwrap(), change("after.txt"));
@@ -946,4 +958,88 @@ fn native_exclusions_preserve_data_volume_and_cloud_events() {
     }
     assert!(native_exclusions(&["/Users/fixture/Downloads".into()], Some(&scope)).is_empty());
     assert!(native_exclusions(&["/".into()], None).is_empty());
+}
+
+#[tokio::test]
+async fn queued_reconciliations_walk_each_affected_tree_once() {
+    use crate::features::services::files::{catalog_scan::NativeMediaCatalog, indexing};
+    use plain_libs::file_events::event::CreateKind;
+    use std::sync::{Arc, atomic::Ordering};
+
+    let fixture = watch_directory_fixture();
+    let root = fixture.path().join("media");
+    let first = root.join("first");
+    let nested = first.join("nested");
+    let second = root.join("second");
+    let unrelated = root.join("unrelated");
+    for dir in [&nested, &second, &unrelated] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("item.txt"), b"fixture").unwrap();
+    }
+    let core = crate::test_runtime::Core::open(&fixture.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    indexing::set_directories(&state.db, &[root.to_string_lossy().into_owned()]).unwrap();
+    let catalog = NativeMediaCatalog::new(state);
+    catalog.configure_scan_directories(None).unwrap();
+    let worker = catalog.clone();
+    let (send, mut handled) = tokio::sync::mpsc::unbounded_channel();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let resume = gate.clone();
+    let mut callback = None;
+    let handle = start_with_watcher(
+        &[root.clone()],
+        None,
+        |notify| {
+            callback = Some(notify);
+            Ok(DeniedWatcher::default())
+        },
+        move |event| {
+            let catalog = worker.clone();
+            let gate = gate.clone();
+            let send = send.clone();
+            async move {
+                match event.kind {
+                    EventKind::Other if event.paths.is_empty() => {
+                        send.send("blocked").unwrap();
+                        gate.notified().await;
+                    }
+                    EventKind::Other => catalog.apply_watch_event(event).await.unwrap(),
+                    EventKind::Create(_) => send.send("drained").unwrap(),
+                    _ => send.send("queued").unwrap(),
+                }
+                Ok(())
+            }
+        },
+    )
+    .unwrap();
+    let mut notify = callback.unwrap();
+    notify(Ok(Event::new(EventKind::Other)));
+    assert_eq!(handled.recv().await, Some("blocked"));
+    for _ in 0..16 {
+        for dir in [&first, &second, &nested] {
+            notify(Ok(Event::new(EventKind::Other).add_path(dir.clone())));
+        }
+    }
+    notify(Ok(
+        Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.clone())
+    ));
+    notify(Ok(
+        Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join("barrier.txt"))
+    ));
+    assert_eq!(handled.recv().await, Some("queued"));
+    resume.notify_one();
+    assert_eq!(handled.recv().await, Some("drained"));
+    handle.stop().await.unwrap();
+    assert_eq!(catalog.directory_walks.load(Ordering::Relaxed), 2);
+    for dir in [&nested, &second, &unrelated] {
+        let path = dir.join("item.txt");
+        let row = catalog
+            .by_path(
+                crate::features::enums::DataType::Doc,
+                path.to_str().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(row.is_some(), dir != &unrelated);
+    }
+    core.stop_core().await;
 }
