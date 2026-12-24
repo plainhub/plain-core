@@ -1,0 +1,1 @@
+import{Ma as e,Na as t,Pa as n,Xa as r}from"./chunk-full-app-5qZOsvG1.js";function i(i){let{items:a,getName:o,openTextFile:s,openBrowserFile:c,viewMedia:l,download:u}=i;function d(d){let f=o(d);t(f)&&s?s(d):e(f)?c(d):r(f)&&i.playAudio?i.playAudio(d):n(f)?l(a.value,d):u(d)}return{openFile:d}}export{i as t};
