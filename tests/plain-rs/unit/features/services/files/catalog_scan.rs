@@ -117,6 +117,12 @@ async fn watcher_recovery_rescans_only_the_reported_root() {
 
     assert_ne!(scan_id(&paths[0]), before[0], "the reporting root must be reconciled");
     assert_eq!(scan_id(&paths[1]), before[1], "another index root must not be rescanned");
+    let indexed = scan_id(&paths[0]);
+    std::fs::remove_dir_all(&roots[0]).unwrap();
+    let event = plain_libs::file_events::Event::new(plain_libs::file_events::EventKind::Other)
+        .add_path(roots[0].clone());
+    assert!(catalog.apply_watch_event(event).await.is_err());
+    assert_eq!(scan_id(&paths[0]), indexed);
     core.stop_core().await;
 }
 
@@ -1883,6 +1889,7 @@ async fn marker_events_reconcile_only_the_parent_with_rebuild_rules() {
         } else {
             std::fs::write(&marker, b"").unwrap();
         }
+        let before = catalog.directory_walks.load(std::sync::atomic::Ordering::Relaxed);
         catalog
             .apply_watch_event(
                 plain_libs::file_events::Event::new(EventKind::Modify(ModifyKind::Any))
@@ -1893,6 +1900,7 @@ async fn marker_events_reconcile_only_the_parent_with_rebuild_rules() {
         assert_eq!(catalog.count(DataType::Doc).unwrap(), 0, "{name}");
         let items = catalog.path_identities(&file).await.unwrap();
         if name == ".git" {
+            assert_eq!(catalog.directory_walks.load(std::sync::atomic::Ordering::Relaxed), before);
             assert!(items.is_empty());
             std::fs::remove_dir(&marker).unwrap();
         } else {
@@ -1914,6 +1922,16 @@ async fn marker_events_reconcile_only_the_parent_with_rebuild_rules() {
         );
         assert_eq!(std::fs::read(&file).unwrap(), b"document");
     }
+    let before = catalog.directory_walks.load(std::sync::atomic::Ordering::Relaxed);
+    std::fs::remove_dir_all(&project).unwrap();
+    for name in [".nomedia", ".git"] {
+        catalog.apply_watch_event(
+            plain_libs::file_events::Event::new(EventKind::Remove(RemoveKind::Any))
+                .add_path(project.join(name)),
+        ).await.unwrap();
+        assert!(catalog.path_identities(&file).await.unwrap().is_empty());
+    }
+    assert_eq!(catalog.directory_walks.load(std::sync::atomic::Ordering::Relaxed), before);
     core.stop_core().await;
 }
 
@@ -2033,6 +2051,94 @@ async fn watch_burst_replaced_file_does_not_scan_siblings() {
     );
     assert!(catalog.path_identities(&sibling).await.unwrap().is_empty());
     assert_eq!(catalog.path_identities(&file).await.unwrap().len(), 1);
+    core.stop_core().await;
+}
+
+#[cfg(feature = "runtime-media")]
+#[tokio::test]
+async fn watched_subtree_removed_after_resolution_does_not_fail_other_roots() {
+    let fixture = directory_scan_fixture();
+    let root = fixture.path().join("source");
+    let gone = root.join("vanishing");
+    let kept = root.join("kept");
+    std::fs::create_dir_all(&gone).unwrap();
+    std::fs::create_dir(&kept).unwrap();
+    let old = gone.join("old.txt");
+    let new = kept.join("new.txt");
+    std::fs::write(&old, b"old").unwrap();
+    let core = crate::test_runtime::Core::open(&fixture.path().join("core")).unwrap();
+    let mut catalog = NativeMediaCatalog::new(core.runtime_state());
+    crate::features::services::files::indexing::set_directories(
+        &catalog.state.db,
+        &[root.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    catalog.configure_scan_directories(None).unwrap();
+    catalog.scan_directory(root.to_str().unwrap()).await.unwrap();
+    assert_eq!(catalog.path_identities(&old).await.unwrap().len(), 1);
+    std::fs::write(&new, b"new").unwrap();
+    catalog.before_scan_path = Some(|path| {
+        if path.ends_with("vanishing") {
+            std::fs::remove_dir_all(path).unwrap();
+        }
+    });
+    let event = plain_libs::file_events::Event::new(plain_libs::file_events::EventKind::Other)
+        .add_path(gone)
+        .add_path(kept);
+    catalog.apply_watch_event(event).await.unwrap();
+    assert!(catalog.path_identities(&old).await.unwrap().is_empty());
+    assert_eq!(catalog.path_identities(&new).await.unwrap().len(), 1);
+    assert_eq!(catalog.directory_walks.load(std::sync::atomic::Ordering::Relaxed), 3);
+    core.stop_core().await;
+}
+
+#[cfg(feature = "runtime-media")]
+#[tokio::test]
+async fn vanished_scan_entry_does_not_abort_its_siblings() {
+    let fixture = directory_scan_fixture();
+    let root = fixture.path().join("source");
+    std::fs::create_dir(&root).unwrap();
+    let gone = root.join("gone.txt");
+    let kept = root.join("kept.txt");
+    std::fs::write(&gone, b"old").unwrap();
+    let core = crate::test_runtime::Core::open(&fixture.path().join("core")).unwrap();
+    let mut catalog = NativeMediaCatalog::new(core.runtime_state());
+    catalog.scan_directory(root.to_str().unwrap()).await.unwrap();
+    assert_eq!(catalog.path_identities(&gone).await.unwrap().len(), 1);
+    std::fs::write(&kept, b"new").unwrap();
+    catalog.before_scan_path = Some(|path| {
+        if path.ends_with("gone.txt") {
+            std::fs::remove_file(path).unwrap();
+        }
+    });
+    let result = catalog.scan_directory(root.to_str().unwrap()).await.unwrap();
+    assert_eq!(result.error, None);
+    assert!(catalog.path_identities(&gone).await.unwrap().is_empty());
+    assert_eq!(catalog.path_identities(&kept).await.unwrap().len(), 1);
+    core.stop_core().await;
+}
+
+#[cfg(feature = "runtime-media")]
+#[tokio::test]
+async fn vanished_scan_batch_member_keeps_the_other_metadata_paths_aligned() {
+    let fixture = directory_scan_fixture();
+    let core = crate::test_runtime::Core::open(&fixture.path().join("core")).unwrap();
+    let catalog = NativeMediaCatalog::new(core.runtime_state());
+    let paths = ["first.png", "gone.png", "last.png"].map(|name| {
+        let path = fixture.path().join(name);
+        std::fs::write(&path, b"fixture").unwrap();
+        (path.to_string_lossy().into_owned(), crate::infrastructure::db::FileKind::Image)
+    });
+    std::fs::remove_file(&paths[1].0).unwrap();
+    let mut queue = Vec::new();
+    catalog.persist_scan_paths(&paths, "fixture", &mut Default::default(), &mut queue).unwrap();
+    assert_eq!(queue.len(), 2);
+    for ((id, kind, path), index) in queue.iter().zip([0, 2]) {
+        assert_eq!(*kind, DataType::Image);
+        assert_eq!(*path, std::path::Path::new(&paths[index].0));
+        assert_eq!(catalog.path_identities(path).await.unwrap()[0].file_id, *id);
+    }
+    assert!(catalog.state.db.record_file_paths(&[paths[1].0.clone()], None).is_err());
     core.stop_core().await;
 }
 

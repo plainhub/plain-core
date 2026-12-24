@@ -230,9 +230,45 @@ pub(super) struct FileInput {
     pub updated: String,
 }
 
+fn file_input(path: &str, file_kind: Option<FileKind>) -> plain_libs::rusqlite::Result<FileInput> {
+    let location = locate(path)?;
+    let metadata = std::fs::symlink_metadata(&location.path).map_err(sql_error)?;
+    let identity = if metadata.file_type().is_symlink() {
+        None
+    } else {
+        plain_libs::utils::file_identity::within_volume_key(&location.path).map_err(sql_error)?
+    };
+    let kind = if metadata.is_dir() {
+        Some(FileKind::Directory)
+    } else {
+        file_kind
+    };
+    let created = metadata.created().ok().map(|time| {
+        plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(time).to_rfc3339_millis()
+    });
+    let updated = plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(
+        metadata.modified().map_err(sql_error)?,
+    )
+    .to_rfc3339_millis();
+    let size = i64::try_from(metadata.len()).map_err(sql_error)?;
+    Ok(FileInput {
+        location,
+        kind,
+        identity,
+        size: (kind != Some(FileKind::Directory)).then_some(size),
+        created,
+        updated,
+    })
+}
+
+pub(crate) struct ScannedPath {
+    pub id: String,
+    pub changed: Option<(std::path::PathBuf, FileKind)>,
+}
+
 pub(super) struct ScanBatch<'a> {
     id: &'a str,
-    records: Vec<(String, bool)>,
+    records: Vec<ScannedPath>,
 }
 
 pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], mut scan: Option<&mut ScanBatch<'_>>) -> plain_libs::rusqlite::Result<Vec<String>> {
@@ -283,7 +319,7 @@ pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], mut scan: Option<&
         let mut id = assigned.get(&(volume,path)).cloned().map(|(id,previous)| { kind=kind.or(previous); id });
         if id.is_none() && let Some((existing,old,previous,reuse)) = active.remove(&i) {
             if reuse && let Some(batch) = scan.as_deref_mut() {
-                batch.records.push((existing, false));
+                batch.records.push(ScannedPath { id: existing, changed: None });
                 continue;
             }
             if old.is_some() && identity.is_some() && &old!=*identity { replaced.push(existing); }
@@ -315,7 +351,10 @@ pub(super) fn upsert(conn: &Connection, inputs: &[FileInput], mut scan: Option<&
             (_,mime) => Some(mime),
         };
         if let Some(batch) = scan.as_deref_mut() {
-            batch.records.push((id.clone(), true));
+            batch.records.push(ScannedPath {
+                id: id.clone(),
+                changed: input.kind.map(|kind| (input.location.path.clone(), kind)),
+            });
         }
         rows.push((id,volume,path,name,kind,identity,input.size,&input.created,&input.updated,mime));
     }
@@ -742,7 +781,7 @@ impl Db {
         &self,
         paths: &[(String, FileKind)],
         scan_id: &str,
-    ) -> plain_libs::rusqlite::Result<Vec<(String, bool)>> {
+    ) -> plain_libs::rusqlite::Result<Vec<ScannedPath>> {
         let mut batch = ScanBatch { id: scan_id, records: Vec::with_capacity(paths.len()) };
         self.record_file_path_inputs(
             paths.iter().map(|(path, kind)| (path.as_str(), Some(*kind))),
@@ -759,29 +798,10 @@ impl Db {
         read: impl Fn(&Connection, &[String]) -> plain_libs::rusqlite::Result<T>,
     ) -> plain_libs::rusqlite::Result<T> {
         let facts = paths
-            .map(|(path, file_kind)| {
-                let location = locate(path)?;
-                let metadata = std::fs::symlink_metadata(&location.path).map_err(sql_error)?;
-                let identity = if metadata.file_type().is_symlink() {
-                    None
-                } else {
-                    plain_libs::utils::file_identity::within_volume_key(&location.path)
-                        .map_err(sql_error)?
-                };
-                let kind = if metadata.is_dir() {
-                    Some(FileKind::Directory)
-                } else {
-                    file_kind
-                };
-                let created = metadata.created().ok().map(|time| {
-                    plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(time)
-                        .to_rfc3339_millis()
-                });
-                let updated =
-                    plain_libs::chrono::DateTime::<plain_libs::chrono::Utc>::from(metadata.modified().map_err(sql_error)?)
-                        .to_rfc3339_millis();
-                let size = i64::try_from(metadata.len()).map_err(sql_error)?;
-                Ok(FileInput{location,kind,identity,size:(kind!=Some(FileKind::Directory)).then_some(size),created,updated})
+            .filter_map(|(path, kind)| match file_input(path, kind) {
+                Err(_) if scan.is_some() && std::fs::symlink_metadata(path)
+                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound) => None,
+                result => Some(result),
             })
             .collect::<plain_libs::rusqlite::Result<Vec<_>>>()?;
         self.with_conn(|conn| {

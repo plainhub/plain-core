@@ -8,7 +8,7 @@ mod volume_scans;
 use crate::features::services::files::media_scans::Purpose;
 
 #[cfg(feature = "runtime-media")]
-const SCAN_BATCH_SIZE: usize = 256;
+pub(super) const SCAN_BATCH_SIZE: usize = 256;
 
 use crate::features::enums::DataType;
 use crate::infrastructure::db::MediaFileMetadata;
@@ -112,6 +112,8 @@ pub struct NativeMediaCatalog {
     #[cfg(test)]
     pub(super) directory_walks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
+    before_scan_path: Option<fn(&std::path::Path)>,
+    #[cfg(test)]
     pub(super) read_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Semaphore)>>,
 }
 
@@ -121,6 +123,8 @@ impl NativeMediaCatalog {
             state,
             #[cfg(test)]
             directory_walks: Default::default(),
+            #[cfg(test)]
+            before_scan_path: None,
             #[cfg(test)]
             read_gate: None,
         }
@@ -403,31 +407,7 @@ impl NativeMediaCatalog {
             }
         }
         if matches!(event.kind, EventKind::Other) {
-            if !self.state.media_scans.wait_idle().await? {
-                return Ok(());
-            }
-            let policy = self.state.media_scans.policy()?;
-            let Some(scope) = policy.scope.as_ref() else {
-                return Ok(());
-            };
-            let mut sources = Vec::new();
-            for path in &event.paths {
-                if !scope.contains_entry(path, true) {
-                    continue;
-                }
-                let source = if path.is_dir() {
-                    path.as_path()
-                } else if let Some(parent) = path.parent().filter(|parent| scope.contains_entry(parent, true)) {
-                    parent
-                } else {
-                    path.as_path()
-                };
-                sources.push(source.to_string_lossy().into_owned());
-            }
-            if !sources.is_empty() {
-                self.scan_directories(sources, Purpose::Reconcile).await?;
-            }
-            return Ok(());
+            return self.reconcile_watch_paths(&event.paths).await;
         }
         if matches!(
             event.kind,
@@ -474,6 +454,7 @@ impl NativeMediaCatalog {
             }
         }
         let policy = self.state.media_scans.policy()?;
+        let mut indexed = Vec::new();
         for path in event.paths {
             let Some(target) = event_target(&path, policy.scope.as_ref()) else {
                 continue;
@@ -490,21 +471,10 @@ impl NativeMediaCatalog {
             }
             let effect = effect_for(&path, &event.kind, excluded);
             match effect {
-                Effect::Index => {
-                    self.state
-                        .file_platform
-                        .scan(&[path.to_string_lossy().into_owned()])
-                        .await
-                        .map_err(|error| error.to_string())?;
-                }
+                Effect::Index => indexed.push(path.to_string_lossy().into_owned()),
                 Effect::Forget => {
                     if !path.try_exists().map_err(|error| error.to_string())? {
-                        let items = self.path_identities(&path).await?;
-                        self.state
-                            .files
-                            .external_remove(&path, items)
-                            .await
-                            .map_err(|error| error.to_string())?;
+                        self.remove_watch_path(&path).await?;
                     } else if let Some(parent) = path.parent().filter(|parent| parent.is_dir())
                         && self.state.media_scans.wait_idle().await?
                     {
@@ -516,19 +486,99 @@ impl NativeMediaCatalog {
                     }
                 }
                 Effect::RescanSubtree => {
-                    if !self.state.media_scans.wait_idle().await? {
-                        return Ok(());
-                    }
-                    self.scan_directories(
-                        vec![target.to_string_lossy().into_owned()],
-                        Purpose::Reconcile,
-                    )
-                    .await?;
+                    self.reconcile_watch_paths(&[target.to_owned()]).await?;
                 }
                 Effect::Ignore => {}
             }
         }
+        if !indexed.is_empty() {
+            self.state
+                .file_platform
+                .scan(&indexed)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         Ok(())
+    }
+
+    #[cfg(feature = "runtime-media")]
+    async fn remove_watch_path(&self, path: &std::path::Path) -> Result<(), String> {
+        let items = self.path_identities(path).await?;
+        self.state
+            .files
+            .external_remove(path, items)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg(feature = "runtime-media")]
+    async fn reconcile_watch_paths(&self, paths: &[std::path::PathBuf]) -> Result<(), String> {
+        if !self.state.media_scans.wait_idle().await? {
+            return Ok(());
+        }
+        let policy = self.state.media_scans.policy()?;
+        let allowed = |path: &std::path::Path| match &policy.scope {
+            Some(scope) => scope.contains_entry(path, true),
+            None => !crate::features::media::catalog_paths::is_file_excluded_at(
+                &path.to_string_lossy(),
+                &self.state.directory,
+                &policy.cache_directory,
+                &policy.excluded_roots,
+            ),
+        };
+        let mut sources = Vec::new();
+        for path in paths {
+            if !allowed(path) {
+                continue;
+            }
+            let source = if path.is_file() {
+                path.parent()
+                    .filter(|parent| allowed(parent))
+                    .unwrap_or(path)
+            } else {
+                path.as_path()
+            };
+            sources.push(source.to_string_lossy().into_owned());
+        }
+        if !sources.is_empty() {
+            self.scan_directories(sources, Purpose::Reconcile).await?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "runtime-media")]
+    async fn remove_missing_subtree(
+        &self,
+        path: &std::path::Path,
+        scope: Option<&crate::features::files::index_scope::Scope>,
+    ) -> Result<bool, String> {
+        let Some(scope) = scope else { return Ok(false) };
+        if !std::fs::symlink_metadata(path)
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(false);
+        }
+        let root = scope
+            .directories
+            .iter()
+            .map(std::path::Path::new)
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.as_os_str().len());
+        if !root.is_some_and(|root| root != path && root.is_dir()) {
+            return Ok(false);
+        }
+        let volume = plain_libs::platform::volumes::locate(path)
+            .map_err(|err| err.to_string())?
+            .volume;
+        if !scope
+            .volumes
+            .iter()
+            .any(|v| v.is_available && v.identity == volume.identity)
+        {
+            return Ok(false);
+        }
+        self.remove_watch_path(path).await?;
+        Ok(true)
     }
 
     #[cfg(feature = "runtime-media")]
@@ -695,6 +745,7 @@ impl NativeMediaCatalog {
             use crate::features::files::deletes::{scan_candidates, reconcile_scan_batch};
             let mut errors = Vec::new();
             let mut discovery_failed = false;
+            let watch_scope = policy.scope.as_ref().filter(|_| background);
             for reference in references {
                 session.wait_running().await?;
                 if policy
@@ -715,6 +766,10 @@ impl NativeMediaCatalog {
                 .await;
                 let (canonical_root, current_volume) = match resolved {
                     Ok(root) => root,
+                    Err(_) if self.remove_missing_subtree(std::path::Path::new(&reference), watch_scope).await? => {
+                        session.source_state(&reference, CoverageState::Completed, None)?;
+                        continue;
+                    }
                     Err(error) => {
                         volume_scans.failed(std::path::Path::new(&reference));
                         session.source_state(&reference, CoverageState::Failed, Some(error.clone()))?;
@@ -759,6 +814,10 @@ impl NativeMediaCatalog {
                 #[cfg(test)]
                 self.directory_walks
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                #[cfg(test)]
+                if let Some(before_scan_path) = self.before_scan_path {
+                    before_scan_path(&canonical_root);
+                }
                 let (mut receive, producer) = directory_walk::entries(
                     canonical_root.clone(),
                     directory.clone(),
@@ -771,8 +830,18 @@ impl NativeMediaCatalog {
                 let mut processed_paths = Vec::new();
                 while let Some(path) = receive.recv().await {
                     session.wait_running().await?;
+                    #[cfg(test)]
+                    if let Some(before_scan_path) = self.before_scan_path {
+                        before_scan_path(&path);
+                    }
                     let actual = match tokio::fs::canonicalize(&path).await {
                         Ok(path) => path,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                            && std::fs::symlink_metadata(&path)
+                                .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
+                        {
+                            continue;
+                        }
                         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
                             skipped_scan_roots.push(path);
                             continue;
@@ -834,6 +903,10 @@ impl NativeMediaCatalog {
                     Ok(roots) => {
                         skipped_scan_roots.extend(roots);
                         volume_scans.discovered_root(&volume_id, &canonical_root);
+                    }
+                    Err(_) if self.remove_missing_subtree(&canonical_root, watch_scope).await? => {
+                        session.source_state(&reference, CoverageState::Completed, None)?;
+                        continue;
                     }
                     Err(error) => {
                         discovery_failed = true;
@@ -906,12 +979,11 @@ impl NativeMediaCatalog {
                 }
             }
             for (root, volume, volume_id, candidates) in completed_roots {
-                if !tokio::fs::metadata(&root)
-                    .await
-                    .map_err(|error| error.to_string())?
-                    .is_dir()
-                {
-                    return Err("Media source became unavailable during reconciliation".into());
+                match tokio::fs::metadata(&root).await {
+                    Ok(meta) if meta.is_dir() => {}
+                    Err(_) if self.remove_missing_subtree(&root, watch_scope).await? => continue,
+                    Err(error) => return Err(error.to_string()),
+                    _ => return Err("Media source became unavailable during reconciliation".into()),
                 }
                 if plain_libs::platform::volumes::locate(&root)
                     .map_err(|error| error.to_string())?
@@ -1039,13 +1111,13 @@ impl NativeMediaCatalog {
     ) -> Result<(), String> {
         let records = self.state.db.record_scan_paths(paths, scan_id).map_err(|error| error.to_string())?;
         let mut changed_types = Vec::new();
-        for ((path, kind), (id, changed)) in paths.iter().zip(records) {
-            let data_type = kind.data_type();
-            candidates.remove(&id);
-            if changed {
+        for record in records {
+            candidates.remove(&record.id);
+            if let Some((path, kind)) = record.changed {
+                let data_type = kind.data_type();
                 changed_types.push(data_type.kind());
                 if data_type != DataType::File {
-                    media_queue.push((id, data_type, path.into()));
+                    media_queue.push((record.id, data_type, path));
                 }
             }
         }

@@ -31,7 +31,7 @@ fn new_files_reach_the_index_queue_according_to_the_configured_scope() {
         &["/Users/plain-index-fixture/Excluded".into()],
         Default::default(),
     );
-    let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    let queue = EventQueue::default();
     let home = Path::new("/Users/plain-index-fixture");
     for directory in [
         "Downloads",
@@ -44,16 +44,13 @@ fn new_files_reach_the_index_queue_according_to_the_configured_scope() {
     ] {
         let event = Event::new(EventKind::Create(CreateKind::File))
             .add_path(home.join(directory).join("new.txt"));
-        enqueue_event(&send, Some(&scope), event.clone()).unwrap();
-        assert_eq!(receive.try_recv().expect(directory), event);
+        queue.enqueue(Some(&scope), event.clone()).unwrap();
+        assert_eq!(queue.take().pop_front().expect(directory), event);
     }
     let excluded = Event::new(EventKind::Create(CreateKind::File))
         .add_path(home.join("Excluded/new.txt"));
-    enqueue_event(&send, Some(&scope), excluded).unwrap();
-    assert_eq!(
-        receive.try_recv(),
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
-    );
+    queue.enqueue(Some(&scope), excluded).unwrap();
+    assert!(queue.take().is_empty());
 }
 
 fn watch_directory_fixture() -> plain_libs::temporary::TempDir {
@@ -68,34 +65,30 @@ fn watch_directory_fixture() -> plain_libs::temporary::TempDir {
 #[cfg(target_os = "linux")]
 fn read_events_and_incomplete_writes_do_not_enter_the_reconciliation_queue() {
     use plain_libs::file_events::event::{AccessKind, AccessMode, CreateKind, DataChange};
-    let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    let queue = EventQueue::default();
     for kind in [
         EventKind::Access(AccessKind::Open(AccessMode::Read)),
         EventKind::Access(AccessKind::Close(AccessMode::Read)),
         EventKind::Create(CreateKind::File),
         EventKind::Modify(ModifyKind::Data(DataChange::Any)),
     ] {
-        enqueue_event(&send, None, Event::new(kind).add_path("/owned/file".into())).unwrap();
-        assert!(matches!(
-            receive.try_recv(),
-            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
-        ));
+        queue
+            .enqueue(None, Event::new(kind).add_path("/owned/file".into()))
+            .unwrap();
+        assert!(queue.take().is_empty());
     }
-    enqueue_event(
-        &send,
-        None,
-        Event::new(EventKind::Access(AccessKind::Close(AccessMode::Write)))
-            .add_path("/owned/file".into()),
-    )
-    .unwrap();
+    queue
+        .enqueue(
+            None,
+            Event::new(EventKind::Access(AccessKind::Close(AccessMode::Write)))
+                .add_path("/owned/file".into()),
+        )
+        .unwrap();
     assert_eq!(
-        receive.try_recv().unwrap().kind,
+        queue.take().pop_front().unwrap().kind,
         EventKind::Modify(ModifyKind::Any)
     );
-    assert!(matches!(
-        receive.try_recv(),
-        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
-    ));
+    assert!(queue.take().is_empty());
 }
 
 #[derive(Default)]
@@ -404,7 +397,7 @@ fn watcher_excluded_event_bursts_do_not_fill_the_watch_queue() {
             excluded_names: vec!["lost+found".into()],
         },
     };
-    let (send, mut receive) = tokio::sync::mpsc::channel(256);
+    let queue = EventQueue::default();
     for path in [
         ".git/objects/item",
         ".internal/cache/item",
@@ -412,26 +405,26 @@ fn watcher_excluded_event_bursts_do_not_fill_the_watch_queue() {
         "lost+found/item",
     ] {
         let event = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(path));
-        enqueue_event(&send, Some(&scope), event).unwrap();
+        queue.enqueue(Some(&scope), event).unwrap();
     }
-    assert!(receive.try_recv().is_err());
+    assert!(queue.take().is_empty());
     let ordinary_trash =
         Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join("trash/kept.txt"));
-    enqueue_event(&send, Some(&scope), ordinary_trash.clone()).unwrap();
-    assert_eq!(receive.try_recv().unwrap(), ordinary_trash);
+    queue.enqueue(Some(&scope), ordinary_trash.clone()).unwrap();
+    assert_eq!(queue.take().pop_front().unwrap(), ordinary_trash);
     for index in 0..4096 {
         let event = Event::new(EventKind::Modify(ModifyKind::Any))
             .add_path(root.join(format!("build/{index}")));
-        enqueue_event(&send, Some(&scope), event).unwrap();
+        queue.enqueue(Some(&scope), event).unwrap();
     }
-    assert!(receive.try_recv().is_err());
+    assert!(queue.take().is_empty());
     let event = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
         .add_path(root.join("build/old"))
         .add_path(root.join("new"));
-    enqueue_event(&send, Some(&scope), event.clone()).unwrap();
-    assert_eq!(receive.try_recv().unwrap(), event);
-    enqueue_event(&send, Some(&scope), Event::new(EventKind::Other)).unwrap();
-    assert_eq!(receive.try_recv().unwrap().kind, EventKind::Other);
+    queue.enqueue(Some(&scope), event.clone()).unwrap();
+    assert_eq!(queue.take().pop_front().unwrap(), event);
+    queue.enqueue(Some(&scope), Event::new(EventKind::Other)).unwrap();
+    assert_eq!(queue.take().pop_front().unwrap().kind, EventKind::Other);
 }
 
 #[test]
@@ -458,19 +451,30 @@ fn git_project_events_are_skipped_without_disabling_other_file_events() {
     assert!(crate::features::media::catalog_paths::scan_excluded_root(directory.path()).is_none());
     let repo = directory.path().join("project");
     std::fs::create_dir_all(repo.join(".git")).unwrap();
-    let (send, mut receive) = tokio::sync::mpsc::channel(8);
+    let queue = EventQueue::default();
     let excluded = Event::new(EventKind::Remove(
         plain_libs::file_events::event::RemoveKind::File,
     ))
     .add_path(repo.join("file.txt"));
-    enqueue_event(&send, None, excluded).unwrap();
-    assert!(receive.try_recv().is_err());
+    queue.enqueue(None, excluded).unwrap();
+    assert!(queue.take().is_empty());
+    for path in ["file.txt", "child/image.png", ".git/objects/index", ""] {
+        let update = Event::new(EventKind::Modify(ModifyKind::Metadata(
+            plain_libs::file_events::event::MetadataKind::Any,
+        )))
+        .add_path(repo.join(path));
+        queue.enqueue(None, update).unwrap();
+        assert!(
+            queue.take().is_empty(),
+            "Git update entered the queue: {path}"
+        );
+    }
     let included = Event::new(EventKind::Remove(
         plain_libs::file_events::event::RemoveKind::File,
     ))
     .add_path(directory.path().join("report.txt"));
-    enqueue_event(&send, None, included.clone()).unwrap();
-    assert_eq!(receive.try_recv().unwrap().paths, included.paths);
+    queue.enqueue(None, included.clone()).unwrap();
+    assert_eq!(queue.take().pop_front().unwrap().paths, included.paths);
 }
 
 struct GatedWatcher {
@@ -759,17 +763,17 @@ fn marker_changes_reach_the_queue_only_inside_the_index_scope() {
         )],
         defaults: Default::default(),
     };
-    let (send, mut receive) = tokio::sync::mpsc::channel(4);
+    let queue = EventQueue::default();
     for name in [".nomedia", ".git"] {
         for parent in [root.join("private"), root.join("public")] {
             let event = Event::new(EventKind::Remove(RemoveKind::Any)).add_path(parent.join(name));
-            enqueue_event(&send, Some(&scope), event).unwrap();
+            queue.enqueue(Some(&scope), event).unwrap();
         }
         assert_eq!(
-            receive.try_recv().unwrap().paths,
+            queue.take().pop_front().unwrap().paths,
             [root.join("public").join(name)]
         );
-        assert!(receive.try_recv().is_err());
+        assert!(queue.take().is_empty());
     }
 }
 
@@ -784,14 +788,14 @@ fn configured_repository_root_can_report_marker_removal() {
     let (_, stopped) = tokio::sync::watch::channel(false);
     watch_tree(&mut watcher, &mut watched, root, None, &stopped).unwrap();
     assert_eq!(watcher.calls, [root.to_owned()]);
-    let (send, mut receive) = tokio::sync::mpsc::channel(2);
+    let queue = EventQueue::default();
     let changed = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join("src/a.rs"));
-    enqueue_event(&send, None, changed).unwrap();
-    assert!(receive.try_recv().is_err());
+    queue.enqueue(None, changed).unwrap();
+    assert!(queue.take().is_empty());
     std::fs::remove_dir_all(root.join(".git")).unwrap();
     let removed = Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.join(".git"));
-    enqueue_event(&send, None, removed.clone()).unwrap();
-    assert_eq!(receive.try_recv().unwrap(), removed);
+    queue.enqueue(None, removed.clone()).unwrap();
+    assert_eq!(queue.take().pop_front().unwrap(), removed);
 }
 
 #[tokio::test]
@@ -835,9 +839,14 @@ async fn overflow_reconciliation_preserves_accepted_changes_and_rename_order() {
         &[root.to_owned()],
         None,
         |mut notify| {
-            for _ in 0..257 {
-                notify(Ok(change("before.txt")));
+            for i in 0..257 {
+                notify(Ok(Event::new(EventKind::Remove(RemoveKind::File))
+                    .add_path(root.join(format!("before-{i}")))));
             }
+            notify(Ok(Event {
+                rescan_reason: Some("FSEvents UserDropped"),
+                ..Event::new(EventKind::Other)
+            }));
             callback = Some(notify);
             Ok(DeniedWatcher::default())
         },
@@ -855,12 +864,15 @@ async fn overflow_reconciliation_preserves_accepted_changes_and_rename_order() {
     )
     .unwrap();
     let mut recovery = None;
-    for _ in 0..257 {
+    let mut removed = 0;
+    for _ in 0..258 {
         let event = events.recv().await.unwrap();
         if event.kind == EventKind::Other {
             assert!(recovery.replace(event).is_none());
         } else {
-            assert_eq!(event, change("before.txt"));
+            assert_eq!(event.kind, EventKind::Remove(RemoveKind::File));
+            assert_eq!(event.paths, [root.join(format!("before-{removed}"))]);
+            removed += 1;
         }
     }
     let recovery = recovery.unwrap();
@@ -1014,7 +1026,10 @@ async fn queued_reconciliations_walk_each_affected_tree_once() {
                         gate.notified().await;
                     }
                     EventKind::Other => catalog.apply_watch_event(event).await.unwrap(),
-                    EventKind::Create(_) => send.send("drained").unwrap(),
+                    EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
+                        send.send("drained").unwrap()
+                    }
+                    EventKind::Create(_) => send.send("unmerged").unwrap(),
                     _ => send.send("queued").unwrap(),
                 }
                 Ok(())
@@ -1025,14 +1040,19 @@ async fn queued_reconciliations_walk_each_affected_tree_once() {
     let mut notify = callback.unwrap();
     notify(Ok(Event::new(EventKind::Other)));
     assert_eq!(handled.recv().await, Some("blocked"));
-    for _ in 0..16 {
+    for _ in 0..512 {
+        notify(Ok(
+            Event::new(EventKind::Create(CreateKind::Folder)).add_path(first.clone())
+        ));
         for dir in [&first, &second, &nested] {
             notify(Ok(Event::new(EventKind::Other).add_path(dir.clone())));
         }
     }
-    notify(Ok(
-        Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.clone())
-    ));
+    notify(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
+        RenameMode::Both,
+    )))
+    .add_path(root.join("previous"))
+    .add_path(root.clone())));
     notify(Ok(
         Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join("barrier.txt"))
     ));
@@ -1086,7 +1106,6 @@ async fn exercise_scan_storm(storm: Storm) {
         enums::DataType,
         services::files::{catalog_scan::NativeMediaCatalog, indexing},
     };
-    use plain_libs::file_events::event::CreateKind;
     use std::{
         sync::{Arc, atomic::Ordering},
         time::Duration,
@@ -1140,7 +1159,7 @@ async fn exercise_scan_storm(storm: Storm) {
                         catalog.apply_watch_event(event).await.unwrap();
                         walks.send(paths).unwrap();
                     }
-                    EventKind::Create(_) => {
+                    EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
                         walks.send(Vec::new()).unwrap();
                     }
                     _ if event.paths[0].ends_with("pause") => {
@@ -1156,7 +1175,9 @@ async fn exercise_scan_storm(storm: Storm) {
     )
     .unwrap();
     let mut notify = callback.unwrap();
-    let change = |path| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path);
+    let change = |path| {
+        Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Any))).add_path(path)
+    };
     let indexed = |path: &Path| {
         catalog
             .by_path(DataType::Image, path.to_str().unwrap())
@@ -1205,7 +1226,7 @@ async fn exercise_scan_storm(storm: Storm) {
             notify(Ok(request.clone()));
         }
         std::fs::write(&missed, b"missed").unwrap();
-        notify(Ok(change(missed.clone())));
+        notify(Ok(dropped.clone()));
     }
     resume.notify_one();
     next(&mut handled).await;
@@ -1244,7 +1265,8 @@ async fn exercise_scan_storm(storm: Storm) {
         assert_eq!(next(&mut scanned).await, [target.clone()]);
     }
     notify(Ok(
-        Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.clone())
+        Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+            .add_path(root.join("previous")).add_path(root.clone())
     ));
     assert!(next(&mut scanned).await.is_empty());
     handle.stop().await.unwrap();
@@ -1256,4 +1278,154 @@ async fn exercise_scan_storm(storm: Storm) {
     assert_eq!(indexed(&missed), overflow);
     assert_eq!(indexed(&late), late_loss);
     core.stop_core().await;
+}
+
+thread_local! {
+    pub(super) static TARGET_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn pending_writes_check_exclusions_once_per_path_and_check_again_after_dispatch() {
+    let fixture = watch_directory_fixture();
+    let path = fixture.path().join("item.txt");
+    std::fs::write(&path, b"fixture").unwrap();
+    let event = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path);
+    let queue = EventQueue::default();
+    TARGET_CHECKS.set(0);
+    for _ in 0..1024 {
+        queue.enqueue(None, event.clone()).unwrap();
+    }
+    assert_eq!(TARGET_CHECKS.get(), 1);
+    assert_eq!(queue.take().pop_front(), Some(event.clone()));
+    std::fs::create_dir(fixture.path().join(".git")).unwrap();
+    queue.enqueue(None, event).unwrap();
+    assert_eq!(TARGET_CHECKS.get(), 2);
+    assert!(queue.take().is_empty());
+}
+
+#[tokio::test]
+async fn ingress_merges_repeated_writes_before_dispatch() {
+    check_ingress(1).await;
+}
+
+#[tokio::test]
+async fn ingress_delivers_ordered_changes_ahead_of_distinct_writes() {
+    check_ingress(4096).await;
+}
+
+async fn check_ingress(count: usize) {
+    use plain_libs::file_events::event::{CreateKind, MetadataKind};
+    let fixture = watch_directory_fixture();
+    let root = fixture.path();
+    let original = root.join("original.png");
+    let renamed = root.join("renamed.png");
+    let create = Event::new(EventKind::Create(CreateKind::Any)).add_path(original.clone());
+    let rename = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+        .add_path(original.clone())
+        .add_path(renamed.clone());
+    let remove = Event::new(EventKind::Remove(RemoveKind::File)).add_path(renamed);
+    let changes = [create.clone(), rename, remove, create]
+        .into_iter()
+        .cycle()
+        .take(1024)
+        .collect::<Vec<_>>();
+    let paths: Vec<_> = (0..count)
+        .map(|i| root.join(format!("{i:04}.txt")))
+        .collect();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut callback = None;
+    let watcher = start_with_watcher(
+        &[root.to_owned()],
+        None,
+        |mut notify| {
+            for i in 0..12288 {
+                notify(Ok(Event::new(EventKind::Modify(ModifyKind::Metadata(
+                    MetadataKind::Any,
+                )))
+                .add_path(paths[i % count].clone())));
+            }
+            for event in &changes {
+                notify(Ok(event.clone()));
+            }
+            callback = Some(notify);
+            Ok(DeniedWatcher::default())
+        },
+        move |event| {
+            tx.send(event).unwrap();
+            async { Ok(()) }
+        },
+    )
+    .unwrap();
+    let mut delivered = Vec::new();
+    for expected in changes {
+        let actual = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual, expected);
+    }
+    let mut batches = 0;
+    while delivered.len() < count {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(event.kind, EventKind::Modify(_)));
+        assert!(event.paths.len() <= SCAN_BATCH_SIZE);
+        batches += 1;
+        delivered.extend(event.paths);
+    }
+    delivered.sort();
+    assert_eq!(delivered, paths);
+    assert_eq!(batches, count.div_ceil(SCAN_BATCH_SIZE));
+    let later = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(paths[0].clone());
+    let mut notify = callback.unwrap();
+    notify(Ok(later.clone()));
+    assert_eq!(rx.recv().await.unwrap(), later);
+    watcher.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn saturated_writes_leave_ordered_events_available() {
+    use plain_libs::file_events::event::MetadataKind;
+    let fixture = watch_directory_fixture();
+    let root = fixture.path();
+    let update = |i| {
+        Event::new(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)))
+            .add_path(root.join(format!("{i}.txt")))
+    };
+    let remove = Event::new(EventKind::Remove(RemoveKind::File)).add_path(root.join("deleted.png"));
+    let (send, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let watcher = start_with_watcher(
+        &[root.to_owned()],
+        None,
+        |mut notify| {
+            for i in 0..=QUEUE_CAPACITY * SCAN_BATCH_SIZE {
+                notify(Ok(update(i)));
+            }
+            notify(Ok(remove.clone()));
+            Ok(DeniedWatcher::default())
+        },
+        move |event| {
+            send.send(event).unwrap();
+            async { Ok(()) }
+        },
+    )
+    .unwrap();
+    assert_eq!(events.recv().await.unwrap(), remove);
+    for _ in 0..QUEUE_CAPACITY {
+        let batch = events.recv().await.unwrap();
+        assert_eq!(batch.kind, EventKind::Modify(ModifyKind::Any));
+        assert_eq!(batch.paths.len(), SCAN_BATCH_SIZE);
+    }
+    let recovery = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        recovery,
+        Event::new(EventKind::Other).add_path(root.to_owned())
+    );
+    watcher.stop().await.unwrap();
+    assert!(events.try_recv().is_err());
 }

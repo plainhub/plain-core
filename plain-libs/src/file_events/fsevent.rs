@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{
-    Arc, Mutex, Weak,
+    Arc, Mutex, Weak, mpsc,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -101,10 +101,47 @@ fn translate_flags(flags: StreamFlags) -> Option<EventKind> {
         .then_some(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)))
 }
 
+const BATCH_CAPACITY: usize = 256;
+
 struct StreamContextInfo {
+    batches: mpsc::SyncSender<Vec<Event>>,
+    overflow: AtomicBool,
     active: AtomicBool,
     event_handler: Arc<Mutex<dyn EventHandler>>,
     recursive_info: HashMap<PathBuf, bool>,
+}
+
+impl StreamContextInfo {
+    fn new(
+        event_handler: Arc<Mutex<dyn EventHandler>>,
+        recursive_info: HashMap<PathBuf, bool>,
+    ) -> (Arc<Self>, mpsc::Receiver<Vec<Event>>) {
+        let (batches, receive) = mpsc::sync_channel(BATCH_CAPACITY);
+        let context = Arc::new(Self {
+            batches,
+            overflow: AtomicBool::new(false),
+            active: AtomicBool::new(true),
+            event_handler,
+            recursive_info,
+        });
+        (context, receive)
+    }
+
+    fn deliver(&self, batch: Vec<Event>) {
+        let mut handler = self
+            .event_handler
+            .lock()
+            .expect("File watch event handler lock poisoned");
+        for event in batch {
+            if !self.active.load(Ordering::Acquire) {
+                return;
+            }
+            handler.handle_event(Ok(event));
+        }
+        if self.overflow.swap(false, Ordering::AcqRel) {
+            handler.handle_event(Ok(Event::rescan("native event batch queue is full")));
+        }
+    }
 }
 
 extern "C" fn retain_context(info: *const libc::c_void) -> *const libc::c_void {
@@ -325,11 +362,19 @@ impl FsEventWatcher {
         }
 
         let queue = SerialQueue::for_events()?;
-        let context = Arc::new(StreamContextInfo {
-            active: AtomicBool::new(true),
-            event_handler: self.event_handler.clone(),
-            recursive_info: self.recursive_info.clone(),
-        });
+        let (context, batches) =
+            StreamContextInfo::new(self.event_handler.clone(), self.recursive_info.clone());
+        let worker = Arc::downgrade(&context);
+        std::thread::Builder::new()
+            .name("file-events".into())
+            .spawn(move || {
+                for batch in batches {
+                    let Some(context) = worker.upgrade() else {
+                        break;
+                    };
+                    context.deliver(batch);
+                }
+            })?;
 
         // The native stream can outlive invalidation, so its context must not own the Rust handler.
         let callback_context = Arc::new(Arc::downgrade(&context));
@@ -403,6 +448,7 @@ extern "C" fn callback(
         std::slice::from_raw_parts(event_paths.cast::<*const libc::c_char>(), num_events)
     };
     let flags = unsafe { std::slice::from_raw_parts(event_flags, num_events) };
+    let mut batch = Vec::with_capacity(num_events);
     let mut subtrees = Event::new(EventKind::Other);
     for (&path, &flags) in paths.iter().zip(flags) {
         if !info.active.load(Ordering::Acquire) {
@@ -418,9 +464,8 @@ extern "C" fn callback(
             } else {
                 "FSEvents UserDropped"
             };
-            info.event_handler.lock().expect("File watch event handler lock poisoned")
-                .handle_event(Ok(Event::rescan(reason)));
-            return;
+            batch.push(Event::rescan(reason));
+            continue;
         }
         let watched = info.recursive_info.iter().any(|(root, recursive)| {
             path.starts_with(root)
@@ -435,15 +480,14 @@ extern "C" fn callback(
             continue;
         }
         if let Some(kind) = translate_flags(flags) {
-            info.event_handler
-                .lock()
-                .expect("File watch event handler lock poisoned")
-                .handle_event(Ok(Event::new(kind).add_path(path)));
+            batch.push(Event::new(kind).add_path(path));
         }
     }
-    if !subtrees.paths.is_empty() && info.active.load(Ordering::Acquire) {
-        info.event_handler.lock().expect("File watch event handler lock poisoned")
-            .handle_event(Ok(subtrees));
+    if !subtrees.paths.is_empty() {
+        batch.push(subtrees);
+    }
+    if !batch.is_empty() && info.batches.try_send(batch).is_err() {
+        info.overflow.store(true, Ordering::Release);
     }
 }
 

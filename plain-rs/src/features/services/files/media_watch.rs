@@ -1,6 +1,8 @@
 use crate::features::files::index_scope::Scope;
 use crate::features::media::catalog_paths::{git_project_root, hidden_root, scan_excluded_root};
-use std::path::Path;
+use super::catalog_scan::SCAN_BATCH_SIZE;
+use std::collections::{BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
 
 use plain_libs::file_events::event::{EventKind, ModifyKind};
 use plain_libs::file_events::{Event, RecursiveMode, Watcher};
@@ -21,6 +23,8 @@ fn marker_parent(path: &Path) -> Option<&Path> {
 }
 
 pub(super) fn event_target<'a>(path: &'a Path, scope: Option<&Scope>) -> Option<&'a Path> {
+    #[cfg(test)]
+    tests::TARGET_CHECKS.set(tests::TARGET_CHECKS.get() + 1);
     let target = marker_parent(path).unwrap_or(path);
     if scope.is_some_and(|scope| !scope.contains(target)) {
         return None;
@@ -102,22 +106,6 @@ fn completed_event(event: Event) -> Option<Event> {
     Some(event)
 }
 
-fn enqueue_event(
-    send: &tokio::sync::mpsc::Sender<Event>,
-    scope: Option<&Scope>,
-    event: Event,
-) -> Result<(), tokio::sync::mpsc::error::TrySendError<Event>> {
-    let Some(event) = completed_event(event) else {
-        return Ok(());
-    };
-    if !event.paths.is_empty()
-        && !event.paths.iter().any(|path| event_target(path, scope).is_some())
-    {
-        return Ok(());
-    }
-    send.try_send(event)
-}
-
 fn mark_for_reconciliation(dirty: &std::sync::atomic::AtomicBool, reason: &str) {
     if !dirty.swap(true, std::sync::atomic::Ordering::AcqRel) {
         log::warn!("File index watcher requires reconciliation: {reason}");
@@ -183,6 +171,96 @@ fn native_exclusions(roots: &[std::path::PathBuf], scope: Option<&Scope>) -> Vec
 
 const QUEUE_CAPACITY: usize = 256;
 
+#[derive(Default)]
+struct PendingEvents {
+    changes: VecDeque<VecDeque<Event>>,
+    writes: BTreeSet<PathBuf>,
+}
+
+#[derive(Default)]
+struct EventQueue {
+    pending: std::sync::Mutex<PendingEvents>,
+    ready: tokio::sync::Notify,
+}
+
+impl EventQueue {
+    fn enqueue(&self, scope: Option<&Scope>, event: Event) -> Result<(), Event> {
+        let Some(event) = completed_event(event) else {
+            return Ok(());
+        };
+        let write = matches!(
+            event.kind,
+            EventKind::Modify(ModifyKind::Any | ModifyKind::Data(_) | ModifyKind::Metadata(_))
+        ) && matches!(event.paths.as_slice(), [path] if marker_parent(path).is_none());
+        if write
+            && self
+                .pending
+                .lock()
+                .expect("pending file events")
+                .writes
+                .contains(&event.paths[0])
+        {
+            return Ok(());
+        }
+        if !event.paths.is_empty()
+            && !event
+                .paths
+                .iter()
+                .any(|path| event_target(path, scope).is_some())
+        {
+            return Ok(());
+        }
+        let mut pending = self.pending.lock().expect("pending file events");
+        let idle = pending.changes.is_empty() && pending.writes.is_empty();
+        if write {
+            if pending.writes.len() == QUEUE_CAPACITY * SCAN_BATCH_SIZE
+                && !pending.writes.contains(&event.paths[0])
+            {
+                return Err(event);
+            }
+            pending.writes.extend(event.paths);
+        } else {
+            let full = pending.changes.len() == QUEUE_CAPACITY;
+            match pending.changes.back_mut() {
+                Some(batch) if batch.len() < SCAN_BATCH_SIZE => batch.push_back(event),
+                _ if full => return Err(event),
+                _ => pending.changes.push_back(VecDeque::from([event])),
+            }
+        }
+        if idle {
+            self.ready.notify_one();
+        }
+        Ok(())
+    }
+
+    fn take(&self) -> VecDeque<Event> {
+        let mut pending = self.pending.lock().expect("pending file events");
+        if let Some(batch) = pending.changes.pop_front() {
+            return batch;
+        }
+        if pending.writes.is_empty() {
+            return VecDeque::new();
+        }
+        let mut event = Event::new(EventKind::Modify(ModifyKind::Any));
+        event.paths = std::iter::from_fn(|| pending.writes.pop_first())
+            .take(SCAN_BATCH_SIZE)
+            .collect();
+        VecDeque::from([event])
+    }
+
+    async fn next(&self, batch: &mut VecDeque<Event>) -> Event {
+        loop {
+            if let Some(event) = batch.pop_front() {
+                return event;
+            }
+            *batch = self.take();
+            if batch.is_empty() {
+                self.ready.notified().await;
+            }
+        }
+    }
+}
+
 enum Scan {
     Full,
     Paths(std::collections::BTreeSet<std::path::PathBuf>),
@@ -196,7 +274,16 @@ struct ScanQueue {
 }
 
 impl ScanQueue {
-    fn push(&self, event: Event) -> bool {
+    fn push(&self, mut event: Event) -> bool {
+        if let [path] = event.paths.as_mut_slice()
+            && event.kind != EventKind::Other
+            && effect_for(path, &event.kind, false) == Effect::RescanSubtree
+        {
+            if marker_parent(path).is_some() {
+                path.pop();
+            }
+            event.kind = EventKind::Other;
+        }
         let mut pending = self.pending.borrow_mut();
         let scan = if event.kind == EventKind::Other {
             match pending.back_mut() {
@@ -267,11 +354,12 @@ where
     };
     use std::time::Duration;
     let runtime = tokio::runtime::Handle::try_current().map_err(|error| error.to_string())?;
-    let (send, mut receive) = tokio::sync::mpsc::channel::<Event>(QUEUE_CAPACITY);
+    let events = Arc::new(EventQueue::default());
     let dirty = Arc::new(AtomicBool::new(false));
     let changed = Arc::new(tokio::sync::Notify::new());
     let overflow = dirty.clone();
     let wake = changed.clone();
+    let incoming = events.clone();
     let event_scope = scope.clone();
     let mut watcher = create(Box::new(
         move |result: plain_libs::file_events::Result<Event>| match result {
@@ -279,14 +367,12 @@ where
                 mark_for_reconciliation(&overflow, reason);
                 wake.notify_one();
             }
-            Ok(event) => match enqueue_event(&send, event_scope.as_ref(), event) {
-                Ok(()) => {}
-                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+            Ok(event) => {
+                if incoming.enqueue(event_scope.as_ref(), event).is_err() {
                     mark_for_reconciliation(&overflow, "file event queue is full");
                     wake.notify_one();
                 }
-                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {}
-            },
+            }
             Err(error) => {
                 log::warn!("Media watcher: {error}");
                 overflow.store(true, Ordering::Release);
@@ -325,6 +411,7 @@ where
             for error in root_keys.iter().filter_map(|key| key.as_ref().err()) { log::warn!("File watch source: {error}"); }
             let mut refresh = tokio::time::interval(Duration::from_secs(60));
             refresh.tick().await;
+            let mut batch = VecDeque::new();
             let mut pending: Vec<(Event, tokio::time::Instant)> = Vec::new();
             loop {
                 if dirty.swap(false, Ordering::AcqRel) && scans.request_full_scan() {
@@ -366,7 +453,7 @@ where
                         let index = pending.iter().position(|(_, end)| *end <= tokio::time::Instant::now());
                         index.map(|index| { let mut event = pending.remove(index).0; event.kind = EventKind::Remove(plain_libs::file_events::event::RemoveKind::Any); event })
                     },
-                    event = receive.recv() => match event { Some(event) => Some(event), None => return },
+                    event = events.next(&mut batch) => Some(event),
                 };
                 let Some(event) = event else { continue };
                 let mut needs_scan = event.kind == EventKind::Other;
