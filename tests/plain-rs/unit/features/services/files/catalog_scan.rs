@@ -2042,3 +2042,126 @@ async fn image_deleted_during_metadata_is_removed_without_failing_reconciliation
     assert_eq!(catalog.path_identities(&sibling).await.unwrap().len(), 1);
     core.stop_core().await;
 }
+
+#[tokio::test]
+async fn watcher_updates_images_before_reconciliation_finishes() {
+    use plain_libs::file_events::{Event, EventKind, event::RemoveKind};
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("files");
+    std::fs::create_dir(&root).unwrap();
+    let old = root.join("old.png");
+    let new = root.join("new.png");
+    std::fs::write(&old, b"old").unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let mut catalog = NativeMediaCatalog::new(core.runtime_state());
+    crate::features::services::files::indexing::set_directories(
+        &catalog.state.db,
+        &[root.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    catalog.configure_scan_directories(None).unwrap();
+    let gate = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Semaphore::new(0)));
+    catalog.read_gate = Some(gate.clone());
+    let scan = tokio::spawn({
+        let catalog = catalog.clone();
+        async move {
+            catalog
+                .apply_watch_event(Event::new(EventKind::Other).add_path(root))
+                .await
+        }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), gate.0.notified())
+        .await
+        .unwrap();
+    assert_eq!(catalog.path_identities(&old).await.unwrap().len(), 1);
+    std::fs::write(&new, b"new").unwrap();
+    std::fs::remove_file(&old).unwrap();
+    let updates = async {
+        catalog
+            .apply_watch_event(
+                Event::new(EventKind::Modify(
+                    plain_libs::file_events::event::ModifyKind::Any,
+                ))
+                .add_path(new.clone()),
+            )
+            .await
+            .unwrap();
+        catalog
+            .apply_watch_event(
+                Event::new(EventKind::Remove(RemoveKind::File)).add_path(old.clone()),
+            )
+            .await
+            .unwrap();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), updates)
+        .await
+        .expect("file updates waited for the blocked scan");
+    assert_eq!(catalog.path_identities(&new).await.unwrap().len(), 1);
+    assert!(catalog.path_identities(&old).await.unwrap().is_empty());
+    assert!(!scan.is_finished());
+    gate.1.add_permits(1);
+    scan.await.unwrap().unwrap();
+    assert!(catalog.path_identities(&old).await.unwrap().is_empty());
+    assert_eq!(catalog.path_identities(&new).await.unwrap().len(), 1);
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn late_scan_metadata_cannot_recreate_a_deleted_image() {
+    let directory = directory_scan_fixture();
+    let image = directory.path().join("deleted.png");
+    std::fs::write(&image, b"image").unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let catalog = NativeMediaCatalog::new(core.runtime_state());
+    catalog
+        .scan_file(DataType::Image, image.to_str().unwrap())
+        .await
+        .unwrap();
+    let read = catalog
+        .read_file(DataType::Image, image.to_str().unwrap())
+        .await
+        .unwrap();
+    std::fs::remove_file(&image).unwrap();
+    let kind = plain_libs::file_events::EventKind::Remove(
+        plain_libs::file_events::event::RemoveKind::File,
+    );
+    catalog
+        .apply_watch_event(plain_libs::file_events::Event::new(kind).add_path(image.clone()))
+        .await
+        .unwrap();
+    assert!(catalog.path_identities(&image).await.unwrap().is_empty());
+    catalog
+        .persist_scan_metadata(&[read], None, "scan")
+        .unwrap();
+    assert!(catalog.path_identities(&image).await.unwrap().is_empty());
+    core.stop_core().await;
+}
+
+#[tokio::test]
+async fn directory_scan_keeps_the_probed_type_for_audio_only_mp4() {
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("files");
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("audio.mp4");
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/testdata/upstream/lofty/assets/minimal/m4a_codec_aac.m4a"
+        ),
+        &path,
+    )
+    .unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let catalog = NativeMediaCatalog::new(core.runtime_state());
+    catalog
+        .scan_directory(root.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        catalog
+            .by_path(DataType::Audio, path.to_str().unwrap())
+            .unwrap()
+            .is_some()
+    );
+    core.stop_core().await;
+}

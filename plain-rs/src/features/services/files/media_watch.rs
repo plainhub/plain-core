@@ -201,7 +201,9 @@ where
     };
     use std::time::Duration;
     let runtime = tokio::runtime::Handle::try_current().map_err(|error| error.to_string())?;
-    let (send, mut receive) = tokio::sync::mpsc::channel::<Event>(256);
+    const QUEUE_CAPACITY: usize = 256;
+    let (send, mut receive) = tokio::sync::mpsc::channel::<Event>(QUEUE_CAPACITY);
+    let (scans, mut requests) = tokio::sync::mpsc::channel::<Event>(QUEUE_CAPACITY);
     let dirty = Arc::new(AtomicBool::new(false));
     let changed = Arc::new(tokio::sync::Notify::new());
     let overflow = dirty.clone();
@@ -236,7 +238,19 @@ where
     let watch_stop = stopped.clone();
     let worker_runtime = runtime.clone();
     let task = runtime.spawn_blocking(move || worker_runtime.block_on(async move {
-        let run = async move {
+        let reconcile = async {
+            let mut batch = Vec::new();
+            while requests.recv_many(&mut batch, QUEUE_CAPACITY).await != 0 {
+                batch.dedup_by(|a, b| a.kind == EventKind::Other && a == b);
+                for request in batch.drain(..) {
+                    if let Err(error) = on_event(request).await {
+                        log::warn!("Media watcher reconciliation: {error}");
+                        dirty.store(true, Ordering::Release);
+                    }
+                }
+            }
+        };
+        let run = async {
             for root in &roots {
                 if let Err(error) = watch_tree(&mut watcher, &mut watched, root, scope.as_ref(), &watch_stop) {
                     log::warn!("File watch source: {error}");
@@ -298,17 +312,19 @@ where
                     if *watch_stop.borrow() { return; }
                     let mut rescan = Event::new(EventKind::Other);
                     rescan.paths = roots.clone();
-                    if let Err(error) = on_event(rescan).await {
-                        log::warn!("Media watcher reconciliation: {error}");
+                    if scans.try_send(rescan).is_err() {
                         dirty.store(true, Ordering::Release);
                     }
                     continue;
                 }
                 let Some(event) = event else { continue };
+                let mut needs_scan = event.kind == EventKind::Other;
                 for path in &event.paths {
+                    let is_directory = path.is_dir();
+                    needs_scan |= is_directory || marker_parent(path).is_some();
                     let directory = if path.ends_with(".git") && !path.exists() {
                         path.parent()
-                    } else if !watched.contains(path) && path.is_dir() {
+                    } else if is_directory && !watched.contains(path) {
                         Some(path.as_path())
                     } else {
                         None
@@ -332,7 +348,11 @@ where
                 if matches!(event.kind, EventKind::Modify(ModifyKind::Name(RenameMode::Both))) {
                     pending.retain(|(current, _)| current.paths.first() != event.paths.first());
                 }
-                if let Err(error) = on_event(event).await {
+                if needs_scan {
+                    if scans.try_send(event).is_err() {
+                        mark_for_reconciliation(&dirty, "directory scan queue is full");
+                    }
+                } else if let Err(error) = on_event(event).await {
                     log::warn!("Media watcher: {error}");
                     dirty.store(true, Ordering::Release);
                 }
@@ -342,6 +362,7 @@ where
             biased;
             _ = stopped.wait_for(|stopped| *stopped) => {},
             _ = run => {},
+            _ = reconcile => {},
         }
     }));
     Ok(WatcherHandle { task, stop, ready })

@@ -111,7 +111,27 @@ impl Db {
         }
         self.with_conn(|conn| {
             let tx=conn.unchecked_transaction()?;
-            let ids=super::files::upsert(&tx,&inputs,None)?;
+            // Only enrich the file version already indexed by the directory walk.
+            if scan_id.is_some() {
+                let mut volumes = super::files::VolumeBindings::default();
+                let mut keys = Vec::with_capacity(inputs.len());
+                for input in &inputs {
+                    let (volume, path) = volumes.bind(&tx, &input.location)?;
+                    keys.push((volume, path, &input.identity, input.size, &input.updated));
+                }
+                let mut stmt = tx.prepare_cached(
+                    "SELECT j.key FROM json_each(?) j CROSS JOIN files f
+                     ON f.volume_id=j.value->>0 AND f.path=j.value->>1 AND f.missing=0
+                     AND f.file_identity IS j.value->>2 AND f.size_bytes=j.value->>3
+                     AND f.updated_at=j.value->>4"
+                )?;
+                let current = stmt.query_map([json_param(&keys)?], |row| row.get::<_, i64>(0).map(|index| index as usize))?
+                    .collect::<plain_libs::rusqlite::Result<std::collections::HashSet<_>>>()?;
+                (inputs, metadata) = inputs.into_iter().zip(metadata).enumerate()
+                    .filter_map(|(index, item)| current.contains(&index).then_some(item))
+                    .unzip();
+            }
+            let ids = super::files::upsert(&tx, &inputs, None)?;
             let rows = ids.iter().zip(metadata).collect::<Vec<_>>();
             tx.execute("UPDATE files SET last_seen_scan_id=coalesce(?2,last_seen_scan_id),title=CASE WHEN j.value->1->>0 THEN j.value->1->>1 ELSE title END,
                 artist=CASE WHEN j.value->1->>0 THEN j.value->1->>2 ELSE artist END,album=CASE WHEN j.value->1->>0 THEN j.value->1->>3 ELSE album END,

@@ -489,11 +489,6 @@ impl NativeMediaCatalog {
                 continue;
             }
             let effect = effect_for(&path, &event.kind, excluded);
-            if matches!(effect, Effect::Forget | Effect::RescanSubtree)
-                && !self.state.media_scans.wait_idle().await?
-            {
-                return Ok(());
-            }
             match effect {
                 Effect::Index => {
                     self.state
@@ -510,7 +505,9 @@ impl NativeMediaCatalog {
                             .external_remove(&path, items)
                             .await
                             .map_err(|error| error.to_string())?;
-                    } else if let Some(parent) = path.parent().filter(|parent| parent.is_dir()) {
+                    } else if let Some(parent) = path.parent().filter(|parent| parent.is_dir())
+                        && self.state.media_scans.wait_idle().await?
+                    {
                         self.scan_directories(
                             vec![parent.to_string_lossy().into_owned()],
                             Purpose::Reconcile,
@@ -519,6 +516,9 @@ impl NativeMediaCatalog {
                     }
                 }
                 Effect::RescanSubtree => {
+                    if !self.state.media_scans.wait_idle().await? {
+                        return Ok(());
+                    }
                     self.scan_directories(
                         vec![target.to_string_lossy().into_owned()],
                         Purpose::Reconcile,

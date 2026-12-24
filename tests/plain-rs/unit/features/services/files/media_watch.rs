@@ -858,10 +858,22 @@ async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
     assert_eq!(recovery.kind, EventKind::Other);
     assert_eq!(recovery.paths, [root]);
     let mut notify = callback.unwrap();
+    let subtree = Event::new(EventKind::Other).add_path(root.join("subtree"));
+    notify(Ok(recovery.clone()));
+    notify(Ok(recovery.clone()));
+    notify(Ok(subtree.clone()));
     notify(Ok(change("during.txt")));
-    resume.notify_one();
     let next = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv());
     assert_eq!(next.await.unwrap().unwrap(), change("during.txt"));
+    notify(Ok(
+        Event::new(EventKind::Remove(RemoveKind::File)).add_path(root.join("gone.png"))
+    ));
+    assert_eq!(events.recv().await.unwrap().paths, [root.join("gone.png")]);
+    resume.notify_one();
+    assert_eq!(events.recv().await.unwrap(), recovery);
+    resume.notify_one();
+    assert_eq!(events.recv().await.unwrap(), subtree);
+    resume.notify_one();
     notify(Ok(change("after.txt")));
     assert_eq!(events.recv().await.unwrap(), change("after.txt"));
     handle.stop().await.unwrap();
