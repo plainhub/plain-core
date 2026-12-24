@@ -89,6 +89,14 @@ fn walk(
         }
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
+            Err(error)
+                if include_directories
+                    && directory != root
+                    && error.kind() == std::io::ErrorKind::NotFound
+                    && root.is_dir() =>
+            {
+                continue;
+            }
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
                 skipped(&directory);
                 continue;

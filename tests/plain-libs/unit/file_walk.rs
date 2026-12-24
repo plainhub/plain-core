@@ -332,3 +332,61 @@ fn unreadable_directories_are_skipped_without_losing_readable_siblings() {
         assert!(seen.contains(&denied.join("nested/private.txt")));
     }
 }
+
+#[test]
+fn index_walk_continues_when_a_queued_child_directory_disappears() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let root = dir.path();
+    for name in ["one", "two"] {
+        fs::create_dir(root.join(name)).unwrap();
+    }
+    let mut children = Vec::new();
+    let mut seen = Vec::new();
+    walk_entries_with_skipped(
+        root,
+        |path| {
+            if path != root {
+                if let Some(first) = children.first() {
+                    fs::remove_dir(first).unwrap();
+                }
+                children.push(path.to_owned());
+            }
+            false
+        },
+        || false,
+        |path| {
+            seen.push(path.to_owned());
+            Ok(())
+        },
+        |_| panic!("a vanished directory is not a permission failure"),
+    )
+    .unwrap();
+    assert_eq!(seen, [root.to_owned(), children[1].clone()]);
+}
+
+#[test]
+fn index_walk_fails_when_the_root_disappears_with_a_queued_child() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let root = dir.path().join("source");
+    for name in ["one", "two"] {
+        fs::create_dir_all(root.join(name)).unwrap();
+    }
+    let mut children = 0;
+    let result = walk_entries_with_skipped(
+        &root,
+        |path| {
+            if path != root {
+                children += 1;
+                if children == 2 {
+                    fs::remove_dir_all(&root).unwrap();
+                }
+            }
+            false
+        },
+        || false,
+        |_| Ok(()),
+        |_| panic!("a missing root is not a permission failure"),
+    );
+    assert!(!root.exists());
+    assert!(result.is_err());
+}
