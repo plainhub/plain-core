@@ -39,6 +39,10 @@ unsafe extern "C" {
         flags: u32,
     ) -> FSEventStreamRef;
     pub(super) fn FSEventStreamSetDispatchQueue(stream: FSEventStreamRef, queue: *mut c_void);
+    pub(super) fn FSEventStreamSetExclusionPaths(
+        stream: FSEventStreamRef,
+        paths: *const c_void,
+    ) -> u8;
     pub(super) fn FSEventStreamStart(stream: FSEventStreamRef) -> u8;
     pub(super) fn FSEventStreamStop(stream: FSEventStreamRef);
     pub(super) fn FSEventStreamInvalidate(stream: FSEventStreamRef);

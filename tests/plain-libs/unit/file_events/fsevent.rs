@@ -167,8 +167,8 @@ fn coalesced_events_keep_the_subtree_but_stream_loss_requires_all_roots() {
     assert!(!local.need_rescan(), "local recovery must not mark the entire stream dirty");
     assert_eq!(local.paths, [PathBuf::from("/watch/nested")]);
     assert!(matches!(local.kind, EventKind::Other));
-    for _ in 0..2 {
-        assert!(receive.try_recv().unwrap().need_rescan());
+    for reason in ["FSEvents UserDropped", "FSEvents KernelDropped"] {
+        assert_eq!(receive.try_recv().unwrap().rescan_reason, Some(reason));
     }
     assert!(receive.try_recv().is_err());
 }

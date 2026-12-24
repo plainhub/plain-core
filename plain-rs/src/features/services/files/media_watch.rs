@@ -153,12 +153,32 @@ where
     F: Fn(Event) -> Pending + Send + 'static,
     Pending: std::future::Future<Output = Result<(), String>> + Send + 'static,
 {
+    #[cfg(target_os = "macos")]
+    let excluded = native_exclusions(roots, scope.as_ref());
     start_with_watcher(
         roots,
         scope,
+        #[cfg(target_os = "macos")]
+        move |handler| plain_libs::file_events::RecommendedWatcher::with_exclusions(handler, &excluded),
+        #[cfg(not(target_os = "macos"))]
         plain_libs::file_events::recommended_watcher,
         on_event,
     )
+}
+
+#[cfg(target_os = "macos")]
+fn native_exclusions(roots: &[std::path::PathBuf], scope: Option<&Scope>) -> Vec<std::path::PathBuf> {
+    let Some(scope) = scope else { return Vec::new() };
+    let paths = scope.defaults.excluded_directories.iter()
+        .chain(&scope.exclusions)
+        .map(Path::new)
+        // Excluding /System also hides user files on /System/Volumes/Data.
+        .filter(|path| !path.starts_with("/System"))
+        .filter(|path| roots.iter().any(|root| path.starts_with(root) && *path != root))
+        .filter(|path| path.canonicalize().is_ok_and(|canonical| canonical == *path))
+        .map(Path::to_owned)
+        .collect();
+    plain_libs::filesystem::roots::prune_nested(paths, |_| false)
 }
 
 fn start_with_watcher<W, F, Pending>(
@@ -189,8 +209,8 @@ where
     let event_scope = scope.clone();
     let mut watcher = create(Box::new(
         move |result: plain_libs::file_events::Result<Event>| match result {
-            Ok(event) if event.need_rescan() => {
-                mark_for_reconciliation(&overflow, "OS reported missed file events");
+            Ok(Event { rescan_reason: Some(reason), .. }) => {
+                mark_for_reconciliation(&overflow, reason);
                 wake.notify_one();
             }
             Ok(event) => match enqueue_event(&send, event_scope.as_ref(), event) {

@@ -41,6 +41,7 @@ bitflags::bitflags! {
 
 pub struct FsEventWatcher {
     paths: OwnedCF,
+    exclusions: Option<OwnedCF>,
     event_handler: Arc<Mutex<dyn EventHandler>>,
     stream: Option<EventStream>,
     recursive_info: HashMap<PathBuf, bool>,
@@ -221,18 +222,36 @@ fn canonical_watch_path(path: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
+fn native_paths() -> Result<OwnedCF> {
+    unsafe {
+        OwnedCF::from_owned(fs::CFArrayCreateMutable(
+            ptr::null(),
+            0,
+            &fs::kCFTypeArrayCallBacks,
+        ))
+    }
+    .ok_or_else(|| Error::generic("Cannot allocate native watch paths"))
+}
+
 impl FsEventWatcher {
-    fn from_event_handler(event_handler: Arc<Mutex<dyn EventHandler>>) -> Result<Self> {
-        let paths = unsafe {
-            OwnedCF::from_owned(fs::CFArrayCreateMutable(
-                ptr::null(),
-                0,
-                &fs::kCFTypeArrayCallBacks,
-            ))
+    pub fn with_exclusions(handler: impl EventHandler, excluded: &[PathBuf]) -> Result<Self> {
+        let mut watcher = Self::new(handler)?;
+        if !excluded.is_empty() {
+            let paths = native_paths()?;
+            // FSEventStreamSetExclusionPaths accepts at most eight directories.
+            for path in excluded.iter().take(8) {
+                let value = native_watch_path(path)?;
+                unsafe { fs::CFArrayAppendValue(paths.as_ptr(), value.as_ptr()) };
+            }
+            watcher.exclusions = Some(paths);
         }
-        .ok_or_else(|| Error::generic("Cannot allocate native watch paths"))?;
+        Ok(watcher)
+    }
+
+    fn from_event_handler(event_handler: Arc<Mutex<dyn EventHandler>>) -> Result<Self> {
         Ok(Self {
-            paths,
+            paths: native_paths()?,
+            exclusions: None,
             event_handler,
             stream: None,
             recursive_info: HashMap::new(),
@@ -348,6 +367,11 @@ impl FsEventWatcher {
             started: false,
             context,
         };
+        if let Some(exclusions) = &self.exclusions
+            && unsafe { fs::FSEventStreamSetExclusionPaths(stream.pointer, exclusions.as_ptr()) } == 0
+        {
+            log::warn!("FSEvents rejected native exclusions; index scope filtering remains active");
+        }
         if unsafe { fs::FSEventStreamStart(stream.pointer) } == 0 {
             return Err(Error::generic(
                 "Cannot start native filesystem event stream",
@@ -389,8 +413,13 @@ extern "C" fn callback(
         ));
         let flags = StreamFlags::from_bits_retain(flags);
         if flags.intersects(StreamFlags::USER_DROPPED | StreamFlags::KERNEL_DROPPED) {
+            let reason = if flags.contains(StreamFlags::KERNEL_DROPPED) {
+                "FSEvents KernelDropped"
+            } else {
+                "FSEvents UserDropped"
+            };
             info.event_handler.lock().expect("File watch event handler lock poisoned")
-                .handle_event(Ok(Event::rescan()));
+                .handle_event(Ok(Event::rescan(reason)));
             return;
         }
         let watched = info.recursive_info.iter().any(|(root, recursive)| {

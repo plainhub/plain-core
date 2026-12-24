@@ -74,7 +74,7 @@ pub enum EventKind {
 pub struct Event {
     pub kind: EventKind,
     pub paths: Vec<PathBuf>,
-    rescan: bool,
+    pub rescan_reason: Option<&'static str>,
 }
 
 impl Event {
@@ -82,12 +82,12 @@ impl Event {
         Self {
             kind,
             paths: Vec::new(),
-            rescan: false,
+            rescan_reason: None,
         }
     }
 
     pub fn need_rescan(&self) -> bool {
-        self.rescan
+        self.rescan_reason.is_some()
     }
 
     #[cfg(any(
@@ -96,9 +96,9 @@ impl Event {
         target_os = "macos",
         windows
     ))]
-    pub(super) fn rescan() -> Self {
+    pub(super) fn rescan(reason: &'static str) -> Self {
         Self {
-            rescan: true,
+            rescan_reason: Some(reason),
             ..Self::new(EventKind::Other)
         }
     }

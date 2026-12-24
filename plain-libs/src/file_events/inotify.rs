@@ -188,7 +188,7 @@ impl EventLoop {
 
                             num_events += 1;
                             if event.has(libc::IN_Q_OVERFLOW) {
-                                let ev = Ok(Event::rescan());
+                                let ev = Ok(Event::rescan("OS reported missed file events"));
                                 self.event_handler.handle_event(ev);
                             }
 

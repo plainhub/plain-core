@@ -866,3 +866,72 @@ async fn overflow_reconciliation_replaces_queued_work_but_keeps_new_changes() {
     assert_eq!(events.recv().await.unwrap(), change("after.txt"));
     handle.stop().await.unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn excluded_changes_do_not_reach_the_native_index_callback() {
+    let dir = watch_directory_fixture();
+    let root = dir.path().canonicalize().unwrap();
+    let excluded = root.join("ignored");
+    let visible = root.join("ignored-neighbor");
+    std::fs::create_dir(&excluded).unwrap();
+    std::fs::create_dir(&visible).unwrap();
+    let scope = Scope {
+        directories: vec![root.to_str().unwrap().to_owned()],
+        exclusions: vec![excluded.to_str().unwrap().to_owned()],
+        defaults: Default::default(),
+        volumes: Vec::new(),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let excluded_paths = native_exclusions(std::slice::from_ref(&root), Some(&scope));
+    let mut watcher =
+        plain_libs::file_events::RecommendedWatcher::with_exclusions(tx, &excluded_paths).unwrap();
+    watcher.watch(&root, RecursiveMode::Recursive).unwrap();
+    let ignored = excluded.join("temporary.txt");
+    let kept = visible.join("image.png");
+    assert!(!scope.contains(&ignored));
+    assert!(scope.contains(&kept));
+    std::fs::write(&ignored, b"temporary").unwrap();
+    std::fs::write(&kept, b"image").unwrap();
+    let mut removed = false;
+    loop {
+        let event = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert!(
+            !event.paths.contains(&ignored),
+            "excluded event reached the callback"
+        );
+        if event.paths.contains(&kept) {
+            if removed {
+                assert!(matches!(event.kind, EventKind::Remove(_)));
+                break;
+            }
+            std::fs::remove_file(&kept).unwrap();
+            removed = true;
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_exclusions_preserve_data_volume_and_cloud_events() {
+    let scope = Scope {
+        directories: vec!["/".into()],
+        exclusions: Vec::new(),
+        defaults: Default::default(),
+        volumes: Vec::new(),
+    };
+    let excluded = native_exclusions(&["/".into()], Some(&scope));
+    assert!(excluded.iter().any(|dir| dir == Path::new("/private")));
+    for path in [
+        "/System/Volumes/Data/Users/fixture/Downloads",
+        "/Users/fixture/Downloads",
+        "/Users/fixture/Library/Mobile Documents/com~apple~CloudDocs",
+    ] {
+        assert!(!excluded.iter().any(|dir| Path::new(path).starts_with(dir)));
+    }
+    assert!(native_exclusions(&["/Users/fixture/Downloads".into()], Some(&scope)).is_empty());
+    assert!(native_exclusions(&["/".into()], None).is_empty());
+}
