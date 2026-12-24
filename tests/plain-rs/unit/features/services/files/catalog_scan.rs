@@ -2003,3 +2003,42 @@ async fn watch_burst_replaced_file_does_not_scan_siblings() {
     assert_eq!(catalog.path_identities(&file).await.unwrap().len(), 1);
     core.stop_core().await;
 }
+
+#[cfg(feature = "runtime-media")]
+#[tokio::test]
+async fn image_deleted_during_metadata_is_removed_without_failing_reconciliation() {
+    let directory = directory_scan_fixture();
+    let root = directory.path().join("files");
+    std::fs::create_dir(&root).unwrap();
+    let image = root.join("removed.png");
+    let sibling = root.join("kept.txt");
+    std::fs::write(&image, b"image").unwrap();
+    std::fs::write(&sibling, b"document").unwrap();
+    let core = crate::test_runtime::Core::open(&directory.path().join("core")).unwrap();
+    let mut catalog = NativeMediaCatalog::new(core.runtime_state());
+    crate::features::services::files::indexing::set_directories(
+        &catalog.state.db,
+        &[root.to_string_lossy().into_owned()],
+    )
+    .unwrap();
+    catalog.configure_scan_directories(None).unwrap();
+    let gate = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Semaphore::new(0)));
+    catalog.read_gate = Some(gate.clone());
+    let worker = tokio::spawn({
+        let catalog = catalog.clone();
+        async move {
+            let event = plain_libs::file_events::Event::new(plain_libs::file_events::event::EventKind::Other);
+            catalog.apply_watch_event(event.add_path(root)).await
+        }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), gate.0.notified())
+        .await
+        .unwrap();
+    assert_eq!(catalog.path_identities(&image).await.unwrap().len(), 1);
+    std::fs::remove_file(&image).unwrap();
+    gate.1.add_permits(2);
+    worker.await.unwrap().unwrap();
+    assert!(catalog.path_identities(&image).await.unwrap().is_empty());
+    assert_eq!(catalog.path_identities(&sibling).await.unwrap().len(), 1);
+    core.stop_core().await;
+}

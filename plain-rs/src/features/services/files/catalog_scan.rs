@@ -854,7 +854,8 @@ impl NativeMediaCatalog {
                 session.discovered(total_files)?;
             }
             let mut metadata_batch = Vec::with_capacity(SCAN_BATCH_SIZE);
-            for (data_type, path) in media_queue {
+            let mut failed_reads = Vec::new();
+            for (id, data_type, path) in media_queue {
                 session.wait_running().await?;
                 match self
                     .read_file(
@@ -878,10 +879,7 @@ impl NativeMediaCatalog {
                             metadata_batch.clear();
                         }
                     }
-                    Err(error) => {
-                        volume_scans.failed(&path);
-                        errors.push(format!("{}: {error}", path.display()));
-                    }
+                    Err(error) => failed_reads.push((id, path, error)),
                 }
             }
             if !metadata_batch.is_empty() {
@@ -890,6 +888,22 @@ impl NativeMediaCatalog {
                         self.persist_scan_metadata(&metadata_batch, policy.scope.as_ref(), &scan_id)
                     })
                     .await?;
+            }
+            for (id, path, error) in failed_reads {
+                if tokio::fs::symlink_metadata(&path).await
+                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                    && let Some((_, volume, _, candidates)) = completed_roots.iter_mut()
+                        .filter(|(root, _, _, _)| path.starts_with(root))
+                        .max_by_key(|(root, _, _, _)| root.components().count())
+                {
+                    let relative = path.strip_prefix(&volume.path).map_err(|err| err.to_string())?;
+                    let relative = crate::infrastructure::db::files::relative_path(relative)
+                        .map_err(|err| err.to_string())?;
+                    candidates.push((id, relative));
+                } else {
+                    volume_scans.failed(&path);
+                    errors.push(format!("{}: {error}", path.display()));
+                }
             }
             for (root, volume, volume_id, candidates) in completed_roots {
                 if !tokio::fs::metadata(&root)
@@ -1021,7 +1035,7 @@ impl NativeMediaCatalog {
         paths: &[(String, crate::infrastructure::db::FileKind)],
         scan_id: &str,
         candidates: &mut std::collections::HashMap<String, String>,
-        media_queue: &mut Vec<(DataType, std::path::PathBuf)>,
+        media_queue: &mut Vec<(String, DataType, std::path::PathBuf)>,
     ) -> Result<(), String> {
         let records = self.state.db.record_scan_paths(paths, scan_id).map_err(|error| error.to_string())?;
         let mut changed_types = Vec::new();
@@ -1031,7 +1045,7 @@ impl NativeMediaCatalog {
             if changed {
                 changed_types.push(data_type.kind());
                 if data_type != DataType::File {
-                    media_queue.push((data_type, path.into()));
+                    media_queue.push((id, data_type, path.into()));
                 }
             }
         }
