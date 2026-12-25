@@ -38,14 +38,82 @@ fn fixture() -> (
 }
 use plain_rs::infrastructure::transport::http_response::Context as ResponseContext;
 
-fn open_file_request(params: &Value) -> (plain_rs::infrastructure::protocols::ble::HttpRequest, ResponseContext) {
-    assert_eq!(params.as_object().unwrap().len(), 2);
-    assert_eq!(params["clientId"], "peer");
-    let wire = plain_libs::utils::base64::base64_decode(params["request"].as_str().unwrap());
-    let request = plain_rs::infrastructure::protocols::ble::HttpRequest::decode(&wire).unwrap();
-    assert!(request.header_value("c-id").is_some());
-    assert!(request.body.is_empty());
-    (request, ResponseContext::new(&wire))
+struct BleFileFixture {
+    client_id: String,
+    public_key: String,
+    pending_confirmation: bool,
+    confirmed: bool,
+}
+
+impl BleFileFixture {
+    const CONNECTION_ID: &str = "file-fixture";
+
+    fn new(state: &ServerState) -> Self {
+        let keypair = plain_rs::features::prefs::security::ensure_signing_keypair(&state.prefs).unwrap();
+        Self {
+            client_id: state.native_client_id().unwrap(),
+            public_key: plain_libs::utils::base64::base64_encode(
+                &plain_libs::crypto::ed25519_public_from_keypair(&keypair).unwrap(),
+            ),
+            pending_confirmation: false,
+            confirmed: false,
+        }
+    }
+
+    fn exchange(
+        &mut self,
+        params: &Value,
+        file: impl FnOnce(plain_rs::infrastructure::protocols::ble::HttpRequest, ResponseContext) -> Value,
+    ) -> Value {
+        assert_eq!(params["clientId"], "peer");
+        if params.get("confirmConnection").is_some() {
+            assert_eq!(params, &json!({"clientId":"peer","request":"","confirmConnection":Self::CONNECTION_ID}));
+            assert!(self.pending_confirmation);
+            self.pending_confirmation = false;
+            self.confirmed = true;
+            return json!({"response":""});
+        }
+
+        let wire = plain_libs::utils::base64::base64_decode(params["request"].as_str().unwrap());
+        let request = plain_rs::infrastructure::protocols::ble::HttpRequest::decode(&wire).unwrap();
+        assert_eq!(request.header_value("c-id"), Some(self.client_id.as_bytes()));
+        if request.method == "POST" {
+            assert_eq!(params.as_object().unwrap().len(), 2);
+            assert_eq!(request.target, "/peer_graphql");
+            assert!(request.header_value("c-cid").is_none());
+            assert!(!self.pending_confirmation);
+            let plain = plain_rs::infrastructure::transport::http_request::decrypt_raw(
+                &[7; 32], "POST", "/peer_graphql", &request.body,
+            ).unwrap();
+            let signed: plain_rs::infrastructure::transport::graphql_request::SignedEnvelope =
+                plain_libs::serde_json::from_slice(&plain).unwrap();
+            assert_eq!(signed.query, "{ __typename }");
+            assert!(signed.variables.is_empty());
+            assert!(plain_rs::infrastructure::transport::graphql_request::RequestId::parse(&signed.request_id).is_some());
+            assert!(plain_libs::crypto::ed25519_verify(
+                &self.public_key, &signed.signing_bytes(None, "peer"), &signed.signature,
+            ));
+            let body = ResponseContext::new(&request.body)
+                .encrypt(&[7; 32], br#"{"data":{"__typename":"Query"}}"#)
+                .unwrap();
+            let reply = plain_rs::infrastructure::protocols::ble::HttpResponse {
+                status: 200, headers: vec![], body: &body,
+            }.encode().unwrap();
+            self.pending_confirmation = true;
+            self.confirmed = false;
+            return json!({
+                "response":plain_libs::utils::base64::base64_encode(&reply),
+                "connectionId":Self::CONNECTION_ID,
+            });
+        }
+        assert!(self.confirmed && !self.pending_confirmation);
+        assert_eq!(params.as_object().unwrap().len(), 3);
+        assert_eq!(params["connectionId"], Self::CONNECTION_ID);
+        assert!(request.body.is_empty());
+        let mut reply = file(request, ResponseContext::new(&wire));
+        reply["connectionId"] = Self::CONNECTION_ID.into();
+        reply
+    }
 }
 
 fn file_reply(binding: ResponseContext, offset: usize, total: usize, bytes: &[u8], token: &[u8; 32]) -> Value {
@@ -103,12 +171,12 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
     let host = state.host.clone();
     let data = payload.clone();
 
+    let mut ble = BleFileFixture::new(&state);
     let responder = tokio::spawn(async move {
         while let Some(request) = requests.recv().await {
             let result = match request["method"].as_str().unwrap() {
                 "peerTransportCapabilities" => json!(["BLE"]),
-                "bleHttpExchange" => {
-                    let (file_request, key) = open_file_request(&request["params"]);
+                "bleHttpExchange" => ble.exchange(&request["params"], |file_request, key| {
                     let (file_id, offset, length) = file_exchange_fields(&file_request);
                     assert_eq!(length, 8192);
                     let offset = offset as usize;
@@ -128,7 +196,7 @@ async fn root_ble_chunks_commit_exact_bytes_and_reject_short_and_overlong_reads(
                     let total = if id == "exact" { data.len() } else { bytes.len() };
                     let start = if id == "wrong-range" { 1 } else { offset };
                     file_reply(key, start, total, bytes, if id == "wrong-key" { &[9; 32] } else { &[7; 32] })
-                }
+                }),
                 "peerTransportSocketCloseAll" => json!(true),
                 _ => panic!("{request}"),
             };
@@ -291,18 +359,18 @@ async fn explicit_download_retry_roots_probe_open_transport_and_commit_exact_byt
         let exchanges = Arc::new(AtomicUsize::new(0));
         let count = exchanges.clone();
         let response_bytes = payload.clone();
+        let mut ble = BleFileFixture::new(&state);
         let responder = tokio::spawn(async move {
             while let Some(request) = requests.recv().await {
                 let result = match request["method"].as_str().unwrap() {
                     "peerTransportCapabilities" => json!(["BLE"]),
-                    "bleHttpExchange" => {
-                        let (file_request, key) = open_file_request(&request["params"]);
+                    "bleHttpExchange" => ble.exchange(&request["params"], |file_request, key| {
                         let (file_id, offset, _) = file_exchange_fields(&file_request);
                         assert_eq!(file_id, "retry");
                         assert_eq!(offset, 0);
                         count.fetch_add(1, Ordering::SeqCst);
                         file_reply(key, 0, response_bytes.len(), &response_bytes, &[7; 32])
-                    }
+                    }),
                     "peerTransportSocketCloseAll" => json!(true),
                     _ => panic!("{request}"),
                 };
@@ -381,13 +449,13 @@ async fn grouped_files_and_images_retry_only_failed_attachments_and_preserve_com
         let (generation, mut requests) = crate::test_support::HostRequests::connect(&state.host);
         let host = state.host.clone();
 
+        let mut ble = BleFileFixture::new(&state);
         let responder = tokio::spawn(async move {
             let mut fail_second = true;
             while let Some(request) = requests.recv().await {
                 let result = match request["method"].as_str().unwrap() {
                     "peerTransportCapabilities" => json!(["BLE"]),
-                    "bleHttpExchange" => {
-                        let (file_request, key) = open_file_request(&request["params"]);
+                    "bleHttpExchange" => ble.exchange(&request["params"], |file_request, key| {
                         let (file_id, offset, _) = file_exchange_fields(&file_request);
                         assert_eq!(offset, 0);
                         observed.lock().unwrap().push(file_id.clone());
@@ -401,7 +469,7 @@ async fn grouped_files_and_images_retry_only_failed_attachments_and_preserve_com
                             _ => panic!("Unexpected attachment {file_id}"),
                         };
                         file_reply(key, 0, 3, bytes, &[7; 32])
-                    }
+                    }),
                     "peerTransportSocketCloseAll" => json!(true),
                     _ => panic!("{request}"),
                 };
