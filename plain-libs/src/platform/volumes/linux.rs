@@ -1,10 +1,38 @@
 use super::*;
+
+mod flatpak;
 use std::os::unix::fs::MetadataExt;
 
-use super::mounts::{Mount, parse};
+pub use super::mounts::Mount;
+use super::mounts::parse;
 
 pub fn mounts() -> Result<Vec<Mount>> {
     parse(&std::fs::read_to_string("/proc/self/mountinfo")?)
+}
+
+/// Only Flatpak uses namespace-specific storage choices. Native Linux retains
+/// its normal block device discovery.
+pub fn is_flatpak() -> bool {
+    flatpak::Storage::detect().is_some()
+}
+
+pub fn flatpak_mounts() -> Result<Option<Vec<Mount>>> {
+    let Some(storage) = flatpak::Storage::detect() else {
+        return Ok(None);
+    };
+    Ok(Some(storage.select(
+        &mounts()?,
+        Path::is_dir,
+        |path, mounts| {
+            std::fs::read_dir(path).is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    !mounts
+                        .iter()
+                        .any(|mount| mount.path.starts_with(entry.path()))
+                })
+            })
+        },
+    )))
 }
 
 fn device_number(metadata: &std::fs::Metadata) -> String {
@@ -62,17 +90,59 @@ pub(super) fn containing_from_mounts(
     uuid_directory: &Path,
     boot_id: &Path,
 ) -> Result<Volume> {
-    let mount = containing_mount(path, mounts)?;
+    let storage = flatpak::Storage::detect();
+    containing_in_namespace(
+        path,
+        &mounts,
+        uuid_directory,
+        boot_id,
+        storage,
+        flatpak::filesystem_id,
+    )
+}
+
+fn containing_in_namespace(
+    path: &Path,
+    mounts: &[Mount],
+    uuid_directory: &Path,
+    boot_id: &Path,
+    storage: Option<&flatpak::Storage>,
+    fsid: impl FnOnce(&Path) -> Result<Option<[u32; 2]>>,
+) -> Result<Volume> {
+    let mount = containing_mount_ref(path, mounts)?.clone();
     #[cfg(target_os = "android")]
     if android_shared_mount(&mount) {
         return android_storage_volume(mount, path);
     }
+    if let Some(projected) = storage.and_then(|storage| storage.project(&mount, path)) {
+        return volume_in_namespace(projected, uuid_directory, boot_id, true, fsid);
+    }
     volume(mount, uuid_directory, boot_id)
 }
 
-fn containing_mount(path: &Path, mounts: Vec<Mount>) -> Result<Mount> {
+#[cfg(any(test, feature = "test-seams"))]
+pub(super) fn containing_flatpak_fixture(
+    path: &Path,
+    mounts: Vec<Mount>,
+    uuid_directory: &Path,
+    boot_id: &Path,
+    home: &Path,
+    fsid: [u32; 2],
+) -> Result<Volume> {
+    let storage = flatpak::Storage::new(home.to_owned());
+    containing_in_namespace(
+        path,
+        &mounts,
+        uuid_directory,
+        boot_id,
+        Some(&storage),
+        |_| Ok(Some(fsid)),
+    )
+}
+
+fn containing_mount_ref<'a>(path: &Path, mounts: &'a [Mount]) -> Result<&'a Mount> {
     mounts
-        .into_iter()
+        .iter()
         .filter(|mount| path.starts_with(&mount.path))
         .max_by_key(|mount| mount.path.components().count())
         .context("No containing filesystem mount")
@@ -85,7 +155,8 @@ fn android_shared_mount(mount: &Mount) -> bool {
 
 #[cfg(target_os = "android")]
 pub fn has_synthesized_permissions(path: &Path) -> Result<bool> {
-    let mount = containing_mount(path, mounts()?)?;
+    let all = mounts()?;
+    let mount = containing_mount_ref(path, &all)?.clone();
     if !android_shared_mount(&mount) {
         return Ok(false);
     }
@@ -131,16 +202,40 @@ fn android_storage_volume(mount: Mount, path: &Path) -> Result<Volume> {
 }
 
 fn volume(mount: Mount, uuid_directory: &Path, boot_id: &Path) -> Result<Volume> {
+    volume_in_namespace(mount, uuid_directory, boot_id, false, |_| Ok(None))
+}
+
+fn volume_in_namespace(
+    mount: Mount,
+    uuid_directory: &Path,
+    boot_id: &Path,
+    flatpak: bool,
+    fsid: impl FnOnce(&Path) -> Result<Option<[u32; 2]>>,
+) -> Result<Volume> {
     let identity = if matches!(mount.fs_type.as_str(), "cifs" | "smb3") {
         share_identity(&mount.source)?
-    } else if let Some(uuid) = filesystem_uuid(&mount, uuid_directory)? {
-        format!("UUID:{}", uuid.to_uppercase())
-    } else if mount.source.starts_with("/dev/") {
-        // Detached block mounts can outlive their device nodes and UUID links.
-        return Err(Unavailable.into());
     } else {
-        let boot = std::fs::read_to_string(boot_id)?;
-        format!("SESSION:{}:{}", boot.trim(), mount.id)
+        let block = mount.source.starts_with("/dev/");
+        let hidden = flatpak && flatpak::registry_hidden(uuid_directory);
+        let uuid = if hidden {
+            // The actual UUID registry is inaccessible in this sandbox.
+            None
+        } else {
+            filesystem_uuid(&mount, uuid_directory)?
+        };
+        if let Some(uuid) = uuid {
+            format!("UUID:{}", uuid.to_uppercase())
+        } else if block {
+            // Detached native block mounts can outlive their device nodes and UUID links.
+            // Never derive their identities from a device name, number, or mount point.
+            if !hidden {
+                return Err(Unavailable.into());
+            }
+            flatpak::intrinsic_fsid(&mount, fsid)?.ok_or(Unavailable)?
+        } else {
+            let boot = std::fs::read_to_string(boot_id)?;
+            format!("SESSION:{}:{}", boot.trim(), mount.id)
+        }
     };
     let identity = if mount.root == "/" {
         identity

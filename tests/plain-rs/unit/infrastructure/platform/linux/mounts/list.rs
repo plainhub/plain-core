@@ -234,3 +234,47 @@ fn browsable_mounts_keep_filesystem_capacity_once_and_do_not_enumerate_partition
     assert_eq!(audit[1].path.as_deref(), Some("/dev/sdfixture1"));
     assert_eq!(audit[1].mount_point.as_deref(), Some("/"));
 }
+
+#[test]
+fn flatpak_bind_roots_are_individual_storage_choices_without_counting_capacity_twice() {
+    let mount = |id: &str, path: &str, root: &str, device: &str, fstype: &str| {
+        plain_libs::platform::volumes::linux::Mount {
+            id: id.into(),
+            device: device.into(),
+            root: root.into(),
+            path: path.into(),
+            fs_type: fstype.into(),
+            source: "/dev/sda1".into(),
+        }
+    };
+    let volumes = flatpak_mounted_volumes(
+        vec![
+            mount("1", "/home/fixture", "/home/fixture", "8:1", "ext4"),
+            mount("2", "/mnt", "/mnt", "8:1", "ext4"),
+            mount("3", "/mnt/Temporary", "/", "0:33", "tmpfs"),
+            mount("4", "/media/external", "/", "8:2", "ext4"),
+        ],
+        |path| {
+            Some(if path == "/mnt/Temporary" {
+                (20, 4)
+            } else {
+                (100, 30)
+            })
+        },
+    );
+    assert_eq!(
+        volumes
+            .iter()
+            .map(|v| v.mount_point.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["/home/fixture", "/mnt", "/mnt/Temporary", "/media/external"]
+    );
+    assert_eq!(volumes[0].total_bytes, 100);
+    assert_eq!(volumes[0].used_bytes, Some(30));
+    assert_eq!(volumes[1].total_bytes, 0);
+    assert_eq!(volumes[1].used_bytes, None);
+    assert_eq!(volumes[2].used_bytes, Some(4));
+    assert_eq!(volumes[3].total_bytes, 100);
+    assert_ne!(volumes[0].id, volumes[1].id);
+    assert_eq!(volumes.iter().map(|v| v.total_bytes).sum::<i64>(), 220);
+}

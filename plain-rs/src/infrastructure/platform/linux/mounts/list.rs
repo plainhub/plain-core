@@ -34,7 +34,55 @@ pub(crate) enum MountUsage {
 }
 
 pub(crate) fn list_mounts(usage: MountUsage) -> Vec<Mount> {
+    #[cfg(target_os = "linux")]
+    match plain_libs::platform::volumes::linux::flatpak_mounts() {
+        Ok(Some(mounts)) => return flatpak_mounted_volumes(mounts, statfs_usage),
+        Ok(None) => {}
+        Err(error) => {
+            log::warn!("Reading Flatpak storage mounts: {error}");
+            return Vec::new();
+        }
+    }
     mounts_for(usage, list_mounted_volumes(), list_disk_partitions)
+}
+
+/// A Flatpak exposes multiple bind roots from the same filesystem. The roots
+/// are independently indexable, but available storage is not additive.
+#[cfg(any(target_os = "linux", test))]
+fn flatpak_mounted_volumes(
+    mounts: Vec<plain_libs::platform::volumes::linux::Mount>,
+    capacity: impl Fn(&str) -> Option<(i64, i64)>,
+) -> Vec<Mount> {
+    let mut capacity_devices = std::collections::HashSet::new();
+    mounts
+        .into_iter()
+        .filter_map(|mount| {
+            if SKIP_FS_TYPES.contains(&mount.fs_type.as_str())
+                && !matches!(mount.fs_type.as_str(), "tmpfs" | "overlay")
+            {
+                return None;
+            }
+            let target = mount.path.to_str()?.to_owned();
+            let (total, used) = capacity(&target)?;
+            let count_capacity = capacity_devices.insert(mount.device);
+            let remote = mount.source.contains(':')
+                || mount.fs_type.starts_with("nfs")
+                || mount.fs_type.contains("cifs")
+                || mount.fs_type.contains("smb")
+                || mount.fs_type.contains("sshfs");
+            Some(Mount {
+                id: format!("flatpak:{target}"),
+                name: mount.path.file_name()?.to_str()?.to_owned(),
+                mount_point: Some(target),
+                fs_type: Some(mount.fs_type),
+                total_bytes: if count_capacity { total } else { 0 },
+                used_bytes: count_capacity.then_some(used),
+                remote,
+                drive_type: Some("INTERNAL_STORAGE".into()),
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 fn mounts_for(

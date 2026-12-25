@@ -58,7 +58,7 @@ impl Defaults {
             || self
                 .excluded_directories
                 .iter()
-                .any(|root| under(path, root))
+                .any(|root| under(path, root) && !(root == "/run" && super::platform::flatpak_media_directory(path)))
             || parent.split('/').any(excluded)
             || (excluded(name) && is_dir())
     }

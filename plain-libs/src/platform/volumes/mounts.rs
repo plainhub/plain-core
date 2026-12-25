@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct Mount {
     pub id: String,
     pub device: String,

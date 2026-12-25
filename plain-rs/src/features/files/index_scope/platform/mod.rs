@@ -48,9 +48,21 @@ pub fn excluded_profile_directory(path: &str) -> bool {
     PROFILE_DIRS.iter().any(|rule| rule.excludes(path))
 }
 
+/// Flatpak explicitly exposes /run/media, not the rest of the runtime tree.
+pub(super) fn flatpak_media_directory(path: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if plain_libs::platform::volumes::linux::is_flatpak() {
+        return under_root(path, "/run/media");
+    }
+    let _ = path;
+    false
+}
+
 #[cfg(not(target_os = "windows"))]
 pub fn media_system_directory(path: &str) -> bool {
-    MEDIA_DIRS.iter().any(|root| under_root(path, root))
+    MEDIA_DIRS.iter().any(|root| {
+        under_root(path, root) && !(*root == "/run" && flatpak_media_directory(path))
+    })
 }
 
 pub fn media_package_component(component: &str) -> bool {
