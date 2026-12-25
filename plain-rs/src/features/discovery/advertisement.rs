@@ -34,6 +34,7 @@ pub fn reply(id: &str, name: &str, port: u16, remote_access: bool, facts: Facts)
         ips: facts.ips,
         aware_supported: facts.aware_supported,
         aware_running: facts.aware_running,
+        ble_stream_version: Some(crate::infrastructure::protocols::ble::STREAM_VERSION),
     })
 }
 pub fn mdns(reply: &DiscoverReply, hostname: &str) -> Result<MdnsServiceInfo> {

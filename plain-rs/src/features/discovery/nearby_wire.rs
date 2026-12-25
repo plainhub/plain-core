@@ -24,6 +24,8 @@ pub struct DiscoverReply {
     pub aware_supported: bool,
     #[serde(default)]
     pub aware_running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ble_stream_version: Option<u8>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(

@@ -1,5 +1,7 @@
+mod duplex;
 mod http;
 pub mod print;
+pub use duplex::{DuplexDirection, DuplexFrame, DuplexState, MARKER as DUPLEX_MARKER, STREAM_VERSION, StreamFrame};
 pub use http::{HttpRequest, HttpResponse};
 use plain_libs::anyhow::{Result, bail, ensure};
 use std::time::{Duration, Instant};
@@ -236,7 +238,7 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<(Channel, Vec<u8>)>> {
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<StreamFrame>> {
         let result = self.push_inner(bytes);
         if result.is_err() {
             self.pending.clear();
@@ -244,20 +246,25 @@ impl Decoder {
         result
     }
 
-    fn push_inner(&mut self, bytes: &[u8]) -> Result<Vec<(Channel, Vec<u8>)>> {
+    fn push_inner(&mut self, bytes: &[u8]) -> Result<Vec<StreamFrame>> {
         self.pending.extend_from_slice(bytes);
         let mut messages = Vec::new();
         loop {
             if self.pending.is_empty() {
                 break;
             }
-            let channel = Channel::try_from(self.pending[0])?;
+            let header_kind = self.pending[0];
+            let is_duplex = header_kind == duplex::MARKER;
+            let limit = if is_duplex { MAX_MESSAGE + duplex::HEADER_LENGTH } else {
+                Channel::try_from(header_kind)?;
+                MAX_MESSAGE
+            };
             let Some((length, width)) = read_uleb128(&self.pending[1..])? else {
                 break;
             };
             let length = length as usize;
             ensure!(
-                (1..=MAX_MESSAGE).contains(&length),
+                (1..=limit).contains(&length),
                 "Invalid BLE message size"
             );
             let header = 1 + width;
@@ -265,7 +272,13 @@ impl Decoder {
             if self.pending.len() < end {
                 break;
             }
-            messages.push((channel, self.pending[header..end].to_vec()));
+            let data = &self.pending[header..end];
+            let frame = if is_duplex {
+                StreamFrame::Duplex(DuplexFrame::decode(data)?)
+            } else {
+                StreamFrame::Legacy(Channel::try_from(header_kind)?, data.to_vec())
+            };
+            messages.push(frame);
             self.pending.drain(..end);
         }
         Ok(messages)

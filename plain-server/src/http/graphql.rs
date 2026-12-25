@@ -247,13 +247,16 @@ pub(crate) async fn peer(
         .get("c-cid")
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    let (status, body) = crate::graphql::schemas::peer::execute(&state, id, cid, &body).await;
-    (
+    let (status, body, verified) = crate::graphql::schemas::peer::execute_with_identity(&state, id, cid, &body).await;
+    let mut response = (
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         [("content-type", "application/octet-stream")],
         body,
-    )
-        .into_response()
+    ).into_response();
+    if let Some(peer_id) = verified {
+        response.extensions_mut().insert(crate::http::ble::VerifiedPeer(peer_id));
+    }
+    response
 }
 
 async fn execute_guest(state: &ServerState, id: &str, body: &[u8]) -> (u16, Vec<u8>) {

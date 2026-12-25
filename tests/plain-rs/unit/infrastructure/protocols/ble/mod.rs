@@ -270,18 +270,28 @@ fn stream_rejoins_split_messages_and_rejects_a_bad_channel() {
     assert!(decoder.push(&bytes[..4]).unwrap().is_empty());
     assert_eq!(
         decoder.push(&bytes[4..]).unwrap(),
-        vec![(Channel::Nearby, nearby), (Channel::Http, http)]
+        vec![StreamFrame::Legacy(Channel::Nearby, nearby), StreamFrame::Legacy(Channel::Http, http)]
     );
     let wide = vec![0xab; 200];
     let frame = encode(Channel::Http, &wide).unwrap();
     assert_eq!(&frame[..3], &[Channel::Http as u8, 0xc8, 0x01]);
     let mut decoder = Decoder::default();
     assert!(decoder.push(&frame[..2]).unwrap().is_empty());
-    assert_eq!(decoder.push(&frame[2..]).unwrap(), vec![(Channel::Http, wide)]);
+    assert_eq!(decoder.push(&frame[2..]).unwrap(), vec![StreamFrame::Legacy(Channel::Http, wide)]);
     assert!(decoder.push(&[0, 0, 0, 0, 1, 1]).is_err());
     assert!(decoder.push(&[Channel::Http as u8, 0]).is_err());
     assert!(encode(Channel::Nearby, &[]).is_err());
     assert!(encode(Channel::Http, &vec![0; MAX_MESSAGE + 1]).is_err());
     assert!(Channel::parse("nearby").is_ok());
     assert!(Channel::parse("gatt").is_err());
+}
+
+#[test]
+fn negotiated_duplex_frame_is_decoded() {
+    // Duplex marker, length, request direction, exchange ID, payload.
+    let wire = [0x82, 6, 0, 1, 0, 0, 0, 42];
+    let mut decoder = Decoder::default();
+    assert_eq!(decoder.push(&wire).unwrap(), vec![StreamFrame::Duplex(DuplexFrame {
+        direction: DuplexDirection::Request, id: 1, payload: vec![42],
+    })]);
 }

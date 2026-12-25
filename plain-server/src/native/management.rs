@@ -4,6 +4,7 @@ use plain_libs::serde_json::json;
 use plain_rs::infrastructure::events::WsEvent;
 use serde::{Deserialize, Serialize};
 
+pub use crate::http::ble::BleIncomingResult;
 pub use plain_rs::features::services::http_status::HttpServerState;
 pub use plain_rs::features::services::settings::update_download::AppUpdateDownload;
 pub use plain_rs::features::services::settings::updates::AppUpdateStatus;
@@ -102,7 +103,7 @@ impl NativeManagement {
         remote_host: String,
         channel: String,
         bytes: Vec<u8>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<BleIncomingResult, String> {
         self.state.native_client_id()?;
         let mut stop = self.state.stop.clone();
         tokio::select! {

@@ -195,28 +195,36 @@ fn decode_response(
     ensure!(value.is_object(), "Invalid peer response");
     Ok(value)
 }
-pub async fn ble(
-    state: &CoreRuntime,
-    peer: &crate::infrastructure::db::DPeer,
-    request: crate::infrastructure::protocols::ble::HttpRequest,
-) -> Result<Vec<u8>, Failure> {
-    state
-        .ble_transport
-        .exchange(
-            state,
-            &peer.id,
-            request
-                .encode()
-                .map_err(|e| Failure::Fatal(e.to_string()))?,
-        )
-        .await
-        .map_err(|e| Failure::Fatal(e.to_string()))
-}
 pub async fn ble_send(
     state: &CoreRuntime,
     dispatch: &crate::infrastructure::transport::contract::PeerDispatch<'_>,
     body: &str,
 ) -> Result<Value, Failure> {
+    ble_send_verified(state, dispatch, body, false).await.map(|(value, _)| value)
+}
+
+/// A file read does not itself prove the sender's identity. Use the existing
+/// signed peer query to authenticate the reusable BLE session before file chunks.
+pub(super) async fn ble_authenticate_link(
+    state: &CoreRuntime,
+    dispatch: &crate::infrastructure::transport::contract::PeerDispatch<'_>,
+) -> Result<Option<super::ble_transport::Connection>, Failure> {
+    let body = crate::infrastructure::transport::contract::peer_request(
+        "{ __typename }", plain_libs::serde_json::json!({}),
+    ).map_err(Failure::Fatal)?;
+    let (reply, connection) = ble_send_verified(state, dispatch, &body, true).await?;
+    if reply["data"]["__typename"].as_str().is_none() {
+        return Err(Failure::Fatal("BLE peer authentication failed".into()));
+    }
+    Ok(connection)
+}
+
+async fn ble_send_verified(
+    state: &CoreRuntime,
+    dispatch: &crate::infrastructure::transport::contract::PeerDispatch<'_>,
+    body: &str,
+    require_confirmation: bool,
+) -> Result<(Value, Option<super::ble_transport::Connection>), Failure> {
     let (encrypted, response_key) = dispatch.seal(body).map_err(Failure::Fatal)?;
     let context = crate::infrastructure::transport::http_response::Context::new(&encrypted);
     let mut request = crate::infrastructure::protocols::ble::HttpRequest::new(
@@ -228,11 +236,27 @@ pub async fn ble_send(
     if !dispatch.channel_id.is_empty() {
         request = request.header("c-cid", dispatch.channel_id);
     }
-    let response = ble(state, dispatch.peer, request).await?;
-    let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&response)
+    let exchange = state.ble_transport.exchange_with_connection(
+        state, &dispatch.peer.id, request.encode().map_err(|e| Failure::Fatal(e.to_string()))?,
+    ).await.map_err(|e| Failure::Fatal(e.to_string()))?;
+    let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&exchange.response)
         .map_err(|e| Failure::Fatal(e.to_string()))?;
-    decode_response(reply.status, &response_key, &context, reply.body)
-        .map_err(|e| Failure::Fatal(e.to_string()))
+    let result = decode_response(reply.status, &response_key, &context, reply.body)
+        .map_err(|e| Failure::Fatal(e.to_string()))?;
+    if dispatch.channel_id.is_empty() && dispatch.peer.is_paired() && reply.status == 200 {
+        crate::features::services::peers::peer_address::current_identity(
+            &state.db, &dispatch.peer.id, dispatch.peer,
+        ).map_err(|error| Failure::Fatal(error.to_string()))?;
+        if let Err(error) = exchange.confirm(state, &dispatch.peer.id).await {
+            if require_confirmation {
+                return Err(Failure::Fatal(error.to_string()));
+            }
+            // The message was already authenticated and delivered. A lost
+            // connection only prevents reusing this socket, not delivery.
+            log::debug!("BLE session confirmation failed: {error}");
+        }
+    }
+    Ok((result, exchange.connection()))
 }
 
 struct RequestBody(Option<bytes::Bytes>);

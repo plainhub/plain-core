@@ -42,3 +42,14 @@ fn discover_identity_matches_the_full_advertised_uuid_before_becoming_a_peer() {
     let invalid = body.replace(id, "legacy");
     assert!(discover_reply(&invalid, "legacy").is_err());
 }
+
+
+#[test]
+fn legacy_discovery_reply_without_stream_version_still_decodes() {
+    let id = "706c6169-2d74-8e53-9a16-f08b62c591d3";
+    let legacy = json!({"id":id,"name":"Fixture","port":1234,"deviceType":"PHONE","version":"4.0.0","signaturePublicKey":"test-public-key","remoteAccess":true,"platform":"test"});
+    assert_eq!(discover_reply(&legacy.to_string(), id).unwrap().ble_stream_version, None);
+    let mut current = legacy;
+    current["bleStreamVersion"] = json!(2);
+    assert_eq!(discover_reply(&current.to_string(), id).unwrap().ble_stream_version, Some(2));
+}

@@ -133,6 +133,18 @@ pub async fn run(
             }
             TransportType::Ble => {
                 const CHUNK_BYTES: u64 = 8192;
+                let connection = if peer.is_paired() {
+                    let key = peer.chat_key().map_err(|e| plain_libs::anyhow::anyhow!(e))?;
+                    let signing_key = crate::features::prefs::security::signing_keypair(&state.prefs)?;
+                    let dispatch = crate::infrastructure::transport::contract::PeerDispatch {
+                        peer: &peer, client_id: &actor, channel_id: "", key: &key, signing_key: &signing_key,
+                    };
+                    super::peer_sdk::ble_authenticate_link(state, &dispatch).await.map_err(|error| {
+                        match error {
+                            super::peer_lan::Failure::Fatal(message) | super::peer_lan::Failure::Unavailable(message) => plain_libs::anyhow::anyhow!(message),
+                        }
+                    })?
+                } else { None };
                 let path = super::peer_address::download_target(file_id);
                 loop {
                     crate::features::services::peers::peer_address::current_identity(
@@ -145,7 +157,7 @@ pub async fn run(
                     ).header("range", format!("bytes={offset}-{end}"));
                     let (wire, key) = super::peer_http::prepare(state, &peer, &actor, &task.channel_id, request)?;
                     let binding = crate::infrastructure::transport::http_response::Context::new(&wire);
-                    let response = state.ble_transport.exchange(state, &peer.id, wire).await?;
+                    let response = state.ble_transport.exchange_bound(state, &peer.id, wire, connection.as_ref()).await?;
                     let plaintext = binding.decrypt_with_aad(&key, &response)
                         .ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid encrypted HTTP reply"))?;
                     let reply = crate::infrastructure::protocols::ble::HttpResponse::decode(&plaintext)?;

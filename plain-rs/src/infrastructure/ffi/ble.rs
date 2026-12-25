@@ -12,7 +12,8 @@ enum Receiver {
     Fragments(Assembler),
     Stream {
         decoder: ble_wire::Decoder,
-        ready: VecDeque<(ble_wire::Channel, Vec<u8>)>,
+        ready: VecDeque<ble_wire::StreamFrame>,
+        duplex: ble_wire::DuplexState,
     },
 }
 
@@ -37,6 +38,7 @@ pub extern "C" fn plain_ble_new(stream: bool) -> u64 {
         Receiver::Stream {
             decoder: ble_wire::Decoder::default(),
             ready: VecDeque::new(),
+            duplex: ble_wire::DuplexState::default(),
         }
     } else {
         Receiver::Fragments(Assembler::default())
@@ -124,21 +126,78 @@ fn fragment(action: i32, handle: u64, data: &[u8]) -> Result<Option<Vec<u8>>, St
         }
         5 => {
             let mut handles = HANDLES.lock().unwrap();
-            let Some(Receiver::Stream { decoder, ready }) = handles.get_mut(&handle) else {
+            let Some(Receiver::Stream { decoder, ready, duplex }) = handles.get_mut(&handle) else {
                 return Err("BLE stream decoder released".into());
             };
             if !data.is_empty() {
                 if !ready.is_empty() {
                     return Err("Drain BLE stream messages before supplying more bytes".into());
                 }
-                ready.extend(decoder.push(data).map_err(|error| error.to_string())?);
+                for frame in decoder.push(data).map_err(|error| error.to_string())? {
+                    if let ble_wire::StreamFrame::Duplex(frame) = &frame {
+                        if !duplex.accept(frame) {
+                            continue;
+                        }
+                    }
+                    ready.push_back(frame);
+                }
             }
-            Ok(ready.pop_front().map(|(channel, payload)| {
-                let mut value = Vec::with_capacity(1 + payload.len());
-                value.push(channel as u8);
-                value.extend_from_slice(&payload);
-                value
+            Ok(ready.pop_front().map(|frame| match frame {
+                ble_wire::StreamFrame::Legacy(channel, payload) => {
+                    let mut value = Vec::with_capacity(1 + payload.len());
+                    value.push(channel as u8);
+                    value.extend_from_slice(&payload);
+                    value
+                }
+                ble_wire::StreamFrame::Duplex(frame) => {
+                    let mut value = Vec::with_capacity(6 + frame.payload.len());
+                    value.push(ble_wire::DUPLEX_MARKER);
+                    value.push(frame.direction as u8);
+                    value.extend_from_slice(&frame.id.to_le_bytes());
+                    value.extend_from_slice(&frame.payload);
+                    value
+                }
             }))
+        }
+        6..=13 => {
+            let mut handles = HANDLES.lock().unwrap();
+            let Some(Receiver::Stream { duplex, .. }) = handles.get_mut(&handle) else {
+                return Err("BLE stream decoder released".into());
+            };
+            match action {
+                6 => {
+                    let (id, wire) = duplex.request(data).map_err(|error| error.to_string())?;
+                    let mut value = id.to_le_bytes().to_vec();
+                    value.extend(wire);
+                    Ok(Some(value))
+                }
+                7 | 8 => {
+                    let id = data.get(..4).ok_or("Missing BLE duplex exchange ID")?;
+                    let id = u32::from_le_bytes(id.try_into().unwrap());
+                    if action == 7 {
+                        duplex.reply(id, &data[4..]).map(Some).map_err(|error| error.to_string())
+                    } else {
+                        if data.len() != 4 {
+                            return Err("Invalid BLE cancel exchange payload".into());
+                        }
+                        duplex.cancel(id);
+                        Ok(None)
+                    }
+                }
+                9 | 10 => {
+                    let id = std::str::from_utf8(data).map_err(|error| error.to_string())?;
+                    if action == 9 {
+                        duplex.expect_peer(id).map_err(|error| error.to_string())?;
+                    } else {
+                        duplex.bind_peer(id).map_err(|error| error.to_string())?;
+                    }
+                    Ok(Some(vec![1]))
+                }
+                11 => Ok(duplex.verified_peer().map(|id| id.as_bytes().to_vec())),
+                12 => Ok(Some(vec![u8::from(duplex.can_request(data))])),
+                13 => Ok(Some(vec![u8::from(duplex.is_idle())])),
+                _ => unreachable!(),
+            }
         }
         _ => Err("Invalid BLE codec action".into()),
     }

@@ -150,7 +150,7 @@ async fn incoming_exchange(
     crate::native::management::NativeManagement::new(server.runtime_state())
         .ble_incoming(address.to_owned(), characteristic.to_owned(), bytes)
         .await
-        .ok()
+        .ok().map(|incoming| incoming.response)
 }
 
 #[tokio::test]
@@ -177,6 +177,7 @@ async fn nearby_discovery_uses_the_existing_raw_channel_and_shared_identity() {
     assert_eq!(value["name"], "BLE fixture");
     assert_eq!(value["deviceType"], "COMPUTER");
     assert_eq!(value["port"], 0);
+    assert_eq!(value["bleStreamVersion"], ble::STREAM_VERSION);
     assert!(!state.host.connected());
     server.shutdown().await;
 }
@@ -548,5 +549,37 @@ async fn ble_forwards_init_and_main_graphql_with_normal_remote_authentication() 
     let request = HttpRequest::new("POST", "/init", vec![]).header("c-id", &session.client_id);
     let bytes = dispatch(state, &request.encode().unwrap()).await.unwrap();
     assert_eq!(HttpResponse::decode(&bytes).unwrap().status, 403);
+    server.shutdown().await;
+}
+
+
+#[tokio::test]
+async fn only_signed_direct_peer_request_returns_authenticated_stream_identity() {
+    use plain_rs::features::chat::enums::{DeviceType, PeerStatus};
+    use plain_rs::infrastructure::db::{DPeer, chat_store::{SaveMode, peers}};
+    use plain_rs::infrastructure::transport::{contract, http_request};
+    let (_dir, server) = fixture();
+    let state = server.runtime_state();
+    let (keypair, public_key) = plain_libs::crypto::ed25519_generate();
+    let key = [19u8; 32];
+    let mut peer = DPeer::new("paired", "Fixture", "", None, DeviceType::Phone);
+    peer.status = PeerStatus::Paired;
+    peer.key = plain_libs::utils::base64::base64_encode(&key);
+    peer.public_key = plain_libs::utils::base64::base64_encode(&public_key);
+    peers::save(&state.db, &[peer], SaveMode::Insert).unwrap();
+    let signed = contract::signed_request(
+        &keypair, "{ __typename }", plain_libs::serde_json::json!({}), &state.native_client_id().unwrap(),
+    ).unwrap();
+    let encrypted = http_request::encrypt_raw(&key, "POST", "/peer_graphql", signed.as_bytes()).unwrap();
+    let request = HttpRequest::new("POST", "/peer_graphql", encrypted).header("c-id", "paired").encode().unwrap();
+    let management = crate::native::management::NativeManagement::new(state.clone());
+    let first = management.ble_incoming("opaque".into(), "http".into(), request.clone()).await.unwrap();
+    assert_eq!(first.authenticated_peer_id.as_deref(), Some("paired"));
+    assert_eq!(HttpResponse::decode(&first.response).unwrap().status, 200);
+    let replay = management.ble_incoming("opaque".into(), "http".into(), request).await.unwrap();
+    assert_eq!(replay.authenticated_peer_id, None);
+    let unsigned = HttpRequest::new("POST", "/peer_graphql", vec![1, 2]).header("c-id", "paired").encode().unwrap();
+    let rejected = management.ble_incoming("opaque".into(), "http".into(), unsigned).await.unwrap();
+    assert_eq!(rejected.authenticated_peer_id, None);
     server.shutdown().await;
 }

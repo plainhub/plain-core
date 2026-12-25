@@ -325,3 +325,42 @@ async fn queued_ble_chat_does_not_sign_or_send_until_its_slot_opens() {
     state.host.disconnect(generation);
     server.shutdown().await;
 }
+
+
+#[tokio::test]
+async fn duplex_association_is_confirmed_only_after_authenticated_response() {
+    for valid in [true, false] {
+        let (_dir, server, state) = state();
+        let mut paired = peer();
+        paired.status = crate::features::chat::enums::PeerStatus::Paired;
+        peers::save(&state.db, &[paired.clone()], crate::infrastructure::db::chat_store::SaveMode::Update).unwrap();
+        let host = state.host.clone();
+        let (generation, mut requests) = crate::test_support::HostRequests::connect(&host);
+        let sender = state.clone();
+        let task = tokio::spawn(async move { send(&sender, &paired, "", &[7;32], &test_request()).await });
+        let caps = requests.recv().await.unwrap();
+        host.reply(generation, json!({"id":caps["id"],"result":["BLE"]})).unwrap();
+        let exchange = requests.recv().await.unwrap();
+        let request = state.ble_transport.request_for_test(&exchange["params"]);
+        let bytes = if valid {
+            crate::infrastructure::transport::http_response::Context::new(&request.body)
+                .encrypt(&[7;32], br#"{"data":{"__typename":"Query"}}"#).unwrap()
+        } else { vec![3;64] };
+        let response = crate::features::services::peers::ble_transport::test_response(200, &bytes).unwrap();
+        host.reply(generation, json!({"id":exchange["id"],"result":{
+            "response":plain_libs::utils::base64::base64_encode(&response), "connectionId":"live-fixture",
+        }})).unwrap();
+        if valid {
+            let confirm = requests.recv().await.unwrap();
+            assert_eq!(confirm["method"],"bleHttpExchange");
+            assert_eq!(confirm["params"],json!({"clientId":"fixture","request":"","confirmConnection":"live-fixture"}));
+            host.reply(generation, json!({"id":confirm["id"],"result":{"response":""}})).unwrap();
+            assert!(task.await.unwrap().is_ok());
+        } else {
+            assert!(task.await.unwrap().is_err());
+            assert!(requests.try_recv().is_err());
+        }
+        host.disconnect(generation);
+        server.shutdown().await;
+    }
+}

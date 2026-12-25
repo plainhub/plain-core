@@ -3,6 +3,31 @@ use plain_libs::anyhow::Result;
 use std::time::Duration;
 #[derive(Default)]
 pub struct Runtime;
+
+#[derive(Clone)]
+pub(super) struct Connection {
+    id: String,
+    generation: u64,
+}
+
+pub(super) struct Exchange {
+    pub response: Vec<u8>,
+    connection: Option<Connection>,
+}
+
+impl Exchange {
+    pub fn connection(&self) -> Option<Connection> { self.connection.clone() }
+
+    pub async fn confirm(&self, state: &CoreRuntime, peer_id: &str) -> Result<()> {
+        let Some(connection) = &self.connection else { return Ok(()) };
+        state.host.call_current(connection.generation, "bleHttpExchange", plain_libs::serde_json::json!({
+            "clientId": peer_id,
+            "request": "",
+            "confirmConnection": connection.id,
+        })).await.map_err(plain_libs::anyhow::Error::msg)?;
+        Ok(())
+    }
+}
 impl Runtime {
     /// Runs one outgoing BLE exchange against a peer.
     ///
@@ -15,14 +40,49 @@ impl Runtime {
         client_id: &str,
         bytes: Vec<u8>,
     ) -> Result<Vec<u8>> {
+        Ok(self.exchange_with_connection(state, client_id, bytes).await?.response)
+    }
+
+    pub(super) async fn exchange_with_connection(
+        &self,
+        state: &CoreRuntime,
+        client_id: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Exchange> {
+        self.exchange_to(state, client_id, bytes, None).await
+    }
+
+    pub(super) async fn exchange_bound(
+        &self,
+        state: &CoreRuntime,
+        client_id: &str,
+        bytes: Vec<u8>,
+        connection: Option<&Connection>,
+    ) -> Result<Vec<u8>> {
+        Ok(self.exchange_to(state, client_id, bytes, connection).await?.response)
+    }
+
+    async fn exchange_to(
+        &self,
+        state: &CoreRuntime,
+        client_id: &str,
+        bytes: Vec<u8>,
+        connection: Option<&Connection>,
+    ) -> Result<Exchange> {
         let generation = state
             .host
             .generation()
             .ok_or_else(|| plain_libs::anyhow::anyhow!("BLE host unavailable"))?;
-        let request = plain_libs::serde_json::json!({
+        if let Some(connection) = connection {
+            plain_libs::anyhow::ensure!(connection.generation == generation, "BLE session replaced");
+        }
+        let mut request = plain_libs::serde_json::json!({
             "request": plain_libs::utils::base64::base64_encode(&bytes),
             "clientId": client_id,
         });
+        if let Some(connection) = connection {
+            request["connectionId"] = connection.id.clone().into();
+        }
         let mut stop = state.stop.clone();
         let wait = state.host.call_wait("bleHttpExchange", request);
         tokio::pin!(wait);
@@ -37,7 +97,21 @@ impl Runtime {
             .get("response")
             .and_then(plain_libs::serde_json::Value::as_str)
             .ok_or_else(|| plain_libs::anyhow::anyhow!("BLE exchange returned no response"))?;
-        Ok(plain_libs::utils::base64::base64_decode_checked(encoded)?)
+        let connection_id = match reply.get("connectionId") {
+            None | Some(plain_libs::serde_json::Value::Null) => None,
+            Some(value) => {
+                let id = value.as_str().ok_or_else(|| plain_libs::anyhow::anyhow!("Invalid BLE connection ID"))?;
+                plain_libs::anyhow::ensure!(!id.is_empty() && id.len() <= 128, "Invalid BLE connection ID");
+                Some(id.to_owned())
+            }
+        };
+        if let Some(bound) = connection {
+            plain_libs::anyhow::ensure!(connection_id.as_deref() == Some(bound.id.as_str()), "BLE session replaced");
+        }
+        Ok(Exchange {
+            response: plain_libs::utils::base64::base64_decode_checked(encoded)?,
+            connection: connection_id.map(|id| Connection { id, generation }),
+        })
     }
 }
 

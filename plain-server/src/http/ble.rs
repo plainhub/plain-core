@@ -8,23 +8,40 @@ use plain_rs::infrastructure::protocols::ble::{self, HttpRequest, HttpResponse};
 
 mod nearby;
 
+#[derive(Clone)]
+pub(crate) struct VerifiedPeer(pub String);
+
+pub struct BleIncomingResult {
+    pub response: Vec<u8>,
+    pub authenticated_peer_id: Option<String>,
+}
+
+
 pub(crate) async fn dispatch_incoming(
     state: ServerState,
     remote_host: String,
     channel: String,
     bytes: &[u8],
-) -> Result<Vec<u8>> {
+ ) -> Result<BleIncomingResult> {
     ensure!(
         !remote_host.is_empty() && remote_host.len() + channel.len() <= 4096,
         "Invalid BLE connection facts"
     );
     match ble::Channel::parse(&channel)? {
-        ble::Channel::Nearby => nearby::dispatch(&state, remote_host, bytes).await,
-        ble::Channel::Http => dispatch(state, bytes).await,
+        ble::Channel::Nearby => Ok(BleIncomingResult {
+            response: nearby::dispatch(&state, remote_host, bytes).await?,
+            authenticated_peer_id: None,
+        }),
+        ble::Channel::Http => dispatch_verified(state, bytes).await,
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>> {
+    Ok(dispatch_verified(state, data).await?.response)
+}
+
+async fn dispatch_verified(state: ServerState, data: &[u8]) -> Result<BleIncomingResult> {
     use plain_libs::tower::ServiceExt;
 
     let incoming = HttpRequest::decode(data)?;
@@ -42,12 +59,10 @@ pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>>
         _ => false,
     };
     if !allowed {
-        return HttpResponse {
-            status: 404,
-            headers: Vec::new(),
-            body: &[],
-        }
-        .encode();
+        return Ok(BleIncomingResult {
+            response: HttpResponse { status: 404, headers: Vec::new(), body: &[] }.encode()?,
+            authenticated_peer_id: None,
+        });
     }
 
     for (key, value) in &incoming.headers {
@@ -76,7 +91,8 @@ pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>>
     let response = crate::http::router::build_router(state, stop)
         .oneshot(request)
         .await?;
-    let (parts, body) = response.into_parts();
+    let (mut parts, body) = response.into_parts();
+    let authenticated_peer_id = parts.extensions.remove::<VerifiedPeer>().map(|peer| peer.0);
     let headers = parts
         .headers
         .iter()
@@ -102,15 +118,16 @@ pub(crate) async fn dispatch(state: ServerState, data: &[u8]) -> Result<Vec<u8>>
         body: &body,
     }
     .encode()?;
-    match reply_key {
+    let response = match reply_key {
         Some(key) => {
             let sealed = plain_rs::infrastructure::transport::http_response::Context::new(data)
                 .encrypt_with_aad(&key, &reply).ok_or_else(|| plain_libs::anyhow::anyhow!("Cannot encrypt HTTP reply"))?;
             ensure!(sealed.len() <= ble::MAX_MESSAGE, "BLE HTTP reply exceeds limit");
-            Ok(sealed)
+            sealed
         }
-        None => Ok(reply),
-    }
+        None => reply,
+    };
+    Ok(BleIncomingResult { response, authenticated_peer_id })
 }
 
 #[cfg(test)]

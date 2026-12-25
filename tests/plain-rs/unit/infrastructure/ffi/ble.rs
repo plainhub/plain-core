@@ -82,3 +82,39 @@ fn native_gatt_keeps_the_existing_header_and_round_trips_at_mtu_20() {
     assert!(fragment(4, out, &[]).is_err());
     assert!(fragment(3, incoming, &[]).is_err());
 }
+
+#[test]
+fn native_duplex_stream_routes_simultaneous_exchanges_and_drops_late_replies() {
+    let a = plain_ble_new(true);
+    let b = plain_ble_new(true);
+    let request = |id: &str| {
+        ble_wire::HttpRequest::new("POST", "/peer_graphql", vec![1, 2, 3])
+            .header("c-id", id)
+            .encode()
+            .unwrap()
+    };
+    fragment(9, a, b"b").unwrap();
+    fragment(9, b, b"a").unwrap();
+    let ra = fragment(6, a, &request("a")).unwrap().unwrap();
+    let rb = fragment(6, b, &request("b")).unwrap().unwrap();
+    let ab = fragment(5, b, &ra[4..]).unwrap().unwrap();
+    let ba = fragment(5, a, &rb[4..]).unwrap().unwrap();
+    assert_eq!(&ab[..6], &[ble_wire::DUPLEX_MARKER, 0, 1, 0, 0, 0]);
+    assert_eq!(&ba[..6], &[ble_wire::DUPLEX_MARKER, 0, 1, 0, 0, 0]);
+    assert_eq!(fragment(5, a, &rb[4..]).unwrap(), None);
+    fragment(10, a, b"b").unwrap();
+    fragment(10, b, b"a").unwrap();
+    assert_eq!(fragment(11, a, &[]).unwrap().unwrap(), b"b");
+    let response = |handle, input: &[u8], payload: &[u8]| {
+        fragment(7, handle, &[&input[2..6], payload].concat()).unwrap().unwrap()
+    };
+    let to_a = response(b, &ab, b"response A");
+    let to_b = response(a, &ba, b"response B");
+    assert_eq!(fragment(5, a, &to_a).unwrap().unwrap()[6..], *b"response A");
+    fragment(8, b, &rb[..4]).unwrap();
+    assert_eq!(fragment(5, b, &to_b).unwrap(), None);
+    assert_eq!(fragment(13, a, &[]).unwrap().unwrap(), vec![1]);
+    assert_eq!(fragment(13, b, &[]).unwrap().unwrap(), vec![1]);
+    plain_ble_free(a);
+    plain_ble_free(b);
+}
