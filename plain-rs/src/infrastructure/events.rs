@@ -2,6 +2,7 @@ pub const ACTION_FINISHED: &str = "ACTION_FINISHED";
 pub const HTTP_SERVER_CHANGED: &str = "HTTP_SERVER_CHANGED";
 pub const MEDIA_UPDATED: &str = "MEDIA_UPDATED";
 pub const MEDIA_SCAN_PROGRESS: &str = "MEDIA_SCAN_PROGRESS";
+pub const SHARES_CHANGED: &str = "SHARES_CHANGED";
 pub const VOLUME_CHANGED: &str = "VOLUME_CHANGED";
 pub const WS_PAIRING_COMPLETED: &str = "PAIRING_COMPLETED";
 
@@ -81,6 +82,7 @@ impl WsEvent {
             self.event_type,
             HTTP_SERVER_CHANGED
                 | VOLUME_CHANGED
+                | SHARES_CHANGED
                 | "PEER_CONNECTIONS_UPDATED"
                 | "IMAGE_INDEX_UPDATED"
                 | "IMAGE_MODELS_UPDATED"

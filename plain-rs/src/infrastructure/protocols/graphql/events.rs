@@ -65,6 +65,15 @@ pub const EVENTS: &[EventSpec] = &[
         capability: None,
     },
     EventSpec {
+        field: "sharesChanged",
+        event: crate::infrastructure::events::SHARES_CHANGED,
+        aliases: &[],
+        invalidation: true,
+        selection: "{ id name expiresAt }",
+        access: &[AccessFeature::Files],
+        capability: None,
+    },
+    EventSpec {
         field: "fileTasksChanged",
         event: "FILE_TASKS_CHANGED",
         aliases: &[],

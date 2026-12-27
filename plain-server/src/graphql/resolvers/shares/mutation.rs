@@ -1,4 +1,6 @@
-use super::{Share, record, state};
+use super::{Share, state};
+use crate::server::ServerState;
+use plain_rs::infrastructure::events::{SHARES_CHANGED, WsEvent};
 use plain_graphql::{Context, ID, InputObject, Object};
 use plain_rs::features::files::shares;
 use plain_rs::features::files::shares::{Service, SharePath};
@@ -61,7 +63,12 @@ impl ShareHostMutation {
         save(ctx, Some(id), input).await
     }
     fn delete_share(&self, ctx: &Context<'_>, id: ID) -> plain_graphql::Result<bool> {
-        Ok(state(ctx)?.db.share_delete(&id)? > 0)
+        let state = state(ctx)?;
+        let deleted = state.db.share_delete(&id)? > 0;
+        if deleted {
+            notify_shares_changed(state);
+        }
+        Ok(deleted)
     }
 }
 
@@ -88,5 +95,10 @@ async fn save(
         None => service.create(input),
     })
     .await??;
-    record(state, row).await
+    notify_shares_changed(state);
+    Ok(Share(row))
+}
+
+fn notify_shares_changed(state: &ServerState) {
+    let _ = state.events.send(WsEvent::broadcast(SHARES_CHANGED, String::new()));
 }

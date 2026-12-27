@@ -114,6 +114,34 @@ async fn share_crud_preserves_aliases_and_rejects_invalid_replacements_atomicall
     std::fs::write(&file, b"original").unwrap();
     let server = ContentServer::open(&directory.path().join("core")).unwrap();
     let executor = server.graphql_executor();
+    let host = server.runtime_state().host.clone();
+    let (generation, mut incoming) = host.connect();
+    let provider = tokio::spawn(async move {
+        while let Some(request) = incoming.recv().await {
+            assert_eq!(request["method"], "systemAccessFacts");
+            host.reply(generation, json!({"id":request["id"],"result":{"granted":{"FILES":true}}})).unwrap();
+        }
+    });
+    let native = server.native_graphql().unwrap();
+    let handle = native.open_subscriptions(Default::default()).unwrap();
+    let session = native.subscription_session(handle).unwrap();
+    let subscribe = |id: &str| session.send(&json!({"type":"subscribe","id":id,"payload":{
+        "query":"subscription { sharesChanged { id name expiresAt } }"
+    }}).to_string()).unwrap();
+    let next = || async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let message: Value = plain_libs::serde_json::from_str(&session.read().await.unwrap()).unwrap();
+                assert_eq!(message["type"], "next", "{message}");
+                if message["payload"]["extensions"]["subscriptionReady"] != true {
+                    assert!(message["payload"]["errors"].is_null(), "{message}");
+                    return message["payload"]["data"]["sharesChanged"].clone();
+                }
+            }
+        }).await.unwrap()
+    };
+    subscribe("shares");
+    assert_eq!(next().await, json!([]));
     let projection = "id name password expiresAt readOnly data { virtualPath realPath isDir } url";
     let input = json!({"name":"Original","password":"secret","expiresAt":"2099-01-01T00:00:00Z","readOnly":true,"data":[{"virtualPath":"/alias.txt","realPath":file,"isDir":false}]});
     let created = executor
@@ -129,6 +157,7 @@ async fn share_crud_preserves_aliases_and_rejects_invalid_replacements_atomicall
     let id = created["id"].as_str().unwrap();
     assert_eq!(created["data"][0]["virtualPath"], "/alias.txt");
     assert_eq!(created["password"], "secret");
+    assert_eq!(next().await, json!([{"id":id,"name":"Original","expiresAt":created["expiresAt"]}]));
     let old_url = created["url"].clone();
     for data in [
         json!([]),
@@ -167,6 +196,11 @@ async fn share_crud_preserves_aliases_and_rejects_invalid_replacements_atomicall
         .variables(plain_graphql::Variables::from_json(json!({"id":id,"input":replacement})))).await;
     assert!(updated.errors.is_empty(), "{:?}", updated.errors);
     let updated = updated.data.into_json().unwrap()["updateShare"].clone();
+    let snapshot = json!([{"id":id,"name":"Updated","expiresAt":null}]);
+    assert_eq!(next().await, snapshot);
+    session.send(r#"{"type":"complete","id":"shares"}"#).unwrap();
+    subscribe("reopened");
+    assert_eq!(next().await, snapshot);
     assert_eq!(updated["name"], "Updated");
     assert_eq!(updated["password"], "");
     assert_eq!(updated["readOnly"], false);
@@ -194,6 +228,9 @@ async fn share_crud_preserves_aliases_and_rejects_invalid_replacements_atomicall
         .await;
     assert!(result.errors.is_empty());
     assert!(result.data.into_json().unwrap()["share"].is_null());
+    assert_eq!(next().await, json!([]));
+    native.close_subscriptions(handle);
+    provider.abort();
     assert_eq!(std::fs::read(file).unwrap(), b"original");
     server.shutdown().await;
 }

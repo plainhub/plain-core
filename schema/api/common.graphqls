@@ -251,6 +251,7 @@ type Subscription {
 	uploadMergeResult: UploadMergeResult!
 	fileTasksChanged: [FileTask!]!
 	volumeChanged: [Volume!]!
+	sharesChanged: [Share!]!
 	fileSearchResults(root: String!, query: String!, offset: Int!, limit: Int!, sortBy: FileSortBy!): FileSearchResults!
 	smsChanged: SmsProviderChange
 	smsSendResult: SmsSendResult!

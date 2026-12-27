@@ -2,6 +2,7 @@ use super::events;
 use crate::graphql::executor::{RequestClient, RequestOrigin};
 use crate::graphql::resolvers::files::tasks::FileTaskResult;
 use crate::graphql::resolvers::files::types::{File, Volume};
+use crate::graphql::resolvers::shares;
 use crate::server::ServerState;
 use futures_util::{
     StreamExt,
@@ -55,6 +56,18 @@ impl FileSubscriptions {
 
     async fn volume_changed(&self, ctx: &Context<'_>) -> Result<BoxStream<'static, Result<Vec<Volume>>>> {
         events::stream(ctx, plain_rs::infrastructure::events::VOLUME_CHANGED).await
+    }
+
+    async fn shares_changed(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<BoxStream<'static, Result<Vec<shares::Share>>>> {
+        let state = ctx.data::<ServerState>()?.clone();
+        let updates = events::stream::<bool>(ctx, plain_rs::infrastructure::events::SHARES_CHANGED).await?;
+        Ok(stream::once(async { Ok(true) })
+            .chain(updates)
+            .map(move |event| event.and_then(|_| shares::snapshot(&state)))
+            .boxed())
     }
 
     async fn file_search_results(
