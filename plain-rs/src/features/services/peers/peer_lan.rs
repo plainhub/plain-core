@@ -4,14 +4,24 @@ use plain_libs::anyhow::{Result, ensure};
 use futures_util::StreamExt;
 use plain_libs::protocols::http_client;
 use plain_libs::serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+mod attachment;
+pub use attachment::get_attachment;
+
 pub struct Lan {
+    attachments: Mutex<HashMap<String, attachment::RouteSlot>>,
     pub client: http_client::Client,
     pub capacity: Arc<tokio::sync::Semaphore>,
 }
 impl Lan {
     pub fn new() -> Result<Self> {
         Ok(Self {
+            attachments: Mutex::default(),
             client: http_client::builder()
                 .danger_accept_invalid_certs(true)
                 .redirect(http_client::redirect::Policy::none())

@@ -19,7 +19,6 @@ use plain_rs::{
     },
     infrastructure::{db::SessionRow, transport::http_response},
 };
-use std::{collections::HashMap, sync::Mutex};
 use subtle::ConstantTimeEq;
 
 mod attachment;
@@ -29,11 +28,10 @@ mod upload;
 
 pub(super) use crate::managed_peers::resource::MANAGED_RESOURCE;
 use plain_rs::features::services::peers::managed_resources::{
-    GRAPHQL_LIMIT, PeerRoute, ROUTE_LIFETIME, decode_key, decode_pin,
+    GRAPHQL_LIMIT, PeerRoute, decode_key,
 };
 #[derive(Default)]
 pub(crate) struct ManagedProxy {
-    attachments: Mutex<HashMap<String, attachment::RouteSlot>>,
     native_client: std::sync::OnceLock<http_client::Client>,
 }
 
@@ -411,7 +409,10 @@ async fn resource(state: ServerState, target: &str, path: &str, request: Request
         .header("c-id", &route.client_id)
         .header(MANAGED_RESOURCE, "1")
         .bearer_auth(&route.peer.token);
-    relay(outgoing, request.headers(), true).await
+    let Ok(response) = forward_headers(outgoing, request.headers()).send().await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    relay(response, true)
 }
 
 fn resource_url(
@@ -435,11 +436,10 @@ fn resource_url(
     Ok(url)
 }
 
-async fn relay(
+fn forward_headers(
     mut request: http_client::RequestBuilder,
     headers: &HeaderMap,
-    managed: bool,
-) -> Response {
+) -> http_client::RequestBuilder {
     for name in [
         header::RANGE,
         header::IF_RANGE,
@@ -450,9 +450,10 @@ async fn relay(
             request = request.header(name, value.clone());
         }
     }
-    let Ok(response) = request.send().await else {
-        return StatusCode::BAD_GATEWAY.into_response();
-    };
+    request
+}
+
+fn relay(response: http_client::Response, managed: bool) -> Response {
     let status = response.status();
     if managed
         && (status.is_success() || status == StatusCode::NOT_MODIFIED)

@@ -1,9 +1,11 @@
+use super::{managed_resources::recovery::tls_rejection, peer_address, peer_http, peer_lan};
 use crate::features::services::peers::peer_transport::Pending;
 use crate::infrastructure::transport::router::Outcome;
 use crate::infrastructure::transport::router::TransportType;
 use crate::runtime::Runtime as CoreRuntime;
 use futures_util::StreamExt;
 use plain_libs::anyhow::{Result, ensure};
+use plain_libs::protocols::http_client;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
@@ -61,33 +63,40 @@ pub async fn run(
         )?;
         let unavailable = match pending.ticket.transport {
             TransportType::Lan => {
-                let url =
-                    crate::features::services::peers::peer_address::download_url(&peer, file_id)?;
-                let mut request = state.lan.client.get(url);
-                for (name, value) in super::peer_http::identity_headers(&actor, &task.channel_id) {
-                    request = request.header(name, value);
-                }
-                let response = tokio::time::timeout(
+                let response = peer_lan::get_attachment(
+                    state,
+                    &peer,
+                    &task.channel_id,
                     Duration::from_secs(10),
-                    request.send(),
+                    |client, base| {
+                        let mut request = client.get(base.join(&peer_address::download_target(file_id))?);
+                        for (name, value) in peer_http::identity_headers(&actor, &task.channel_id) {
+                            request = request.header(name, value);
+                        }
+                        Ok(request)
+                    },
                 )
                 .await;
                 match response {
-                    Ok(Ok(response)) if response.status().is_success() => {
+                    Ok(response) if response.status().is_success() => {
                         state
                             .transport
                             .finish(&pending.ticket, Outcome::Connected)?;
                         let mut chunks = response.bytes_stream();
-                        while let Some(chunk) =
-                            tokio::time::timeout(Duration::from_secs(30), chunks.next()).await?
-                        {
+                        while let Some(chunk) = chunks.next().await {
                             write(state, task, &mut file, &mut bytes, &chunk?).await?;
                         }
                         None
                     }
-                    Ok(Ok(response)) => Some(format!("Peer HTTP {}", response.status())),
-                    Ok(Err(error)) => Some(error.to_string()),
-                    Err(error) => Some(error.to_string()),
+                    Ok(response) => Some(format!("Peer HTTP {}", response.status())),
+                    Err(error)
+                        if !tls_rejection(&error)
+                            && (error.is::<http_client::Error>()
+                                || error.is::<tokio::time::error::Elapsed>()) =>
+                    {
+                        Some(error.to_string())
+                    }
+                    Err(error) => return Err(error),
                 }
             }
             TransportType::Aware => {

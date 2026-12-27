@@ -10,7 +10,7 @@ use plain_rs::{
     features::{
         chat::enums::{DeviceType, PeerStatus},
         prefs::{Prefs, pref_keys},
-        services::sessions,
+        services::{peers::managed_resources::decode_pin, sessions},
     },
     infrastructure::{
         db::chat_store::SaveMode, protocols::websocket as graphql, transport::http_request,

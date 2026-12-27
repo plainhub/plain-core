@@ -201,8 +201,9 @@ pub(in crate::features::services::peers) fn tls_rejection(
 ) -> bool {
     error.chain().any(|cause| {
         cause.is::<rustls::Error>()
-            || cause
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|io| io.kind() == std::io::ErrorKind::InvalidData)
+            || std::iter::successors(cause.downcast_ref::<std::io::Error>(), |io| {
+                io.get_ref()?.downcast_ref::<std::io::Error>()
+            })
+            .any(|io| io.kind() == std::io::ErrorKind::InvalidData)
     })
 }

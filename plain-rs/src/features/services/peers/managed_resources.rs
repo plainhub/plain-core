@@ -102,15 +102,7 @@ impl ManagedPeerRoutes {
         {
             route.client.clone()
         } else {
-            http_client::builder()
-                .no_proxy()
-                .https_only(true)
-                .pin_certificate(pin)
-                .redirect(http_client::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(5))
-                .read_timeout(Duration::from_secs(30))
-                .pool_max_idle_per_host(8)
-                .build()?
+            pinned_client(pin)?
         };
         let route = Arc::new(PeerRoute {
             peer,
@@ -168,6 +160,18 @@ pub fn decode_key(token: &str) -> Result<Vec<u8>> {
     let key = plain_libs::utils::base64::base64_decode_checked(token)?;
     ensure!(key.len() == 32, "Invalid session key");
     Ok(key)
+}
+
+pub(super) fn pinned_client(pin: [u8; 32]) -> Result<http_client::Client> {
+    Ok(http_client::builder()
+        .no_proxy()
+        .https_only(true)
+        .pin_certificate(pin)
+        .redirect(http_client::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(8)
+        .build()?)
 }
 
 pub fn decode_pin(hex: &str) -> Result<[u8; 32]> {

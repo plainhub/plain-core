@@ -555,3 +555,6 @@ fn file_exchange_fields(request: &plain_rs::infrastructure::protocols::ble::Http
 
 #[path = "chat_channel.rs"]
 mod channel;
+
+#[path = "chat_lan.rs"]
+mod lan;
