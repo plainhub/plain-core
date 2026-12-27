@@ -166,6 +166,53 @@ async fn reject_untrusted_proof_before_requesting_any_file() {
 }
 
 #[tokio::test]
+#[ignore = "Wait beyond the former 30-second attachment expiry"]
+async fn idle_attachment_binding_does_not_repeat_init() {
+    let (_dir, server, state) = fixture();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (key, public) = ed25519_generate();
+    let upstream = source(&listener, &key, 3);
+    bind(&state, &listener, &public);
+    assert_eq!(download(&server, &state, "before-idle", 3).await, None);
+    tokio::time::sleep(std::time::Duration::from_secs(31)).await;
+    assert_eq!(download(&server, &state, "after-idle", 3).await, None);
+    assert_eq!(download(&server, &state, "next", 3).await, None);
+    let calls = upstream.calls.lock().unwrap();
+    assert_eq!(calls.files.len(), 3);
+    assert_eq!(calls.init, 1);
+    assert_eq!(calls.files[1], calls.files[2]);
+}
+
+#[tokio::test]
+async fn removing_or_unpairing_a_peer_discards_the_attachment_binding() {
+    let (_dir, server, state) = fixture();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (key, public) = ed25519_generate();
+    let upstream = source(&listener, &key, 3);
+    bind(&state, &listener, &public);
+    let peer = peers::get(&state.db, "peer").unwrap().unwrap();
+    assert_eq!(download(&server, &state, "initial", 3).await, None);
+    for (action, expected) in [("unpairPeer", 2), ("deletePeer", 3)] {
+        let result = server
+            .native_graphql()
+            .unwrap()
+            .execute(plain_graphql::Request::new(format!(
+                r#"mutation {{ {action}(peerId:"peer") }}"#
+            )))
+            .await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert!(
+            peers::get(&state.db, "peer")
+                .unwrap()
+                .is_none_or(|p| !p.is_paired())
+        );
+        peers::save(&state.db, std::slice::from_ref(&peer), SaveMode::Upsert).unwrap();
+        assert_eq!(download(&server, &state, action, 3).await, None);
+        assert_eq!(upstream.calls.lock().unwrap().init, expected);
+    }
+}
+
+#[tokio::test]
 async fn reuse_pinned_connection_and_rebind_after_changes() {
     let (_dir, server, state) = fixture();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

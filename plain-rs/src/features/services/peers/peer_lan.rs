@@ -30,6 +30,10 @@ impl Lan {
             capacity: Arc::new(tokio::sync::Semaphore::new(4)),
         })
     }
+
+    pub fn forget(&self, peer: &str) {
+        self.attachments.lock().unwrap().remove(peer);
+    }
 }
 #[derive(Debug)]
 pub enum Failure {

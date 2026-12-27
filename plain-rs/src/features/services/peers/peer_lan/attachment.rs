@@ -2,7 +2,7 @@ use super::{CoreRuntime, limited};
 use crate::features::{access_error::AccessErrorCode, chat::enums::PeerStatus};
 use crate::{
     features::services::peers::{
-        managed_resources::{ROUTE_LIFETIME, decode_pin, pinned_client, recovery::tls_rejection},
+        managed_resources::{decode_pin, pinned_client, recovery::tls_rejection},
         peer_address,
     },
     infrastructure::{db::DPeer, signature::SignaturePurpose},
@@ -12,19 +12,14 @@ use plain_libs::{
     protocols::http_client::{Client, RequestBuilder, Response, Url},
     serde_json::json,
 };
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 pub(super) type RouteSlot = Arc<tokio::sync::Mutex<Option<Arc<Route>>>>;
 
 pub(super) struct Route {
     peer: DPeer,
     base: Url,
-    pin: [u8; 32],
     client: Client,
-    expires: Instant,
 }
 
 #[derive(serde::Deserialize)]
@@ -84,7 +79,7 @@ pub async fn get_attachment(
     if peer.public_key.is_empty()
         || !(peer.is_paired() || (peer.status == PeerStatus::Channel && !channel.is_empty()))
     {
-        state.lan.attachments.lock().unwrap().remove(&peer.id);
+        state.lan.forget(&peer.id);
         return Err(anyhow!("Attachment peer unavailable"));
     }
     let address = peer.base_url().ok_or_else(|| anyhow!("No peer address"))?;
@@ -107,22 +102,16 @@ pub async fn get_attachment(
                 && peer_address::same_identity(&route.peer, peer)
         });
         let (route, reused) = match previous {
-            Some(route) if route.expires > Instant::now() => (route, true),
-            previous => {
+            Some(route) => (route, true),
+            None => {
                 let pin = match verified_pin(state, peer, &base).await {
                     Err(error) if retry => return Err(anyhow!("Peer TLS renewal failed: {error}")),
                     result => result?,
                 };
-                let client = match previous {
-                    Some(route) if route.pin == pin => route.client.clone(),
-                    _ => pinned_client(pin)?,
-                };
                 let route = Arc::new(Route {
                     peer: peer.clone(),
                     base: base.clone(),
-                    pin,
-                    client,
-                    expires: Instant::now() + ROUTE_LIFETIME,
+                    client: pinned_client(pin)?,
                 });
                 (route, false)
             }

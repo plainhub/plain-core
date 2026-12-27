@@ -3,6 +3,7 @@ use crate::server::ServerState;
 fn changed(state: &ServerState, id: &str) {
     state.hardware_sharing.revoke(id);
     state.transport.forget(id);
+    state.lan.forget(id);
     state.prewarmer.forget(id);
     if let Err(error) = state.peer_status.outgoing.reconnect(state) {
         log::warn!("Peer status reconnect after mutation: {error}");
