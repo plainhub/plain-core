@@ -1,4 +1,8 @@
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+use rustls::{
+    client::verify_server_name,
+    pki_types::{CertificateDer, DnsName, PrivateKeyDer, ServerName, pem::PemObject},
+    server::ParsedCertificate,
+};
 use plain_libs::serde_json::{Value, json};
 use std::{path::Path, sync::Mutex};
 static LOCK: Mutex<()> = Mutex::new(());
@@ -83,22 +87,35 @@ fn tlv<'a>(data: &mut &'a [u8], tag: u8) -> Result<&'a [u8], String> {
     *data = rest;
     Ok(value)
 }
-pub fn certificate_sha256(cert: &[u8]) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
-    let der = CertificateDer::pem_slice_iter(cert)
-        .next()
-        .ok_or("Missing certificate")?
-        .map_err(|error| error.to_string())?;
-    Ok(plain_libs::utils::hex::bytes_to_hex(&Sha256::digest(
-        der.as_ref(),
-    )))
+
+pub struct ServerCertificate(CertificateDer<'static>);
+
+impl ServerCertificate {
+    pub fn from_pem(pem: &[u8]) -> Result<Self, String> {
+        CertificateDer::pem_slice_iter(pem)
+            .next()
+            .ok_or("Missing certificate")?
+            .map(Self)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn sha256(&self) -> String {
+        use sha2::{Digest, Sha256};
+        plain_libs::utils::hex::bytes_to_hex(&Sha256::digest(self.0.as_ref()))
+    }
+
+    pub fn matches_dns_name(&self, host: &str) -> bool {
+        let Ok(name) = DnsName::try_from(host) else {
+            return false;
+        };
+        ParsedCertificate::try_from(&self.0)
+            .and_then(|cert| verify_server_name(&cert, &ServerName::DnsName(name)))
+            .is_ok()
+    }
 }
 
 fn signature(cert: &[u8]) -> Result<Vec<u8>, String> {
-    let der = CertificateDer::pem_slice_iter(cert)
-        .next()
-        .ok_or("Missing certificate")?
-        .map_err(|e| e.to_string())?;
+    let ServerCertificate(der) = ServerCertificate::from_pem(cert)?;
     let mut input = der.as_ref();
     let mut sequence = tlv(&mut input, 0x30)?;
     if !input.is_empty() {

@@ -1,5 +1,8 @@
 use super::{HttpListeners, Listener, bind, https_binder, tls_config};
 use crate::server::{PublicServer, ServerState};
+use plain_libs::axum::Extension;
+use plain_rs::infrastructure::tls_identity::ServerCertificate;
+use std::sync::Arc;
 use tokio::sync::watch;
 
 impl ServerState {
@@ -18,9 +21,10 @@ impl ServerState {
         let (stop, receiver) = watch::channel(false);
         let router = crate::http::router::build_router(self.clone(), receiver.clone());
         let started = async {
-            let fingerprint = plain_rs::infrastructure::tls_identity::certificate_sha256(&cert)?;
+            let certificate = ServerCertificate::from_pem(&cert)?;
+            let fingerprint = certificate.sha256();
             let listeners = HttpListeners::start_with_https_mode(
-                router,
+                router.layer(Extension(Arc::new(certificate))),
                 http,
                 https,
                 tls_config(&cert, &key)?,

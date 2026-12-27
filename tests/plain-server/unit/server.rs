@@ -504,7 +504,9 @@ async fn app_certificate_fingerprint_describes_the_active_listener() {
     core.state.prefs.set("https_port", 0).unwrap();
     core.start_configured_public().await.unwrap();
     let (_, _, cert, _) = core.state.http_configuration().await.unwrap();
-    let expected = plain_rs::infrastructure::tls_identity::certificate_sha256(&cert).unwrap();
+    let expected = plain_rs::infrastructure::tls_identity::ServerCertificate::from_pem(&cert)
+        .unwrap()
+        .sha256();
     assert_eq!(read().await, expected);
     std::fs::write(directory.path().join("tls-identity.json"), "{}").unwrap();
     assert_eq!(read().await, expected);

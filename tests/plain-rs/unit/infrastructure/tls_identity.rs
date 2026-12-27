@@ -189,7 +189,7 @@ fn certificate_fingerprint_hashes_the_leaf_der() {
     let der = CertificateDer::from_pem_slice(&leaf).unwrap();
     let expected = plain_libs::utils::hex::bytes_to_hex(&Sha256::digest(der.as_ref()));
     assert_eq!(
-        certificate_sha256(&leaf).unwrap(),
+        ServerCertificate::from_pem(&leaf).unwrap().sha256(),
         expected
     );
     let chain = format!(
@@ -197,12 +197,12 @@ fn certificate_fingerprint_hashes_the_leaf_der() {
         String::from_utf8(leaf).unwrap().replace('\n', "\r\n"),
         std::str::from_utf8(&other).unwrap()
     );
-    assert_eq!(certificate_sha256(chain.as_bytes()).unwrap(), expected);
+    assert_eq!(ServerCertificate::from_pem(chain.as_bytes()).unwrap().sha256(), expected);
     assert_ne!(
-        certificate_sha256(&other).unwrap(),
+        ServerCertificate::from_pem(&other).unwrap().sha256(),
         expected
     );
-    assert!(certificate_sha256(b"invalid certificate").is_err());
+    assert!(ServerCertificate::from_pem(b"invalid certificate").is_err());
 }
 
 #[tokio::test]

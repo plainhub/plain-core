@@ -1,6 +1,8 @@
 use plain_libs::protocols::http_client;
 use crate::{http::{ConnectionScheme, access_failure}, server::ServerState};
 use plain_rs::features::access_error::AccessErrorCode;
+use plain_rs::infrastructure::tls_identity::ServerCertificate;
+use std::sync::Arc;
 use plain_libs::axum::{
     extract::{Request, State},
     http::{Method, StatusCode, header},
@@ -77,7 +79,7 @@ const USB_HOST: &str = "plainapp-usb";
 /// Host header used by the peer-aware transport (`peer_sdk::aware_request`).
 const AWARE_PEER_HOST: &str = "plain-aware-peer";
 
-fn host_allowed(state: &ServerState, authority: &str) -> bool {
+fn host_allowed(state: &ServerState, authority: &str, certificate: Option<&ServerCertificate>) -> bool {
     let Ok(parsed) = http_client::Url::parse(&format!("http://{authority}")) else {
         return false;
     };
@@ -127,7 +129,7 @@ fn host_allowed(state: &ServerState, authority: &str) -> bool {
             }
         };
     }
-    false
+    certificate.is_some_and(|cert| cert.matches_dns_name(&host))
 }
 
 pub(crate) async fn apply(
@@ -139,8 +141,13 @@ pub(crate) async fn apply(
         .extensions()
         .get::<ConnectionScheme>()
         .map_or("http", |scheme| scheme.0);
+    let certificate = if scheme == "https" {
+        request.extensions().get::<Arc<ServerCertificate>>().map(Arc::as_ref)
+    } else {
+        None
+    };
     if let Some(authority) = request_authority(&request)
-        && !host_allowed(&state, authority)
+        && !host_allowed(&state, authority, certificate)
     {
         return access_failure(StatusCode::MISDIRECTED_REQUEST, AccessErrorCode::OriginMismatch);
     }

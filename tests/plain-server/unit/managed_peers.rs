@@ -527,7 +527,9 @@ fn test_tls() -> (rustls::ServerConfig, [u8; 32]) {
             PrivateKeyDer::from_pem_slice(&key).unwrap(),
         )
         .unwrap();
-    let digest = plain_rs::infrastructure::tls_identity::certificate_sha256(&cert).unwrap();
+    let digest = plain_rs::infrastructure::tls_identity::ServerCertificate::from_pem(&cert)
+        .unwrap()
+        .sha256();
     (tls, decode_pin(&digest).unwrap())
 }
 

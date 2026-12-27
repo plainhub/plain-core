@@ -240,3 +240,65 @@ async fn proxy_hostname_does_not_grant_cross_origin_access() {
     assert_eq!(host_status(&core, Some("unknown.example")).await, StatusCode::MISDIRECTED_REQUEST);
     core.stop_core().await;
 }
+
+#[cfg(feature = "http_transport")]
+#[tokio::test]
+async fn https_hosts_follow_the_active_leaf_without_granting_cross_origin_access() {
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::server::ContentServer::open(directory.path()).unwrap();
+    let (mut cert, key) = plain_libs::tls::generate_pem(&[
+        "localhost".into(),
+        "phone.example.test".into(),
+        "*.devices.example.test".into(),
+        "192.0.2.10".into(),
+    ]).unwrap();
+    let (next, next_key) = plain_libs::tls::generate_pem(&[
+        "localhost".into(),
+        "new.example.test".into(),
+    ]).unwrap();
+    let client = http_client::builder()
+        .no_proxy()
+        .add_root_certificate(http_client::Certificate::from_pem(&cert).unwrap())
+        .add_root_certificate(http_client::Certificate::from_pem(&next).unwrap())
+        .build()
+        .unwrap();
+    cert.extend_from_slice(&next);
+    let (http, https) = core.start_public(0, 0, cert, key).await.unwrap();
+    let request = |scheme: &str, port: u16, host: &str| {
+        client.get(format!("{scheme}://localhost:{port}/health"))
+            .header(header::HOST, format!("{host}:{port}"))
+    };
+    for (host, expected) in [
+        ("PHONE.example.test", StatusCode::OK),
+        ("one.devices.example.test", StatusCode::OK),
+        ("devices.example.test", StatusCode::MISDIRECTED_REQUEST),
+        ("a.b.devices.example.test", StatusCode::MISDIRECTED_REQUEST),
+        ("new.example.test", StatusCode::MISDIRECTED_REQUEST),
+        ("192.0.2.10", StatusCode::MISDIRECTED_REQUEST),
+    ] {
+        let response = request("https", https, host).send().await.unwrap();
+        assert_eq!(response.status(), expected, "{host}");
+    }
+    let host = "phone.example.test";
+    let response = request("http", http, host).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+    for (origin, expected) in [
+        (host, StatusCode::OK),
+        ("one.devices.example.test", StatusCode::FORBIDDEN),
+    ] {
+        let response = request("https", https, host)
+            .header(header::ORIGIN, format!("https://{origin}:{https}"))
+            .send().await.unwrap();
+        assert_eq!(response.status(), expected, "{origin}");
+    }
+    core.stop_public().await;
+    let (_, https) = core.start_public(0, 0, next, next_key).await.unwrap();
+    for (host, expected) in [
+        (host, StatusCode::MISDIRECTED_REQUEST),
+        ("new.example.test", StatusCode::OK),
+    ] {
+        let response = request("https", https, host).send().await.unwrap();
+        assert_eq!(response.status(), expected, "{host}");
+    }
+    core.stop_core().await;
+}
