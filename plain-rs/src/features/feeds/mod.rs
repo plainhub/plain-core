@@ -28,7 +28,7 @@ pub fn require_url(url: &str) -> DomainResult<()> {
 pub fn save_error(error_value: plain_libs::rusqlite::Error) -> DomainError {
     if matches!(&error_value, plain_libs::rusqlite::Error::SqliteFailure(code, _) if code.extended_code == plain_libs::rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
     {
-        return error("feed_already_exists");
+        return FeedOperationErrorCode::FeedAlreadyExists.into();
     }
     error_value.into()
 }

@@ -66,7 +66,7 @@ async fn duplicate_and_invalid_urls_are_rejected_before_network_io() {
     )
     .unwrap();
     tokio::select! {
-        result = title(&db, &url) => assert!(result.unwrap_err().to_string().contains("feed_already_exists")),
+        result = title(&db, &url) => assert_eq!(result.unwrap_err().to_string(), FeedOperationErrorCode::FeedAlreadyExists.as_str()),
         _ = listener.accept() => panic!("Duplicate preview must not fetch"),
     }
     for url in ["", " ", "file:///fixture/feed", "ftp://example.org/feed"] {
@@ -195,7 +195,7 @@ async fn creation_uses_a_custom_name_and_concurrent_duplicates_stay_unique() {
         created.name.as_str(),
         "First custom" | "Second custom"
     ));
-    assert!(rejected.to_string().contains("feed_already_exists"));
+    assert_eq!(rejected.to_string(), FeedOperationErrorCode::FeedAlreadyExists.as_str());
     assert_eq!(db.feeds_list().unwrap().len(), 1);
     tokio::time::timeout(std::time::Duration::from_secs(5), server)
         .await

@@ -61,15 +61,12 @@ fn invalid_duplicate_empty_and_missing_updates_preserve_existing_rows() {
     )
     .unwrap();
     for (url, expected) in [
-        ("file:///fixture/feed", "INVALID_FEED_URL"),
-        ("https://example.org/neighbor", "feed_already_exists"),
+        ("file:///fixture/feed", FeedOperationErrorCode::InvalidFeedUrl),
+        ("https://example.org/neighbor", FeedOperationErrorCode::FeedAlreadyExists),
     ] {
-        assert!(
-            update_fields(&db, "one", Some("Must not persist"), Some(url), Some(true))
-                .unwrap_err()
-                .to_string()
-                .contains(expected)
-        );
+        let rejected = update_fields(&db, "one", Some("Must not persist"), Some(url), Some(true)).unwrap_err();
+        assert_eq!(std::error::Error::source(&rejected).unwrap().downcast_ref::<FeedOperationErrorCode>(), Some(&expected));
+        assert_eq!(rejected.to_string(), expected.as_str());
         let feed = get(&db, "one").unwrap().unwrap();
         assert_eq!(
             (&*feed.name, &*feed.url, feed.fetch_full_content),
