@@ -270,16 +270,16 @@ impl RegexInfo {
     pub(crate) fn memory_usage(&self) -> usize {
         self.props_union().memory_usage()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn is_anchored_start(&self, input: &Input<'_>) -> bool {
         input.get_anchored().is_anchored() || self.is_always_anchored_start()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn is_always_anchored_start(&self) -> bool {
         use crate::regex_engine::syntax::hir::Look;
         self.props_union().look_set_prefix().contains(Look::Start)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn is_always_anchored_end(&self) -> bool {
         use crate::regex_engine::syntax::hir::Look;
         self.props_union().look_set_suffix().contains(Look::End)
@@ -287,7 +287,7 @@ impl RegexInfo {
     fn captures_disabled(&self) -> bool {
         matches!(self.config().get_which_captures(), WhichCaptures::None)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_impossible(&self, input: &Input<'_>) -> bool {
         if input.start() > 0 && self.is_always_anchored_start() {
             return true;

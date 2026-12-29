@@ -85,7 +85,7 @@ impl IntoResponse for Cow<'static, str> {
         let mut res = Body::from(self).into_response();
         res.headers_mut().insert(
             header::CONTENT_TYPE,
-            HeaderValue::from_static(crate::mime::TEXT_PLAIN_UTF_8.as_ref()),
+            HeaderValue::from_static(crate::mime::TEXT_PLAIN_UTF_8),
         );
         res
     }
@@ -95,7 +95,7 @@ impl IntoResponse for Bytes {
         let mut res = Body::from(self).into_response();
         res.headers_mut().insert(
             header::CONTENT_TYPE,
-            HeaderValue::from_static(crate::mime::APPLICATION_OCTET_STREAM.as_ref()),
+            HeaderValue::from_static(crate::mime::APPLICATION_OCTET_STREAM),
         );
         res
     }
@@ -118,7 +118,7 @@ where
         }));
         res.headers_mut().insert(
             header::CONTENT_TYPE,
-            HeaderValue::from_static(crate::mime::APPLICATION_OCTET_STREAM.as_ref()),
+            HeaderValue::from_static(crate::mime::APPLICATION_OCTET_STREAM),
         );
         res
     }
@@ -193,7 +193,7 @@ impl IntoResponse for Cow<'static, [u8]> {
         let mut res = Body::from(self).into_response();
         res.headers_mut().insert(
             header::CONTENT_TYPE,
-            HeaderValue::from_static(crate::mime::APPLICATION_OCTET_STREAM.as_ref()),
+            HeaderValue::from_static(crate::mime::APPLICATION_OCTET_STREAM),
         );
         res
     }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::tokenizer::tokenizer::{
-    Decoder, Encoding, OffsetReferential, OffsetType, PostProcessor, PreTokenizedString,
+    Encoding, OffsetReferential, OffsetType, PostProcessor, PreTokenizedString,
     PreTokenizer,
 };
 use std::iter::FromIterator;
@@ -46,23 +46,6 @@ fn pre_tokenization_no_regex() {
     );
 }
 
-#[test]
-fn decoding() {
-    let bytelevel = ByteLevel::default().add_prefix_space(false);
-    assert_eq!(
-        bytelevel
-            .decode_chain(
-                vec![
-                    "Hello", "Ġmy", "Ġfriend", ",", "Ġhow", "Ġis", "Ġyour", "Ġday", "Ġgoing", "?"
-                ]
-                .into_iter()
-                .map(|s| s.into())
-                .collect::<Vec<String>>()
-            )
-            .unwrap(),
-        vec!["Hello my friend, how is your day going?"]
-    );
-}
 
 #[test]
 fn add_prefix_space() {
@@ -95,29 +78,6 @@ fn add_prefix_space() {
     }
 }
 
-#[test]
-fn decode_works_on_separated_tokens() {
-    let samples = vec![
-        "A Nuskhuri abbreviation of იესუ ქრისტე ( iesu kriste ) \" Jesus Christ \"",
-        "An equal number have descenders , like p or q in English \
-                 : გ , დ , ე , ვ , კ , ლ , ჟ , ტ , უ , ფ , ღ , ყ , ც",
-    ];
-
-    let bytelevel = ByteLevel::default().add_prefix_space(false);
-    for sample in samples {
-        let mut pretokenized = PreTokenizedString::from(sample);
-        bytelevel.pre_tokenize(&mut pretokenized).unwrap();
-        let separated_tokens = pretokenized
-            .get_splits(OffsetReferential::Original, OffsetType::Byte)
-            .iter()
-            .flat_map(|(s, _, _)| s.split("").map(|t| t.into()))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            sample,
-            bytelevel.decode_chain(separated_tokens).unwrap().join("")
-        );
-    }
-}
 
 #[test]
 fn handling_of_newlines() {
@@ -312,23 +272,6 @@ fn processor_trims_offsets() {
     );
 }
 
-#[test]
-fn decode_unknown_characters() {
-    let byte_level = ByteLevel::default();
-    assert_eq!(
-        byte_level
-            .decode_chain(vec![
-                "Hello".into(),
-                "Ġthere".into(),
-                "Ġdear".into(),
-                "Ġfriend!".into(),
-                "Ġ".into(),
-                "[PA D]".into()
-            ])
-            .unwrap(),
-        vec!["Hello there dear friend! [PA D]"]
-    );
-}
 
 #[test]
 fn deserialization() {

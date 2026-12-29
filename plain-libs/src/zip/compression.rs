@@ -9,7 +9,6 @@ use std::io;
 use std::io::{BufRead, Read};
 use std::panic::UnwindSafe;
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 #[non_exhaustive]
 pub enum CompressionMethod {
     Stored,
@@ -103,21 +102,8 @@ impl fmt::Display for CompressionMethod {
         write!(f, "{name}")
     }
 }
-pub const SUPPORTED_COMPRESSION_METHODS: &[CompressionMethod] = &[
-    CompressionMethod::Stored,
-    #[cfg(all())]
-    CompressionMethod::Deflated,
-    #[cfg(any())]
-    CompressionMethod::Deflate64,
-    #[cfg(any())]
-    CompressionMethod::Bzip2,
-    #[cfg(any())]
-    CompressionMethod::Zstd,
-    #[cfg(any())]
-    CompressionMethod::Xz,
-    #[cfg(any())]
-    CompressionMethod::Ppmd,
-];
+pub const SUPPORTED_COMPRESSION_METHODS: &[CompressionMethod] =
+    &[CompressionMethod::Stored, CompressionMethod::Deflated];
 pub(crate) enum LazyDecompressor<R: BufRead> {
     Uninitialized {
         inner: R,
@@ -145,7 +131,7 @@ pub(crate) struct InstantiationParameters {
     pub(crate) compression_method: CompressionMethod,
 }
 fn instantiate<R: BufRead>(
-    #[cfg_attr(not(any(any(), any())), allow(unused_mut))] mut reader: R,
+    reader: R,
     parameters: InstantiationParameters,
 ) -> Result<Decompressor<R>, (ZipError, Option<R>)> {
     match parameters.compression_method {

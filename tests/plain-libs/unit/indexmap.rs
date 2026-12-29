@@ -275,3 +275,16 @@ fn sparse_range_mutations_keep_all_keys_addressable() {
         assert_eq!(map.get(&key), Some(&value));
     }
 }
+
+#[test]
+fn ordered_set_keeps_first_insertion_order_and_borrowed_lookups() {
+    let mut set = IndexSet::new();
+    assert!(set.is_empty());
+    assert!(set.insert(String::from("second")));
+    assert!(set.insert(String::from("first")));
+    assert!(!set.insert(String::from("second")));
+    assert!(!set.is_empty());
+    assert!(set.contains("first"));
+    assert!(!set.contains("other"));
+    assert!(set.iter().map(String::as_str).eq(["second", "first"]));
+}

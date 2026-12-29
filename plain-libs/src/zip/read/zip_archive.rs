@@ -1,6 +1,7 @@
+use crate::indexmap::IndexMap;
 use crate::zip::compression::CompressionMethod;
 use crate::zip::format::MagicPositionCache;
-use crate::zip::format::blocks::{FixedSizeBlock, Zip32CentralDirectoryEnd, ZipCentralEntryBlock};
+use crate::zip::format::blocks::{Zip32CentralDirectoryEnd, ZipCentralEntryBlock};
 use crate::zip::format::find_central_directory_end;
 use crate::zip::format::magic::Magic;
 use crate::zip::read::config::Config;
@@ -8,14 +9,12 @@ use crate::zip::read::magic_finder::MagicFinder;
 use crate::zip::read::readers::{ZipFileReader, ZipFileSeekReader};
 use crate::zip::read::zipfile::{ZipFileEntry, ZipFileEntryWithDataDescriptor};
 use crate::zip::read::{
-    CentralDirectoryInfo, ZipFile, ZipFileSeek, ZipReadOptions,
-    central_header_to_zip_file_inner,
+    CentralDirectoryInfo, ZipFile, ZipFileSeek, ZipReadOptions, central_header_to_zip_file_inner,
 };
 use crate::zip::result::{ZipError, ZipResult};
 use crate::zip::types::ZipFileData;
 use crate::zip::unstable::path_to_string;
 use core::ops::Range;
-use crate::indexmap::IndexMap;
 use std::borrow::Cow;
 use std::io::{Read, Seek, SeekFrom};
 use std::mem;
@@ -27,9 +26,7 @@ pub struct ZipArchiveMetadata {
     pub(crate) raw_file_count: usize,
     pub(crate) offset: u64,
     pub(crate) dir_start: u64,
-    pub(crate) config: Config,
     pub(crate) comment: Box<[u8]>,
-    pub(crate) zip64_extensible_data_sector: Option<Box<[u8]>>,
 }
 impl ZipArchiveMetadata {
     #[must_use]
@@ -50,31 +47,6 @@ impl ZipArchiveMetadata {
     #[must_use]
     pub fn has_duplicate_names(&self) -> bool {
         self.raw_file_count > self.files.len()
-    }
-}
-#[derive(Debug)]
-pub(crate) struct SharedBuilder {
-    pub(crate) files: IndexMap<Box<[u8]>, ZipFileData>,
-    pub(crate) raw_file_count: usize,
-    pub(super) offset: u64,
-    pub(super) dir_start: u64,
-    pub(super) config: Config,
-}
-impl SharedBuilder {
-    pub(crate) fn build(
-        self,
-        comment: Box<[u8]>,
-        zip64_extensible_data_sector: Option<Box<[u8]>>,
-    ) -> ZipArchiveMetadata {
-        ZipArchiveMetadata {
-            files: self.files,
-            raw_file_count: self.raw_file_count,
-            offset: self.offset,
-            dir_start: self.dir_start,
-            config: self.config,
-            comment,
-            zip64_extensible_data_sector,
-        }
     }
 }
 #[derive(Clone, Debug)]
@@ -135,21 +107,18 @@ impl<R: Read + Seek> ZipArchive<R> {
                     return Err(last_err.unwrap_or(e));
                 }
             };
-            match CentralDirectoryInfo::try_from(&cde)
-                .and_then(|info| Self::read_central_header(&info, config, reader, &mut cd_chains))
-            {
-                Ok(shared) => {
-                    let zip64_extensible_data_sector = if let Some(eocd64) = cde.eocd64 {
-                        eocd64.data.zip64_extensible_data_sector
-                    } else {
-                        None
-                    };
-                    return Ok(
-                        shared.build(cde.eocd.data.zip_file_comment, zip64_extensible_data_sector)
-                    );
-                }
+            let abuts_end = cde.central_directory_abuts_end();
+            match CentralDirectoryInfo::try_from(&cde).and_then(|info| {
+                Self::read_central_header(
+                    &info,
+                    cde.eocd.data.zip_file_comment,
+                    reader,
+                    &mut cd_chains,
+                )
+            }) {
+                Ok(metadata) => return Ok(metadata),
                 Err(e) => {
-                    if cde.central_directory_abuts_end() {
+                    if abuts_end {
                         return Err(e);
                     }
                     last_err = Some(e);
@@ -181,10 +150,10 @@ impl<R: Read + Seek> ZipArchive<R> {
     }
     fn read_central_header(
         dir_info: &CentralDirectoryInfo,
-        config: Config,
+        comment: Box<[u8]>,
         reader: &mut R,
         cd_chains: &mut CentralDirectoryChains,
-    ) -> Result<SharedBuilder, ZipError> {
+    ) -> Result<ZipArchiveMetadata, ZipError> {
         let max_files = usize::try_from(dir_info.directory_size / 46).unwrap_or(usize::MAX);
         let dir_start_bound = usize::try_from(dir_info.directory_start).unwrap_or(usize::MAX);
         let file_capacity = if dir_info.number_of_files > dir_start_bound {
@@ -232,12 +201,12 @@ impl<R: Read + Seek> ZipArchive<R> {
                 .checked_add(dir_info.archive_offset)
                 .ok_or_else(|| invalid!("Archive header is too large"))?;
         }
-        Ok(SharedBuilder {
+        Ok(ZipArchiveMetadata {
             files,
             raw_file_count: chain.len(),
             offset: dir_info.archive_offset,
             dir_start: dir_info.directory_start,
-            config,
+            comment,
         })
     }
     pub fn new(reader: R) -> ZipResult<ZipArchive<R>> {

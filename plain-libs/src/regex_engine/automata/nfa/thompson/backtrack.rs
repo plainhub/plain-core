@@ -188,7 +188,7 @@ impl BoundedBacktracker {
         }
         Ok(None)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn backtrack(
         &self,
         cache: &mut Cache,
@@ -212,7 +212,7 @@ impl BoundedBacktracker {
         }
         None
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn step(
         &self,
         cache: &mut Cache,

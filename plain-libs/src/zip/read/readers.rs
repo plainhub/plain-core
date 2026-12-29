@@ -230,12 +230,10 @@ pub(crate) fn make_crypto_reader<'a, R: Read + ?Sized>(
 }
 pub(crate) fn make_reader<R: Read + ?Sized>(
     compression_method: CompressionMethod,
-    #[cfg_attr(not(any(any(), any())), allow(unused))] uncompressed_size: u64,
     size_limit: Option<u64>,
     crc32: Option<u32>,
     aes_vendor_version: Option<crate::zip::format::aes::AesVendorVersion>,
     reader: CryptoReader<'_, R>,
-    #[cfg(any())] flags: u16,
 ) -> ZipResult<ZipFileReader<'_, R>> {
     let (should_disable, crc32) = if let Some(data_crc32) = crc32 {
         (

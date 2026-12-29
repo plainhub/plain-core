@@ -60,7 +60,7 @@ impl RabinKarp {
     #[cold]
     fn verify(&self, id: PatternID, haystack: &[u8], at: usize) -> Option<Match> {
         let pat = self.patterns.get(id);
-        if pat.is_prefix(&haystack[at..]) {
+        if haystack[at..].starts_with(pat.bytes()) {
             Some(Match::new(id, at..at + pat.len()))
         } else {
             None

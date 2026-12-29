@@ -25,7 +25,7 @@ impl PikeVM {
     pub(crate) fn create_cache(&self) -> PikeVMCache {
         PikeVMCache::none()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn get(&self) -> &PikeVMEngine {
         &self.0
     }
@@ -48,11 +48,11 @@ impl PikeVMEngine {
         debug!("PikeVM built");
         Ok(PikeVMEngine(engine))
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn is_match(&self, cache: &mut PikeVMCache, input: &Input<'_>) -> bool {
         self.0.is_match(cache.get(&self.0), input.clone())
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn search_slots(
         &self,
         cache: &mut PikeVMCache,
@@ -61,7 +61,7 @@ impl PikeVMEngine {
     ) -> Option<PatternID> {
         self.0.search_slots(cache.get(&self.0), input, slots)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn which_overlapping_matches(
         &self,
         cache: &mut PikeVMCache,
@@ -101,7 +101,7 @@ impl BoundedBacktracker {
     pub(crate) fn create_cache(&self) -> BoundedBacktrackerCache {
         BoundedBacktrackerCache::none()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn get(&self, input: &Input<'_>) -> Option<&BoundedBacktrackerEngine> {
         let engine = self.0.as_ref()?;
         if input.get_earliest() && input.haystack().len() > 128 {
@@ -114,10 +114,7 @@ impl BoundedBacktracker {
     }
 }
 #[derive(Debug)]
-pub(crate) struct BoundedBacktrackerEngine(
-    #[cfg(all())] backtrack::BoundedBacktracker,
-    #[cfg(not(all()))] (),
-);
+pub(crate) struct BoundedBacktrackerEngine(backtrack::BoundedBacktracker);
 impl BoundedBacktrackerEngine {
     pub(crate) fn new(
         info: &RegexInfo,
@@ -142,7 +139,7 @@ impl BoundedBacktrackerEngine {
             Ok(Some(BoundedBacktrackerEngine(engine)))
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn is_match(&self, cache: &mut BoundedBacktrackerCache, input: &Input<'_>) -> bool {
         {
             self.0
@@ -150,7 +147,7 @@ impl BoundedBacktrackerEngine {
                 .unwrap()
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn search_slots(
         &self,
         cache: &mut BoundedBacktrackerCache,
@@ -163,16 +160,13 @@ impl BoundedBacktrackerEngine {
                 .unwrap()
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn max_haystack_len(&self) -> usize {
         { self.0.max_haystack_len() }
     }
 }
 #[derive(Clone, Debug)]
-pub(crate) struct BoundedBacktrackerCache(
-    #[cfg(all())] Option<backtrack::Cache>,
-    #[cfg(not(all()))] (),
-);
+pub(crate) struct BoundedBacktrackerCache(Option<backtrack::Cache>);
 impl BoundedBacktrackerCache {
     pub(crate) fn none() -> BoundedBacktrackerCache {
         { BoundedBacktrackerCache(None) }
@@ -198,7 +192,7 @@ impl OnePass {
     pub(crate) fn create_cache(&self) -> OnePassCache {
         OnePassCache::new(self)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn get(&self, input: &Input<'_>) -> Option<&OnePassEngine> {
         let engine = self.0.as_ref()?;
         if !input.get_anchored().is_anchored() && !engine.get_nfa().is_always_start_anchored() {
@@ -211,7 +205,7 @@ impl OnePass {
     }
 }
 #[derive(Debug)]
-pub(crate) struct OnePassEngine(#[cfg(all())] onepass::DFA, #[cfg(not(all()))] ());
+pub(crate) struct OnePassEngine(onepass::DFA);
 impl OnePassEngine {
     pub(crate) fn new(info: &RegexInfo, nfa: &NFA) -> Option<OnePassEngine> {
         {
@@ -243,7 +237,7 @@ impl OnePassEngine {
             Some(OnePassEngine(engine))
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn search_slots(
         &self,
         cache: &mut OnePassCache,
@@ -259,13 +253,13 @@ impl OnePassEngine {
     pub(crate) fn memory_usage(&self) -> usize {
         { self.0.memory_usage() }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn get_nfa(&self) -> &NFA {
         { self.0.get_nfa() }
     }
 }
 #[derive(Clone, Debug)]
-pub(crate) struct OnePassCache(#[cfg(all())] Option<onepass::Cache>, #[cfg(not(all()))] ());
+pub(crate) struct OnePassCache(Option<onepass::Cache>);
 impl OnePassCache {
     pub(crate) fn none() -> OnePassCache {
         { OnePassCache(None) }
@@ -294,7 +288,7 @@ impl Hybrid {
     pub(crate) fn create_cache(&self) -> HybridCache {
         HybridCache::new(self)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn get(&self, _input: &Input<'_>) -> Option<&HybridEngine> {
         let engine = self.0.as_ref()?;
         Some(engine)
@@ -304,7 +298,7 @@ impl Hybrid {
     }
 }
 #[derive(Debug)]
-pub(crate) struct HybridEngine(#[cfg(all())] hybrid::regex::Regex, #[cfg(not(all()))] ());
+pub(crate) struct HybridEngine(hybrid::regex::Regex);
 impl HybridEngine {
     pub(crate) fn new(
         info: &RegexInfo,
@@ -353,12 +347,12 @@ impl HybridEngine {
                     return None;
                 }
             };
-            let engine = hybrid::regex::Builder::new().build_from_dfas(fwd, rev);
+            let engine = hybrid::regex::Regex::new(fwd, rev);
             debug!("lazy DFA built");
             Some(HybridEngine(engine))
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search(
         &self,
         cache: &mut HybridCache,
@@ -369,7 +363,7 @@ impl HybridEngine {
             self.0.try_search(cache, input).map_err(|e| e.into())
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_fwd(
         &self,
         cache: &mut HybridCache,
@@ -382,7 +376,7 @@ impl HybridEngine {
                 .map_err(|e| e.into())
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_fwd_stopat(
         &self,
         cache: &mut HybridCache,
@@ -396,7 +390,7 @@ impl HybridEngine {
             )
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_rev(
         &self,
         cache: &mut HybridCache,
@@ -409,7 +403,7 @@ impl HybridEngine {
                 .map_err(|e| e.into())
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_rev_limited(
         &self,
         cache: &mut HybridCache,
@@ -440,10 +434,7 @@ impl HybridEngine {
     }
 }
 #[derive(Clone, Debug)]
-pub(crate) struct HybridCache(
-    #[cfg(all())] Option<hybrid::regex::Cache>,
-    #[cfg(not(all()))] (),
-);
+pub(crate) struct HybridCache(Option<hybrid::regex::Cache>);
 impl HybridCache {
     pub(crate) fn none() -> HybridCache {
         { HybridCache(None) }
@@ -469,7 +460,7 @@ impl DFA {
     pub(crate) fn new(info: &RegexInfo, pre: Option<Prefilter>, nfa: &NFA, nfarev: &NFA) -> DFA {
         DFA(DFAEngine::new(info, pre, nfa, nfarev))
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn get(&self, _input: &Input<'_>) -> Option<&DFAEngine> {
         let engine = self.0.as_ref()?;
         Some(engine)
@@ -482,7 +473,7 @@ impl DFA {
     }
 }
 #[derive(Debug)]
-pub(crate) struct DFAEngine(#[cfg(all())] dfa::regex::Regex, #[cfg(not(all()))] ());
+pub(crate) struct DFAEngine(dfa::regex::Regex);
 impl DFAEngine {
     pub(crate) fn new(
         info: &RegexInfo,
@@ -542,7 +533,7 @@ impl DFAEngine {
                     return None;
                 }
             };
-            let engine = dfa::regex::Builder::new().build_from_dfas(fwd, rev);
+            let engine = dfa::regex::Regex::new(fwd, rev);
             debug!(
                 "fully compiled forward and reverse DFAs built, {} bytes",
                 engine.forward().memory_usage() + engine.reverse().memory_usage(),
@@ -550,11 +541,11 @@ impl DFAEngine {
             Some(DFAEngine(engine))
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search(&self, input: &Input<'_>) -> Result<Option<Match>, RetryFailError> {
         { self.0.try_search(input).map_err(|e| e.into()) }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_fwd(
         &self,
         input: &Input<'_>,
@@ -564,7 +555,7 @@ impl DFAEngine {
             self.0.forward().try_search_fwd(input).map_err(|e| e.into())
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_fwd_stopat(
         &self,
         input: &Input<'_>,
@@ -574,7 +565,7 @@ impl DFAEngine {
             crate::regex_engine::automata::meta::stopat::dfa_try_search_half_fwd(dfa, input)
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_rev(
         &self,
         input: &Input<'_>,
@@ -587,7 +578,7 @@ impl DFAEngine {
                 .map_err(|e| e.into())
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_rev_limited(
         &self,
         input: &Input<'_>,
@@ -630,14 +621,14 @@ impl ReverseHybrid {
     pub(crate) fn create_cache(&self) -> ReverseHybridCache {
         ReverseHybridCache::new(self)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn get(&self, _input: &Input<'_>) -> Option<&ReverseHybridEngine> {
         let engine = self.0.as_ref()?;
         Some(engine)
     }
 }
 #[derive(Debug)]
-pub(crate) struct ReverseHybridEngine(#[cfg(all())] hybrid::dfa::DFA, #[cfg(not(all()))] ());
+pub(crate) struct ReverseHybridEngine(hybrid::dfa::DFA);
 impl ReverseHybridEngine {
     pub(crate) fn new(info: &RegexInfo, nfarev: &NFA) -> Option<ReverseHybridEngine> {
         {
@@ -669,7 +660,7 @@ impl ReverseHybridEngine {
             Some(ReverseHybridEngine(rev))
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_rev_limited(
         &self,
         cache: &mut ReverseHybridCache,
@@ -686,10 +677,7 @@ impl ReverseHybridEngine {
     }
 }
 #[derive(Clone, Debug)]
-pub(crate) struct ReverseHybridCache(
-    #[cfg(all())] Option<hybrid::dfa::Cache>,
-    #[cfg(not(all()))] (),
-);
+pub(crate) struct ReverseHybridCache(Option<hybrid::dfa::Cache>);
 impl ReverseHybridCache {
     pub(crate) fn none() -> ReverseHybridCache {
         { ReverseHybridCache(None) }
@@ -715,7 +703,7 @@ impl ReverseDFA {
     pub(crate) fn new(info: &RegexInfo, nfarev: &NFA) -> ReverseDFA {
         ReverseDFA(ReverseDFAEngine::new(info, nfarev))
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn get(&self, _input: &Input<'_>) -> Option<&ReverseDFAEngine> {
         let engine = self.0.as_ref()?;
         Some(engine)
@@ -728,10 +716,7 @@ impl ReverseDFA {
     }
 }
 #[derive(Debug)]
-pub(crate) struct ReverseDFAEngine(
-    #[cfg(all())] dfa::dense::DFA<Vec<u32>>,
-    #[cfg(not(all()))] (),
-);
+pub(crate) struct ReverseDFAEngine(dfa::dense::DFA<Vec<u32>>);
 impl ReverseDFAEngine {
     pub(crate) fn new(info: &RegexInfo, nfarev: &NFA) -> Option<ReverseDFAEngine> {
         {
@@ -778,7 +763,7 @@ impl ReverseDFAEngine {
             Some(ReverseDFAEngine(rev))
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn try_search_half_rev_limited(
         &self,
         input: &Input<'_>,

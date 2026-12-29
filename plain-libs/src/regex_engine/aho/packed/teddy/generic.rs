@@ -556,11 +556,10 @@ impl<const BUCKETS: usize> Teddy<BUCKETS> {
     #[inline(always)]
     unsafe fn verify_bucket(&self, cur: *const u8, end: *const u8, bucket: usize) -> Option<Match> {
         unsafe {
-            debug_assert!(bucket < self.buckets.len());
-            for pid in self.buckets.get_unchecked(bucket).iter().copied() {
-                debug_assert!(pid.as_usize() < self.patterns.len());
-                let pat = self.patterns.get_unchecked(pid);
-                if pat.is_prefix_raw(cur, end) {
+            let remaining = std::slice::from_raw_parts(cur, end.distance(cur));
+            for &pid in &self.buckets[bucket] {
+                let pat = self.patterns.get(pid);
+                if remaining.starts_with(pat.bytes()) {
                     let start = cur;
                     let end = start.add(pat.len());
                     return Some(Match { pid, start, end });

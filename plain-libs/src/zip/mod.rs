@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub use crate::zip::compression::{CompressionMethod, SUPPORTED_COMPRESSION_METHODS};
 pub use crate::zip::datetime::DateTime;
 pub use crate::zip::format::aes::AesMode;

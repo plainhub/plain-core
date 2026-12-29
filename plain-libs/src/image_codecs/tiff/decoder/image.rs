@@ -565,7 +565,6 @@ impl Image {
 
                 Box::new(Cursor::new(data))
             }
-            #[cfg(all())]
             CompressionMethod::Fax4 => Box::new(super::stream::Group4Reader::new(
                 dimensions,
                 reader,

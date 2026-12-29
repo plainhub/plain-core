@@ -115,7 +115,7 @@ impl From<HttpDate> for SystemTime {
             _ => unreachable!(),
         } + v.day as u64
             - 1;
-        if is_leap_year(v.year) && v.mon > 2 {
+        if crate::calendar::is_leap_year(v.year.into()) && v.mon > 2 {
             ydays += 1;
         }
         let days = (v.year as u64 - 1970) * 365 + leap_years as u64 + ydays;
@@ -361,7 +361,4 @@ fn parse_asctime(s: &[u8]) -> Result<HttpDate, Error> {
             _ => return Err(Error(())),
         },
     })
-}
-fn is_leap_year(y: u16) -> bool {
-    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
 }

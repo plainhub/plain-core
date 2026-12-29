@@ -2,7 +2,8 @@ use super::parser::Cursor;
 use super::timezone::{LocalTimeType, SECONDS_PER_WEEK};
 use super::{CUMUL_DAY_IN_MONTHS_NORMAL_YEAR, DAYS_PER_WEEK, Error, SECONDS_PER_DAY};
 use crate::chrono::{Datelike, NaiveDateTime};
-use crate::utils::dbtime::{civil_date, days_in_month, unix_days};
+use crate::calendar::days_in_month;
+use crate::utils::dbtime::{civil_date, unix_days};
 use std::cmp::Ordering;
 
 /// Transition rule

@@ -3,6 +3,8 @@
 mod pin_project;
 #[cfg(any(feature = "media", feature = "image-search-inference"))]
 mod binary16;
+#[cfg(any(feature = "time", feature = "zip", feature = "http-runtime"))]
+mod calendar;
 pub mod aad;
 #[cfg(feature = "http-runtime")]
 #[macro_use]
@@ -130,9 +132,6 @@ pub mod axum;
 mod axum_core;
 
 mod equivalent;
-
-#[cfg(feature = "sqlite")]
-mod fallible_iterator;
 
 #[cfg(feature = "sqlite")]
 mod fallible_streaming_iterator;

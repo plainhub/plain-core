@@ -18,7 +18,7 @@ where
         (
             [(
                 header::CONTENT_TYPE,
-                HeaderValue::from_static(crate::mime::TEXT_HTML_UTF_8.as_ref()),
+                HeaderValue::from_static(crate::mime::TEXT_HTML_UTF_8),
             )],
             self.0.into(),
         )

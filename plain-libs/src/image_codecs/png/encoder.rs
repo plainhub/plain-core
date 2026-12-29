@@ -211,7 +211,6 @@ impl PartialInfo {
             .raw_row_length_from_width(self.bit_depth, width)
     }
 }
-const DEFAULT_BUFFER_LENGTH: usize = 4 * 1024;
 pub(crate) fn write_chunk<W: Write>(mut w: W, name: chunk::ChunkType, data: &[u8]) -> Result<()> {
     w.write_be(data.len() as u32)?;
     w.write_all(&name.0)?;

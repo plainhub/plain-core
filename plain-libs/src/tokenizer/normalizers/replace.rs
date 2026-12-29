@@ -1,5 +1,3 @@
-use crate::tokenizer::tokenizer::Decoder;
-use crate::tokenizer::tokenizer::pattern::Pattern;
 use crate::tokenizer::tokenizer::{NormalizedString, Normalizer, Result};
 use crate::tokenizer::utils::SysRegex;
 use serde::{Deserialize, Serialize};
@@ -80,25 +78,6 @@ impl Normalizer for Replace {
     }
 }
 
-impl Decoder for Replace {
-    fn decode_chain(&self, tokens: Vec<String>) -> Result<Vec<String>> {
-        tokens
-            .into_iter()
-            .map(|token| -> Result<String> {
-                let mut new_token = "".to_string();
-
-                for ((start, stop), is_match) in (&self.regex).find_matches(&token)? {
-                    if is_match {
-                        new_token.push_str(&self.content);
-                    } else {
-                        new_token.push_str(&token[start..stop]);
-                    }
-                }
-                Ok(new_token)
-            })
-            .collect()
-    }
-}
 
 #[cfg(test)]
 #[path = "../../../../tests/plain-libs/unit/tokenizer/normalizers/replace/tests.rs"]

@@ -5,11 +5,11 @@ pub enum StartKind {
     Anchored,
 }
 impl StartKind {
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn has_unanchored(&self) -> bool {
         matches!(*self, StartKind::Both | StartKind::Unanchored)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn has_anchored(&self) -> bool {
         matches!(*self, StartKind::Both | StartKind::Anchored)
     }

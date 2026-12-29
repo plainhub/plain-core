@@ -91,7 +91,7 @@ where
             Ok(()) => (
                 [(
                     header::CONTENT_TYPE,
-                    HeaderValue::from_static(crate::mime::APPLICATION_JSON.as_ref()),
+                    HeaderValue::from_static(crate::mime::APPLICATION_JSON),
                 )],
                 buf.into_inner().freeze(),
             )
@@ -100,7 +100,7 @@ where
                 StatusCode::INTERNAL_SERVER_ERROR,
                 [(
                     header::CONTENT_TYPE,
-                    HeaderValue::from_static(crate::mime::TEXT_PLAIN_UTF_8.as_ref()),
+                    HeaderValue::from_static(crate::mime::TEXT_PLAIN_UTF_8),
                 )],
                 err.to_string(),
             )

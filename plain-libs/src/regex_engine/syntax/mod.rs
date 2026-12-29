@@ -6,7 +6,6 @@ mod debug;
 mod either;
 mod error;
 pub mod hir;
-mod rank;
 mod unicode;
 mod unicode_tables;
 pub mod utf8;

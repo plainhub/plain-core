@@ -604,6 +604,5 @@ pub(crate) fn opposite_ascii_case(b: u8) -> u8 {
     }
 }
 fn freq_rank(b: u8) -> u8 {
-    use crate::regex_engine::aho::util::byte_frequencies::BYTE_FREQUENCIES;
-    BYTE_FREQUENCIES[b as usize]
+    crate::memchr::arch::all::packedpair::RANK[usize::from(b)]
 }

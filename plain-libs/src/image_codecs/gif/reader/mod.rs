@@ -13,7 +13,7 @@ mod decoder;
 pub use self::converter::ColorOutput;
 use self::converter::PixelConverter;
 pub use self::decoder::{
-    Decoded, DecodingError, DecodingFormatError, FrameDataType, FrameDecoder, OutputBuffer,
+    Decoded, DecodingError, DecodingFormatError, FrameDataType, OutputBuffer,
     PLTE_CHANNELS, StreamingDecoder, Version,
 };
 #[derive(Clone, Debug)]

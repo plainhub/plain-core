@@ -105,13 +105,6 @@ impl Iterator for Adam7Iterator {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Adam7Variant {
-    #[default]
-    Sparse,
-    Splat,
-}
 fn subbyte_values<const N: usize>(
     scanline: &[u8],
     bit_pos: [u8; N],

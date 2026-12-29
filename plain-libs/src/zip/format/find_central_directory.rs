@@ -1,6 +1,6 @@
 use crate::zip::format::blocks::{
-    CentralDirectoryEndInfo, DataAndPosition, Zip32CentralDirectoryEnd, Zip64CDELocatorBlock,
-    Zip64CentralDirectoryEnd, Zip64CentralDirectoryEndLocator, ZipCentralEntryBlock,
+    CentralDirectoryEndInfo, DataAndPosition, Zip32CentralDirectoryEnd, Zip64CentralDirectoryEnd,
+    Zip64CentralDirectoryEndLocator, ZipCentralEntryBlock,
 };
 use crate::zip::format::magic::Magic;
 use crate::zip::read::ArchiveOffset;
@@ -163,12 +163,14 @@ pub(crate) fn find_central_directory_end<R: Read + Seek + ?Sized>(
                 eocd_offset: u64,
             ) -> ZipResult<(u64, Zip64CentralDirectoryEndLocator)> {
                 if eocd_offset
-                    < (mem::size_of::<Magic>() + mem::size_of::<Zip64CDELocatorBlock>()) as u64
+                    < (mem::size_of::<Magic>() + mem::size_of::<Zip64CentralDirectoryEndLocator>())
+                        as u64
                 {
                     return Err(invalid!("EOCD64 Locator does not fit in file"));
                 }
                 let locator64_offset = eocd_offset
-                    - (mem::size_of::<Magic>() + mem::size_of::<Zip64CDELocatorBlock>()) as u64;
+                    - (mem::size_of::<Magic>() + mem::size_of::<Zip64CentralDirectoryEndLocator>())
+                        as u64;
                 reader.seek(SeekFrom::Start(locator64_offset))?;
                 let locator64 = Zip64CentralDirectoryEndLocator::parse(reader);
                 Ok((locator64_offset, locator64?))
@@ -248,7 +250,7 @@ pub(crate) fn find_central_directory_end<R: Read + Seek + ?Sized>(
             disk_with_central_directory: u32,
             expected_length: u64,
         ) -> ZipResult<Zip64CentralDirectoryEnd> {
-            let z64 = Zip64CentralDirectoryEnd::parse(reader, expected_length)?;
+            let z64 = Zip64CentralDirectoryEnd::read_record(reader, expected_length)?;
             if z64.disk_with_central_directory != disk_with_central_directory {
                 return Err(invalid!("Invalid EOCD64: inconsistency with Locator data"));
             }

@@ -31,9 +31,6 @@ pub struct DFA {
     cache_capacity: usize,
 }
 impl DFA {
-    pub fn builder() -> Builder {
-        Builder::new()
-    }
     pub fn create_cache(&self) -> Cache {
         Cache::new(self)
     }
@@ -172,7 +169,7 @@ impl DFA {
         let unit = self.classes.eoi();
         Lazy::new(self, cache).cache_next_state(current, unit)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub fn start_state(
         &self,
         cache: &mut Cache,
@@ -195,7 +192,7 @@ impl DFA {
         }
         Lazy::new(self, cache).cache_start_group(anchored, start)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub fn start_state_forward(
         &self,
         cache: &mut Cache,
@@ -214,7 +211,7 @@ impl DFA {
             StartError::UnsupportedAnchored { mode } => MatchError::unsupported_anchored(mode),
         })
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub fn start_state_reverse(
         &self,
         cache: &mut Cache,
@@ -660,7 +657,7 @@ impl<'i, 'c> LazyRef<'i, 'c> {
     fn new(dfa: &'i DFA, cache: &'c Cache) -> LazyRef<'i, 'c> {
         LazyRef { dfa, cache }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn get_cached_start_id(
         &self,
         anchored: Anchored,

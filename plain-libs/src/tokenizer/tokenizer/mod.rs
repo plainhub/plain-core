@@ -112,13 +112,6 @@ pub enum ProcessorError {
     InvalidEncodingsVecLength,
 }
 
-pub trait Decoder {
-    fn decode(&self, tokens: Vec<String>) -> Result<String> {
-        let results = self.decode_chain(tokens)?;
-        Ok(results.join(""))
-    }
-    fn decode_chain(&self, tokens: Vec<String>) -> Result<Vec<String>>;
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
@@ -241,7 +234,6 @@ where
     N: Normalizer,
     PT: PreTokenizer,
     PP: PostProcessor,
-    D: Decoder,
 {
     fn default() -> Self {
         Self::new()
@@ -254,7 +246,6 @@ where
     N: Normalizer,
     PT: PreTokenizer,
     PP: PostProcessor,
-    D: Decoder,
 {
     pub fn new() -> Self {
         Self {
@@ -428,7 +419,6 @@ where
     N: Normalizer,
     PT: PreTokenizer,
     PP: PostProcessor,
-    D: Decoder,
 {
     pub fn with_truncation(&mut self, trunc: Option<TruncationParams>) -> Result<&mut Self> {
         if let Some(trunc_params) = &trunc {
@@ -643,7 +633,7 @@ where
     N: for<'de> Deserialize<'de> + Normalizer,
     PT: for<'de> Deserialize<'de> + PreTokenizer,
     PP: for<'de> Deserialize<'de> + PostProcessor,
-    D: for<'de> Deserialize<'de> + Decoder,
+    D: for<'de> Deserialize<'de>,
 {
     type Err = Error;
 

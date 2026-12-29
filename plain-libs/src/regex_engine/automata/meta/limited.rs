@@ -100,7 +100,7 @@ pub(crate) fn hybrid_try_search_half_rev(
     }
     Ok(mat)
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn dfa_eoi_rev(
     dfa: &crate::regex_engine::automata::dfa::dense::DFA<std::vec::Vec<u32>>,
     input: &Input<'_>,
@@ -128,7 +128,7 @@ fn dfa_eoi_rev(
     }
     Ok(())
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn hybrid_eoi_rev(
     dfa: &crate::regex_engine::automata::hybrid::dfa::DFA,
     cache: &mut crate::regex_engine::automata::hybrid::dfa::Cache,

@@ -1,5 +1,6 @@
 use crate::memchr::memchr;
 mod default_rank;
+pub(crate) use default_rank::RANK;
 #[derive(Clone, Copy, Debug)]
 pub struct Finder {
     pair: Pair,
@@ -97,7 +98,7 @@ pub trait HeuristicFrequencyRank {
 pub(crate) struct DefaultFrequencyRank;
 impl HeuristicFrequencyRank for DefaultFrequencyRank {
     fn rank(&self, byte: u8) -> u8 {
-        self::default_rank::RANK[usize::from(byte)]
+        RANK[usize::from(byte)]
     }
 }
 impl<'a, R> HeuristicFrequencyRank for &'a R

@@ -3,11 +3,17 @@ use crate::regex_engine::automata::{
     dfa::{automaton::Automaton, dense},
     util::search::Input,
 };
-use std::vec::Vec;
-macro_rules ! define_regex_type { ($ (# [$ doc : meta]) *) => { $ (# [$ doc]) * pub struct Regex < A = dense :: OwnedDFA > { forward : A , reverse : A , } } ; }
-define_regex_type ! (# [derive (Clone , Debug)]);
+#[derive(Clone, Debug)]
+pub struct Regex<A = dense::OwnedDFA> {
+    forward: A,
+    reverse: A,
+}
 
 impl<A: Automaton> Regex<A> {
+    pub fn new(forward: A, reverse: A) -> Self {
+        Self { forward, reverse }
+    }
+
     #[inline]
     pub fn try_search(&self, input: &Input<'_>) -> Result<Option<Match>, MatchError> {
         let (fwd, rev) = (self.forward(), self.reverse());
@@ -53,25 +59,5 @@ impl<A: Automaton> Regex<A> {
     }
     pub fn reverse(&self) -> &A {
         &self.reverse
-    }
-}
-#[derive(Clone, Debug)]
-pub struct Builder {
-    dfa: dense::Builder,
-}
-impl Builder {
-    pub fn new() -> Builder {
-        Builder {
-            dfa: dense::Builder::new(),
-        }
-    }
-
-    pub fn build_from_dfas<A: Automaton>(&self, forward: A, reverse: A) -> Regex<A> {
-        Regex { forward, reverse }
-    }
-}
-impl Default for Builder {
-    fn default() -> Builder {
-        Builder::new()
     }
 }

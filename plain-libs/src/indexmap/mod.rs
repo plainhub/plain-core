@@ -1,5 +1,4 @@
-#[macro_use]
-mod arbitrary;
+#![forbid(unsafe_code)]
 mod inner;
 #[macro_use]
 mod macros;
@@ -52,12 +51,6 @@ impl<K, V> Bucket<K, V> {
     const fn value_mut(&mut self) -> &mut V {
         &mut self.value
     }
-    fn key(self) -> K {
-        self.key
-    }
-    fn value(self) -> V {
-        self.value
-    }
     fn key_value(self) -> (K, V) {
         (self.key, self.value)
     }
@@ -66,9 +59,6 @@ impl<K, V> Bucket<K, V> {
     }
     const fn ref_mut(&mut self) -> (&K, &mut V) {
         (&self.key, &mut self.value)
-    }
-    const fn muts(&mut self) -> (&mut K, &mut V) {
-        (&mut self.key, &mut self.value)
     }
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -116,28 +106,6 @@ impl core::fmt::Display for TryReserveError {
     }
 }
 impl core::error::Error for TryReserveError {}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GetDisjointMutError {
-    IndexOutOfBounds,
-    OverlappingIndices,
-}
-impl core::fmt::Display for GetDisjointMutError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let msg = match self {
-            GetDisjointMutError::IndexOutOfBounds => "an index is out of bounds",
-            GetDisjointMutError::OverlappingIndices => "there were overlapping indices",
-        };
-        core::fmt::Display::fmt(msg, f)
-    }
-}
-impl core::error::Error for GetDisjointMutError {}
-pub use crate::{
-    plain_indexmap_indexmap as indexmap,
-    plain_indexmap_indexmap_with_default as indexmap_with_default,
-    plain_indexmap_indexset as indexset,
-    plain_indexmap_indexset_with_default as indexset_with_default,
-};
-
 #[cfg(test)]
 #[path = "../../../tests/plain-libs/unit/indexmap.rs"]
 mod tests;

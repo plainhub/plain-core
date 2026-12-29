@@ -5,7 +5,6 @@ pub mod parse;
 pub mod print;
 mod visitor;
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Error {
     kind: ErrorKind,
     pattern: String,
@@ -33,7 +32,6 @@ impl Error {
 }
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum ErrorKind {
     CaptureLimitExceeded,
     ClassEscapeInvalid,
@@ -188,7 +186,6 @@ impl core::fmt::Display for ErrorKind {
     }
 }
 #[derive(Clone, Copy, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Span {
     pub start: Position,
     pub end: Position,
@@ -209,7 +206,6 @@ impl PartialOrd for Span {
     }
 }
 #[derive(Clone, Copy, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Position {
     pub offset: usize,
     pub line: usize,
@@ -259,19 +255,16 @@ impl Position {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct WithComments {
     pub ast: Ast,
     pub comments: Vec<Comment>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Comment {
     pub span: Span,
     pub comment: String,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum Ast {
     Empty(Box<Span>),
     Flags(Box<SetFlags>),
@@ -363,7 +356,6 @@ impl core::fmt::Display for Ast {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Alternation {
     pub span: Span,
     pub asts: Vec<Ast>,
@@ -378,7 +370,6 @@ impl Alternation {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Concat {
     pub span: Span,
     pub asts: Vec<Ast>,
@@ -393,7 +384,6 @@ impl Concat {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Literal {
     pub span: Span,
     pub kind: LiteralKind,
@@ -408,7 +398,6 @@ impl Literal {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum LiteralKind {
     Verbatim,
     Meta,
@@ -419,7 +408,6 @@ pub enum LiteralKind {
     Special(SpecialLiteralKind),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum SpecialLiteralKind {
     Bell,
     FormFeed,
@@ -430,7 +418,6 @@ pub enum SpecialLiteralKind {
     Space,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum HexLiteralKind {
     X,
     UnicodeShort,
@@ -446,28 +433,24 @@ impl HexLiteralKind {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct ClassPerl {
     pub span: Span,
     pub kind: ClassPerlKind,
     pub negated: bool,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum ClassPerlKind {
     Digit,
     Space,
     Word,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct ClassAscii {
     pub span: Span,
     pub kind: ClassAsciiKind,
     pub negated: bool,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum ClassAsciiKind {
     Alnum,
     Alpha,
@@ -507,7 +490,6 @@ impl ClassAsciiKind {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct ClassUnicode {
     pub span: Span,
     pub negated: bool,
@@ -535,21 +517,18 @@ pub enum ClassUnicodeKind {
     },
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum ClassUnicodeOpKind {
     Equal,
     Colon,
     NotEqual,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct ClassBracketed {
     pub span: Span,
     pub negated: bool,
     pub kind: ClassSet,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum ClassSet {
     Item(ClassSetItem),
     BinaryOp(ClassSetBinaryOp),
@@ -572,7 +551,6 @@ impl ClassSet {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum ClassSetItem {
     Empty(Span),
     Literal(Literal),
@@ -598,7 +576,6 @@ impl ClassSetItem {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct ClassSetRange {
     pub span: Span,
     pub start: Literal,
@@ -610,7 +587,6 @@ impl ClassSetRange {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct ClassSetUnion {
     pub span: Span,
     pub items: Vec<ClassSetItem>,
@@ -632,7 +608,6 @@ impl ClassSetUnion {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct ClassSetBinaryOp {
     pub span: Span,
     pub kind: ClassSetBinaryOpKind,
@@ -640,20 +615,17 @@ pub struct ClassSetBinaryOp {
     pub rhs: Box<ClassSet>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum ClassSetBinaryOpKind {
     Intersection,
     Difference,
     SymmetricDifference,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Assertion {
     pub span: Span,
     pub kind: AssertionKind,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum AssertionKind {
     StartLine,
     EndLine,
@@ -669,7 +641,6 @@ pub enum AssertionKind {
     WordBoundaryEndHalf,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Repetition {
     pub span: Span,
     pub op: RepetitionOp,
@@ -677,13 +648,11 @@ pub struct Repetition {
     pub ast: Box<Ast>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct RepetitionOp {
     pub span: Span,
     pub kind: RepetitionKind,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum RepetitionKind {
     ZeroOrOne,
     ZeroOrMore,
@@ -691,7 +660,6 @@ pub enum RepetitionKind {
     Range(RepetitionRange),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum RepetitionRange {
     Exactly(u32),
     AtLeast(u32),
@@ -706,7 +674,6 @@ impl RepetitionRange {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Group {
     pub span: Span,
     pub kind: GroupKind,
@@ -721,7 +688,6 @@ impl Group {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum GroupKind {
     CaptureIndex(u32),
     CaptureName {
@@ -737,13 +703,11 @@ pub struct CaptureName {
     pub index: u32,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct SetFlags {
     pub span: Span,
     pub flags: Flags,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct Flags {
     pub span: Span,
     pub items: Vec<FlagsItem>,
@@ -775,19 +739,16 @@ impl Flags {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub struct FlagsItem {
     pub span: Span,
     pub kind: FlagsItemKind,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum FlagsItemKind {
     Negation,
     Flag(Flag),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 pub enum Flag {
     CaseInsensitive,
     MultiLine,

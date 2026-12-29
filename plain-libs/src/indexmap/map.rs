@@ -1,29 +1,16 @@
-mod disjoint;
 mod entry;
 mod iter;
-mod mutable;
-pub mod raw_entry_v1;
-mod slice;
-pub use self::entry::{Entry, IndexedEntry};
-pub use self::iter::{
-    Drain, ExtractIf, IntoIter, IntoKeys, IntoValues, Iter, IterMut, IterMut2, Keys, Splice,
-    Values, ValuesMut,
-};
-pub use self::mutable::MutableEntryKey;
-pub use self::mutable::MutableKeys;
-pub use self::raw_entry_v1::RawEntryApiV1;
-pub use self::slice::Slice;
+pub use self::entry::Entry;
+pub use self::iter::{IntoIter, Iter, IterMut, Keys, Values, ValuesMut};
 use crate::indexmap::inner::Core;
 pub use crate::indexmap::inner::{OccupiedEntry, VacantEntry};
-use crate::indexmap::util::{assert_index_le, assert_index_lt, third, try_simplify_range};
-use crate::indexmap::{Bucket, Equivalent, GetDisjointMutError, HashValue, TryReserveError};
-use alloc::boxed::Box;
+use crate::indexmap::util::{assert_index_le, assert_index_lt, third};
+use crate::indexmap::{Bucket, Equivalent, HashValue, TryReserveError};
 use alloc::vec::Vec;
-use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{BuildHasher, Hash};
 use core::mem;
-use core::ops::{Index, IndexMut, RangeBounds};
+use core::ops::{Index, IndexMut};
 use std::hash::RandomState;
 pub struct IndexMap<K, V, S = RandomState> {
     pub(crate) core: Core<K, V>,
@@ -95,12 +82,6 @@ impl<K, V, S> IndexMap<K, V, S> {
     pub(crate) fn as_entries_mut(&mut self) -> &mut [Bucket<K, V>] {
         self.core.as_entries_mut()
     }
-    pub(crate) fn with_entries<F>(&mut self, f: F)
-    where
-        F: FnOnce(&mut [Bucket<K, V>]),
-    {
-        self.core.with_entries(f);
-    }
     pub fn capacity(&self) -> usize {
         self.core.capacity()
     }
@@ -124,48 +105,17 @@ impl<K, V, S> IndexMap<K, V, S> {
     pub fn keys(&self) -> Keys<'_, K, V> {
         Keys::new(self.as_entries())
     }
-    pub fn into_keys(self) -> IntoKeys<K, V> {
-        IntoKeys::new(self.into_entries())
-    }
     pub fn values(&self) -> Values<'_, K, V> {
         Values::new(self.as_entries())
     }
     pub fn values_mut(&mut self) -> ValuesMut<'_, K, V> {
         ValuesMut::new(self.as_entries_mut())
     }
-    pub fn into_values(self) -> IntoValues<K, V> {
-        IntoValues::new(self.into_entries())
-    }
     pub fn clear(&mut self) {
         self.core.clear();
     }
     pub fn truncate(&mut self, len: usize) {
         self.core.truncate(len);
-    }
-    #[track_caller]
-    pub fn drain<R>(&mut self, range: R) -> Drain<'_, K, V>
-    where
-        R: RangeBounds<usize>,
-    {
-        Drain::new(self.core.drain(range))
-    }
-    #[track_caller]
-    pub fn extract_if<F, R>(&mut self, range: R, pred: F) -> ExtractIf<'_, K, V, F>
-    where
-        F: FnMut(&K, &mut V) -> bool,
-        R: RangeBounds<usize>,
-    {
-        ExtractIf::new(&mut self.core, range, pred)
-    }
-    #[track_caller]
-    pub fn split_off(&mut self, at: usize) -> Self
-    where
-        S: Clone,
-    {
-        Self {
-            core: self.core.split_off(at),
-            hash_builder: self.hash_builder.clone(),
-        }
     }
     pub fn reserve(&mut self, additional: usize) {
         self.core.reserve(additional);
@@ -198,54 +148,6 @@ where
         let hash = self.hash(&key);
         self.core.insert_full(hash, key, value)
     }
-    pub fn insert_sorted(&mut self, key: K, value: V) -> (usize, Option<V>)
-    where
-        K: Ord,
-    {
-        match self.binary_search_keys(&key) {
-            Ok(i) => (i, Some(mem::replace(&mut self[i], value))),
-            Err(i) => self.insert_before(i, key, value),
-        }
-    }
-    pub fn insert_sorted_by<F>(&mut self, key: K, value: V, mut cmp: F) -> (usize, Option<V>)
-    where
-        F: FnMut(&K, &V, &K, &V) -> Ordering,
-    {
-        let (Ok(i) | Err(i)) = self.binary_search_by(|k, v| cmp(k, v, &key, &value));
-        self.insert_before(i, key, value)
-    }
-    pub fn insert_sorted_by_key<B, F>(
-        &mut self,
-        key: K,
-        value: V,
-        mut sort_key: F,
-    ) -> (usize, Option<V>)
-    where
-        B: Ord,
-        F: FnMut(&K, &V) -> B,
-    {
-        let search_key = sort_key(&key, &value);
-        let (Ok(i) | Err(i)) = self.binary_search_by_key(&search_key, sort_key);
-        self.insert_before(i, key, value)
-    }
-    #[track_caller]
-    pub fn insert_before(&mut self, mut index: usize, key: K, value: V) -> (usize, Option<V>) {
-        assert_index_le(index, self.len());
-        match self.entry(key) {
-            Entry::Occupied(mut entry) => {
-                if index > entry.index() {
-                    index -= 1;
-                }
-                let old = mem::replace(entry.get_mut(), value);
-                entry.move_index(index);
-                (index, Some(old))
-            }
-            Entry::Vacant(entry) => {
-                entry.shift_insert(index, value);
-                (index, None)
-            }
-        }
-    }
     #[track_caller]
     pub fn shift_insert(&mut self, index: usize, key: K, value: V) -> Option<V> {
         let len = self.len();
@@ -263,34 +165,9 @@ where
             }
         }
     }
-    #[track_caller]
-    pub fn replace_index(&mut self, index: usize, key: K) -> Result<K, (usize, K)> {
-        assert_index_lt(index, self.len());
-        let entry = &mut self.as_entries_mut()[index];
-        if key == entry.key {
-            return Ok(mem::replace(&mut entry.key, key));
-        }
-        let hash = self.hash(&key);
-        if let Some(i) = self.core.get_index_of(hash, &key) {
-            debug_assert_ne!(i, index);
-            return Err((i, key));
-        }
-        Ok(self.core.replace_index_unique(index, hash, key))
-    }
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V> {
         let hash = self.hash(&key);
         Entry::new(&mut self.core, hash, key)
-    }
-    #[track_caller]
-    pub fn splice<R, I>(&mut self, range: R, replace_with: I) -> Splice<'_, I::IntoIter, K, V, S>
-    where
-        R: RangeBounds<usize>,
-        I: IntoIterator<Item = (K, V)>,
-    {
-        Splice::new(self, range, replace_with.into_iter())
-    }
-    pub fn append<S2>(&mut self, other: &mut IndexMap<K, V, S2>) {
-        self.extend(other.drain(..));
     }
 }
 impl<K, V, S> IndexMap<K, V, S>
@@ -376,15 +253,6 @@ where
         }
     }
 
-    #[track_caller]
-    pub fn get_disjoint_mut<Q, const N: usize>(&mut self, keys: [&Q; N]) -> [Option<&mut V>; N]
-    where
-        Q: ?Sized + Hash + Equivalent<K>,
-    {
-        let indices = keys.map(|key| self.get_index_of(key));
-        disjoint::get_disjoint_opt_mut(self.as_entries_mut(), indices)
-            .map(|opt| opt.map(Bucket::value_mut))
-    }
     pub fn swap_remove<Q>(&mut self, key: &Q) -> Option<V>
     where
         Q: ?Sized + Hash + Equivalent<K>,
@@ -466,163 +334,11 @@ impl<K, V, S> IndexMap<K, V, S> {
     {
         self.core.retain_in_order(move |k, v| keep(k, v));
     }
-    pub fn sort_keys(&mut self)
-    where
-        K: Ord,
-    {
-        self.with_entries(move |entries| {
-            entries.sort_by(move |a, b| K::cmp(&a.key, &b.key));
-        });
-    }
-    pub fn sort_by<F>(&mut self, mut cmp: F)
-    where
-        F: FnMut(&K, &V, &K, &V) -> Ordering,
-    {
-        self.with_entries(move |entries| {
-            entries.sort_by(move |a, b| cmp(&a.key, &a.value, &b.key, &b.value));
-        });
-    }
-    pub fn sorted_by<F>(self, mut cmp: F) -> IntoIter<K, V>
-    where
-        F: FnMut(&K, &V, &K, &V) -> Ordering,
-    {
-        let mut entries = self.into_entries();
-        entries.sort_by(move |a, b| cmp(&a.key, &a.value, &b.key, &b.value));
-        IntoIter::new(entries)
-    }
-    pub fn sort_by_key<T, F>(&mut self, mut sort_key: F)
-    where
-        T: Ord,
-        F: FnMut(&K, &V) -> T,
-    {
-        self.with_entries(move |entries| {
-            entries.sort_by_key(move |a| sort_key(&a.key, &a.value));
-        });
-    }
-    pub fn sort_unstable_keys(&mut self)
-    where
-        K: Ord,
-    {
-        self.with_entries(move |entries| {
-            entries.sort_unstable_by(move |a, b| K::cmp(&a.key, &b.key));
-        });
-    }
-    pub fn sort_unstable_by<F>(&mut self, mut cmp: F)
-    where
-        F: FnMut(&K, &V, &K, &V) -> Ordering,
-    {
-        self.with_entries(move |entries| {
-            entries.sort_unstable_by(move |a, b| cmp(&a.key, &a.value, &b.key, &b.value));
-        });
-    }
-    #[inline]
-    pub fn sorted_unstable_by<F>(self, mut cmp: F) -> IntoIter<K, V>
-    where
-        F: FnMut(&K, &V, &K, &V) -> Ordering,
-    {
-        let mut entries = self.into_entries();
-        entries.sort_unstable_by(move |a, b| cmp(&a.key, &a.value, &b.key, &b.value));
-        IntoIter::new(entries)
-    }
-    pub fn sort_unstable_by_key<T, F>(&mut self, mut sort_key: F)
-    where
-        T: Ord,
-        F: FnMut(&K, &V) -> T,
-    {
-        self.with_entries(move |entries| {
-            entries.sort_unstable_by_key(move |a| sort_key(&a.key, &a.value));
-        });
-    }
-    pub fn sort_by_cached_key<T, F>(&mut self, mut sort_key: F)
-    where
-        T: Ord,
-        F: FnMut(&K, &V) -> T,
-    {
-        self.with_entries(move |entries| {
-            entries.sort_by_cached_key(move |a| sort_key(&a.key, &a.value));
-        });
-    }
-    pub fn binary_search_keys(&self, x: &K) -> Result<usize, usize>
-    where
-        K: Ord,
-    {
-        self.as_slice().binary_search_keys(x)
-    }
-    #[inline]
-    pub fn binary_search_by<'a, F>(&'a self, f: F) -> Result<usize, usize>
-    where
-        F: FnMut(&'a K, &'a V) -> Ordering,
-    {
-        self.as_slice().binary_search_by(f)
-    }
-    #[inline]
-    pub fn binary_search_by_key<'a, B, F>(&'a self, b: &B, f: F) -> Result<usize, usize>
-    where
-        F: FnMut(&'a K, &'a V) -> B,
-        B: Ord,
-    {
-        self.as_slice().binary_search_by_key(b, f)
-    }
-    #[inline]
-    pub fn is_sorted(&self) -> bool
-    where
-        K: PartialOrd,
-    {
-        self.as_slice().is_sorted()
-    }
-    #[inline]
-    pub fn is_sorted_by<'a, F>(&'a self, cmp: F) -> bool
-    where
-        F: FnMut(&'a K, &'a V, &'a K, &'a V) -> bool,
-    {
-        self.as_slice().is_sorted_by(cmp)
-    }
-    #[inline]
-    pub fn is_sorted_by_key<'a, F, T>(&'a self, sort_key: F) -> bool
-    where
-        F: FnMut(&'a K, &'a V) -> T,
-        T: PartialOrd,
-    {
-        self.as_slice().is_sorted_by_key(sort_key)
-    }
-    #[must_use]
-    pub fn partition_point<P>(&self, pred: P) -> usize
-    where
-        P: FnMut(&K, &V) -> bool,
-    {
-        self.as_slice().partition_point(pred)
-    }
-    pub fn reverse(&mut self) {
-        self.core.reverse()
-    }
-    pub fn as_slice(&self) -> &Slice<K, V> {
-        Slice::from_slice(self.as_entries())
-    }
-    pub fn as_mut_slice(&mut self) -> &mut Slice<K, V> {
-        Slice::from_mut_slice(self.as_entries_mut())
-    }
-    pub fn into_boxed_slice(self) -> Box<Slice<K, V>> {
-        Slice::from_boxed(self.into_entries().into_boxed_slice())
-    }
     pub fn get_index(&self, index: usize) -> Option<(&K, &V)> {
         self.as_entries().get(index).map(Bucket::refs)
     }
     pub fn get_index_mut(&mut self, index: usize) -> Option<(&K, &mut V)> {
         self.as_entries_mut().get_mut(index).map(Bucket::ref_mut)
-    }
-    pub fn get_index_entry(&mut self, index: usize) -> Option<IndexedEntry<'_, K, V>> {
-        IndexedEntry::new(&mut self.core, index)
-    }
-
-    pub fn get_range<R: RangeBounds<usize>>(&self, range: R) -> Option<&Slice<K, V>> {
-        let entries = self.as_entries();
-        let range = try_simplify_range(range, entries.len())?;
-        entries.get(range).map(Slice::from_slice)
-    }
-    pub fn get_range_mut<R: RangeBounds<usize>>(&mut self, range: R) -> Option<&mut Slice<K, V>> {
-        let entries = self.as_entries_mut();
-        let range = try_simplify_range(range, entries.len())?;
-        entries.get_mut(range).map(Slice::from_mut_slice)
     }
     pub fn first(&self) -> Option<(&K, &V)> {
         self.as_entries().first().map(Bucket::refs)

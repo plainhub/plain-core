@@ -6,7 +6,7 @@ pub use crate::rusqlite::ffi::ErrorCode;
 use crate::rusqlite::inner_connection::InnerConnection;
 pub use crate::rusqlite::params::{Params, ParamsFromIter, params_from_iter};
 use crate::rusqlite::raw_statement::RawStatement;
-pub use crate::rusqlite::row::{AndThenRows, Map, MappedRows, Row, RowIndex, Rows};
+pub use crate::rusqlite::row::{AndThenRows, MappedRows, Row, RowIndex, Rows};
 pub use crate::rusqlite::statement::{Statement, StatementStatus};
 pub use crate::rusqlite::transaction::TransactionState;
 pub use crate::rusqlite::transaction::{DropBehavior, Savepoint, Transaction, TransactionBehavior};
@@ -317,41 +317,6 @@ impl fmt::Debug for Connection {
         f.debug_struct("Connection")
             .field("path", &self.path())
             .finish()
-    }
-}
-#[derive(Debug)]
-pub struct Batch<'conn, 'sql> {
-    conn: &'conn Connection,
-    sql: &'sql str,
-    tail: usize,
-}
-impl<'conn, 'sql> Batch<'conn, 'sql> {
-    pub fn new(conn: &'conn Connection, sql: &'sql str) -> Self {
-        Batch { conn, sql, tail: 0 }
-    }
-}
-impl<'conn> crate::fallible_iterator::FallibleIterator for Batch<'conn, '_> {
-    type Error = Error;
-    type Item = Statement<'conn>;
-    fn next(&mut self) -> Result<Option<Statement<'conn>>> {
-        while self.tail < self.sql.len() {
-            let sql = &self.sql[self.tail..];
-            let (next, tail) =
-                self.conn
-                    .db
-                    .borrow_mut()
-                    .prepare(self.conn, sql, PrepFlags::default())?;
-            if tail == 0 {
-                self.tail = self.sql.len();
-            } else {
-                self.tail += tail;
-            }
-            if next.stmt.is_null() {
-                continue;
-            }
-            return Ok(Some(next));
-        }
-        Ok(None)
     }
 }
 bitflags::bitflags! { #[derive (Clone , Copy , Debug , Eq , Hash , PartialEq)] #[repr (C)] pub struct OpenFlags : c_int { const SQLITE_OPEN_READ_ONLY = ffi::SQLITE_OPEN_READONLY ; const SQLITE_OPEN_READ_WRITE = ffi::SQLITE_OPEN_READWRITE ; const SQLITE_OPEN_CREATE = ffi::SQLITE_OPEN_CREATE ; const SQLITE_OPEN_URI = ffi::SQLITE_OPEN_URI ; const SQLITE_OPEN_MEMORY = ffi::SQLITE_OPEN_MEMORY ; const SQLITE_OPEN_NO_MUTEX = ffi::SQLITE_OPEN_NOMUTEX ; const SQLITE_OPEN_FULL_MUTEX = ffi::SQLITE_OPEN_FULLMUTEX ; const SQLITE_OPEN_SHARED_CACHE = 0x0002_0000 ; const SQLITE_OPEN_PRIVATE_CACHE = 0x0004_0000 ; const SQLITE_OPEN_NOFOLLOW = 0x0100_0000 ; const SQLITE_OPEN_EXRESCODE = 0x0200_0000 ; } }

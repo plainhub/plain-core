@@ -1,16 +1,12 @@
 mod entry;
-mod extract;
 use crate::hashbrown::hash_table;
-use crate::indexmap::util::{assert_index_le, assert_index_lt, simplify_range};
+use crate::indexmap::util::assert_index_lt;
 use crate::indexmap::{Bucket, Equivalent, HashValue, TryReserveError};
-use alloc::vec::{self, Vec};
+use alloc::vec::Vec;
 use core::mem;
-use core::ops::RangeBounds;
 type Indices = hash_table::HashTable<usize>;
 type Entries<K, V> = Vec<Bucket<K, V>>;
 pub use entry::{OccupiedEntry, VacantEntry};
-pub(crate) use extract::ExtractCore;
-#[cfg_attr(any(), derive(Debug))]
 pub(crate) struct Core<K, V> {
     indices: Indices,
     entries: Entries<K, V>,
@@ -101,13 +97,6 @@ impl<K, V> Core<K, V> {
     pub(crate) fn as_entries_mut(&mut self) -> &mut [Bucket<K, V>] {
         &mut self.entries
     }
-    pub(crate) fn with_entries<F>(&mut self, f: F)
-    where
-        F: FnOnce(&mut [Bucket<K, V>]),
-    {
-        f(&mut self.entries);
-        self.rebuild_hash_table();
-    }
     #[inline]
     pub(crate) fn len(&self) -> usize {
         debug_assert_eq!(self.entries.len(), self.indices.len());
@@ -126,43 +115,6 @@ impl<K, V> Core<K, V> {
             self.erase_indices(len, self.entries.len());
             self.entries.truncate(len);
         }
-    }
-    #[track_caller]
-    pub(crate) fn drain<R>(&mut self, range: R) -> vec::Drain<'_, Bucket<K, V>>
-    where
-        R: RangeBounds<usize>,
-    {
-        let range = simplify_range(range, self.entries.len());
-        self.erase_indices(range.start, range.end);
-        self.entries.drain(range)
-    }
-    #[track_caller]
-    pub(crate) fn split_off(&mut self, at: usize) -> Self {
-        assert_index_le(at, self.len());
-        self.erase_indices(at, self.entries.len());
-        let entries = self.entries.split_off(at);
-        let mut indices = Indices::with_capacity(entries.len());
-        insert_bulk_no_grow(&mut indices, &entries);
-        Self { indices, entries }
-    }
-    #[track_caller]
-    pub(crate) fn split_splice<R>(&mut self, range: R) -> (Self, vec::IntoIter<Bucket<K, V>>)
-    where
-        R: RangeBounds<usize>,
-    {
-        let range = simplify_range(range, self.len());
-        self.erase_indices(range.start, self.entries.len());
-        let entries = self.entries.split_off(range.end);
-        let drained = self.entries.split_off(range.start);
-        let mut indices = Indices::with_capacity(entries.len());
-        insert_bulk_no_grow(&mut indices, &entries);
-        (Self { indices, entries }, drained.into_iter())
-    }
-    pub(crate) fn append_unchecked(&mut self, other: &mut Self) {
-        self.reserve(other.len());
-        insert_bulk_no_grow(&mut self.indices, &other.entries);
-        self.entries.append(&mut other.entries);
-        other.indices.clear();
     }
     pub(crate) fn reserve(&mut self, additional: usize) {
         self.indices.reserve(additional, get_hash(&self.entries));
@@ -223,13 +175,6 @@ impl<K, V> Core<K, V> {
         let eq = equivalent(key, &self.entries);
         self.indices.find(hash.get(), eq).copied()
     }
-    pub(crate) fn get_index_of_raw<F>(&self, hash: HashValue, mut is_match: F) -> Option<usize>
-    where
-        F: FnMut(&K) -> bool,
-    {
-        let eq = move |&i: &usize| is_match(&self.entries[i].key);
-        self.indices.find(hash.get(), eq).copied()
-    }
     fn push_entry(&mut self, hash: HashValue, key: K, value: V) {
         if self.entries.len() == self.entries.capacity() {
             self.reserve_entries(1);
@@ -246,36 +191,6 @@ impl<K, V> Core<K, V> {
             hash_table::Entry::Occupied(entry) => {
                 let i = *entry.get();
                 (i, Some(mem::replace(&mut self.entries[i].value, value)))
-            }
-            hash_table::Entry::Vacant(entry) => {
-                let i = self.entries.len();
-                entry.insert(i);
-                self.push_entry(hash, key, value);
-                debug_assert_eq!(self.indices.len(), self.entries.len());
-                (i, None)
-            }
-        }
-    }
-    pub(crate) fn replace_full(
-        &mut self,
-        hash: HashValue,
-        key: K,
-        value: V,
-    ) -> (usize, Option<(K, V)>)
-    where
-        K: Eq,
-    {
-        let eq = equal(&key, &self.entries);
-        let hasher = get_hash(&self.entries);
-        match self.indices.entry(hash.get(), eq, hasher) {
-            hash_table::Entry::Occupied(entry) => {
-                let i = *entry.get();
-                let entry = &mut self.entries[i];
-                let kv = (
-                    mem::replace(&mut entry.key, key),
-                    mem::replace(&mut entry.value, value),
-                );
-                (i, Some(kv))
             }
             hash_table::Entry::Vacant(entry) => {
                 let i = self.entries.len();
@@ -349,13 +264,6 @@ impl<K, V> Core<K, V> {
         self.indices.clear();
         insert_bulk_no_grow(&mut self.indices, &self.entries);
     }
-    pub(crate) fn reverse(&mut self) {
-        self.entries.reverse();
-        let len = self.entries.len();
-        for i in &mut self.indices {
-            *i = len - *i - 1;
-        }
-    }
     #[inline]
     fn reserve_entries(&mut self, additional: usize) {
         let try_capacity = Ord::min(self.indices.capacity(), Self::MAX_ENTRIES_CAPACITY);
@@ -372,15 +280,6 @@ impl<K, V> Core<K, V> {
             .insert_unique(hash.get(), i, get_hash(&self.entries));
         self.push_entry(hash, key, value);
         &mut self.entries[i]
-    }
-    #[track_caller]
-    pub(crate) fn replace_index_unique(&mut self, index: usize, hash: HashValue, key: K) -> K {
-        erase_index(&mut self.indices, self.entries[index].hash, index);
-        self.indices
-            .insert_unique(hash.get(), index, get_hash(&self.entries));
-        let entry = &mut self.entries[index];
-        entry.hash = hash;
-        mem::replace(&mut entry.key, key)
     }
     pub(crate) fn shift_insert_unique(
         &mut self,

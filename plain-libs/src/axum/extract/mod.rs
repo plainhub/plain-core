@@ -26,7 +26,7 @@ mod query;
 pub use self::query::Query;
 pub(super) fn has_content_type(
     headers: &HeaderMap,
-    expected_content_type: &crate::mime::Mime,
+    expected_content_type: &str,
 ) -> bool {
     let content_type = if let Some(content_type) = headers.get(header::CONTENT_TYPE) {
         content_type
@@ -38,5 +38,5 @@ pub(super) fn has_content_type(
     } else {
         return false;
     };
-    content_type.starts_with(expected_content_type.as_ref())
+    content_type.starts_with(expected_content_type)
 }

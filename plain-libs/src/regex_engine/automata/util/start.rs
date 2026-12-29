@@ -63,7 +63,7 @@ impl StartByteMap {
         }
         StartByteMap { map }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn get(&self, byte: u8) -> Start {
         self.map[usize::from(byte)]
     }
@@ -107,11 +107,11 @@ impl Start {
     pub(crate) fn len() -> usize {
         6
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn as_u8(&self) -> u8 {
         *self as u8
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn as_usize(&self) -> usize {
         usize::from(self.as_u8())
     }

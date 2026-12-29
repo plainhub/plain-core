@@ -1,11 +1,3 @@
-#[macro_export]
-macro_rules! plain_indexmap_indexmap_with_default { () => { const { $crate::indexmap::IndexMap::with_hasher (::core::hash::BuildHasherDefault::new () ,) } } ; ($H : ty $(;) ?) => { const { $crate::indexmap::IndexMap::with_hasher (::core::hash::BuildHasherDefault::<$H >::new () ,) } } ; ($H : ty ; $($key : expr => $value : expr) ,+ $(,) ?) => { { let mut map = $crate::indexmap::IndexMap::with_capacity_and_hasher (const { < [()] >::len (& [$({ stringify ! ($key) ; }) ,*]) } ,::core::hash::BuildHasherDefault::<$H >::new () ,) ; $(map . insert ($key , $value) ;) + map } } ; }
-#[macro_export]
-macro_rules! plain_indexmap_indexmap { () => { $crate::indexmap::IndexMap::new () } ; ($($key : expr => $value : expr) ,+ $(,) ?) => { { let mut map = $crate::indexmap::IndexMap::with_capacity (const { < [()] >::len (& [$({ stringify ! ($key) ; }) ,*]) } ,) ; $(map . insert ($key , $value) ;) + map } } ; }
-#[macro_export]
-macro_rules! plain_indexmap_indexset_with_default { () => { const { $crate::indexmap::IndexSet::with_hasher (::core::hash::BuildHasherDefault::new () ,) } } ; ($H : ty $(;) ?) => { const { $crate::indexmap::IndexSet::with_hasher (::core::hash::BuildHasherDefault::<$H >::new () ,) } } ; ($H : ty ; $($value : expr) ,+ $(,) ?) => { { let mut set = $crate::indexmap::IndexSet::with_capacity_and_hasher (const { < [()] >::len (& [$({ stringify ! ($value) ; }) ,*]) } ,::core::hash::BuildHasherDefault::<$H >::new () ,) ; $(set . insert ($value) ;) + set } } ; }
-#[macro_export]
-macro_rules! plain_indexmap_indexset { () => { $crate::indexmap::IndexSet::new () } ; ($($value : expr) ,+ $(,) ?) => { { let mut set = $crate::indexmap::IndexSet::with_capacity (const { < [()] >::len (& [$({ stringify ! ($value) ; }) ,*]) } ,) ; $(set . insert ($value) ;) + set } } ; }
 macro_rules! iterator_methods {
     ($map_elt : expr) => {
         fn next(&mut self) -> Option<Self::Item> {

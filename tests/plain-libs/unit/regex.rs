@@ -103,3 +103,20 @@ fn empty_matches_advance_once_and_keep_unicode_boundaries() {
         assert_eq!(re.captures_iter(text).count(), expected.len());
     }
 }
+
+#[test]
+fn literal_alternatives_keep_precedence_at_short_and_long_input_boundaries() {
+    let re = compile("alpha|alphabet|alpine|beta|gamma|delta|epsilon|omega").unwrap();
+    for pad in [0, 1, 15, 16, 31, 32, 63, 64, 129] {
+        let prefix = "x".repeat(pad);
+        for (suffix, matched) in [
+            ("alphabet", "alpha"),
+            ("alpine", "alpine"),
+            ("omega", "omega"),
+        ] {
+            let text = format!("{prefix}{suffix}");
+            assert_eq!(re.find(&text).unwrap().range(), pad..pad + matched.len());
+        }
+        assert!(!re.is_match(&format!("{prefix}omeg")));
+    }
+}

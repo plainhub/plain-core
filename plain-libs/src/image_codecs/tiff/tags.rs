@@ -291,14 +291,6 @@ pub enum Predictor(u16) {
 }
 
 tags! {
-pub enum ResolutionUnit(u16) {
-    None = 1,
-    Inch = 2,
-    Centimeter = 3,
-}
-}
-
-tags! {
 pub enum SampleFormat(u16) unknown(
     unknown
 ) {
@@ -315,63 +307,6 @@ pub enum ExtraSamples(u16) {
     AssociatedAlpha = 1,
     UnassociatedAlpha = 2,
 }
-}
-pub struct ValueBuffer {
-    bytes: Vec<u8>,
-    ty: Type,
-    count: u64,
-    byte_order: ByteOrder,
-}
-
-impl ValueBuffer {
-    pub fn empty(ty: Type) -> Self {
-        ValueBuffer {
-            bytes: vec![],
-            ty,
-            count: 0,
-            byte_order: ByteOrder::native(),
-        }
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..self.assumed_len_from_count()]
-    }
-    pub fn set_byte_order(&mut self, byte_order: ByteOrder) {
-        let len = self.assumed_len_from_count();
-
-        self.byte_order
-            .convert(self.ty, &mut self.bytes[..len], byte_order);
-
-        self.byte_order = byte_order;
-    }
-    pub(crate) fn prepare_length(&mut self, to_len: usize) {
-        if to_len > self.bytes.len() {
-            self.bytes.resize(to_len, 0);
-        }
-
-        if self.bytes.len() < to_len / 2 {
-            self.bytes.truncate(to_len);
-            self.bytes.shrink_to_fit();
-        }
-    }
-    pub(crate) fn assume_type(&mut self, ty: Type, count: u64, bo: ByteOrder) {
-        debug_assert!({
-            ty.value_bytes(count)
-                .is_ok_and(|n| n <= self.bytes.len() as u64)
-        });
-
-        self.byte_order = bo;
-        self.ty = ty;
-        self.count = count;
-    }
-
-    pub(crate) fn raw_bytes_mut(&mut self) -> &mut [u8] {
-        &mut self.bytes
-    }
-
-    fn assumed_len_from_count(&self) -> usize {
-        usize::from(self.ty.byte_len()) * self.count as usize
-    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ByteOrder {
@@ -390,10 +325,6 @@ impl ByteOrder {
             () => compile_error!("Unsupported target"),
         }
     }
-    pub fn convert(self, ty: Type, buffer: &mut [u8], to: ByteOrder) {
-        self.convert_endian_bytes(ty.endian_bytes(), buffer, to)
-    }
-
     pub(crate) fn convert_endian_bytes(self, cls: EndianBytes, buffer: &mut [u8], to: ByteOrder) {
         if self == to {
             return;

@@ -1,4 +1,4 @@
-use super::{CHARSET, Indexed, Mime, MimeIter, ParamSource, Source, UTF_8};
+use super::{CHARSET, Indexed, Mime, ParamSource, UTF_8};
 
 use std::error::Error;
 use std::fmt;
@@ -36,48 +36,7 @@ impl Error for ParseError {
         self.s()
     }
 }
-impl<'a> Iterator for MimeIter<'a> {
-    type Item = Result<Mime, &'a str>;
-    fn next(&mut self) -> Option<Self::Item> {
-        let start = self.pos;
-        let len = self.source.bytes().len();
-        if start >= len {
-            return None;
-        }
-        match parse(&self.source[start..len]) {
-            Ok(value) => {
-                self.pos = len;
-                Some(Ok(value))
-            }
-            Err(ParseError::InvalidToken { pos, .. }) => {
-                if pos == 0 {
-                    self.pos += 1;
-                    return self.next();
-                }
-                let slice = &self.source[start..start + pos];
-                return match parse(slice) {
-                    Ok(mime) => {
-                        self.pos = start + pos + 1;
-                        Some(Ok(mime))
-                    }
-                    Err(_) => {
-                        if start + pos < len {
-                            self.pos = start + pos;
-                            Some(Err(slice))
-                        } else {
-                            None
-                        }
-                    }
-                };
-            }
-            Err(_) => None,
-        }
-    }
-}
 pub fn parse(s: &str) -> Result<Mime, ParseError> {
-    if s == "*/*" {
-        return Ok(crate::mime::STAR_STAR);
-    }
     let mut iter = s.bytes().enumerate();
     let mut start;
     let slash;
@@ -111,7 +70,7 @@ pub fn parse(s: &str) -> Result<Mime, ParseError> {
             Some((_, c)) if is_token(c) => (),
             None => {
                 return Ok(Mime {
-                    source: Source::Dynamic(s.to_ascii_lowercase()),
+                    source: s.to_ascii_lowercase(),
                     slash: slash,
                     plus: plus,
                     params: ParamSource::None,
@@ -134,7 +93,7 @@ pub fn parse(s: &str) -> Result<Mime, ParseError> {
         ParamSource::None => s[..start].to_ascii_lowercase(),
     };
     Ok(Mime {
-        source: Source::Dynamic(src),
+        source: src,
         slash: slash,
         plus: plus,
         params: params,

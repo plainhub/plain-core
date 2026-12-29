@@ -86,3 +86,49 @@ fn windows_reserved_names_streams_and_trailing_aliases_stay_rejected() {
         assert!(path::enclosed_name(name).is_none(), "{name}");
     }
 }
+
+#[test]
+fn zip64_headers_store_little_endian_sizes_crc_and_leap_day() {
+    let date = DateTime::from_date_and_time(2000, 2, 29, 12, 30, 0).unwrap();
+    assert!(DateTime::from_date_and_time(2100, 2, 29, 0, 0, 0).is_err());
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = write::SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Stored)
+        .last_modified_time(date)
+        .large_file(true);
+    writer.start_file("x", options).unwrap();
+    writer.write_all(b"123456789").unwrap();
+    let bytes = writer.finish().unwrap().into_inner();
+    assert_eq!(&bytes[..4], b"PK\x03\x04");
+    assert_eq!(&bytes[14..18], &0xcbf43926u32.to_le_bytes());
+    assert_eq!(&bytes[18..26], &[0xff; 8]);
+    assert_eq!(&bytes[30..35], b"x\x01\x00\x10\x00");
+    assert_eq!(&bytes[35..43], &9u64.to_le_bytes());
+    assert_eq!(&bytes[43..51], &9u64.to_le_bytes());
+    assert!(ZipArchive::new(Cursor::new(&bytes[..bytes.len() - 1])).is_err());
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut entry = archive.by_name("x").unwrap();
+    assert_eq!(entry.last_modified(), Some(date));
+    let mut data = Vec::new();
+    entry.read_to_end(&mut data).unwrap();
+    assert_eq!(data, b"123456789");
+}
+
+#[test]
+fn zip64_directory_checks_the_extensible_sector_against_the_locator() {
+    let mut bytes = b"PK\x06\x06".to_vec();
+    bytes.extend_from_slice(&47u64.to_le_bytes());
+    bytes.extend_from_slice(&[45, 0, 45, 0]);
+    bytes.extend_from_slice(&[0; 40]);
+    bytes.extend_from_slice(b"abc");
+    bytes.extend_from_slice(b"PK\x06\x07");
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(b"PK\x05\x06");
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0xff; 12]);
+    bytes.extend_from_slice(&[0; 2]);
+    assert!(ZipArchive::new(Cursor::new(&bytes)).unwrap().is_empty());
+    bytes[4] = 48;
+    assert!(ZipArchive::new(Cursor::new(bytes)).is_err());
+}

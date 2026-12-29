@@ -68,7 +68,7 @@ impl SparseSet {
     pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn insert(&mut self, id: StateID) -> bool {
         if self.contains(id) {
             return false;
@@ -115,7 +115,7 @@ impl core::fmt::Debug for SparseSet {
 pub(crate) struct SparseSetIter<'a>(core::slice::Iter<'a, StateID>);
 impl<'a> Iterator for SparseSetIter<'a> {
     type Item = StateID;
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn next(&mut self) -> Option<StateID> {
         self.0.next().copied()
     }

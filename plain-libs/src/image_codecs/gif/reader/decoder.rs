@@ -136,12 +136,6 @@ enum State {
     Trailer,
 }
 use self::State::*;
-use super::converter::PixelConverter;
-pub struct FrameDecoder {
-    lzw_reader: LzwReader,
-    pixel_converter: PixelConverter,
-    memory_limit: MemoryLimit,
-}
 struct LzwReader {
     decoder: Option<LzwDecoder>,
     min_code_size: u8,

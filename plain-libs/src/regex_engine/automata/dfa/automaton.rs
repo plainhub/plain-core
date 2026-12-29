@@ -47,7 +47,6 @@ pub unsafe trait Automaton {
     fn is_match_state(&self, id: StateID) -> bool;
     fn is_start_state(&self, id: StateID) -> bool;
     fn is_accel_state(&self, id: StateID) -> bool;
-    fn pattern_len(&self) -> usize;
     fn match_len(&self, id: StateID) -> usize;
     fn match_pattern(&self, id: StateID, index: usize) -> PatternID;
     fn has_empty(&self) -> bool;
@@ -174,10 +173,6 @@ unsafe impl<'a, A: Automaton + ?Sized> Automaton for &'a A {
     #[inline]
     fn is_accel_state(&self, id: StateID) -> bool {
         (**self).is_accel_state(id)
-    }
-    #[inline]
-    fn pattern_len(&self) -> usize {
-        (**self).pattern_len()
     }
     #[inline]
     fn match_len(&self, id: StateID) -> usize {

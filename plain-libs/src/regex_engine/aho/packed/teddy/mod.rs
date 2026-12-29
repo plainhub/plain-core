@@ -1,3 +1,3 @@
-pub(crate) use self::builder::{Builder, Searcher};
+pub(crate) use self::builder::Searcher;
 mod builder;
 mod generic;

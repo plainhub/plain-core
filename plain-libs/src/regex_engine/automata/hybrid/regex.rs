@@ -8,6 +8,10 @@ pub struct Regex {
     reverse: DFA,
 }
 impl Regex {
+    pub fn new(forward: DFA, reverse: DFA) -> Self {
+        Self { forward, reverse }
+    }
+
     pub fn create_cache(&self) -> Cache {
         Cache::new(self)
     }
@@ -86,24 +90,5 @@ impl Cache {
     }
     pub fn memory_usage(&self) -> usize {
         self.forward.memory_usage() + self.reverse.memory_usage()
-    }
-}
-#[derive(Clone, Debug)]
-pub struct Builder {
-    dfa: dfa::Builder,
-}
-impl Builder {
-    pub fn new() -> Builder {
-        Builder {
-            dfa: DFA::builder(),
-        }
-    }
-    pub fn build_from_dfas(&self, forward: DFA, reverse: DFA) -> Regex {
-        Regex { forward, reverse }
-    }
-}
-impl Default for Builder {
-    fn default() -> Builder {
-        Builder::new()
     }
 }

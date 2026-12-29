@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 use crate::image_codecs::tiff::tags::{
     CompressionMethod, IfdPointer, PhotometricInterpretation, PlanarConfiguration, Predictor,
-    SampleFormat, Tag, Type, ValueBuffer,
+    SampleFormat, Tag, Type,
 };
 use crate::image_codecs::tiff::{
     ColorType, Directory, TiffError, TiffFormatError, TiffResult, TiffUnsupportedError, UsageError,
@@ -801,9 +801,6 @@ impl<R: Read + Seek> Decoder<R> {
         Ok(())
     }
 
-    pub fn byte_order(&self) -> ByteOrder {
-        self.value_reader.reader.byte_order
-    }
 
     #[inline]
     pub fn goto_offset_u64(&mut self, offset: u64) -> io::Result<()> {
@@ -1041,26 +1038,8 @@ impl<R: Seek + Read> ValueReader<R> {
 }
 
 impl IfdDecoder<'_> {
-    pub fn find_entry(&self, tag: Tag) -> Option<ifd::Entry> {
-        self.inner.ifd.get(tag).cloned()
-    }
     pub fn find_tag(&mut self, tag: Tag) -> TiffResult<Option<ifd::Value>> {
         self.inner.find_tag(tag)
-    }
-    pub fn find_tag_buf(
-        &mut self,
-        tag: Tag,
-        buf: &mut ValueBuffer,
-    ) -> TiffResult<Option<ifd::Entry>> {
-        self.inner.find_tag_buf(tag, buf)
-    }
-    pub fn find_tag_bytes(
-        &mut self,
-        tag: Tag,
-        buf: &mut [u8],
-        offset: u64,
-    ) -> TiffResult<Option<usize>> {
-        self.inner.find_tag_raw(tag, buf, offset)
     }
     pub fn find_tag_unsigned<T: TryFrom<u64>>(&mut self, tag: Tag) -> TiffResult<Option<T>> {
         self.find_tag(tag)?

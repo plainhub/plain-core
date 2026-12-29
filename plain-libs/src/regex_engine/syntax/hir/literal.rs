@@ -766,5 +766,5 @@ impl PreferenceTrie {
     }
 }
 pub fn rank(byte: u8) -> u8 {
-    crate::regex_engine::syntax::rank::BYTE_FREQUENCIES[usize::from(byte)]
+    crate::memchr::arch::all::packedpair::RANK[usize::from(byte)]
 }

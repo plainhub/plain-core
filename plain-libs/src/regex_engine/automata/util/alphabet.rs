@@ -354,7 +354,7 @@ impl ByteSet {
     pub(crate) fn iter_ranges(&self) -> ByteSetRangeIter<'_> {
         ByteSetRangeIter { set: self, b: 0 }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn is_empty(&self) -> bool {
         self.bits.0 == [0, 0]
     }

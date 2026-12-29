@@ -258,7 +258,7 @@ impl LookMatcher {
     pub fn get_line_terminator(&self) -> u8 {
         self.lineterm.0
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn matches_inline(&self, look: Look, haystack: &[u8], at: usize) -> bool {
         match look {
             Look::Start => self.is_start(haystack, at),
@@ -282,7 +282,7 @@ impl LookMatcher {
         }
     }
 
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(crate) fn matches_set_inline(&self, set: LookSet, haystack: &[u8], at: usize) -> bool {
         if set.contains(Look::Start) {
             if !self.is_start(haystack, at) {
@@ -582,14 +582,14 @@ mod is_word_char {
     pub(super) fn check() -> Result<(), super::UnicodeWordBoundaryError> {
         Ok(())
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(super) fn fwd(haystack: &[u8], at: usize) -> Result<bool, super::UnicodeWordBoundaryError> {
         Ok(match utf8::decode(&haystack[at..]) {
             None | Some(Err(_)) => false,
             Some(Ok(ch)) => is_word_character(ch),
         })
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub(super) fn rev(haystack: &[u8], at: usize) -> Result<bool, super::UnicodeWordBoundaryError> {
         Ok(match utf8::decode_last(&haystack[..at]) {
             None | Some(Err(_)) => false,

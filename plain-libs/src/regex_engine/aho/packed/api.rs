@@ -18,15 +18,6 @@ impl Default for MatchKind {
 #[derive(Clone, Debug)]
 pub struct Config {
     kind: MatchKind,
-    force: Option<ForceAlgorithm>,
-    only_teddy_fat: Option<bool>,
-    only_teddy_256bit: Option<bool>,
-    heuristic_pattern_limits: bool,
-}
-#[derive(Clone, Debug)]
-enum ForceAlgorithm {
-    Teddy,
-    RabinKarp,
 }
 impl Default for Config {
     fn default() -> Config {
@@ -37,10 +28,6 @@ impl Config {
     pub fn new() -> Config {
         Config {
             kind: MatchKind::LeftmostFirst,
-            force: None,
-            only_teddy_fat: None,
-            only_teddy_256bit: None,
-            heuristic_pattern_limits: true,
         }
     }
     pub fn builder(&self) -> Builder {
@@ -76,34 +63,12 @@ impl Builder {
         patterns.set_match_kind(self.config.kind);
         let patterns = Arc::new(patterns);
         let rabinkarp = RabinKarp::new(&patterns);
-        let (search_kind, minimum_len) = match self.config.force {
-            None | Some(ForceAlgorithm::Teddy) => {
-                debug!("trying to build Teddy packed matcher");
-                let teddy = match self.build_teddy(Arc::clone(&patterns)) {
-                    None => return None,
-                    Some(teddy) => teddy,
-                };
-                let minimum_len = teddy.minimum_len();
-                (SearchKind::Teddy(teddy), minimum_len)
-            }
-            Some(ForceAlgorithm::RabinKarp) => {
-                debug!("using Rabin-Karp packed matcher");
-                (SearchKind::RabinKarp, 0)
-            }
-        };
+        let teddy = teddy::Searcher::new(&patterns)?;
         Some(Searcher {
             patterns,
             rabinkarp,
-            search_kind,
-            minimum_len,
+            teddy,
         })
-    }
-    fn build_teddy(&self, patterns: Arc<Patterns>) -> Option<teddy::Searcher> {
-        teddy::Builder::new()
-            .only_256bit(self.config.only_teddy_256bit)
-            .only_fat(self.config.only_teddy_fat)
-            .heuristic_pattern_limits(self.config.heuristic_pattern_limits)
-            .build(patterns)
     }
     pub fn add<P: AsRef<[u8]>>(&mut self, pattern: P) -> &mut Builder {
         if self.inert {
@@ -149,43 +114,22 @@ impl Default for Builder {
 pub struct Searcher {
     patterns: Arc<Patterns>,
     rabinkarp: RabinKarp,
-    search_kind: SearchKind,
-    minimum_len: usize,
-}
-#[derive(Clone, Debug)]
-enum SearchKind {
-    Teddy(teddy::Searcher),
-    RabinKarp,
+    teddy: teddy::Searcher,
 }
 impl Searcher {
     #[inline]
     pub fn find_in<B: AsRef<[u8]>>(&self, haystack: B, span: Span) -> Option<Match> {
         let haystack = haystack.as_ref();
-        match self.search_kind {
-            SearchKind::Teddy(ref teddy) => {
-                if haystack[span].len() < teddy.minimum_len() {
-                    return self.find_in_slow(haystack, span);
-                }
-                teddy.find(&haystack[..span.end], span.start)
-            }
-            SearchKind::RabinKarp => self.rabinkarp.find_at(&haystack[..span.end], span.start),
+        if haystack[span].len() < self.teddy.minimum_len() {
+            self.rabinkarp.find_at(&haystack[..span.end], span.start)
+        } else {
+            self.teddy.find(&haystack[..span.end], span.start)
         }
     }
     #[inline]
     pub fn memory_usage(&self) -> usize {
         self.patterns.memory_usage()
             + self.rabinkarp.memory_usage()
-            + self.search_kind.memory_usage()
-    }
-    fn find_in_slow(&self, haystack: &[u8], span: Span) -> Option<Match> {
-        self.rabinkarp.find_at(&haystack[..span.end], span.start)
-    }
-}
-impl SearchKind {
-    fn memory_usage(&self) -> usize {
-        match *self {
-            SearchKind::Teddy(ref ted) => ted.memory_usage(),
-            SearchKind::RabinKarp => 0,
-        }
+            + self.teddy.memory_usage()
     }
 }

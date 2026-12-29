@@ -36,7 +36,7 @@ pub(crate) fn find_fwd(
         }
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn find_fwd_imp(
     dfa: &DFA,
     cache: &mut Cache,
@@ -167,7 +167,7 @@ pub(crate) fn find_rev(
         find_rev_imp(dfa, cache, input, false)
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn find_rev_imp(
     dfa: &DFA,
     cache: &mut Cache,
@@ -278,7 +278,7 @@ pub(crate) fn find_overlapping_fwd(
         find_overlapping_fwd_imp(dfa, cache, input, None, state)
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn find_overlapping_fwd_imp(
     dfa: &DFA,
     cache: &mut Cache,
@@ -360,19 +360,19 @@ fn find_overlapping_fwd_imp(
     cache.search_finish(input.end());
     result
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn init_fwd(dfa: &DFA, cache: &mut Cache, input: &Input<'_>) -> Result<LazyStateID, MatchError> {
     let sid = dfa.start_state_forward(cache, input)?;
     debug_assert!(!sid.is_match());
     Ok(sid)
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn init_rev(dfa: &DFA, cache: &mut Cache, input: &Input<'_>) -> Result<LazyStateID, MatchError> {
     let sid = dfa.start_state_reverse(cache, input)?;
     debug_assert!(!sid.is_match());
     Ok(sid)
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn eoi_fwd(
     dfa: &DFA,
     cache: &mut Cache,
@@ -406,7 +406,7 @@ fn eoi_fwd(
     }
     Ok(())
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn eoi_rev(
     dfa: &DFA,
     cache: &mut Cache,
@@ -438,7 +438,7 @@ fn eoi_rev(
     }
     Ok(())
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn prefilter_restart(
     dfa: &DFA,
     cache: &mut Cache,
@@ -449,7 +449,7 @@ fn prefilter_restart(
     input.set_start(at);
     init_fwd(dfa, cache, &input)
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn gave_up(offset: usize) -> MatchError {
     MatchError::gave_up(offset)
 }

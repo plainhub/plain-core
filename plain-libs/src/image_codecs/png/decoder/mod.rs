@@ -16,7 +16,6 @@ pub use interlace_info::InterlaceInfo;
 use interlace_info::InterlaceInfoIter;
 use std::io::{BufRead, Seek};
 use std::mem;
-pub use zlib::{UnfilterBuf, UnfilterRegion};
 #[derive(Debug, PartialEq, Eq)]
 pub struct OutputInfo {
     pub width: u32,
@@ -54,10 +53,6 @@ pub struct Decoder<R: BufRead + Seek> {
 pub struct InterlacedRow<'data> {
     data: &'data [u8],
     interlace: InterlaceInfo,
-}
-#[derive(Clone, Copy, Debug)]
-pub struct Row<'data> {
-    data: &'data [u8],
 }
 impl<R: BufRead + Seek> Decoder<R> {
     pub fn new_with_limits(r: R, limits: Limits) -> Decoder<R> {

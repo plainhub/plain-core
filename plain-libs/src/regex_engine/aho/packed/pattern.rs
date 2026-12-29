@@ -1,10 +1,8 @@
-use crate::memchr::ext::Pointer;
 use crate::regex_engine::aho::{PatternID, packed::api::MatchKind};
 use core::{cmp, fmt, mem, u16, usize};
 use std::{boxed::Box, string::String, vec, vec::Vec};
 #[derive(Clone, Debug)]
 pub(crate) struct Patterns {
-    kind: MatchKind,
     by_id: Vec<Vec<u8>>,
     order: Vec<PatternID>,
     minimum_len: usize,
@@ -13,7 +11,6 @@ pub(crate) struct Patterns {
 impl Patterns {
     pub(crate) fn new() -> Patterns {
         Patterns {
-            kind: MatchKind::default(),
             by_id: vec![],
             order: vec![],
             minimum_len: usize::MAX,
@@ -30,8 +27,7 @@ impl Patterns {
         self.total_pattern_bytes += bytes.len();
     }
     pub(crate) fn set_match_kind(&mut self, kind: MatchKind) {
-        self.kind = kind;
-        match self.kind {
+        match kind {
             MatchKind::LeftmostFirst => {
                 self.order.sort();
             }
@@ -53,7 +49,6 @@ impl Patterns {
             + self.total_pattern_bytes
     }
     pub(crate) fn reset(&mut self) {
-        self.kind = MatchKind::default();
         self.by_id.clear();
         self.order.clear();
         self.minimum_len = usize::MAX;
@@ -63,9 +58,6 @@ impl Patterns {
     }
     pub(crate) fn get(&self, id: PatternID) -> Pattern<'_> {
         Pattern(&self.by_id[id])
-    }
-    pub(crate) unsafe fn get_unchecked(&self, id: PatternID) -> Pattern<'_> {
-        unsafe { Pattern(self.by_id.get_unchecked(id.as_usize())) }
     }
     pub(crate) fn iter(&self) -> PatternIter<'_> {
         PatternIter {
@@ -113,55 +105,5 @@ impl<'p> Pattern<'p> {
             nybs[i] = byte & 0xF;
         }
         nybs
-    }
-    #[inline(always)]
-    pub(crate) fn is_prefix(&self, bytes: &[u8]) -> bool {
-        is_prefix(bytes, self.bytes())
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn is_prefix_raw(&self, start: *const u8, end: *const u8) -> bool {
-        unsafe {
-            let patlen = self.bytes().len();
-            let haylen = end.distance(start);
-            if patlen > haylen {
-                return false;
-            }
-            is_equal_raw(start, self.bytes().as_ptr(), patlen)
-        }
-    }
-}
-#[inline(always)]
-fn is_prefix(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.len() > haystack.len() {
-        return false;
-    }
-    unsafe { is_equal_raw(haystack.as_ptr(), needle.as_ptr(), needle.len()) }
-}
-#[inline(always)]
-unsafe fn is_equal_raw(mut x: *const u8, mut y: *const u8, n: usize) -> bool {
-    unsafe {
-        if n < 4 {
-            return match n {
-                0 => true,
-                1 => x.read() == y.read(),
-                2 => x.cast::<u16>().read_unaligned() == y.cast::<u16>().read_unaligned(),
-                3 => x.cast::<[u8; 3]>().read() == y.cast::<[u8; 3]>().read(),
-                _ => unreachable!(),
-            };
-        }
-        let xend = x.add(n.wrapping_sub(4));
-        let yend = y.add(n.wrapping_sub(4));
-        while x < xend {
-            let vx = x.cast::<u32>().read_unaligned();
-            let vy = y.cast::<u32>().read_unaligned();
-            if vx != vy {
-                return false;
-            }
-            x = x.add(4);
-            y = y.add(4);
-        }
-        let vx = xend.cast::<u32>().read_unaligned();
-        let vy = yend.cast::<u32>().read_unaligned();
-        vx == vy
     }
 }

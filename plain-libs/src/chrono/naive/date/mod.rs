@@ -1,7 +1,8 @@
 use crate::chrono::naive::{NaiveDateTime, NaiveTime};
 use crate::chrono::{Datelike, TimeDelta, Weekday};
 use crate::chrono::{expect, try_opt};
-use crate::utils::dbtime::{civil_date, days_in_month, unix_days};
+use crate::calendar::days_in_month;
+use crate::utils::dbtime::{civil_date, unix_days};
 use core::fmt;
 
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord, Copy, Clone, Default)]

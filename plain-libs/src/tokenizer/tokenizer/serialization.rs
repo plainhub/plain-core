@@ -7,7 +7,7 @@ use serde::{
 };
 
 use super::{TokenizerImpl, added_vocabulary::AddedTokenWithId};
-use crate::tokenizer::{Decoder, Model, Normalizer, PostProcessor, PreTokenizer, TokenizerBuilder};
+use crate::tokenizer::{Model, Normalizer, PostProcessor, PreTokenizer, TokenizerBuilder};
 
 static SERIALIZATION_VERSION: &str = "1.0";
 
@@ -52,7 +52,7 @@ where
     N: Deserialize<'de> + Normalizer,
     PT: Deserialize<'de> + PreTokenizer,
     PP: Deserialize<'de> + PostProcessor,
-    D: Deserialize<'de> + Decoder,
+    D: Deserialize<'de>,
 {
     fn deserialize<De>(deserializer: De) -> Result<Self, De::Error>
     where
@@ -96,7 +96,7 @@ where
     N: Deserialize<'de> + Normalizer,
     PT: Deserialize<'de> + PreTokenizer,
     PP: Deserialize<'de> + PostProcessor,
-    D: Deserialize<'de> + Decoder,
+    D: Deserialize<'de>,
 {
     type Value = TokenizerImpl<M, N, PT, PP, D>;
 

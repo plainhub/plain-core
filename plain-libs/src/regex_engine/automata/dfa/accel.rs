@@ -3,7 +3,7 @@ type AccelTy = u32;
 const ACCEL_TY_SIZE: usize = core::mem::size_of::<AccelTy>();
 const ACCEL_LEN: usize = 4;
 const ACCEL_CAP: usize = 8;
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 pub(crate) fn find_fwd(needles: &[u8], haystack: &[u8], at: usize) -> Option<usize> {
     let bs = needles;
     let i = match needles.len() {
@@ -15,7 +15,7 @@ pub(crate) fn find_fwd(needles: &[u8], haystack: &[u8], at: usize) -> Option<usi
     };
     Some(at + i)
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 pub(crate) fn find_rev(needles: &[u8], haystack: &[u8], at: usize) -> Option<usize> {
     let bs = needles;
     match needles.len() {
@@ -54,7 +54,7 @@ impl<A: AsRef<[AccelTy]>> Accels<A> {
     pub fn memory_usage(&self) -> usize {
         self.as_bytes().len()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     pub fn needles(&self, i: usize) -> &[u8] {
         if i >= self.len() {
             panic!("invalid accelerator index {i}");

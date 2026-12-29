@@ -172,7 +172,7 @@ impl<P: PrefilterI> Strategy for Pre<P> {
     fn name(&self) -> Cow<'static, str> {
         Cow::Owned(format!("prefilter {}", self.pre.name()))
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn group_info(&self) -> &GroupInfo {
         &self.group_info
     }
@@ -193,7 +193,7 @@ impl<P: PrefilterI> Strategy for Pre<P> {
     fn memory_usage(&self) -> usize {
         self.pre.memory_usage()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search(&self, _cache: &mut Cache, input: &Input<'_>) -> Option<Match> {
         if input.is_done() {
             return None;
@@ -208,16 +208,16 @@ impl<P: PrefilterI> Strategy for Pre<P> {
             .find(input.haystack(), input.get_span())
             .map(|sp| Match::new(PatternID::ZERO, sp))
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_half(&self, cache: &mut Cache, input: &Input<'_>) -> Option<HalfMatch> {
         self.search(cache, input)
             .map(|m| HalfMatch::new(m.pattern(), m.end()))
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_match(&self, cache: &mut Cache, input: &Input<'_>) -> bool {
         self.search(cache, input).is_some()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_slots(
         &self,
         cache: &mut Cache,
@@ -233,7 +233,7 @@ impl<P: PrefilterI> Strategy for Pre<P> {
         }
         Some(m.pattern())
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn which_overlapping_matches(
         &self,
         cache: &mut Cache,
@@ -307,7 +307,7 @@ impl Core {
             dfa,
         })
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn try_search_mayfail(
         &self,
         cache: &mut Cache,
@@ -395,11 +395,11 @@ impl Strategy for Core {
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("core")
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn group_info(&self) -> &GroupInfo {
         self.nfa.group_info()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn create_cache(&self) -> Cache {
         Cache {
             capmatches: Captures::all(self.group_info().clone()),
@@ -410,7 +410,7 @@ impl Strategy for Core {
             revhybrid: wrappers::ReverseHybridCache::none(),
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn reset_cache(&self, cache: &mut Cache) {
         cache.pikevm.reset(&self.pikevm);
         cache.backtrack.reset(&self.backtrack);
@@ -428,7 +428,7 @@ impl Strategy for Core {
             + self.onepass.memory_usage()
             + self.dfa.memory_usage()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search(&self, cache: &mut Cache, input: &Input<'_>) -> Option<Match> {
         return if let Some(e) = self.dfa.get(input) {
             trace!("using full DFA for full search at {:?}", input.get_span());
@@ -452,7 +452,7 @@ impl Strategy for Core {
             self.search_nofail(cache, input)
         };
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_half(&self, cache: &mut Cache, input: &Input<'_>) -> Option<HalfMatch> {
         if let Some(e) = self.dfa.get(input) {
             trace!("using full DFA for half search at {:?}", input.get_span());
@@ -476,7 +476,7 @@ impl Strategy for Core {
             self.search_half_nofail(cache, input)
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_match(&self, cache: &mut Cache, input: &Input<'_>) -> bool {
         if let Some(e) = self.dfa.get(input) {
             trace!(
@@ -506,7 +506,7 @@ impl Strategy for Core {
             self.is_match_nofail(cache, input)
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_slots(
         &self,
         cache: &mut Cache,
@@ -548,7 +548,7 @@ impl Strategy for Core {
                 .expect("should find a match"),
         )
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn which_overlapping_matches(
         &self,
         cache: &mut Cache,
@@ -615,7 +615,7 @@ impl ReverseAnchored {
         }
         Ok(ReverseAnchored { core })
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn try_search_half_anchored_rev(
         &self,
         cache: &mut Cache,
@@ -643,15 +643,15 @@ impl Strategy for ReverseAnchored {
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("reverse anchored")
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn group_info(&self) -> &GroupInfo {
         self.core.group_info()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn create_cache(&self) -> Cache {
         self.core.create_cache()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn reset_cache(&self, cache: &mut Cache) {
         self.core.reset_cache(cache);
     }
@@ -661,7 +661,7 @@ impl Strategy for ReverseAnchored {
     fn memory_usage(&self) -> usize {
         self.core.memory_usage()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search(&self, cache: &mut Cache, input: &Input<'_>) -> Option<Match> {
         if input.get_anchored().is_anchored() {
             return self.core.search(cache, input);
@@ -675,7 +675,7 @@ impl Strategy for ReverseAnchored {
             Ok(Some(hm)) => Some(Match::new(hm.pattern(), hm.offset()..input.end())),
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_half(&self, cache: &mut Cache, input: &Input<'_>) -> Option<HalfMatch> {
         if input.get_anchored().is_anchored() {
             return self.core.search_half(cache, input);
@@ -689,7 +689,7 @@ impl Strategy for ReverseAnchored {
             Ok(Some(hm)) => Some(HalfMatch::new(hm.pattern(), input.end())),
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_match(&self, cache: &mut Cache, input: &Input<'_>) -> bool {
         if input.get_anchored().is_anchored() {
             return self.core.is_match(cache, input);
@@ -703,7 +703,7 @@ impl Strategy for ReverseAnchored {
             Ok(Some(_)) => true,
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_slots(
         &self,
         cache: &mut Cache,
@@ -735,7 +735,7 @@ impl Strategy for ReverseAnchored {
             }
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn which_overlapping_matches(
         &self,
         cache: &mut Cache,
@@ -836,7 +836,7 @@ impl ReverseSuffix {
         }
         Ok(ReverseSuffix { core, pre })
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn try_search_half_start(
         &self,
         cache: &mut Cache,
@@ -865,7 +865,7 @@ impl ReverseSuffix {
         }
         Ok(None)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn try_search_half_fwd(
         &self,
         cache: &mut Cache,
@@ -887,7 +887,7 @@ impl ReverseSuffix {
             unreachable!("ReverseSuffix always has a DFA")
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn try_search_half_rev_limited(
         &self,
         cache: &mut Cache,
@@ -919,15 +919,15 @@ impl Strategy for ReverseSuffix {
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("reverse suffix")
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn group_info(&self) -> &GroupInfo {
         self.core.group_info()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn create_cache(&self) -> Cache {
         self.core.create_cache()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn reset_cache(&self, cache: &mut Cache) {
         self.core.reset_cache(cache);
     }
@@ -937,7 +937,7 @@ impl Strategy for ReverseSuffix {
     fn memory_usage(&self) -> usize {
         self.core.memory_usage() + self.pre.memory_usage()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search(&self, cache: &mut Cache, input: &Input<'_>) -> Option<Match> {
         if input.get_anchored().is_anchored() {
             return self.core.search(cache, input);
@@ -976,7 +976,7 @@ impl Strategy for ReverseSuffix {
             }
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_half(&self, cache: &mut Cache, input: &Input<'_>) -> Option<HalfMatch> {
         if input.get_anchored().is_anchored() {
             return self.core.search_half(cache, input);
@@ -1012,7 +1012,7 @@ impl Strategy for ReverseSuffix {
             }
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_match(&self, cache: &mut Cache, input: &Input<'_>) -> bool {
         if input.get_anchored().is_anchored() {
             return self.core.is_match(cache, input);
@@ -1030,7 +1030,7 @@ impl Strategy for ReverseSuffix {
             Ok(Some(_)) => true,
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_slots(
         &self,
         cache: &mut Cache,
@@ -1074,7 +1074,7 @@ impl Strategy for ReverseSuffix {
             .anchored(Anchored::Pattern(hm_start.pattern()));
         self.core.search_slots_nofail(cache, &input, slots)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn which_overlapping_matches(
         &self,
         cache: &mut Cache,
@@ -1193,7 +1193,7 @@ impl ReverseInner {
             dfa,
         })
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn try_search_full(
         &self,
         cache: &mut Cache,
@@ -1248,7 +1248,7 @@ impl ReverseInner {
         }
         Ok(None)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn try_search_half_fwd_stopat(
         &self,
         cache: &mut Cache,
@@ -1270,7 +1270,7 @@ impl ReverseInner {
             unreachable!("ReverseInner always has a DFA")
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn try_search_half_rev_limited(
         &self,
         cache: &mut Cache,
@@ -1302,17 +1302,17 @@ impl Strategy for ReverseInner {
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("reverse inner")
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn group_info(&self) -> &GroupInfo {
         self.core.group_info()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn create_cache(&self) -> Cache {
         let mut cache = self.core.create_cache();
         cache.revhybrid = self.hybrid.create_cache();
         cache
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn reset_cache(&self, cache: &mut Cache) {
         self.core.reset_cache(cache);
         cache.revhybrid.reset(&self.hybrid);
@@ -1326,7 +1326,7 @@ impl Strategy for ReverseInner {
             + self.nfarev.memory_usage()
             + self.dfa.memory_usage()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search(&self, cache: &mut Cache, input: &Input<'_>) -> Option<Match> {
         if input.get_anchored().is_anchored() {
             return self.core.search(cache, input);
@@ -1343,7 +1343,7 @@ impl Strategy for ReverseInner {
             Ok(matornot) => matornot,
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_half(&self, cache: &mut Cache, input: &Input<'_>) -> Option<HalfMatch> {
         if input.get_anchored().is_anchored() {
             return self.core.search_half(cache, input);
@@ -1361,7 +1361,7 @@ impl Strategy for ReverseInner {
             Ok(Some(m)) => Some(HalfMatch::new(m.pattern(), m.end())),
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_match(&self, cache: &mut Cache, input: &Input<'_>) -> bool {
         if input.get_anchored().is_anchored() {
             return self.core.is_match(cache, input);
@@ -1379,7 +1379,7 @@ impl Strategy for ReverseInner {
             Ok(Some(_)) => true,
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn search_slots(
         &self,
         cache: &mut Cache,
@@ -1419,7 +1419,7 @@ impl Strategy for ReverseInner {
             .anchored(Anchored::Pattern(m.pattern()));
         self.core.search_slots_nofail(cache, &input, slots)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn which_overlapping_matches(
         &self,
         cache: &mut Cache,
@@ -1429,7 +1429,7 @@ impl Strategy for ReverseInner {
         self.core.which_overlapping_matches(cache, input, patset)
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn copy_match_to_slots(m: Match, slots: &mut [Option<NonMaxUsize>]) {
     let slot_start = m.pattern().as_usize() * 2;
     let slot_end = slot_start + 1;

@@ -39,3 +39,21 @@ fn unknown_json_metadata_is_consumed_without_weakening_model_validation() {
         .replace("\"WordLevel\"", "\"UnknownModel\"");
     assert!(Tokenizer::from_bytes(malformed.as_bytes()).is_err());
 }
+
+#[test]
+fn encoding_accepts_decoder_sequences_and_rejects_invalid_nested_config() {
+    let json = r###"{
+        "version":"1.0",
+        "decoder":{"type":"Sequence","decoders":[
+            {"type":"WordPiece","prefix":"##","cleanup":true},
+            {"type":"ByteFallback"},{"type":"Fuse"}
+        ]},
+        "model":{"type":"WordLevel","vocab":{"<unk>":0,"a":1},"unk_token":"<unk>"}
+    }"###;
+    let tokenizer = Tokenizer::from_bytes(json.as_bytes()).unwrap();
+    let encoding = tokenizer.encode("a", false).unwrap();
+    assert_eq!(encoding.get_ids(), [1]);
+    assert_eq!(encoding.get_offsets(), [(0, 1)]);
+    let invalid = json.replace(r#""cleanup":true"#, r#""cleanup":42"#);
+    assert!(Tokenizer::from_bytes(invalid.as_bytes()).is_err());
+}

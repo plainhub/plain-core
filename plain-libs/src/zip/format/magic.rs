@@ -23,14 +23,4 @@ impl Magic {
     pub const fn to_le_bytes(self) -> [u8; 4] {
         self.0.to_le_bytes()
     }
-    #[inline(always)]
-    #[must_use]
-    pub fn from_le(self) -> Self {
-        Self(u32::from_le(self.0))
-    }
-    #[inline(always)]
-    #[must_use]
-    pub fn to_le(self) -> Self {
-        Self(u32::to_le(self.0))
-    }
 }

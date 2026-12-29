@@ -6,11 +6,6 @@ pub struct UnfilterBuf<'data> {
     pub(crate) available: &'data mut usize,
     pub(crate) filled: &'data mut usize,
 }
-#[derive(Default, Clone, Copy)]
-pub struct UnfilterRegion {
-    pub available: usize,
-    pub filled: usize,
-}
 pub(super) struct ZlibStream {
     state: Box<crate::image_codecs::deflate::Decompressor>,
     started: bool,

@@ -34,7 +34,6 @@ pub type SimpleFileOptions = FileOptions<'static, 'static, ()>;
 impl FileOptions<'static, 'static, ()> {
     pub(crate) const DEFAULT_FILE_PERMISSION: u32 = 0o644 | ffi::S_IFREG;
     pub(crate) const DEFAULT_DIR_PERMISSIONS: u32 = 0o755 | ffi::S_IFDIR;
-    pub(crate) const DEFAULT_SYMLINK_PERMISSIONS: u32 = 0o777 | ffi::S_IFLNK;
 }
 pub(crate) mod sealed {
     use super::ExtendedFileOptions;
@@ -78,7 +77,6 @@ pub(crate) mod sealed {
     }
 }
 pub type FullFileOptions<'k, 'n> = FileOptions<'k, 'n, ExtendedFileOptions>;
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct ExtendedFileOptions {
     pub(crate) extra_fields: Arc<Vec<CustomExtraField>>,
@@ -88,7 +86,7 @@ pub struct ExtendedFileOptions {
 impl ExtendedFileOptions {
     pub(crate) fn extra_field_parses(header_id: u16, data: &[u8], central_only: bool) -> bool {
         use crate::zip::extra_fields::{ExtraField, UsedExtraField};
-        use crate::zip::format::blocks::{Pod, ZipLocalEntryBlock};
+        use crate::zip::format::blocks::ZipLocalEntryBlock;
         use std::io::Cursor;
         let Ok(size) = u16::try_from(data.len()) else {
             return false;
@@ -97,7 +95,7 @@ impl ExtendedFileOptions {
         serialized.extend_from_slice(&header_id.to_le_bytes());
         serialized.extend_from_slice(&size.to_le_bytes());
         serialized.extend_from_slice(data);
-        let block = ZipLocalEntryBlock::zeroed();
+        let block = ZipLocalEntryBlock::default();
         if ExtraField::parse(&mut Cursor::new(&serialized), &block, false).is_err() {
             return false;
         }

@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use crate::tokenizer::utils::SysRegex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::tokenizer::tokenizer::{
-    Decoder, Encoding, NormalizedString, PostProcessor, PreTokenizedString, PreTokenizer, Result,
+    Encoding, NormalizedString, PostProcessor, PreTokenizedString, PreTokenizer, Result,
     SplitDelimiterBehavior,
 };
 
@@ -45,8 +45,6 @@ static RE: LazyLock<SysRegex> = LazyLock::new(|| {
         .unwrap()
 });
 static BYTES_CHAR: LazyLock<HashMap<u8, char>> = LazyLock::new(bytes_char);
-static CHAR_BYTES: LazyLock<HashMap<char, u8>> =
-    LazyLock::new(|| BYTES_CHAR.iter().map(|(&b, &c)| (c, b)).collect());
 
 pub(crate) fn encode_bytes(normalized: &mut NormalizedString) -> Result<()> {
     let text = normalized.get();
@@ -128,24 +126,6 @@ impl PreTokenizer for ByteLevel {
     }
 }
 
-impl Decoder for ByteLevel {
-    fn decode_chain(&self, tokens: Vec<String>) -> Result<Vec<String>> {
-        let toks = tokens
-            .into_iter()
-            .flat_map(|t| {
-                t.chars()
-                    .try_fold(vec![], |mut acc, c| {
-                        CHAR_BYTES.get(&c).map(|b| {
-                            acc.push(*b);
-                            acc
-                        })
-                    })
-                    .unwrap_or_else(|| t.as_bytes().to_vec())
-            })
-            .collect::<Vec<u8>>();
-        Ok(vec![String::from_utf8_lossy(&toks).to_string()])
-    }
-}
 
 impl PostProcessor for ByteLevel {
     fn added_tokens(&self, _is_pair: bool) -> usize {

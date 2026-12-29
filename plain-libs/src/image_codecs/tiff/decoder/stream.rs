@@ -1,6 +1,5 @@
 use std::io::{self, BufRead, BufReader, Read, Seek, Take};
 
-#[cfg(all())]
 use crate::image_codecs::tiff::fax::{
     Color,
     decoder::{self, DecodeStatus, Group4Decoder},
@@ -230,7 +229,6 @@ impl<R: Read> Read for PackBitsReader<R> {
     }
 }
 
-#[cfg(all())]
 pub struct Group4Reader<R: Read> {
     decoder: Group4Decoder<io::Bytes<io::BufReader<io::Take<R>>>>,
     line_buf: io::Cursor<Vec<u8>>,
@@ -239,7 +237,6 @@ pub struct Group4Reader<R: Read> {
     y: u16,
 }
 
-#[cfg(all())]
 impl<R: Read> Group4Reader<R> {
     pub fn new(
         dimensions: (u32, u32),
@@ -262,7 +259,6 @@ impl<R: Read> Group4Reader<R> {
     }
 }
 
-#[cfg(all())]
 impl<R: Read> Read for Group4Reader<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         // Either we have not read any line or we are at the end of a line.

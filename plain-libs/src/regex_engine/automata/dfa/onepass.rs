@@ -481,7 +481,7 @@ impl DFA {
         }
         Ok(pid)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn find_match(
         &self,
         cache: &mut Cache,

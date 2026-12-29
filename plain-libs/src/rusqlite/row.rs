@@ -1,5 +1,4 @@
 use super::{Error, Result, Statement};
-use crate::fallible_iterator::FallibleIterator;
 use crate::fallible_streaming_iterator::FallibleStreamingIterator;
 use crate::rusqlite::types::{FromSql, FromSqlError, ValueRef};
 
@@ -21,13 +20,6 @@ impl<'stmt> Rows<'stmt> {
     pub fn next(&mut self) -> Result<Option<&Row<'stmt>>> {
         self.advance()?;
         Ok((*self).get())
-    }
-    #[inline]
-    pub fn map<F, B>(self, f: F) -> Map<'stmt, F>
-    where
-        F: FnMut(&Row<'_>) -> Result<B>,
-    {
-        Map { rows: self, f }
     }
     #[inline]
     pub fn mapped<F, B>(self, f: F) -> MappedRows<'stmt, F>
@@ -68,25 +60,6 @@ impl Drop for Rows<'_> {
     #[inline]
     fn drop(&mut self) {
         self.reset();
-    }
-}
-#[must_use = "iterators are lazy and do nothing unless consumed"]
-pub struct Map<'stmt, F> {
-    rows: Rows<'stmt>,
-    f: F,
-}
-impl<F, B> FallibleIterator for Map<'_, F>
-where
-    F: FnMut(&Row<'_>) -> Result<B>,
-{
-    type Error = Error;
-    type Item = B;
-    #[inline]
-    fn next(&mut self) -> Result<Option<B>> {
-        match self.rows.next()? {
-            Some(v) => Ok(Some((self.f)(v)?)),
-            None => Ok(None),
-        }
     }
 }
 #[must_use = "iterators are lazy and do nothing unless consumed"]

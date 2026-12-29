@@ -1,18 +1,15 @@
 use crate::zip::datetime::DateTime;
 use crate::zip::extra_fields::ExtraFields;
 use crate::zip::format::aes::{AesMode, AesVendorVersion};
-use crate::zip::format::blocks::{FixedSizeBlock, ZipLocalEntryBlock};
-use crate::zip::format::data_descriptor::{
-    Zip64DataDescriptorBlock, ZipDataDescriptorBlock,
-};
+use crate::zip::format::blocks::ZipLocalEntryBlock;
+use crate::zip::format::data_descriptor::{Zip64DataDescriptorBlock, ZipDataDescriptorBlock};
 use crate::zip::format::ffi;
 use crate::zip::format::flags::ZipFileFlags;
 use crate::zip::format::flags::ZipFlags;
-use crate::zip::format::functions::{
-    get_flags, get_unix_mode, get_version_needed, is_dir, needs_language_encoding,
-};
+use crate::zip::format::functions::{get_flags, get_unix_mode, get_version_needed, is_dir};
 use crate::zip::format::magic::Magic;
 use crate::zip::format::system::System;
+pub use crate::zip::format::{DEFAULT_VERSION, MIN_VERSION};
 use crate::zip::format::{ZIP64_BYTES_THR, ZIP64_BYTES_THR_U32};
 use crate::zip::path::enclosed_name;
 use crate::zip::read::readers::{SeekableTake, ZipFileReader, make_crypto_reader, make_reader};
@@ -20,19 +17,12 @@ use crate::zip::read::{HeaderConsistencyMetadata, HeaderDataDescriptorMetadata};
 use crate::zip::result::{ZipError, ZipResult, invalid};
 use crate::zip::write::FileOptionExtension;
 use crate::zip::write::FileOptions;
-use crate::zip::{CompressionMethod, ExtraField, ZipReadOptions};
+use crate::zip::{CompressionMethod, ZipReadOptions};
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::io::{Read, Seek, SeekFrom, Take};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-pub(crate) struct ZipRawValues {
-    pub(crate) crc32: u32,
-    pub(crate) compressed_size: u64,
-    pub(crate) uncompressed_size: u64,
-    pub(crate) language_encoding: Option<bool>,
-}
-pub use crate::zip::format::{DEFAULT_VERSION, MIN_VERSION};
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct ZipFileData {
@@ -70,24 +60,20 @@ impl ZipFileData {
             }
         }
         let compression_method = self.compression_method;
-        let uncompressed_size = self.uncompressed_size;
         let crc32 = if options.ignore_crc {
             None
         } else {
             Some(self.crc32)
         };
-        let size_limit = (!options.size_unknown).then_some(uncompressed_size);
+        let size_limit = (!options.size_unknown).then_some(self.uncompressed_size);
         let crypto_reader = make_crypto_reader(self, limit_reader, options.password)?;
         let aes_vendor_version = self.aes_settings().map(|aes| aes.1);
         make_reader(
             compression_method,
-            uncompressed_size,
             size_limit,
             crc32,
             aes_vendor_version,
             crypto_reader,
-            #[cfg(any())]
-            self.flags.as_u16(),
         )
     }
     #[inline]
@@ -260,14 +246,10 @@ impl ZipFileData {
     pub(crate) fn initialize_local_block<T: FileOptionExtension>(
         file_name_raw: &[u8],
         options: &FileOptions<'_, '_, T>,
-        raw_values: &ZipRawValues,
         header_start: u64,
-        #[cfg_attr(not(any()), allow(unused_mut))] mut extra_fields: ExtraFields,
+        extra_fields: ExtraFields,
     ) -> Self {
         let compression_method = options.compression_method;
-        match options.encrypt_with {
-            _ => {}
-        }
         let permissions = options
             .permissions
             .unwrap_or(FileOptions::DEFAULT_FILE_PERMISSION);
@@ -310,9 +292,9 @@ impl ZipFileData {
             flags,
             compression_method,
             last_modified_time: Some(options.last_modified_time),
-            crc32: raw_values.crc32,
-            compressed_size: raw_values.compressed_size,
-            uncompressed_size: raw_values.uncompressed_size,
+            crc32: 0,
+            compressed_size: 0,
+            uncompressed_size: 0,
             file_comment: String::with_capacity(0).into_boxed_str(),
             header_start,
             data_start: OnceLock::new(),
@@ -367,26 +349,6 @@ impl ZipFileData {
         }
         get_flags(flags)
     }
-    pub(crate) fn drop_unicode_path_renaming(&mut self, file_name_raw: &[u8]) {
-        const UNICODE_PATH: u16 =
-            crate::zip::format::extra_fields::ExtraFieldId::UnicodePath.as_u16();
-        let crc = crate::checksum::crc32::hash(file_name_raw);
-        self.extra_fields.inner.retain(|field| match field {
-            ExtraField::UnicodePath(unicode) => {
-                unicode.crc32 != crc || *unicode.content == *file_name_raw
-            }
-            ExtraField::Custom(custom) if custom.header_id == UNICODE_PATH => {
-                custom.data.len() < 5
-                    || custom.data[1..5] != crc.to_le_bytes()
-                    || custom.data[5..] == *file_name_raw
-            }
-            _ => true,
-        });
-    }
-    pub(crate) fn set_language_encoding_for(&mut self, file_name_raw: &[u8]) {
-        let on = needs_language_encoding(file_name_raw, &self.file_comment);
-        self.flags.set(ZipFlags::LanguageEncoding, on);
-    }
     pub(crate) fn clamp_size_field(&self, field: u64) -> Result<u32, std::io::Error> {
         if self.large_file {
             Ok(ZIP64_BYTES_THR_U32)
@@ -402,17 +364,12 @@ impl ZipFileData {
     pub(crate) fn write_data_descriptor<W: std::io::Write>(
         &self,
         writer: &mut W,
-        auto_large_file: bool,
     ) -> Result<(), ZipError> {
         if self.large_file {
             self.zip64_data_descriptor_block().write(writer)?;
             return Ok(());
         }
         if self.compressed_size >= ZIP64_BYTES_THR || self.uncompressed_size >= ZIP64_BYTES_THR {
-            if auto_large_file {
-                self.zip64_data_descriptor_block().write(writer)?;
-                return Ok(());
-            }
             return Err(ZipError::Io(std::io::Error::other(
                 "Large file option has not been set - use .large_file(true) in options",
             )));

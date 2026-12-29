@@ -16,7 +16,7 @@ mod encryption {
         use crate::tungstenite::{Error, error::TlsError, stream::Mode};
         pub use rustls::ClientConfig;
         use rustls::RootCertStore;
-        use rustls_pki_types::ServerName;
+        use rustls::pki_types::ServerName;
         use std::{convert::TryFrom, sync::Arc};
         use tokio::io::{AsyncRead, AsyncWrite};
         use tokio_rustls::TlsConnector as TokioTlsConnector;

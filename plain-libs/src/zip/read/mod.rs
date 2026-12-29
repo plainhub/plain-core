@@ -158,9 +158,6 @@ pub struct ZipReadOptions<'a> {
     pub(crate) password: Option<&'a [u8]>,
     pub(crate) ignore_encryption_flag: bool,
     pub(crate) ignore_crc: bool,
-    force_compressed_size: Option<u64>,
-    force_uncompressed_size: Option<u64>,
-    force_crc: Option<u32>,
     pub(crate) size_unknown: bool,
     pub(crate) enforce_header_consistency: bool,
 }

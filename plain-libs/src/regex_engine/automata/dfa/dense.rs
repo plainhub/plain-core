@@ -534,7 +534,7 @@ impl<T: AsRef<[u32]>> DFA<T> {
     pub(crate) fn starts(&self) -> StartStateIter<'_> {
         self.st.iter()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn match_state_index(&self, id: StateID) -> usize {
         debug_assert!(self.is_match_state(id));
         let min = self.special().min_match.as_usize();
@@ -605,37 +605,37 @@ impl<T: AsRef<[u32]>> fmt::Debug for DFA<T> {
     }
 }
 unsafe impl<T: AsRef<[u32]>> Automaton for DFA<T> {
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_special_state(&self, id: StateID) -> bool {
         self.special.is_special_state(id)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_dead_state(&self, id: StateID) -> bool {
         self.special.is_dead_state(id)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_quit_state(&self, id: StateID) -> bool {
         self.special.is_quit_state(id)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_match_state(&self, id: StateID) -> bool {
         self.special.is_match_state(id)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_start_state(&self, id: StateID) -> bool {
         self.special.is_start_state(id)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_accel_state(&self, id: StateID) -> bool {
         self.special.is_accel_state(id)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn next_state(&self, current: StateID, input: u8) -> StateID {
         let input = self.byte_classes().get(input);
         let o = current.as_usize() + usize::from(input);
         self.trans()[o]
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     unsafe fn next_state_unchecked(&self, current: StateID, byte: u8) -> StateID {
         unsafe {
             let class = self.byte_classes().get(byte);
@@ -644,21 +644,17 @@ unsafe impl<T: AsRef<[u32]>> Automaton for DFA<T> {
             next
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn next_eoi_state(&self, current: StateID) -> StateID {
         let eoi = self.byte_classes().eoi().as_usize();
         let o = current.as_usize() + eoi;
         self.trans()[o]
     }
-    #[cfg_attr(all(), inline(always))]
-    fn pattern_len(&self) -> usize {
-        self.ms.pattern_len
-    }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn match_len(&self, id: StateID) -> usize {
         self.match_pattern_len(id)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn match_pattern(&self, id: StateID, match_index: usize) -> PatternID {
         if self.ms.pattern_len == 1 {
             return PatternID::ZERO;
@@ -666,19 +662,19 @@ unsafe impl<T: AsRef<[u32]>> Automaton for DFA<T> {
         let state_index = self.match_state_index(id);
         self.ms.pattern_id(state_index, match_index)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn has_empty(&self) -> bool {
         self.flags.has_empty
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_utf8(&self) -> bool {
         self.flags.is_utf8
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn is_always_start_anchored(&self) -> bool {
         self.flags.is_always_start_anchored
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn start_state(&self, config: &start::Config) -> Result<StateID, StartError> {
         let anchored = config.get_anchored();
         let start = match config.get_look_behind() {
@@ -692,7 +688,7 @@ unsafe impl<T: AsRef<[u32]>> Automaton for DFA<T> {
         };
         self.st.start(anchored, start)
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn universal_start_state(&self, mode: Anchored) -> Option<StateID> {
         match mode {
             Anchored::No => self.st.universal_start_unanchored,
@@ -700,14 +696,14 @@ unsafe impl<T: AsRef<[u32]>> Automaton for DFA<T> {
             Anchored::Pattern(_) => None,
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn accelerator(&self, id: StateID) -> &[u8] {
         if !self.is_accel_state(id) {
             return &[];
         }
         self.accels.needles(self.accelerator_index(id))
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn get_prefilter(&self) -> Option<&Prefilter> {
         self.pre.as_ref()
     }
@@ -858,7 +854,7 @@ impl<T: AsRef<[u32]>> StartTable<T> {
             universal_start_anchored: self.universal_start_anchored,
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn start(&self, anchored: Anchored, start: Start) -> Result<StateID, StartError> {
         let start_index = start.as_usize();
         let index = match anchored {
@@ -1017,30 +1013,30 @@ impl<T: AsRef<[u32]>> MatchStates<T> {
         assert!(dfa.is_match_state(sid));
         sid
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn pattern_id(&self, state_index: usize, match_index: usize) -> PatternID {
         self.pattern_id_slice(state_index)[match_index]
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn pattern_len(&self, state_index: usize) -> usize {
         self.slices()[state_index * 2 + 1].as_usize()
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn pattern_id_slice(&self, state_index: usize) -> &[PatternID] {
         let start = self.slices()[state_index * 2].as_usize();
         let len = self.pattern_len(state_index);
         &self.pattern_ids()[start..start + len]
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn slices(&self) -> &[PatternID] {
         primitives::u32s_to_pattern_ids(self.slices.as_ref())
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn len(&self) -> usize {
         assert_eq!(0, self.slices().len() % 2);
         self.slices().len() / 2
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn pattern_ids(&self) -> &[PatternID] {
         primitives::u32s_to_pattern_ids(self.pattern_ids.as_ref())
     }

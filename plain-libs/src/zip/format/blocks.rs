@@ -1,105 +1,70 @@
 use crate::zip::format::magic::Magic;
-use crate::zip::result::{ZipError, ZipResult, invalid};
+use crate::zip::result::{ZipResult, invalid};
 use core::any::type_name;
-use core::mem;
-use core::slice;
 use std::io::{self, Read, Write};
-pub(crate) unsafe trait Pod: Copy + 'static {
-    #[inline]
-    fn zeroed() -> Self {
-        unsafe { mem::zeroed() }
-    }
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        unsafe {
-            slice::from_raw_parts(
-                std::ptr::from_ref::<Self>(self).cast::<u8>(),
-                mem::size_of::<Self>(),
-            )
+
+macro_rules! zip_block {
+    ($name:ident, $magic:ident, $error:literal, { $($field:ident: $ty:ty,)* }) => {
+        #[derive(Clone, Copy, Debug, Default)]
+        #[repr(C, packed)]
+        pub struct $name {
+            $(pub $field: $ty,)*
         }
-    }
-    #[inline]
-    fn as_bytes_mut(&mut self) -> &mut [u8] {
-        unsafe {
-            slice::from_raw_parts_mut(
-                std::ptr::from_mut::<Self>(self).cast::<u8>(),
-                mem::size_of::<Self>(),
-            )
-        }
-    }
-}
-#[derive(Copy, Clone)]
-#[repr(C, packed)]
-struct BlockWithMagic<T: FixedSizeBlock> {
-    magic: Magic,
-    inner: T,
-}
-unsafe impl<T: FixedSizeBlock> Pod for BlockWithMagic<T> {}
-impl<T: FixedSizeBlock> BlockWithMagic<T> {
-    fn to_le(mut self) -> Self {
-        self.magic = self.magic.to_le();
-        self.inner = self.inner.to_le();
-        self
-    }
-}
-pub(crate) trait FixedSizeBlock: Pod {
-    const MAGIC: Magic;
-    const WRONG_MAGIC_ERROR: ZipError;
-    fn from_le(self) -> Self;
-    fn parse<R: Read + ?Sized>(reader: &mut R) -> ZipResult<Self> {
-        let mut block_with_magic = BlockWithMagic::zeroed();
-        if let Err(e) = reader.read_exact(block_with_magic.as_bytes_mut()) {
-            if e.kind() == io::ErrorKind::UnexpectedEof {
-                return Err(invalid!("Unexpected end of {}", type_name::<Self>()));
+
+        impl $name {
+            pub(crate) fn parse<R: Read + ?Sized>(reader: &mut R) -> ZipResult<Self> {
+                let mut bytes = [0; 4 + size_of::<Self>()];
+                if let Err(e) = reader.read_exact(&mut bytes) {
+                    if e.kind() == io::ErrorKind::UnexpectedEof {
+                        return Err(invalid!("Unexpected end of {}", type_name::<Self>()));
+                    }
+                    return Err(e.into());
+                }
+                let mut bytes = &bytes[..];
+                let mut magic = [0; 4];
+                bytes.read_exact(&mut magic)?;
+                if Magic::from_le_bytes(magic) != Magic::$magic {
+                    return Err(invalid!($error));
+                }
+                Ok(Self {
+                    $($field: {
+                        let mut value = [0; size_of::<$ty>()];
+                        bytes.read_exact(&mut value)?;
+                        <$ty>::from_le_bytes(value)
+                    },)*
+                })
             }
-            return Err(e.into());
+
+            pub(crate) fn write<W: Write + ?Sized>(self, writer: &mut W) -> ZipResult<()> {
+                let mut bytes = [0; 4 + size_of::<Self>()];
+                let mut out = &mut bytes[..];
+                out.write_all(&Magic::$magic.to_le_bytes())?;
+                $(out.write_all(&self.$field.to_le_bytes())?;)*
+                writer.write_all(&bytes)?;
+                Ok(())
+            }
         }
-        let BlockWithMagic {
-            magic,
-            inner: block,
-        } = block_with_magic;
-        let magic = Magic::from_le(magic);
-        if magic != Self::MAGIC {
-            return Err(Self::WRONG_MAGIC_ERROR);
-        }
-        let block = Self::from_le(block);
-        Ok(block)
-    }
-    fn to_le(self) -> Self;
-    fn write<T: Write + ?Sized>(self, writer: &mut T) -> ZipResult<()> {
-        let block = BlockWithMagic {
-            magic: Self::MAGIC,
-            inner: self,
-        };
-        let block = block.to_le();
-        writer.write_all(block.as_bytes())?;
-        Ok(())
-    }
+    };
 }
-macro_rules ! from_le { ($ obj : ident , $ field : ident , $ type : ty) => { $ obj .$ field = <$ type >:: from_le ($ obj .$ field) ; } ; ($ obj : ident , [($ field : ident , $ type : ty) $ (,) ?]) => { from_le ! [$ obj , $ field , $ type] ; } ; ($ obj : ident , [($ field : ident , $ type : ty) , $ ($ rest : tt) ,+ $ (,) ?]) => { from_le ! [$ obj , $ field , $ type] ; from_le ! ($ obj , [$ ($ rest) ,+]) ; } ; }
-macro_rules ! to_le { ($ obj : ident , $ field : ident , $ type : ty) => { $ obj .$ field = <$ type >:: to_le ($ obj .$ field) ; } ; ($ obj : ident , [($ field : ident , $ type : ty) $ (,) ?]) => { to_le ! [$ obj , $ field , $ type] ; } ; ($ obj : ident , [($ field : ident , $ type : ty) , $ ($ rest : tt) ,+ $ (,) ?]) => { to_le ! [$ obj , $ field , $ type] ; to_le ! ($ obj , [$ ($ rest) ,+]) ; } ; }
-macro_rules ! to_and_from_le { ($ ($ args : tt) ,+ $ (,) ?) => { # [inline (always)] fn from_le (mut self) -> Self { from_le ! [self , [$ ($ args) ,+]] ; self } # [inline (always)] fn to_le (mut self) -> Self { to_le ! [self , [$ ($ args) ,+]] ; self } } ; }
-#[derive(Copy, Clone, Debug)]
-#[repr(packed, C)]
-pub struct ZipCentralEntryBlock {
-    pub version_made_by: u16,
-    pub version_to_extract: u16,
-    pub flags: u16,
-    pub compression_method: u16,
-    pub last_mod_time: u16,
-    pub last_mod_date: u16,
-    pub crc32: u32,
-    pub compressed_size: u32,
-    pub uncompressed_size: u32,
-    pub file_name_length: u16,
-    pub extra_field_length: u16,
-    pub file_comment_length: u16,
-    pub disk_number: u16,
-    pub internal_file_attributes: u16,
-    pub external_file_attributes: u32,
-    pub offset: u32,
-}
-unsafe impl Pod for ZipCentralEntryBlock {}
+
+zip_block!(ZipCentralEntryBlock, CENTRAL_DIRECTORY_HEADER_SIGNATURE, "Invalid Central Directory header", {
+    version_made_by: u16,
+    version_to_extract: u16,
+    flags: u16,
+    compression_method: u16,
+    last_mod_time: u16,
+    last_mod_date: u16,
+    crc32: u32,
+    compressed_size: u32,
+    uncompressed_size: u32,
+    file_name_length: u16,
+    extra_field_length: u16,
+    file_comment_length: u16,
+    disk_number: u16,
+    internal_file_attributes: u16,
+    external_file_attributes: u32,
+    offset: u32,
+});
 impl ZipEntryBlock for ZipCentralEntryBlock {
     fn get_uncompressed_size(&self) -> u32 {
         self.uncompressed_size
@@ -111,48 +76,23 @@ impl ZipEntryBlock for ZipCentralEntryBlock {
         Some(self.offset)
     }
 }
-impl FixedSizeBlock for ZipCentralEntryBlock {
-    const MAGIC: Magic = Magic::CENTRAL_DIRECTORY_HEADER_SIGNATURE;
-    const WRONG_MAGIC_ERROR: ZipError = invalid!("Invalid Central Directory header");
-    to_and_from_le![
-        (version_made_by, u16),
-        (version_to_extract, u16),
-        (flags, u16),
-        (compression_method, u16),
-        (last_mod_time, u16),
-        (last_mod_date, u16),
-        (crc32, u32),
-        (compressed_size, u32),
-        (uncompressed_size, u32),
-        (file_name_length, u16),
-        (extra_field_length, u16),
-        (file_comment_length, u16),
-        (disk_number, u16),
-        (internal_file_attributes, u16),
-        (external_file_attributes, u32),
-        (offset, u32),
-    ];
-}
 pub(crate) trait ZipEntryBlock {
     fn get_uncompressed_size(&self) -> u32;
     fn get_compressed_size(&self) -> u32;
     fn get_header_start(&self) -> Option<u32>;
 }
-#[derive(Copy, Clone, Debug)]
-#[repr(packed, C)]
-pub struct ZipLocalEntryBlock {
-    pub version_made_by: u16,
-    pub flags: u16,
-    pub compression_method: u16,
-    pub last_mod_time: u16,
-    pub last_mod_date: u16,
-    pub crc32: u32,
-    pub compressed_size: u32,
-    pub uncompressed_size: u32,
-    pub file_name_length: u16,
-    pub extra_field_length: u16,
-}
-unsafe impl Pod for ZipLocalEntryBlock {}
+zip_block!(ZipLocalEntryBlock, LOCAL_FILE_HEADER_SIGNATURE, "Invalid local file header", {
+    version_made_by: u16,
+    flags: u16,
+    compression_method: u16,
+    last_mod_time: u16,
+    last_mod_date: u16,
+    crc32: u32,
+    compressed_size: u32,
+    uncompressed_size: u32,
+    file_name_length: u16,
+    extra_field_length: u16,
+});
 impl ZipEntryBlock for ZipLocalEntryBlock {
     fn get_uncompressed_size(&self) -> u32 {
         self.uncompressed_size
@@ -164,47 +104,15 @@ impl ZipEntryBlock for ZipLocalEntryBlock {
         None
     }
 }
-impl FixedSizeBlock for ZipLocalEntryBlock {
-    const MAGIC: Magic = Magic::LOCAL_FILE_HEADER_SIGNATURE;
-    const WRONG_MAGIC_ERROR: ZipError = invalid!("Invalid local file header");
-    to_and_from_le![
-        (version_made_by, u16),
-        (flags, u16),
-        (compression_method, u16),
-        (last_mod_time, u16),
-        (last_mod_date, u16),
-        (crc32, u32),
-        (compressed_size, u32),
-        (uncompressed_size, u32),
-        (file_name_length, u16),
-        (extra_field_length, u16),
-    ];
-}
-#[derive(Copy, Clone, Debug)]
-#[repr(packed, C)]
-pub struct Zip32CDEBlock {
-    pub disk_number: u16,
-    pub disk_with_central_directory: u16,
-    pub number_of_files_on_this_disk: u16,
-    pub number_of_files: u16,
-    pub central_directory_size: u32,
-    pub central_directory_offset: u32,
-    pub zip_file_comment_length: u16,
-}
-unsafe impl Pod for Zip32CDEBlock {}
-impl FixedSizeBlock for Zip32CDEBlock {
-    const MAGIC: Magic = Magic::CENTRAL_DIRECTORY_END_SIGNATURE;
-    const WRONG_MAGIC_ERROR: ZipError = invalid!("Invalid Central Directory End header");
-    to_and_from_le![
-        (disk_number, u16),
-        (disk_with_central_directory, u16),
-        (number_of_files_on_this_disk, u16),
-        (number_of_files, u16),
-        (central_directory_size, u32),
-        (central_directory_offset, u32),
-        (zip_file_comment_length, u16)
-    ];
-}
+zip_block!(Zip32CDEBlock, CENTRAL_DIRECTORY_END_SIGNATURE, "Invalid Central Directory End header", {
+    disk_number: u16,
+    disk_with_central_directory: u16,
+    number_of_files_on_this_disk: u16,
+    number_of_files: u16,
+    central_directory_size: u32,
+    central_directory_offset: u32,
+    zip_file_comment_length: u16,
+});
 #[derive(Debug)]
 pub struct Zip32CentralDirectoryEnd {
     pub disk_number: u16,
@@ -281,190 +189,42 @@ impl Zip32CentralDirectoryEnd {
             || self.central_directory_offset == u32::MAX
     }
 }
-#[derive(Copy, Clone)]
-#[repr(packed, C)]
-pub struct Zip64CDELocatorBlock {
-    pub disk_with_central_directory: u32,
-    pub end_of_central_directory_offset: u64,
-    pub number_of_disks: u32,
-}
-unsafe impl Pod for Zip64CDELocatorBlock {}
-impl FixedSizeBlock for Zip64CDELocatorBlock {
-    const MAGIC: Magic = Magic::ZIP64_CENTRAL_DIRECTORY_END_LOCATOR_SIGNATURE;
-    const WRONG_MAGIC_ERROR: ZipError =
-        invalid!("Invalid ZIP64 End of Central Directory Locator header");
-    to_and_from_le![
-        (disk_with_central_directory, u32),
-        (end_of_central_directory_offset, u64),
-        (number_of_disks, u32),
-    ];
-}
-pub struct Zip64CentralDirectoryEndLocator {
-    pub disk_with_central_directory: u32,
-    pub end_of_central_directory_offset: u64,
-    pub number_of_disks: u32,
-}
-impl Zip64CentralDirectoryEndLocator {
-    pub fn parse<T: Read + ?Sized>(reader: &mut T) -> ZipResult<Zip64CentralDirectoryEndLocator> {
-        let Zip64CDELocatorBlock {
-            disk_with_central_directory,
-            end_of_central_directory_offset,
-            number_of_disks,
-            ..
-        } = Zip64CDELocatorBlock::parse(reader)?;
-        Ok(Zip64CentralDirectoryEndLocator {
-            disk_with_central_directory,
-            end_of_central_directory_offset,
-            number_of_disks,
-        })
-    }
-    #[must_use]
-    pub fn block(self) -> Zip64CDELocatorBlock {
-        let Self {
-            disk_with_central_directory,
-            end_of_central_directory_offset,
-            number_of_disks,
-        } = self;
-        Zip64CDELocatorBlock {
-            disk_with_central_directory,
-            end_of_central_directory_offset,
-            number_of_disks,
-        }
-    }
-    pub fn write<T: Write>(self, writer: &mut T) -> ZipResult<()> {
-        self.block().write(writer)
-    }
-}
-#[derive(Copy, Clone)]
-#[repr(packed, C)]
-pub struct Zip64CDEBlock {
-    pub record_size: u64,
-    pub version_made_by: u16,
-    pub version_needed_to_extract: u16,
-    pub disk_number: u32,
-    pub disk_with_central_directory: u32,
-    pub number_of_files_on_this_disk: u64,
-    pub number_of_files: u64,
-    pub central_directory_size: u64,
-    pub central_directory_offset: u64,
-}
-unsafe impl Pod for Zip64CDEBlock {}
-impl FixedSizeBlock for Zip64CDEBlock {
-    const MAGIC: Magic = Magic::ZIP64_CENTRAL_DIRECTORY_END_SIGNATURE;
-    const WRONG_MAGIC_ERROR: ZipError = invalid!("Invalid ZIP64 Central Directory End header");
-    to_and_from_le![
-        (record_size, u64),
-        (version_made_by, u16),
-        (version_needed_to_extract, u16),
-        (disk_number, u32),
-        (disk_with_central_directory, u32),
-        (number_of_files_on_this_disk, u64),
-        (number_of_files, u64),
-        (central_directory_size, u64),
-        (central_directory_offset, u64),
-    ];
-}
-pub struct Zip64CentralDirectoryEnd {
-    pub record_size: u64,
-    pub version_made_by: u16,
-    pub version_needed_to_extract: u16,
-    pub disk_number: u32,
-    pub disk_with_central_directory: u32,
-    pub number_of_files_on_this_disk: u64,
-    pub number_of_files: u64,
-    pub central_directory_size: u64,
-    pub central_directory_offset: u64,
-    pub(crate) zip64_extensible_data_sector: Option<Box<[u8]>>,
-}
+zip_block!(Zip64CentralDirectoryEndLocator, ZIP64_CENTRAL_DIRECTORY_END_LOCATOR_SIGNATURE, "Invalid ZIP64 End of Central Directory Locator header", {
+    disk_with_central_directory: u32,
+    end_of_central_directory_offset: u64,
+    number_of_disks: u32,
+});
+zip_block!(Zip64CentralDirectoryEnd, ZIP64_CENTRAL_DIRECTORY_END_SIGNATURE, "Invalid ZIP64 Central Directory End header", {
+    record_size: u64,
+    version_made_by: u16,
+    version_needed_to_extract: u16,
+    disk_number: u32,
+    disk_with_central_directory: u32,
+    number_of_files_on_this_disk: u64,
+    number_of_files: u64,
+    central_directory_size: u64,
+    central_directory_offset: u64,
+});
 impl Zip64CentralDirectoryEnd {
-    const MIN_SIZE: usize = 2 * size_of::<u16>() + 2 * size_of::<u32>() + 4 * size_of::<u64>();
-    pub(crate) const MIN_FULL_SIZE: usize =
-        2 * size_of::<u16>() + 2 * size_of::<u32>() + 5 * size_of::<u64>();
+    pub(crate) const MIN_FULL_SIZE: usize = size_of::<Self>();
+    pub(crate) const MIN_SIZE: usize = Self::MIN_FULL_SIZE - size_of::<u64>();
     pub(crate) const RECORD_OVERHEAD: u64 = (size_of::<Magic>() + size_of::<u64>()) as u64;
-    pub(crate) fn parse<T: Read + ?Sized>(
-        reader: &mut T,
-        max_size: u64,
-    ) -> ZipResult<Zip64CentralDirectoryEnd> {
-        let Zip64CDEBlock {
-            record_size,
-            version_made_by,
-            version_needed_to_extract,
-            disk_number,
-            disk_with_central_directory,
-            number_of_files_on_this_disk,
-            number_of_files,
-            central_directory_size,
-            central_directory_offset,
-            ..
-        } = Zip64CDEBlock::parse(reader)?;
-        if record_size < (Self::MIN_SIZE - size_of::<Magic>()) as u64 {
+
+    pub(crate) fn read_record<T: Read + ?Sized>(reader: &mut T, max_size: u64) -> ZipResult<Self> {
+        let record = Self::parse(reader)?;
+        if record.record_size < (Self::MIN_SIZE - size_of::<Magic>()) as u64 {
             return Err(invalid!("Low EOCD64 record size"));
-        } else if record_size.saturating_add(Self::RECORD_OVERHEAD) > max_size {
+        }
+        if record.record_size.saturating_add(Self::RECORD_OVERHEAD) > max_size {
             return Err(invalid!("EOCD64 extends beyond EOCD64 locator"));
         }
-        let zip64_extensible_data_sector = if record_size > (Self::MIN_SIZE as u64) {
-            let mut extensible_data_sector =
-                vec![0u8; record_size as usize - Self::MIN_SIZE].into_boxed_slice();
-            if let Err(e) = reader.read_exact(&mut extensible_data_sector) {
-                if e.kind() == io::ErrorKind::UnexpectedEof {
-                    return Err(invalid!(
-                        "EOCD64 extensible data sector exceeds file boundary"
-                    ));
-                }
-                return Err(e.into());
-            }
-            Some(extensible_data_sector)
-        } else {
-            None
-        };
-        Ok(Self {
-            record_size,
-            version_made_by,
-            version_needed_to_extract,
-            disk_number,
-            disk_with_central_directory,
-            number_of_files_on_this_disk,
-            number_of_files,
-            central_directory_size,
-            central_directory_offset,
-            zip64_extensible_data_sector,
-        })
-    }
-    pub(crate) fn into_block_and_extensible_data(self) -> (Zip64CDEBlock, Option<Box<[u8]>>) {
-        let Self {
-            record_size,
-            version_made_by,
-            version_needed_to_extract,
-            disk_number,
-            disk_with_central_directory,
-            number_of_files_on_this_disk,
-            number_of_files,
-            central_directory_size,
-            central_directory_offset,
-            zip64_extensible_data_sector,
-        } = self;
-        (
-            Zip64CDEBlock {
-                record_size,
-                version_made_by,
-                version_needed_to_extract,
-                disk_number,
-                disk_with_central_directory,
-                number_of_files_on_this_disk,
-                number_of_files,
-                central_directory_size,
-                central_directory_offset,
-            },
-            zip64_extensible_data_sector,
-        )
-    }
-    pub(crate) fn write<T: Write>(self, writer: &mut T) -> ZipResult<()> {
-        let (block, zip64_extensible_data) = self.into_block_and_extensible_data();
-        block.write(writer)?;
-        if let Some(extensible_data) = zip64_extensible_data {
-            writer.write_all(&extensible_data)?;
+        let extra = record.record_size.saturating_sub(Self::MIN_SIZE as u64);
+        if extra > 0 && io::copy(&mut reader.take(extra), &mut io::sink())? != extra {
+            return Err(invalid!(
+                "EOCD64 extensible data sector exceeds file boundary"
+            ));
         }
-        Ok(())
+        Ok(record)
     }
 }
 pub(crate) struct DataAndPosition<T> {

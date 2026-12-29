@@ -54,7 +54,6 @@ mod inner {
     static THREAD_ID_UNOWNED: usize = 0;
     static THREAD_ID_INUSE: usize = 1;
     static THREAD_ID_DROPPED: usize = 2;
-    const MAX_POOL_STACKS: usize = 8;
     thread_local!(
         static THREAD_ID: usize = {
             let next = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -77,9 +76,6 @@ mod inner {
     impl<T: UnwindSafe, F: UnwindSafe + RefUnwindSafe> UnwindSafe for Pool<T, F> {}
     impl<T: UnwindSafe, F: UnwindSafe + RefUnwindSafe> RefUnwindSafe for Pool<T, F> {}
     impl<T, F> Pool<T, F> {
-        pub(super) fn new(create: F) -> Pool<T, F> {
-            Pool::with_capacity(MAX_POOL_STACKS, create)
-        }
         pub(super) fn with_capacity(capacity: usize, create: F) -> Pool<T, F> {
             let mut stacks = Vec::with_capacity(capacity.max(1));
             for _ in 0..stacks.capacity() {

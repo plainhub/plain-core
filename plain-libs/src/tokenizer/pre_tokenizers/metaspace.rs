@@ -1,5 +1,5 @@
 use crate::tokenizer::tokenizer::{
-    Decoder, PreTokenizedString, PreTokenizer, Result, SplitDelimiterBehavior,
+    PreTokenizedString, PreTokenizer, Result, SplitDelimiterBehavior,
 };
 use serde::{Deserialize, Deserializer, Serialize, de};
 
@@ -124,30 +124,6 @@ impl PreTokenizer for Metaspace {
     }
 }
 
-impl Decoder for Metaspace {
-    fn decode_chain(&self, tokens: Vec<String>) -> Result<Vec<String>> {
-        Ok(tokens
-            .iter()
-            .enumerate()
-            .map(|(i, token)| {
-                token
-                    .chars()
-                    .flat_map(|c| {
-                        if c == self.replacement {
-                            if i == 0 && self.prepend_scheme != PrependScheme::Never {
-                                None
-                            } else {
-                                Some(' ')
-                            }
-                        } else {
-                            Some(c)
-                        }
-                    })
-                    .collect::<String>()
-            })
-            .collect())
-    }
-}
 
 #[cfg(test)]
 #[path = "../../../../tests/plain-libs/unit/tokenizer/pre_tokenizers/metaspace/tests.rs"]

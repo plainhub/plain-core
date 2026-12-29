@@ -1,6 +1,5 @@
 pub mod decoder;
 mod directory;
-#[cfg(all())]
 mod fax;
 
 mod error;

@@ -37,7 +37,7 @@ pub fn find_fwd<A: Automaton + ?Sized>(
         }
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn find_fwd_imp<A: Automaton + ?Sized>(
     dfa: &A,
     input: &Input<'_>,
@@ -155,7 +155,7 @@ pub fn find_rev<A: Automaton + ?Sized>(
         find_rev_imp(dfa, input, false)
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn find_rev_imp<A: Automaton + ?Sized>(
     dfa: &A,
     input: &Input<'_>,
@@ -260,7 +260,7 @@ pub fn find_overlapping_fwd<A: Automaton + ?Sized>(
         find_overlapping_fwd_imp(dfa, input, None, state)
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn find_overlapping_fwd_imp<A: Automaton + ?Sized>(
     dfa: &A,
     input: &Input<'_>,
@@ -340,19 +340,19 @@ fn find_overlapping_fwd_imp<A: Automaton + ?Sized>(
     }
     result
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn init_fwd<A: Automaton + ?Sized>(dfa: &A, input: &Input<'_>) -> Result<StateID, MatchError> {
     let sid = dfa.start_state_forward(input)?;
     debug_assert!(!dfa.is_match_state(sid));
     Ok(sid)
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn init_rev<A: Automaton + ?Sized>(dfa: &A, input: &Input<'_>) -> Result<StateID, MatchError> {
     let sid = dfa.start_state_reverse(input)?;
     debug_assert!(!dfa.is_match_state(sid));
     Ok(sid)
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn eoi_fwd<A: Automaton + ?Sized>(
     dfa: &A,
     input: &Input<'_>,
@@ -380,7 +380,7 @@ fn eoi_fwd<A: Automaton + ?Sized>(
     }
     Ok(())
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn eoi_rev<A: Automaton + ?Sized>(
     dfa: &A,
     input: &Input<'_>,
@@ -406,7 +406,7 @@ fn eoi_rev<A: Automaton + ?Sized>(
     }
     Ok(())
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn prefilter_restart<A: Automaton + ?Sized>(
     dfa: &A,
     input: &Input<'_>,

@@ -71,7 +71,7 @@ pub(crate) fn hybrid_try_search_half_fwd(
     hybrid_eoi_fwd(dfa, cache, input, &mut sid, &mut mat)?;
     Ok(mat.ok_or(at))
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn dfa_eoi_fwd(
     dfa: &crate::regex_engine::automata::dfa::dense::DFA<std::vec::Vec<u32>>,
     input: &Input<'_>,
@@ -101,7 +101,7 @@ fn dfa_eoi_fwd(
     }
     Ok(())
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn hybrid_eoi_fwd(
     dfa: &crate::regex_engine::automata::hybrid::dfa::DFA,
     cache: &mut crate::regex_engine::automata::hybrid::dfa::Cache,

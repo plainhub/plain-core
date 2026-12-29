@@ -9,7 +9,7 @@ use crate::h2::proto::Error;
 use crate::http_io::LengthDelimitedCodec;
 use bytes::Buf;
 use futures_core::Stream;
-use futures_sink::Sink;
+use futures_util::Sink;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};

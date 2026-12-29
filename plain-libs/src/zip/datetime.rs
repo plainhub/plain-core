@@ -64,9 +64,6 @@ impl DateTime {
         DateTime::default()
     }
 
-    pub(crate) fn is_leap_year(year: u16) -> bool {
-        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
-    }
     pub fn try_from_msdos(datepart: u16, timepart: u16) -> Result<DateTime, DateTimeRangeError> {
         let seconds = (timepart & 0b0000_0000_0001_1111) << 1;
         let minutes = (timepart & 0b0000_0111_1110_0000) >> 5;
@@ -99,14 +96,7 @@ impl DateTime {
             && second <= 60
         {
             let second = second.min(58);
-            let max_day = match month {
-                1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-                4 | 6 | 9 | 11 => 30,
-                2 if Self::is_leap_year(year) => 29,
-                2 => 28,
-                _ => unreachable!(),
-            };
-            if day > max_day {
+            if u32::from(day) > crate::calendar::days_in_month(year.into(), month.into()) {
                 return Err(DateTimeRangeError);
             }
             let datepart = u16::from(day) | (u16::from(month) << 5) | ((year - 1980) << 9);

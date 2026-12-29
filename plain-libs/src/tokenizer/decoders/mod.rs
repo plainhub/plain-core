@@ -1,28 +1,59 @@
-pub mod bpe;
-pub mod byte_fallback;
-pub mod ctc;
-pub mod fuse;
-pub mod sequence;
-pub mod strip;
-pub mod wordpiece;
-
-// Re-export these as decoders
-pub use super::pre_tokenizers::byte_level;
-pub use super::pre_tokenizers::metaspace;
-
-use serde::{Deserialize, Deserializer, Serialize};
-
-use crate::tokenizer::decoders::bpe::BPEDecoder;
-use crate::tokenizer::decoders::byte_fallback::ByteFallback;
-use crate::tokenizer::decoders::ctc::CTC;
-use crate::tokenizer::decoders::fuse::Fuse;
-use crate::tokenizer::decoders::sequence::Sequence;
-use crate::tokenizer::decoders::strip::Strip;
-use crate::tokenizer::decoders::wordpiece::WordPiece;
 use crate::tokenizer::normalizers::replace::Replace;
 use crate::tokenizer::pre_tokenizers::byte_level::ByteLevel;
 use crate::tokenizer::pre_tokenizers::metaspace::Metaspace;
-use crate::tokenizer::{Decoder, Result};
+use serde::{Deserialize, Deserializer, Serialize};
+
+#[derive(Deserialize, Clone, Debug, Serialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub struct BPEDecoder {
+    pub suffix: String,
+}
+
+impl_serde_type! {
+    #[derive(Clone, Debug, Default)]
+    #[non_exhaustive]
+    pub struct ByteFallback;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub struct CTC {
+    pub pad_token: String,
+    pub word_delimiter_token: String,
+    pub cleanup: bool,
+}
+
+impl_serde_type! {
+    #[derive(Clone, Debug, Default)]
+    #[non_exhaustive]
+    pub struct Fuse;
+}
+
+impl_serde_type! {
+    #[derive(Clone, Debug)]
+    pub struct Sequence {
+        decoders: Vec<DecoderWrapper>,
+    }
+}
+
+#[derive(Deserialize, Clone, Debug, Serialize, Default)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub struct Strip {
+    pub content: char,
+    pub start: usize,
+    pub stop: usize,
+}
+
+#[derive(Deserialize, Clone, Debug, Serialize)]
+#[serde(tag = "type")]
+#[non_exhaustive]
+pub struct WordPiece {
+    pub prefix: String,
+    pub cleanup: bool,
+}
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(untagged)]
@@ -94,7 +125,8 @@ impl<'de> Deserialize<'de> for DecoderWrapper {
                     crate::serde_json::from_value(model.rest).map_err(serde::de::Error::custom)?;
                 values.insert(
                     "type".to_string(),
-                    crate::serde_json::to_value(&model.variant).map_err(serde::de::Error::custom)?,
+                    crate::serde_json::to_value(&model.variant)
+                        .map_err(serde::de::Error::custom)?,
                 );
                 let values = crate::serde_json::Value::Object(values);
                 match model.variant {
@@ -131,7 +163,8 @@ impl<'de> Deserialize<'de> for DecoderWrapper {
                 }
             }
             DecoderHelper::Legacy(value) => {
-                let untagged = crate::serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+                let untagged =
+                    crate::serde_json::from_value(value).map_err(serde::de::Error::custom)?;
                 match untagged {
                     DecoderUntagged::BPE(dec) => DecoderWrapper::BPE(dec),
                     DecoderUntagged::ByteLevel(dec) => DecoderWrapper::ByteLevel(dec),
@@ -148,34 +181,6 @@ impl<'de> Deserialize<'de> for DecoderWrapper {
         })
     }
 }
-
-impl Decoder for DecoderWrapper {
-    fn decode_chain(&self, tokens: Vec<String>) -> Result<Vec<String>> {
-        match self {
-            Self::BPE(bpe) => bpe.decode_chain(tokens),
-            Self::ByteLevel(bl) => bl.decode_chain(tokens),
-            Self::Metaspace(ms) => ms.decode_chain(tokens),
-            Self::WordPiece(wp) => wp.decode_chain(tokens),
-            Self::CTC(ctc) => ctc.decode_chain(tokens),
-            Self::Sequence(seq) => seq.decode_chain(tokens),
-            Self::Replace(seq) => seq.decode_chain(tokens),
-            Self::ByteFallback(bf) => bf.decode_chain(tokens),
-            Self::Strip(bf) => bf.decode_chain(tokens),
-            Self::Fuse(bf) => bf.decode_chain(tokens),
-        }
-    }
-}
-
-impl_enum_from!(BPEDecoder, DecoderWrapper, BPE);
-impl_enum_from!(ByteLevel, DecoderWrapper, ByteLevel);
-impl_enum_from!(ByteFallback, DecoderWrapper, ByteFallback);
-impl_enum_from!(Fuse, DecoderWrapper, Fuse);
-impl_enum_from!(Strip, DecoderWrapper, Strip);
-impl_enum_from!(Metaspace, DecoderWrapper, Metaspace);
-impl_enum_from!(WordPiece, DecoderWrapper, WordPiece);
-impl_enum_from!(CTC, DecoderWrapper, CTC);
-impl_enum_from!(Sequence, DecoderWrapper, Sequence);
-impl_enum_from!(Replace, DecoderWrapper, Replace);
 
 #[cfg(test)]
 #[path = "../../../../tests/plain-libs/unit/tokenizer/decoders/mod/tests.rs"]

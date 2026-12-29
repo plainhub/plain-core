@@ -1,4 +1,4 @@
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 pub(crate) fn is_word_byte(b: u8) -> bool {
     const fn mkwordset() -> [bool; 256] {
         let mut set = [false; 256];
@@ -23,7 +23,7 @@ pub(crate) fn is_word_byte(b: u8) -> bool {
     const WORD: [bool; 256] = mkwordset();
     WORD[b as usize]
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 pub(crate) fn decode(bytes: &[u8]) -> Option<Result<char, u8>> {
     #[cfg(test)]
     DECODE_CALLS.set(DECODE_CALLS.get() + 1);
@@ -41,7 +41,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Result<char, u8>> {
         Err(_) => Some(Err(bytes[0])),
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 pub(crate) fn decode_last(bytes: &[u8]) -> Option<Result<char, u8>> {
     if bytes.is_empty() {
         return None;
@@ -57,7 +57,7 @@ pub(crate) fn decode_last(bytes: &[u8]) -> Option<Result<char, u8>> {
         Some(Err(_)) => Some(Err(bytes[bytes.len() - 1])),
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn len(byte: u8) -> Option<usize> {
     match byte {
         0b0000_0000..=0b0111_1111 => Some(1),
@@ -68,14 +68,14 @@ fn len(byte: u8) -> Option<usize> {
         _ => None,
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 pub(crate) fn is_boundary(bytes: &[u8], i: usize) -> bool {
     match bytes.get(i) {
         None => i == bytes.len(),
         Some(&b) => b <= 0b0111_1111 || b >= 0b1100_0000,
     }
 }
-#[cfg_attr(all(), inline(always))]
+#[inline(always)]
 fn is_leading_or_invalid_byte(b: u8) -> bool {
     (b & 0b1100_0000) != 0b1000_0000
 }

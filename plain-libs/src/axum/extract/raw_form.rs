@@ -20,7 +20,7 @@ where
             }
             Ok(Self(Bytes::new()))
         } else {
-            if !has_content_type(req.headers(), &crate::mime::APPLICATION_WWW_FORM_URLENCODED) {
+            if !has_content_type(req.headers(), crate::mime::APPLICATION_WWW_FORM_URLENCODED) {
                 return Err(InvalidFormContentType.into());
             }
             Ok(Self(Bytes::from_request(req, state).await?))

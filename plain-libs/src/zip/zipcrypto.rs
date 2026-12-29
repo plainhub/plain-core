@@ -3,7 +3,6 @@ use core::fmt::{Debug, Formatter};
 use core::hash::Hash;
 use core::num::Wrapping;
 const ZIP_CRYPTO_HEADER_SIZE: usize = 12;
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 #[derive(Clone, Copy, Hash, Ord, PartialOrd, Eq, PartialEq)]
 pub(crate) struct ZipCryptoKeys {
     key_0: Wrapping<u32>,
@@ -119,12 +118,6 @@ pub(crate) struct ZipCryptoWriter<W> {
     pub(crate) buffer: [u8; CHUNK_SIZE],
 }
 impl<W: std::io::Write> ZipCryptoWriter<W> {
-    pub fn get_ref(&self) -> &W {
-        &self.writer
-    }
-    pub fn get_mut(&mut self) -> &mut W {
-        &mut self.writer
-    }
     pub(crate) fn finish(mut self) -> std::io::Result<W> {
         self.writer.flush()?;
         Ok(self.writer)

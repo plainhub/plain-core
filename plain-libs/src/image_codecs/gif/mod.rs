@@ -11,9 +11,3 @@ pub use crate::image_codecs::gif::encoder::{
 pub use crate::image_codecs::gif::reader::{ColorOutput, MemoryLimit};
 pub use crate::image_codecs::gif::reader::{DecodeOptions, Decoder, Version};
 pub use crate::image_codecs::gif::reader::{DecodingError, DecodingFormatError};
-pub mod streaming_decoder {
-    pub use crate::image_codecs::gif::common::Block;
-    pub use crate::image_codecs::gif::reader::{
-        Decoded, FrameDataType, FrameDecoder, OutputBuffer, StreamingDecoder,
-    };
-}

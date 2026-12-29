@@ -32,7 +32,6 @@ impl From<AesVendorVersion> for u16 {
     }
 }
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(any(), derive(arbitrary::Arbitrary))]
 #[repr(u8)]
 pub enum AesMode {
     Aes128 = 0x01,

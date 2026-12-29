@@ -249,7 +249,7 @@ impl PikeVM {
         }
         instrument!(|c| c.eprint(&self.nfa));
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn nexts(
         &self,
         stack: &mut Vec<FollowEpsilon>,
@@ -277,7 +277,7 @@ impl PikeVM {
         }
         pid
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn nexts_overlapping(
         &self,
         stack: &mut Vec<FollowEpsilon>,
@@ -307,7 +307,7 @@ impl PikeVM {
             }
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn next(
         &self,
         stack: &mut Vec<FollowEpsilon>,
@@ -351,7 +351,7 @@ impl PikeVM {
             State::Match { pattern_id } => Some(pattern_id),
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn epsilon_closure(
         &self,
         stack: &mut Vec<FollowEpsilon>,
@@ -377,7 +377,7 @@ impl PikeVM {
             }
         }
     }
-    #[cfg_attr(all(), inline(always))]
+    #[inline(always)]
     fn epsilon_closure_explore(
         &self,
         stack: &mut Vec<FollowEpsilon>,
