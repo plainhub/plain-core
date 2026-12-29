@@ -2,10 +2,7 @@ use crate::hashbrown::{
     TryReserveError,
     alloc::{Allocator, Global},
     control::Tag,
-    raw::{
-        Bucket, RawDrain, RawExtractIf, RawIntoIter, RawIter, RawIterHash,
-        RawIterHashIndices, RawTable,
-    },
+    raw::{Bucket, RawIter, RawTable},
 };
 use core::{fmt, iter::FusedIterator, marker::PhantomData};
 pub struct HashTable<T, A = Global>
@@ -107,11 +104,6 @@ where
     }
 
     #[inline]
-    pub fn get_bucket(&self, index: usize) -> Option<&T> {
-        self.raw.get_bucket(index)
-    }
-
-    #[inline]
     pub fn get_bucket_mut(&mut self, index: usize) -> Option<&mut T> {
         self.raw.get_bucket_mut(index)
     }
@@ -147,9 +139,6 @@ where
     ) -> Result<(), TryReserveError> {
         self.raw.try_reserve(additional, hasher)
     }
-    pub fn num_buckets(&self) -> usize {
-        self.raw.num_buckets()
-    }
     pub fn capacity(&self) -> usize {
         self.raw.capacity()
     }
@@ -171,20 +160,6 @@ where
             marker: PhantomData,
         }
     }
-
-    pub fn iter_hash(&self, hash: u64) -> IterHash<'_, T> {
-        IterHash {
-            inner: unsafe { self.raw.iter_hash(hash) },
-            marker: PhantomData,
-        }
-    }
-
-    pub fn iter_hash_buckets(&self, hash: u64) -> IterHashBuckets<'_, T> {
-        IterHashBuckets {
-            inner: unsafe { self.raw.iter_hash_buckets(hash) },
-            marker: PhantomData,
-        }
-    }
     pub fn retain(&mut self, mut f: impl FnMut(&mut T) -> bool) {
         unsafe {
             for item in self.raw.iter() {
@@ -194,52 +169,12 @@ where
             }
         }
     }
-    pub fn drain(&mut self) -> Drain<'_, T, A> {
-        Drain {
-            inner: self.raw.drain(),
-        }
-    }
-    pub fn extract_if<F>(&mut self, f: F) -> ExtractIf<'_, T, F, A>
-    where
-        F: FnMut(&mut T) -> bool,
-    {
-        ExtractIf {
-            f,
-            inner: RawExtractIf {
-                iter: unsafe { self.raw.iter() },
-                table: &mut self.raw,
-            },
-        }
-    }
     pub fn get_disjoint_mut<const N: usize>(
         &mut self,
         hashes: [u64; N],
         eq: impl FnMut(usize, &T) -> bool,
     ) -> [Option<&'_ mut T>; N] {
         self.raw.get_disjoint_mut(hashes, eq)
-    }
-    pub unsafe fn get_disjoint_unchecked_mut<const N: usize>(
-        &mut self,
-        hashes: [u64; N],
-        eq: impl FnMut(usize, &T) -> bool,
-    ) -> [Option<&'_ mut T>; N] {
-        unsafe { self.raw.get_disjoint_unchecked_mut(hashes, eq) }
-    }
-    #[inline]
-    pub fn allocation_size(&self) -> usize {
-        self.raw.allocation_size()
-    }
-}
-impl<T, A> IntoIterator for HashTable<T, A>
-where
-    A: Allocator,
-{
-    type Item = T;
-    type IntoIter = IntoIter<T, A>;
-    fn into_iter(self) -> IntoIter<T, A> {
-        IntoIter {
-            inner: self.raw.into_iter(),
-        }
     }
 }
 impl<'a, T, A> IntoIterator for &'a HashTable<T, A>
@@ -571,203 +506,3 @@ where
         f.debug_list().entries(self.iter()).finish()
     }
 }
-pub struct IterHash<'a, T> {
-    inner: RawIterHash<T>,
-    marker: PhantomData<&'a T>,
-}
-impl<T> Default for IterHash<'_, T> {
-    fn default() -> Self {
-        IterHash {
-            inner: Default::default(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<'a, T> Iterator for IterHash<'a, T> {
-    type Item = &'a T;
-    fn next(&mut self) -> Option<Self::Item> {
-        match self.inner.next() {
-            Some(bucket) => Some(unsafe { bucket.as_ref() }),
-            None => None,
-        }
-    }
-    fn fold<B, F>(self, init: B, mut f: F) -> B
-    where
-        Self: Sized,
-        F: FnMut(B, Self::Item) -> B,
-    {
-        self.inner
-            .fold(init, |acc, bucket| unsafe { f(acc, bucket.as_ref()) })
-    }
-}
-impl<T> FusedIterator for IterHash<'_, T> {}
-impl<'a, T> Clone for IterHash<'a, T> {
-    fn clone(&self) -> IterHash<'a, T> {
-        IterHash {
-            inner: self.inner.clone(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<T> fmt::Debug for IterHash<'_, T>
-where
-    T: fmt::Debug,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.clone()).finish()
-    }
-}
-pub struct IterHashBuckets<'a, T> {
-    inner: RawIterHashIndices,
-    marker: PhantomData<&'a T>,
-}
-impl<T> Clone for IterHashBuckets<'_, T> {
-    #[inline]
-    fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<T> Default for IterHashBuckets<'_, T> {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            inner: Default::default(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<T> Iterator for IterHashBuckets<'_, T> {
-    type Item = usize;
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next()
-    }
-}
-impl<T> FusedIterator for IterHashBuckets<'_, T> {}
-impl<T> fmt::Debug for IterHashBuckets<'_, T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.clone()).finish()
-    }
-}
-pub struct IntoIter<T, A = Global>
-where
-    A: Allocator,
-{
-    inner: RawIntoIter<T, A>,
-}
-impl<T, A> IntoIter<T, A>
-where
-    A: Allocator,
-{
-    pub fn iter(&self) -> Iter<'_, T> {
-        Iter {
-            inner: self.inner.iter(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<T, A: Allocator> Default for IntoIter<T, A> {
-    fn default() -> Self {
-        IntoIter {
-            inner: Default::default(),
-        }
-    }
-}
-impl<T, A> Iterator for IntoIter<T, A>
-where
-    A: Allocator,
-{
-    type Item = T;
-    fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next()
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
-    }
-    fn fold<B, F>(self, init: B, f: F) -> B
-    where
-        Self: Sized,
-        F: FnMut(B, Self::Item) -> B,
-    {
-        self.inner.fold(init, f)
-    }
-}
-impl<T, A> ExactSizeIterator for IntoIter<T, A>
-where
-    A: Allocator,
-{
-    fn len(&self) -> usize {
-        self.inner.len()
-    }
-}
-impl<T, A> FusedIterator for IntoIter<T, A> where A: Allocator {}
-impl<T, A> fmt::Debug for IntoIter<T, A>
-where
-    T: fmt::Debug,
-    A: Allocator,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.iter()).finish()
-    }
-}
-pub struct Drain<'a, T, A: Allocator = Global> {
-    inner: RawDrain<'a, T, A>,
-}
-impl<'a, T, A: Allocator> Drain<'a, T, A> {
-    pub fn iter(&self) -> Iter<'_, T> {
-        Iter {
-            inner: self.inner.iter(),
-            marker: PhantomData,
-        }
-    }
-}
-impl<T, A: Allocator> Iterator for Drain<'_, T, A> {
-    type Item = T;
-    fn next(&mut self) -> Option<T> {
-        self.inner.next()
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
-    }
-    fn fold<B, F>(self, init: B, f: F) -> B
-    where
-        Self: Sized,
-        F: FnMut(B, Self::Item) -> B,
-    {
-        self.inner.fold(init, f)
-    }
-}
-impl<T, A: Allocator> ExactSizeIterator for Drain<'_, T, A> {
-    fn len(&self) -> usize {
-        self.inner.len()
-    }
-}
-impl<T, A: Allocator> FusedIterator for Drain<'_, T, A> {}
-impl<T: fmt::Debug, A: Allocator> fmt::Debug for Drain<'_, T, A> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.iter()).finish()
-    }
-}
-#[must_use = "Iterators are lazy unless consumed"]
-pub struct ExtractIf<'a, T, F, A: Allocator = Global> {
-    f: F,
-    inner: RawExtractIf<'a, T, A>,
-}
-impl<T, F, A: Allocator> Iterator for ExtractIf<'_, T, F, A>
-where
-    F: FnMut(&mut T) -> bool,
-{
-    type Item = T;
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next(|val| (self.f)(val))
-    }
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (0, self.inner.iter.size_hint().1)
-    }
-}
-impl<T, F, A: Allocator> FusedIterator for ExtractIf<'_, T, F, A> where F: FnMut(&mut T) -> bool {}

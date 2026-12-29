@@ -49,3 +49,32 @@ async fn http1_client_server_keep_body_bytes_headers_and_path() {
     let _ = driver.await;
     let _ = server.await;
 }
+
+#[test]
+fn pinned_io_poll_forwards_pending_data_and_shutdown() {
+    use super::common::task::now_or_never;
+    use super::rt::{Read, ReadBuf, Write};
+    use crate::hyper_util::rt::TokioIo;
+    use std::future::poll_fn;
+    use std::pin::Pin;
+
+    let (a, b) = tokio::io::duplex(4);
+    let mut tx = Box::pin(TokioIo::new(a));
+    let mut rx = Box::pin(TokioIo::new(b));
+    let mut data = [0; 4];
+    let mut buf = ReadBuf::new(&mut data);
+    let mut read = || {
+        now_or_never(poll_fn(|cx| {
+            Pin::new(&mut rx).poll_read(cx, buf.unfilled())
+        }))
+    };
+    assert!(read().is_none());
+    let written = now_or_never(poll_fn(|cx| Pin::new(&mut tx).poll_write(cx, b"abc")));
+    assert_eq!(written.unwrap().unwrap(), 3);
+    read().unwrap().unwrap();
+    now_or_never(poll_fn(|cx| Pin::new(&mut tx).poll_shutdown(cx)))
+        .unwrap()
+        .unwrap();
+    read().unwrap().unwrap();
+    assert_eq!(buf.filled(), b"abc");
+}

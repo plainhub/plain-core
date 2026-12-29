@@ -99,7 +99,6 @@ impl fmt::Debug for AtomicWaker {
     }
 }
 // Cell access is serialized by the REGISTERING/WAKING ownership transitions.
-unsafe impl Send for AtomicWaker {}
 unsafe impl Sync for AtomicWaker {}
 
 #[cfg(test)]

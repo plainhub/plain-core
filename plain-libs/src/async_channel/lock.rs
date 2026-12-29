@@ -11,7 +11,6 @@ pub(crate) struct TryLock<'a, T> {
     __ptr: &'a Lock<T>,
 }
 // Mutable access requires the successful SeqCst lock acquisition and its guard.
-unsafe impl<T: Send> Send for Lock<T> {}
 unsafe impl<T: Send> Sync for Lock<T> {}
 impl<T> Lock<T> {
     pub(crate) fn new(t: T) -> Self {

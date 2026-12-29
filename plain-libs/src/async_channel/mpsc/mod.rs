@@ -374,9 +374,6 @@ impl<T> Inner<T> {
         self.state.fetch_and(!OPEN_MASK, SeqCst);
     }
 }
-// Message publication uses SeqCst state and Release/Acquire queues with one receiver.
-unsafe impl<T: Send> Send for Inner<T> {}
-unsafe impl<T: Send> Sync for Inner<T> {}
 impl State {
     fn is_closed(&self) -> bool {
         !self.is_open && self.num_messages == 0

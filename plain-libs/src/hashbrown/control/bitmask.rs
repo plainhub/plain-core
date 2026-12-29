@@ -30,7 +30,7 @@ impl BitMask {
     #[inline]
     fn nonzero_trailing_zeros(nonzero: NonZeroBitMaskWord) -> usize {
         if cfg!(target_arch = "arm") && BITMASK_STRIDE % 8 == 0 {
-            let swapped = unsafe { NonZeroBitMaskWord::new_unchecked(nonzero.get().swap_bytes()) };
+            let swapped = nonzero.get().swap_bytes();
             swapped.leading_zeros() as usize / BITMASK_STRIDE
         } else {
             nonzero.trailing_zeros() as usize / BITMASK_STRIDE

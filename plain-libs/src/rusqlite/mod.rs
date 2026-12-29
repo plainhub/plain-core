@@ -93,7 +93,6 @@ pub struct Connection {
     cache: StatementCache,
     transaction_behavior: TransactionBehavior,
 }
-unsafe impl Send for Connection {}
 impl Drop for Connection {
     #[inline]
     fn drop(&mut self) {

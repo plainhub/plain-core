@@ -122,3 +122,28 @@ fn panicking_group_callback_preserves_the_table_and_untouched_entries() {
         assert_eq!(table.find(0, |entry| *entry == expected), Some(&expected));
     }
 }
+
+#[test]
+fn disjoint_lookup_preserves_input_order_and_holes_after_retain() {
+    let mut table = HashTable::new();
+    for i in 0..64 {
+        table.insert_unique(0, i, |_| 0);
+    }
+    table.retain(|n| *n % 2 == 0);
+    let keys = [62, 3, 0, 3];
+    let [last, missing, first, repeated] = table.get_disjoint_mut([0; 4], |i, n| keys[i] == *n);
+    assert!(missing.is_none() && repeated.is_none());
+    *last.unwrap() = 88;
+    *first.unwrap() = 99;
+    assert_eq!(table.len(), 32);
+    assert_eq!(table.find(0, |n| *n == 88), Some(&88));
+    assert_eq!(table.find(0, |n| *n == 99), Some(&99));
+}
+
+#[test]
+#[should_panic(expected = "duplicate keys found")]
+fn disjoint_lookup_rejects_two_mutable_references_to_one_bucket() {
+    let mut table = HashTable::new();
+    table.insert_unique(0, 7, |_| 0);
+    table.get_disjoint_mut([0; 2], |_, n| *n == 7);
+}

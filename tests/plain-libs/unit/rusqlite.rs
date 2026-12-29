@@ -113,3 +113,24 @@ fn sqlite_hooks_keep_callback_arguments_and_transaction_effects() {
     );
     assert!(stmt.get_status(StatementStatus::VmStep) > 0);
 }
+
+#[test]
+fn moving_a_connection_preserves_its_cached_statement_and_data() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE items (id INTEGER); INSERT INTO items VALUES (7)")
+        .unwrap();
+    let sql = "SELECT id FROM items";
+    let mut statement = db.prepare_cached(sql).unwrap();
+    assert_eq!(
+        statement.query_row([], |row| row.get::<_, i64>(0)).unwrap(),
+        7
+    );
+    drop(statement);
+    std::thread::spawn(move || {
+        let mut cached = db.prepare_cached(sql).unwrap();
+        assert_eq!(cached.get_status(StatementStatus::Run), 1);
+        assert_eq!(cached.query_row([], |row| row.get::<_, i64>(0)).unwrap(), 7);
+    })
+    .join()
+    .unwrap();
+}

@@ -43,3 +43,14 @@ fn integer_formats_and_status_code_bounds() {
         assert_eq!(buf.format(i as u128), (i as u128).to_string());
     }
 }
+
+#[test]
+fn header_iterator_thread_bounds_do_not_require_both_send_and_sync() {
+    fn send<T: Send>() {}
+    fn sync<T: Sync>() {}
+    type SyncOnly = std::sync::MutexGuard<'static, u8>;
+    send::<header::Iter<'_, SyncOnly>>();
+    sync::<header::Iter<'_, SyncOnly>>();
+    send::<header::ValueDrain<'_, std::cell::Cell<u8>>>();
+    sync::<header::ValueDrain<'_, SyncOnly>>();
+}

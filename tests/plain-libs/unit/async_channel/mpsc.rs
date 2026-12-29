@@ -177,3 +177,9 @@ pub fn sender_send(sender: &mut async_channel::mpsc::Sender<usize>, value: usize
         "duplicate readiness checks: {readiness_calls}"
     );
 }
+
+#[test]
+fn sender_can_be_shared_for_send_only_payloads() {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<Sender<std::cell::Cell<u8>>>();
+}

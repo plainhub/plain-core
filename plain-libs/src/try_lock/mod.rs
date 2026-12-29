@@ -18,7 +18,7 @@ impl<T> TryLock<T> {
     }
     #[inline]
     pub fn try_lock(&self) -> Option<Locked<T>> {
-        unsafe { self.try_lock_explicit_unchecked(Ordering::Acquire, Ordering::Release) }
+        self.try_lock_explicit(Ordering::Acquire, Ordering::Release)
     }
     #[inline]
     pub fn try_lock_explicit(
@@ -34,14 +34,6 @@ impl<T> TryLock<T> {
             Ordering::Release | Ordering::SeqCst => {}
             _ => panic!("unlock ordering must be `Release` or `SeqCst`"),
         }
-        unsafe { self.try_lock_explicit_unchecked(lock_order, unlock_order) }
-    }
-    #[inline]
-    pub unsafe fn try_lock_explicit_unchecked(
-        &self,
-        lock_order: Ordering,
-        unlock_order: Ordering,
-    ) -> Option<Locked<T>> {
         if !self.is_locked.swap(true, lock_order) {
             Some(Locked {
                 lock: self,
@@ -52,16 +44,7 @@ impl<T> TryLock<T> {
             None
         }
     }
-    #[inline]
-    pub fn into_inner(self) -> T {
-        debug_assert!(
-            !self.is_locked.load(Ordering::Relaxed),
-            "TryLock was mem::forgotten"
-        );
-        self.value.into_inner()
-    }
 }
-unsafe impl<T: Send> Send for TryLock<T> {}
 unsafe impl<T: Send> Sync for TryLock<T> {}
 impl<T: fmt::Debug> fmt::Debug for TryLock<T> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

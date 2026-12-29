@@ -39,7 +39,6 @@ impl Error {
             object_drop: object_drop::<E>,
             object_ref: object_ref::<E>,
             object_boxed: object_boxed::<E>,
-            object_reallocate_boxed: object_reallocate_boxed::<E>,
             object_downcast: object_downcast::<E>,
             object_drop_rest: object_drop_front::<E>,
             object_backtrace: no_backtrace,
@@ -57,7 +56,6 @@ impl Error {
             object_drop: object_drop::<MessageError<M>>,
             object_ref: object_ref::<MessageError<M>>,
             object_boxed: object_boxed::<MessageError<M>>,
-            object_reallocate_boxed: object_reallocate_boxed::<MessageError<M>>,
             object_downcast: object_downcast::<M>,
             object_drop_rest: object_drop_front::<M>,
             object_backtrace: no_backtrace,
@@ -75,7 +73,6 @@ impl Error {
             object_drop: object_drop::<DisplayError<M>>,
             object_ref: object_ref::<DisplayError<M>>,
             object_boxed: object_boxed::<DisplayError<M>>,
-            object_reallocate_boxed: object_reallocate_boxed::<DisplayError<M>>,
             object_downcast: object_downcast::<M>,
             object_drop_rest: object_drop_front::<M>,
             object_backtrace: no_backtrace,
@@ -97,7 +94,6 @@ impl Error {
             object_drop: object_drop::<ContextError<C, E>>,
             object_ref: object_ref::<ContextError<C, E>>,
             object_boxed: object_boxed::<ContextError<C, E>>,
-            object_reallocate_boxed: object_reallocate_boxed::<ContextError<C, E>>,
             object_downcast: context_downcast::<C, E>,
             object_drop_rest: context_drop_rest::<C, E>,
             object_backtrace: no_backtrace,
@@ -115,7 +111,6 @@ impl Error {
             object_drop: object_drop::<BoxedError>,
             object_ref: object_ref::<BoxedError>,
             object_boxed: object_boxed::<BoxedError>,
-            object_reallocate_boxed: object_reallocate_boxed::<BoxedError>,
             object_downcast: object_downcast::<Box<dyn StdError + Send + Sync>>,
             object_drop_rest: object_drop_front::<Box<dyn StdError + Send + Sync>>,
             object_backtrace: no_backtrace,
@@ -153,7 +148,6 @@ impl Error {
             object_drop: object_drop::<ContextError<C, Error>>,
             object_ref: object_ref::<ContextError<C, Error>>,
             object_boxed: object_boxed::<ContextError<C, Error>>,
-            object_reallocate_boxed: object_reallocate_boxed::<ContextError<C, Error>>,
             object_downcast: context_chain_downcast::<C>,
             object_drop_rest: context_chain_drop_rest::<C>,
             object_backtrace: context_backtrace::<C>,
@@ -251,7 +245,6 @@ struct ErrorVTable {
     object_drop: unsafe fn(Own<ErrorImpl>),
     object_ref: unsafe fn(Ref<ErrorImpl>) -> Ref<dyn StdError + Send + Sync + 'static>,
     object_boxed: unsafe fn(Own<ErrorImpl>) -> Box<dyn StdError + Send + Sync + 'static>,
-    object_reallocate_boxed: unsafe fn(Own<ErrorImpl>) -> Box<dyn StdError + Send + Sync + 'static>,
     object_downcast: unsafe fn(Ref<ErrorImpl>, TypeId) -> Option<Ref<()>>,
     object_drop_rest: unsafe fn(Own<ErrorImpl>, TypeId),
     object_backtrace: unsafe fn(Ref<ErrorImpl>) -> Option<&Backtrace>,
@@ -280,13 +273,6 @@ where
 {
     let unerased_own = e.cast::<ErrorImpl<E>>();
     unsafe { unerased_own.boxed() }
-}
-unsafe fn object_reallocate_boxed<E>(e: Own<ErrorImpl>) -> Box<dyn StdError + Send + Sync + 'static>
-where
-    E: StdError + Send + Sync + 'static,
-{
-    let unerased_own = e.cast::<ErrorImpl<E>>();
-    Box::new(unsafe { unerased_own.boxed() }._object)
 }
 unsafe fn object_downcast<E>(e: Ref<ErrorImpl>, target: TypeId) -> Option<Ref<()>>
 where

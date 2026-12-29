@@ -188,7 +188,7 @@ where
         cx: &mut Context<'_>,
         buf: ReadBufCursor<'_>,
     ) -> Poll<std::io::Result<()>> {
-        pin_as_deref_mut(self).poll_read(cx, buf)
+        self.as_deref_mut().poll_read(cx, buf)
     }
 }
 macro_rules! deref_async_write {
@@ -237,25 +237,22 @@ where
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        pin_as_deref_mut(self).poll_write(cx, buf)
+        self.as_deref_mut().poll_write(cx, buf)
     }
     fn poll_write_vectored(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         bufs: &[std::io::IoSlice<'_>],
     ) -> Poll<std::io::Result<usize>> {
-        pin_as_deref_mut(self).poll_write_vectored(cx, bufs)
+        self.as_deref_mut().poll_write_vectored(cx, bufs)
     }
     fn is_write_vectored(&self) -> bool {
         (**self).is_write_vectored()
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        pin_as_deref_mut(self).poll_flush(cx)
+        self.as_deref_mut().poll_flush(cx)
     }
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        pin_as_deref_mut(self).poll_shutdown(cx)
+        self.as_deref_mut().poll_shutdown(cx)
     }
-}
-fn pin_as_deref_mut<P: DerefMut>(pin: Pin<&mut Pin<P>>) -> Pin<&mut P::Target> {
-    unsafe { pin.get_unchecked_mut() }.as_mut()
 }

@@ -275,10 +275,6 @@ impl<T, A: Allocator> RawTable<T, A> {
         self.table.ctrl.cast()
     }
     #[inline]
-    pub(crate) fn allocation_size(&self) -> usize {
-        unsafe { self.table.allocation_size_or_zero(Self::TABLE_LAYOUT) }
-    }
-    #[inline]
     pub(crate) unsafe fn bucket_index(&self, bucket: &Bucket<T>) -> usize {
         unsafe { bucket.to_base_index(self.data_end()) }
     }
@@ -300,24 +296,12 @@ impl<T, A: Allocator> RawTable<T, A> {
             item.drop();
         }
     }
-    pub(crate) unsafe fn remove(&mut self, item: Bucket<T>) -> (T, usize) {
-        unsafe {
-            self.erase_no_drop(&item);
-            (item.read(), self.bucket_index(&item))
-        }
-    }
     pub(crate) unsafe fn remove_tagged(&mut self, item: Bucket<T>) -> (T, usize, Tag) {
         unsafe {
             let index = self.bucket_index(&item);
             let tag = *self.table.ctrl(index);
             self.table.erase(index);
             (item.read(), index, tag)
-        }
-    }
-    pub(crate) fn remove_entry(&mut self, hash: u64, eq: impl FnMut(&T) -> bool) -> Option<T> {
-        match self.find(hash, eq) {
-            Some(bucket) => Some(unsafe { self.remove(bucket).0 }),
-            None => None,
         }
     }
     pub(crate) fn clear_no_drop(&mut self) {
@@ -426,35 +410,6 @@ impl<T, A: Allocator> RawTable<T, A> {
             self.insert_at_index(hash, index, value)
         }
     }
-    pub(crate) fn insert_entry(
-        &mut self,
-        hash: u64,
-        value: T,
-        hasher: impl Fn(&T) -> u64,
-    ) -> &mut T {
-        unsafe { self.insert(hash, value, hasher).as_mut() }
-    }
-    pub(crate) unsafe fn replace_bucket_with<F>(&mut self, bucket: Bucket<T>, f: F) -> Option<Tag>
-    where
-        F: FnOnce(T) -> Option<T>,
-    {
-        unsafe {
-            let index = self.bucket_index(&bucket);
-            let old_ctrl = *self.table.ctrl(index);
-            debug_assert!(self.is_bucket_full(index));
-            let old_growth_left = self.table.growth_left;
-            let item = self.remove(bucket).0;
-            if let Some(new_item) = f(item) {
-                self.table.growth_left = old_growth_left;
-                self.table.set_ctrl(index, old_ctrl);
-                self.table.items += 1;
-                self.bucket(index).write(new_item);
-                None
-            } else {
-                Some(old_ctrl)
-            }
-        }
-    }
     #[inline]
     pub(crate) fn find_or_find_insert_index(
         &mut self,
@@ -524,16 +479,6 @@ impl<T, A: Allocator> RawTable<T, A> {
         }
     }
     #[inline]
-    pub(crate) fn get_bucket(&self, index: usize) -> Option<&T> {
-        unsafe {
-            if index < self.num_buckets() && self.is_bucket_full(index) {
-                Some(self.bucket(index).as_ref())
-            } else {
-                None
-            }
-        }
-    }
-    #[inline]
     pub(crate) fn get_bucket_mut(&mut self, index: usize) -> Option<&mut T> {
         unsafe {
             if index < self.num_buckets() && self.is_bucket_full(index) {
@@ -568,14 +513,6 @@ impl<T, A: Allocator> RawTable<T, A> {
             ptrs.map(|ptr| ptr.map(|mut ptr| ptr.as_mut()))
         }
     }
-    pub(crate) unsafe fn get_disjoint_unchecked_mut<const N: usize>(
-        &mut self,
-        hashes: [u64; N],
-        eq: impl FnMut(usize, &T) -> bool,
-    ) -> [Option<&'_ mut T>; N] {
-        let ptrs = unsafe { self.get_disjoint_mut_pointers(hashes, eq) };
-        ptrs.map(|ptr| ptr.map(|mut ptr| unsafe { ptr.as_mut() }))
-    }
     unsafe fn get_disjoint_mut_pointers<const N: usize>(
         &mut self,
         hashes: [u64; N],
@@ -609,57 +546,6 @@ impl<T, A: Allocator> RawTable<T, A> {
     #[inline]
     pub(crate) unsafe fn iter(&self) -> RawIter<T> {
         unsafe { self.table.iter() }
-    }
-    pub(crate) unsafe fn iter_hash(&self, hash: u64) -> RawIterHash<T> {
-        unsafe { RawIterHash::new(self, hash) }
-    }
-    pub(crate) unsafe fn iter_hash_buckets(&self, hash: u64) -> RawIterHashIndices {
-        unsafe { RawIterHashIndices::new(&self.table, hash) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn full_buckets_indices(&self) -> FullBucketsIndices {
-        unsafe { self.table.full_buckets_indices() }
-    }
-    pub(crate) fn drain(&mut self) -> RawDrain<'_, T, A> {
-        unsafe {
-            let iter = self.iter();
-            self.drain_iter_from(iter)
-        }
-    }
-    pub(crate) unsafe fn drain_iter_from(&mut self, iter: RawIter<T>) -> RawDrain<'_, T, A> {
-        debug_assert_eq!(iter.len(), self.len());
-        RawDrain {
-            iter,
-            table: mem::replace(&mut self.table, RawTableInner::NEW),
-            orig_table: NonNull::from(&mut self.table),
-            marker: PhantomData,
-        }
-    }
-    pub(crate) unsafe fn into_iter_from(self, iter: RawIter<T>) -> RawIntoIter<T, A> {
-        debug_assert_eq!(iter.len(), self.len());
-        let allocation = self.into_allocation();
-        RawIntoIter {
-            iter,
-            allocation,
-            marker: PhantomData,
-        }
-    }
-    pub(crate) fn into_allocation(self) -> Option<(NonNull<u8>, Layout, A)> {
-        let alloc = if self.table.is_empty_singleton() {
-            None
-        } else {
-            let (layout, ctrl_offset) = {
-                let option = Self::TABLE_LAYOUT.calculate_layout_for(self.table.num_buckets());
-                unsafe { option.unwrap_unchecked() }
-            };
-            Some((
-                unsafe { NonNull::new_unchecked(self.table.ctrl.as_ptr().sub(ctrl_offset).cast()) },
-                layout,
-                unsafe { ptr::read(&raw const self.alloc) },
-            ))
-        };
-        mem::forget(self);
-        alloc
     }
 }
 unsafe impl<T, A: Allocator> Send for RawTable<T, A>
@@ -1184,14 +1070,6 @@ impl RawTableInner {
         )
     }
     #[inline]
-    unsafe fn allocation_size_or_zero(&self, table_layout: TableLayout) -> usize {
-        if self.is_empty_singleton() {
-            0
-        } else {
-            unsafe { self.allocation_info(table_layout).1.size() }
-        }
-    }
-    #[inline]
     fn clear_no_drop(&mut self) {
         if !self.is_empty_singleton() {
             self.ctrl_slice().fill_empty();
@@ -1325,16 +1203,6 @@ impl<T, A: Allocator> Drop for RawTable<T, A> {
         }
     }
 }
-impl<T, A: Allocator> IntoIterator for RawTable<T, A> {
-    type Item = T;
-    type IntoIter = RawIntoIter<T, A>;
-    fn into_iter(self) -> RawIntoIter<T, A> {
-        unsafe {
-            let iter = self.iter();
-            self.into_iter_from(iter)
-        }
-    }
-}
 pub(crate) struct RawIterRange<T> {
     current_group: BitMaskIter,
     data: Bucket<T>,
@@ -1433,17 +1301,6 @@ pub(crate) struct RawIter<T> {
     pub(crate) iter: RawIterRange<T>,
     items: usize,
 }
-impl<T> RawIter<T> {
-    unsafe fn drop_elements(&mut self) {
-        unsafe {
-            if T::NEEDS_DROP && self.items != 0 {
-                for item in self {
-                    item.drop();
-                }
-            }
-        }
-    }
-}
 impl<T> Clone for RawIter<T> {
     fn clone(&self) -> Self {
         Self {
@@ -1533,222 +1390,6 @@ impl Iterator for FullBucketsIndices {
 }
 impl ExactSizeIterator for FullBucketsIndices {}
 impl FusedIterator for FullBucketsIndices {}
-pub(crate) struct RawIntoIter<T, A: Allocator = Global> {
-    iter: RawIter<T>,
-    allocation: Option<(NonNull<u8>, Layout, A)>,
-    marker: PhantomData<T>,
-}
-impl<T, A: Allocator> RawIntoIter<T, A> {
-    pub(crate) fn iter(&self) -> RawIter<T> {
-        self.iter.clone()
-    }
-}
-unsafe impl<T, A: Allocator> Send for RawIntoIter<T, A>
-where
-    T: Send,
-    A: Send,
-{
-}
-unsafe impl<T, A: Allocator> Sync for RawIntoIter<T, A>
-where
-    T: Sync,
-    A: Sync,
-{
-}
-impl<T, A: Allocator> Drop for RawIntoIter<T, A> {
-    fn drop(&mut self) {
-        unsafe {
-            self.iter.drop_elements();
-            if let Some((ptr, layout, ref alloc)) = self.allocation {
-                alloc.deallocate(ptr, layout);
-            }
-        }
-    }
-}
-impl<T, A: Allocator> Default for RawIntoIter<T, A> {
-    fn default() -> Self {
-        Self {
-            iter: Default::default(),
-            allocation: None,
-            marker: PhantomData,
-        }
-    }
-}
-impl<T, A: Allocator> Iterator for RawIntoIter<T, A> {
-    type Item = T;
-    fn next(&mut self) -> Option<T> {
-        unsafe { Some(self.iter.next()?.read()) }
-    }
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.iter.size_hint()
-    }
-}
-impl<T, A: Allocator> ExactSizeIterator for RawIntoIter<T, A> {}
-impl<T, A: Allocator> FusedIterator for RawIntoIter<T, A> {}
-pub(crate) struct RawDrain<'a, T, A: Allocator = Global> {
-    iter: RawIter<T>,
-    table: RawTableInner,
-    orig_table: NonNull<RawTableInner>,
-    marker: PhantomData<&'a RawTable<T, A>>,
-}
-impl<T, A: Allocator> RawDrain<'_, T, A> {
-    pub(crate) fn iter(&self) -> RawIter<T> {
-        self.iter.clone()
-    }
-}
-unsafe impl<T, A: Allocator> Send for RawDrain<'_, T, A>
-where
-    T: Send,
-    A: Send,
-{
-}
-unsafe impl<T, A: Allocator> Sync for RawDrain<'_, T, A>
-where
-    T: Sync,
-    A: Sync,
-{
-}
-impl<T, A: Allocator> Drop for RawDrain<'_, T, A> {
-    fn drop(&mut self) {
-        unsafe {
-            self.iter.drop_elements();
-            self.table.clear_no_drop();
-            self.orig_table
-                .as_ptr()
-                .copy_from_nonoverlapping(&raw const self.table, 1);
-        }
-    }
-}
-impl<T, A: Allocator> Iterator for RawDrain<'_, T, A> {
-    type Item = T;
-    fn next(&mut self) -> Option<T> {
-        unsafe {
-            let item = self.iter.next()?;
-            Some(item.read())
-        }
-    }
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.iter.size_hint()
-    }
-}
-impl<T, A: Allocator> ExactSizeIterator for RawDrain<'_, T, A> {}
-impl<T, A: Allocator> FusedIterator for RawDrain<'_, T, A> {}
-pub(crate) struct RawIterHash<T> {
-    inner: RawIterHashIndices,
-    _marker: PhantomData<T>,
-}
-#[derive(Clone)]
-pub(crate) struct RawIterHashIndices {
-    bucket_mask: usize,
-    ctrl: NonNull<u8>,
-    tag_hash: Tag,
-    probe_seq: ProbeSeq,
-    group: Group,
-    bitmask: BitMaskIter,
-}
-impl<T> RawIterHash<T> {
-    unsafe fn new<A: Allocator>(table: &RawTable<T, A>, hash: u64) -> Self {
-        RawIterHash {
-            inner: unsafe { RawIterHashIndices::new(&table.table, hash) },
-            _marker: PhantomData,
-        }
-    }
-}
-impl<T> Clone for RawIterHash<T> {
-    fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
-            _marker: PhantomData,
-        }
-    }
-}
-impl<T> Default for RawIterHash<T> {
-    fn default() -> Self {
-        Self {
-            inner: RawIterHashIndices::default(),
-            _marker: PhantomData,
-        }
-    }
-}
-impl Default for RawIterHashIndices {
-    fn default() -> Self {
-        unsafe { RawIterHashIndices::new(&RawTableInner::NEW, 0) }
-    }
-}
-impl RawIterHashIndices {
-    unsafe fn new(table: &RawTableInner, hash: u64) -> Self {
-        let tag_hash = Tag::full(hash);
-        let probe_seq = table.probe_seq(hash);
-        let group = unsafe { Group::load(table.ctrl(probe_seq.pos)) };
-        let bitmask = group.match_tag(tag_hash).into_iter();
-        RawIterHashIndices {
-            bucket_mask: table.bucket_mask,
-            ctrl: table.ctrl,
-            tag_hash,
-            probe_seq,
-            group,
-            bitmask,
-        }
-    }
-}
-impl<T> Iterator for RawIterHash<T> {
-    type Item = Bucket<T>;
-    fn next(&mut self) -> Option<Bucket<T>> {
-        unsafe {
-            match self.inner.next() {
-                Some(index) => {
-                    debug_assert!(index <= self.inner.bucket_mask);
-                    let bucket = Bucket::from_base_index(self.inner.ctrl.cast(), index);
-                    Some(bucket)
-                }
-                None => None,
-            }
-        }
-    }
-}
-impl Iterator for RawIterHashIndices {
-    type Item = usize;
-    fn next(&mut self) -> Option<Self::Item> {
-        unsafe {
-            loop {
-                if let Some(bit) = self.bitmask.next() {
-                    let index = (self.probe_seq.pos + bit) & self.bucket_mask;
-                    return Some(index);
-                }
-                if likely(self.group.match_empty().any_bit_set()) {
-                    return None;
-                }
-                self.probe_seq.move_next(self.bucket_mask);
-                let index = self.probe_seq.pos;
-                debug_assert!(index < self.bucket_mask + 1 + Group::WIDTH);
-                let group_ctrl = self.ctrl.as_ptr().add(index).cast();
-                self.group = Group::load(group_ctrl);
-                self.bitmask = self.group.match_tag(self.tag_hash).into_iter();
-            }
-        }
-    }
-}
-pub(crate) struct RawExtractIf<'a, T, A: Allocator> {
-    pub iter: RawIter<T>,
-    pub table: &'a mut RawTable<T, A>,
-}
-impl<T, A: Allocator> RawExtractIf<'_, T, A> {
-    pub(crate) fn next<F>(&mut self, mut f: F) -> Option<T>
-    where
-        F: FnMut(&mut T) -> bool,
-    {
-        unsafe {
-            for item in &mut self.iter {
-                if f(item.as_mut()) {
-                    return Some(self.table.remove(item).0);
-                }
-            }
-        }
-        None
-    }
-}
 
 #[cfg(test)]
 #[path = "../../../tests/plain-libs/unit/hashbrown/raw.rs"]

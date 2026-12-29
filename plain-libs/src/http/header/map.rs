@@ -1052,8 +1052,6 @@ impl<'a, T> Iterator for Iter<'a, T> {
     }
 }
 impl<'a, T> FusedIterator for Iter<'a, T> {}
-unsafe impl<'a, T: Sync> Sync for Iter<'a, T> {}
-unsafe impl<'a, T: Sync> Send for Iter<'a, T> {}
 impl<'a, T> IterMut<'a, T> {
     fn next_unsafe(&mut self) -> Option<(*const HeaderName, *mut T)> {
         use self::Cursor::*;
@@ -1545,8 +1543,6 @@ impl<'a, T> Drop for ValueDrain<'a, T> {
         for _ in self.by_ref() {}
     }
 }
-unsafe impl<'a, T: Sync> Sync for ValueDrain<'a, T> {}
-unsafe impl<'a, T: Send> Send for ValueDrain<'a, T> {}
 impl<T> Clone for RawLinks<T> {
     fn clone(&self) -> RawLinks<T> {
         *self
