@@ -1,6 +1,21 @@
 use super::super::super::scale::{Bitmap, box_downscale};
 use super::*;
 
+thread_local! {
+    pub(super) static SCRATCH_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn bitmap_downscale_uses_compact_sums_without_overflowing_large_boxes() {
+    for (factor, bytes) in [(8, 2), (64, 2), (258, 4)] {
+        let source = Bitmap::new_rgba(vec![255; 12 * factor as usize], 3, factor);
+        SCRATCH_BYTES.set(0);
+        let result = box_downscale(&source, factor);
+        assert_eq!(result.raw().0, [255; 4]);
+        assert_eq!(SCRATCH_BYTES.get(), 12 * bytes);
+    }
+}
+
 #[test]
 fn row_filter_matches_rgb_and_rgba_rounding_with_bounded_scratch() {
     fn check<const C: usize>() {
@@ -17,6 +32,10 @@ fn row_filter_matches_rgb_and_rgba_rounding_with_bounded_scratch() {
             assert_eq!(
                 rows.vertical.len(),
                 if rows.factor == 1 { 0 } else { w as usize * C }
+            );
+            assert_eq!(
+                std::mem::size_of_val(rows.vertical.as_slice()),
+                rows.vertical.len() * 2
             );
             let factor = rows.factor;
             for row in data.chunks_exact(w as usize * C) {
@@ -56,4 +75,15 @@ fn first_row_of_each_group_overwrites_the_previous_filtered_sums() {
     let (pixels, width, height) = rows.finish();
     assert_eq!((width, height), (1, 3));
     assert_eq!(&pixels[pixels.len() - 3..], &[42; 3]);
+}
+
+#[test]
+fn maximum_box_preserves_white_and_partial_edges() {
+    let mut rows = Rows::<4>::new(129, 129, 2, 2);
+    for _ in 0..129 {
+        rows.push(&[255; 129 * 4]);
+    }
+    let (pixels, width, height) = rows.finish();
+    assert_eq!((width, height), (3, 3));
+    assert_eq!(pixels, [255; 3 * 3 * 4]);
 }

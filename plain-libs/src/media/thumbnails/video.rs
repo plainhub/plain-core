@@ -1,6 +1,7 @@
 //! Extract an AVC or HEVC random-access frame from an MP4-family video.
 
 use crate::anyhow::{Result, bail, ensure};
+use std::num::Wrapping;
 use std::ops::Range;
 
 use crate::h264::common::YuvFrame;
@@ -337,16 +338,17 @@ pub(crate) fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8
     let chroma = (y / 2) * frame.chroma_width() + left / 2;
     let u = &frame.u[chroma..];
     let v = &frame.v[chroma..];
-    let (offset, scale, rv, gu, gv, bu) = if frame.full_range {
-        (0, 256, 359, 88, 183, 454)
+    let [offset, scale, rv, gu, gv, bu] = if frame.full_range {
+        [0, 256, 359, 88, 183, 454]
     } else {
-        (16, 298, 409, 100, 208, 516)
-    };
+        [16, 298, 409, 100, 208, 516]
+    }
+    .map(Wrapping);
     let pixel = |y: u8, u: u8, v: u8| {
-        let c = scale * (i32::from(y) - offset) + 128;
-        let d = i32::from(u) - 128;
-        let e = i32::from(v) - 128;
-        [c + rv * e, c - gu * d - gv * e, c + bu * d].map(|n| (n >> 8).clamp(0, 255) as u8)
+        let c = scale * (Wrapping(i32::from(y)) - offset) + Wrapping(128);
+        let d = Wrapping(i32::from(u) - 128);
+        let e = Wrapping(i32::from(v) - 128);
+        [c + rv * e, c - gu * d - gv * e, c + bu * d].map(|v| (v.0 >> 8).clamp(0, 255) as u8)
     };
 
     let odd = left % 2;
@@ -354,18 +356,25 @@ pub(crate) fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8
         pixels[0] = pixel(luma[0], u[0], v[0]);
     }
 
-    // Fixed-size slices let the compiler vectorize conversion without per-pixel bounds checks.
-    const BLOCK: usize = 32;
+    // Expand chroma before the matrix so each lane reads one sample from each plane.
+    const BLOCK: usize = 16;
     let (blocks, tail) = luma[odd..].as_chunks::<BLOCK>();
     let (out, last) = pixels[odd..].as_chunks_mut::<BLOCK>();
     #[cfg(test)]
     tests::AVC_BLOCKS.set(blocks.len());
     let mut pos = odd;
     for (dst, ys) in out.iter_mut().zip(blocks) {
-        let us = &u[pos..pos + BLOCK / 2];
-        let vs = &v[pos..pos + BLOCK / 2];
+        let expand = |plane: &[u8]| -> [u8; BLOCK] {
+            let samples = &plane[pos..pos + BLOCK / 2];
+            std::array::from_fn(|i| samples[i / 2])
+        };
+        let (us, vs) = (expand(u), expand(v));
+        let (mut r, mut g, mut b) = ([0; BLOCK], [0; BLOCK], [0; BLOCK]);
         for i in 0..BLOCK {
-            dst[i] = pixel(ys[i], us[i / 2], vs[i / 2]);
+            [r[i], g[i], b[i]] = pixel(ys[i], us[i], vs[i]);
+        }
+        for i in 0..BLOCK {
+            dst[i] = [r[i], g[i], b[i]];
         }
         pos += BLOCK / 2;
     }

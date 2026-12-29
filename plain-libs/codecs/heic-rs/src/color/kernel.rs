@@ -6,7 +6,7 @@
 //! one loop is compiled per layout.
 
 use crate::color::chroma::Ring;
-use crate::color::fixed::{AlphaScale, Coeffs};
+use crate::color::fixed::{AlphaScale, Coeffs, output_max};
 use crate::color::source::Source;
 use crate::hevc::Frame;
 use crate::upsample;
@@ -31,69 +31,58 @@ fn ring_len(width: usize, mode: Mode) -> usize {
     }
 }
 
-/// Scratch samples one band needs: the expanded chroma rows unless the
-/// conversion is luma-only, plus whatever the source needs to assemble rows.
+/// Expanded chroma rows and any scratch needed to assemble the source rows.
 pub(crate) fn scratch_len(src: &Source<'_>, mode: Mode, width: usize) -> usize {
     ring_len(width, mode) + src.stitch_len()
 }
 
-pub(crate) fn planes<const N: usize, const BGR: bool, const WIDE: bool>(
+pub(crate) fn row_converter<const N: usize, const BGR: bool, const WIDE: bool>(
     src: &Source<'_>,
     c: &Coeffs,
     mode: Mode,
     scratch: &mut [u16],
-    out: &mut [u8],
-    y0: usize,
     columns: core::ops::Range<usize>,
-) {
+) -> impl FnMut(usize, &mut [u8]) -> Option<()> {
     let w = src.width() as usize;
     let chroma = src.chroma();
     let ch = chroma.chroma_size(src.width(), src.height()).1 as usize;
     let x_shift = chroma.x_shift();
-    let (ring, stitch) = scratch.split_at_mut(core::cmp::min(ring_len(columns.len(), mode), scratch.len()));
+    let (ring, stitch) =
+        scratch.split_at_mut(core::cmp::min(ring_len(columns.len(), mode), scratch.len()));
     let mut ring = Ring::new(ring, columns.clone());
     let (luma_buf, chroma_buf) = stitch.split_at_mut(core::cmp::min(w, stitch.len()));
-    let stride = columns.len() * N;
-    for (band_row, dst) in out.chunks_exact_mut(stride).enumerate() {
-        let y = y0 + band_row;
-        let Some(luma) = src.luma(y, luma_buf) else {
-            return;
-        };
+    move |y, dst| {
+        let luma = src.luma(y, luma_buf)?;
         let luma = &luma[columns.clone()];
         if mode == Mode::Luma {
             row_luma::<N, BGR, WIDE>(dst, luma, c);
-            continue;
+            return Some(());
         }
         let (r0, r1, w0) = upsample::row_pair(y, ch, chroma);
-        let (Some(s0), Some(s1)) = (
-            ring.slot(src, r0, x_shift, chroma_buf),
-            ring.slot(src, r1, x_shift, chroma_buf),
-        ) else {
-            return;
-        };
-        let (Some((cb0, cr0)), Some((cb1, cr1))) = (ring.get(s0), ring.get(s1)) else {
-            return;
-        };
+        let s0 = ring.slot(src, r0, x_shift, chroma_buf)?;
+        let s1 = ring.slot(src, r1, x_shift, chroma_buf)?;
+        let (cb0, cr0) = ring.get(s0)?;
+        let (cb1, cr1) = ring.get(s1)?;
         let rows = [cb0, cb1, cr0, cr1];
         if mode == Mode::Identity {
             row_identity::<N, BGR, WIDE>(dst, luma, rows, w0, c);
         } else {
             row_matrix::<N, BGR, WIDE>(dst, luma, rows, w0, c);
         }
+        Some(())
     }
 }
 
-/// Store one pixel. `a` is already in output units.
+/// Store one opaque pixel before the optional alpha pass.
 #[inline(always)]
 fn store<const N: usize, const BGR: bool, const WIDE: bool>(
     px: &mut [u8; N],
     r: i32,
     g: i32,
     b: i32,
-    a: i32,
 ) {
     let (first, third) = if BGR { (b, r) } else { (r, b) };
-    let vals = [first, g, third, a];
+    let vals = [first, g, third, output_max(WIDE)];
     if WIDE {
         for (out, v) in px.chunks_exact_mut(2).zip(&vals) {
             out.copy_from_slice(&(*v as u16).to_ne_bytes());
@@ -131,8 +120,8 @@ fn row_luma<const N: usize, const BGR: bool, const WIDE: bool>(
         let Ok(px) = <&mut [u8; N]>::try_from(px) else {
             return;
         };
-        let v = c.finish((i32::from(*y) - c.y_offset) * c.ky);
-        store::<N, BGR, WIDE>(px, v, v, v, c.max_out);
+        let v = Coeffs::finish::<WIDE>((i32::from(*y) - c.y_offset) * c.ky);
+        store::<N, BGR, WIDE>(px, v, v, v);
     }
 }
 
@@ -151,10 +140,10 @@ fn row_identity<const N: usize, const BGR: bool, const WIDE: bool>(
         let Ok(px) = <&mut [u8; N]>::try_from(px) else {
             return;
         };
-        let g = c.finish((i32::from(*y) - c.y_offset) * c.ky);
-        let b = c.finish((i32::from(u) - c.y_offset) * c.ky);
-        let r = c.finish((i32::from(v) - c.y_offset) * c.ky);
-        store::<N, BGR, WIDE>(px, r, g, b, c.max_out);
+        let g = Coeffs::finish::<WIDE>((i32::from(*y) - c.y_offset) * c.ky);
+        let b = Coeffs::finish::<WIDE>((i32::from(u) - c.y_offset) * c.ky);
+        let r = Coeffs::finish::<WIDE>((i32::from(v) - c.y_offset) * c.ky);
+        store::<N, BGR, WIDE>(px, r, g, b);
     }
 }
 
@@ -166,6 +155,7 @@ fn row_matrix<const N: usize, const BGR: bool, const WIDE: bool>(
     w0: u32,
     c: &Coeffs,
 ) {
+    use core::num::Wrapping as W;
     for (px, (y, (cbv, crv))) in dst
         .chunks_exact_mut(N)
         .zip(luma.iter().zip(blended(rows, w0)))
@@ -173,13 +163,13 @@ fn row_matrix<const N: usize, const BGR: bool, const WIDE: bool>(
         let Ok(px) = <&mut [u8; N]>::try_from(px) else {
             return;
         };
-        let yy = (i32::from(*y) - c.y_offset) * c.ky;
-        let u = i32::from(cbv) - c.c_offset;
-        let v = i32::from(crv) - c.c_offset;
-        let r = c.finish(yy + c.rv * v);
-        let g = c.finish(yy + c.gu * u + c.gv * v);
-        let b = c.finish(yy + c.bu * u);
-        store::<N, BGR, WIDE>(px, r, g, b, c.max_out);
+        let yy = (W(i32::from(*y)) - W(c.y_offset)) * W(c.ky);
+        let u = W(i32::from(cbv)) - W(c.c_offset);
+        let v = W(i32::from(crv)) - W(c.c_offset);
+        let r = Coeffs::finish::<WIDE>((yy + W(c.rv) * v).0);
+        let g = Coeffs::finish::<WIDE>((yy + W(c.gu) * u + W(c.gv) * v).0);
+        let b = Coeffs::finish::<WIDE>((yy + W(c.bu) * u).0);
+        store::<N, BGR, WIDE>(px, r, g, b);
     }
 }
 

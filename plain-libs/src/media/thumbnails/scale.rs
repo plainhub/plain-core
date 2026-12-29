@@ -216,14 +216,17 @@ fn px_index(x: u32, y: u32, stride: u32, ch: usize) -> usize {
 /// Two-pass integer box downscale by `f` (≥ 2). Edge boxes average over the
 /// pixels they actually cover, so the result is exactly a box filter.
 pub fn box_downscale(bm: &Bitmap, f: u32) -> Bitmap {
+    use super::still::rows::Rows;
     let (src, w, h) = bm.raw();
     debug_assert!(f >= 2);
     let (ow, oh) = (w.div_ceil(f), h.div_ceil(f));
     match bm {
-        Bitmap::Rgb8 { .. } => Bitmap::new_rgb(box_rows::<3>(src, w, h, f), ow, oh),
-        Bitmap::Rgba8 { .. } => Bitmap::new_rgba(box_rows::<4>(src, w, h, f), ow, oh),
+        Bitmap::Rgb8 { .. } => Bitmap::new_rgb(Rows::<3>::downscale(src, w, h, f), ow, oh),
+        Bitmap::Rgba8 { .. } => Bitmap::new_rgba(Rows::<4>::downscale(src, w, h, f), ow, oh),
     }
 }
+
+pub(super) const MAX_BOX_FACTOR: u32 = 64;
 
 struct RoundedMean {
     count: u32,
@@ -239,43 +242,19 @@ impl RoundedMean {
     }
 
     fn of(&self, sum: u32) -> u32 {
-        let value = sum + self.count / 2;
+        let value = sum.wrapping_add(self.count / 2);
         // For 1..=64 byte samples, value * count < 2^22, so rounding the reciprocal up is exact.
-        if self.count <= 64 {
-            (value * self.reciprocal) >> 22
+        if self.count <= MAX_BOX_FACTOR {
+            value.wrapping_mul(self.reciprocal) >> 22
         } else {
             value / self.count
         }
     }
 }
 
-fn box_rows<const CHANNELS: usize>(src: &[u8], w: u32, h: u32, f: u32) -> Vec<u8> {
-    if src.is_empty() {
-        return Vec::new();
-    }
-    let stride = w as usize * CHANNELS;
-    let mut vertical = vec![0u32; stride];
-    let mut output = Vec::with_capacity(w.div_ceil(f) as usize * h.div_ceil(f) as usize * CHANNELS);
-    let filter = BoxRowFilter::new(w, f);
-    for group in src.chunks(stride * f.min(h) as usize) {
-        let (first, rest) = group.split_at(stride);
-        for (sum, &byte) in vertical.iter_mut().zip(first) {
-            *sum = u32::from(byte);
-        }
-        for row in rest.chunks_exact(stride) {
-            for (sum, &byte) in vertical.iter_mut().zip(row) {
-                *sum += u32::from(byte);
-            }
-        }
-        filter.append::<CHANNELS>(&mut vertical, (group.len() / stride) as u32, &mut output);
-    }
-    output
-}
-
 pub(super) struct BoxRowFilter {
     full: RoundedMean,
     right: RoundedMean,
-    factor: u32,
 }
 
 impl BoxRowFilter {
@@ -287,33 +266,33 @@ impl BoxRowFilter {
             } else {
                 width % factor
             }),
-            factor,
         }
     }
 
     pub(super) fn append<const CHANNELS: usize>(
         &self,
-        vertical: &mut [u32],
+        vertical: &mut [impl Copy + From<u8> + Into<u32>],
         rows: u32,
         output: &mut Vec<u8>,
     ) {
         let mean = RoundedMean::new(rows);
         for sum in vertical.iter_mut() {
-            *sum = mean.of(*sum);
+            *sum = (mean.of((*sum).into()) as u8).into();
         }
-        for block in vertical.chunks(self.factor as usize * CHANNELS) {
+        let pixels = vertical.as_chunks::<CHANNELS>().0;
+        for block in pixels.chunks(self.full.count as usize) {
             let mut sums = [0u32; CHANNELS];
-            for pixel in block.chunks_exact(CHANNELS) {
+            for pixel in block {
                 for c in 0..CHANNELS {
-                    sums[c] += pixel[c];
+                    sums[c] = sums[c].wrapping_add(pixel[c].into());
                 }
             }
-            let mean = if block.len() / CHANNELS == self.factor as usize {
+            let mean = if block.len() == self.full.count as usize {
                 &self.full
             } else {
                 &self.right
             };
-            output.extend(sums.map(|sum| mean.of(sum) as u8));
+            output.extend_from_slice(&sums.map(|sum| mean.of(sum) as u8));
         }
     }
 }
@@ -329,7 +308,7 @@ pub fn resize_to(bm: Bitmap, tw: u32, th: u32) -> Bitmap {
     // Choose the largest integer factor that keeps the intermediate at or
     // above the target in both axes (so the final pass still downsamples),
     // capped so one box pass is enough.
-    let f = (w / tw).min(h / th).min(64);
+    let f = (w / tw).min(h / th).min(MAX_BOX_FACTOR);
     let mid = if f >= 2 { box_downscale(&bm, f) } else { bm };
 
     fir_resize(mid, tw, th)

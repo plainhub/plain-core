@@ -14,6 +14,10 @@ pub(crate) const fn shift_for(wide: bool) -> u32 {
     if wide { 13 } else { 16 }
 }
 
+pub(crate) const fn output_max(wide: bool) -> i32 {
+    if wide { 65_535 } else { 255 }
+}
+
 /// Fractional bits used when rescaling an alpha sample to the output depth.
 const ALPHA_SHIFT: u32 = 14;
 
@@ -37,12 +41,6 @@ fn sample_max(depth: u8) -> i32 {
 /// together with the sample scaling and the output maximum, so a channel is
 /// one multiply-accumulate, one rounded shift and one clamp.
 pub(crate) struct Coeffs {
-    /// Fractional bits in `ky` and the four chroma gains.
-    pub shift: u32,
-    /// Half a least significant bit, added before the shift.
-    pub round: i32,
-    /// The largest value a channel may take: 255 or 65535.
-    pub max_out: i32,
     /// Subtracted from a luma sample before scaling.
     pub y_offset: i32,
     /// Subtracted from a chroma sample before scaling.
@@ -63,7 +61,7 @@ impl Coeffs {
     /// Derive the integer matrix. `wide` selects 16-bit output.
     pub fn new(nclx: Nclx, depth: u8, wide: bool) -> Coeffs {
         let shift = shift_for(wide);
-        let max_out: i32 = if wide { 65_535 } else { 255 };
+        let max_out = output_max(wide);
         let unit = (max_out as f32) * ((1u32 << shift) as f32);
         let max = sample_max(depth) as f32;
         let (y_offset, y_gain, c_offset, c_gain) = match nclx.range {
@@ -83,9 +81,6 @@ impl Coeffs {
         let (rv, bu) = (2.0 * (1.0 - kr), 2.0 * (1.0 - kb));
         let (gu, gv) = (-2.0 * kb * (1.0 - kb) / kg, -2.0 * kr * (1.0 - kr) / kg);
         Coeffs {
-            shift,
-            round: 1 << (shift - 1),
-            max_out,
             y_offset: y_offset as i32,
             c_offset: c_offset as i32,
             ky: q(y_gain * unit),
@@ -98,8 +93,9 @@ impl Coeffs {
 
     /// Round an accumulated channel and clamp it into the output range.
     #[inline(always)]
-    pub fn finish(&self, acc: i32) -> i32 {
-        ((acc + self.round) >> self.shift).clamp(0, self.max_out)
+    pub fn finish<const WIDE: bool>(acc: i32) -> i32 {
+        let shift = shift_for(WIDE);
+        (acc.wrapping_add(1 << (shift - 1)) >> shift).clamp(0, output_max(WIDE))
     }
 }
 

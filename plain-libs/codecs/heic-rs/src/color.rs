@@ -11,7 +11,7 @@
 //! The matrix is integer, not floating point: the private `fixed` module folds
 //! the sample scaling, the matrix and the output maximum into five `i32`
 //! coefficients, so a channel costs one multiply-accumulate, one rounded shift
-//! and one clamp. The chroma upsampler is fused into the walk: a band holds a
+//! and one clamp. The chroma upsampler is fused into the walk: the converter holds a
 //! three-slot ring of horizontally expanded chroma *rows*, never a chroma
 //! plane, and blends them vertically inside the colour loop, so each chroma
 //! row is expanded once. The loops themselves live in the private `kernel`
@@ -35,7 +35,7 @@ pub(crate) use source::Source;
 /// The sample depths this conversion is defined for.
 const DEPTHS: core::ops::RangeInclusive<u8> = 8..=16;
 
-/// Convert a region in consecutive rows with a reusable RGB band.
+/// Convert a region in consecutive rows with one reusable RGB row.
 pub fn rgb8_rows(
     frame: &Frame,
     columns: core::ops::Range<u32>,
@@ -60,22 +60,12 @@ pub fn rgb8_rows(
     let columns = columns.start as usize..columns.end as usize;
     let stride = columns.len() * 3;
     let mut scratch = alloc::vec![0; kernel::scratch_len(&source, mode, columns.len())];
-    let mut rgb = alloc::vec![0; stride * ROWS_PER_BAND.min(rows.len())];
-    for top in (rows.start..rows.end).step_by(ROWS_PER_BAND) {
-        let end = (rows.end - top).min(ROWS_PER_BAND as u32) as usize * stride;
-        let band = &mut rgb[..end];
-        kernel::planes::<3, false, false>(
-            &source,
-            &coeffs,
-            mode,
-            &mut scratch,
-            band,
-            top as usize,
-            columns.clone(),
-        );
-        for row in band.chunks_exact(stride) {
-            visit(row);
-        }
+    let mut rgb = alloc::vec![0; stride];
+    let mut convert =
+        kernel::row_converter::<3, false, false>(&source, &coeffs, mode, &mut scratch, columns);
+    for y in rows {
+        convert(y as usize, &mut rgb).ok_or(Error::Malformed("Missing color plane row"))?;
+        visit(&rgb);
     }
     Ok(())
 }
@@ -133,7 +123,7 @@ pub(crate) fn convert_source(
 
     if let Some(a) = alpha.filter(|_| layout.has_alpha()) {
         depth_ok(a.bit_depth)?;
-        let scale = AlphaScale::new(a.bit_depth, coeffs.max_out);
+        let scale = AlphaScale::new(a.bit_depth, fixed::output_max(wide));
         kernel::alpha(
             &mut image.data,
             a,
@@ -179,8 +169,6 @@ fn run(src: &Source<'_>, c: &Coeffs, mode: Mode, image: &mut Image) {
     }
 }
 
-const ROWS_PER_BAND: usize = 16;
-
 fn convert_planes<const N: usize, const BGR: bool, const WIDE: bool>(
     src: &Source<'_>,
     c: &Coeffs,
@@ -190,7 +178,12 @@ fn convert_planes<const N: usize, const BGR: bool, const WIDE: bool>(
     let w = src.width() as usize;
     let scratch_len = kernel::scratch_len(src, mode, w);
     let mut scratch = alloc::vec![0u16; scratch_len];
-    kernel::planes::<N, BGR, WIDE>(src, c, mode, &mut scratch, out, 0, 0..w);
+    let mut convert = kernel::row_converter::<N, BGR, WIDE>(src, c, mode, &mut scratch, 0..w);
+    for (y, dst) in out.chunks_exact_mut(w * N).enumerate() {
+        if convert(y, dst).is_none() {
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

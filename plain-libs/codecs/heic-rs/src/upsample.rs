@@ -148,7 +148,11 @@ pub(crate) fn horizontal_region(dst: &mut [u16], src: &[u16], x_shift: u32, left
 /// Blend two vertically adjacent samples, `w0` parts of four from the first.
 #[inline(always)]
 pub fn vblend(a: u16, b: u16, w0: u32) -> u16 {
-    ((u32::from(a) * w0 + u32::from(b) * (4 - w0) + 2) >> 2) as u16
+    if w0 == 3 {
+        ((u32::from(a) * 3 + u32::from(b) + 2) >> 2) as u16
+    } else {
+        ((u32::from(a) * w0 + u32::from(b) * (4 - w0) + 2) >> 2) as u16
+    }
 }
 
 /// The midpoint of two horizontally adjacent samples, rounded up.

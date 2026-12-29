@@ -1,19 +1,48 @@
-use super::super::scale::BoxRowFilter;
+use super::super::scale::{BoxRowFilter, MAX_BOX_FACTOR};
 
-pub(in crate::media::thumbnails) struct Rows<const CHANNELS: usize> {
+pub(in crate::media::thumbnails) struct Rows<const CHANNELS: usize, T = u16> {
     width: u32,
     height: u32,
     factor: u32,
     seen: u32,
     buffered: u32,
-    vertical: Vec<u32>,
+    vertical: Vec<T>,
     filter: BoxRowFilter,
     output: Vec<u8>,
 }
 
 impl<const CHANNELS: usize> Rows<CHANNELS> {
+    pub(in crate::media::thumbnails) fn downscale(
+        src: &[u8],
+        w: u32,
+        h: u32,
+        factor: u32,
+    ) -> Vec<u8> {
+        if src.is_empty() {
+            return Vec::new();
+        }
+        // Thumbnail factors fit in u16 (64 * 255), but the public box filter accepts larger factors.
+        if factor <= MAX_BOX_FACTOR {
+            Self::filter(src, w, h, factor)
+        } else {
+            Rows::<CHANNELS, u32>::filter(src, w, h, factor)
+        }
+    }
+
     pub(in crate::media::thumbnails) fn new(width: u32, height: u32, tw: u32, th: u32) -> Self {
-        let factor = (width / tw).min(height / th).clamp(1, 64);
+        Self::with_factor(
+            width,
+            height,
+            (width / tw).min(height / th).clamp(1, MAX_BOX_FACTOR),
+        )
+    }
+}
+
+impl<const CHANNELS: usize, T> Rows<CHANNELS, T>
+where
+    T: Copy + From<u8> + Into<u32> + std::ops::AddAssign,
+{
+    fn with_factor(width: u32, height: u32, factor: u32) -> Self {
         Self {
             width,
             height,
@@ -23,7 +52,7 @@ impl<const CHANNELS: usize> Rows<CHANNELS> {
             vertical: if factor == 1 {
                 Vec::new()
             } else {
-                vec![0; width as usize * CHANNELS]
+                vec![T::from(0); width as usize * CHANNELS]
             },
             filter: BoxRowFilter::new(width, factor),
             output: Vec::with_capacity(
@@ -31,6 +60,17 @@ impl<const CHANNELS: usize> Rows<CHANNELS> {
             ),
         }
     }
+
+    fn filter(src: &[u8], width: u32, height: u32, factor: u32) -> Vec<u8> {
+        let mut rows = Self::with_factor(width, height, factor);
+        #[cfg(test)]
+        tests::SCRATCH_BYTES.set(std::mem::size_of_val(rows.vertical.as_slice()));
+        for row in src.chunks_exact(width as usize * CHANNELS) {
+            rows.push(row);
+        }
+        rows.output
+    }
+
     pub(in crate::media::thumbnails) fn push(&mut self, row: &[u8]) {
         if self.factor == 1 {
             self.output.extend_from_slice(row);
@@ -38,11 +78,11 @@ impl<const CHANNELS: usize> Rows<CHANNELS> {
         }
         if self.buffered == 0 {
             for (sum, value) in self.vertical.iter_mut().zip(row) {
-                *sum = u32::from(*value);
+                *sum = T::from(*value);
             }
         } else {
             for (sum, value) in self.vertical.iter_mut().zip(row) {
-                *sum += u32::from(*value);
+                *sum += T::from(*value);
             }
         }
         self.seen += 1;
@@ -53,6 +93,7 @@ impl<const CHANNELS: usize> Rows<CHANNELS> {
             self.buffered = 0;
         }
     }
+
     pub(in crate::media::thumbnails) fn finish(self) -> (Vec<u8>, u32, u32) {
         (
             self.output,

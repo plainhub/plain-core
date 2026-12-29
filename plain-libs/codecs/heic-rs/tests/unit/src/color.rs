@@ -1,6 +1,7 @@
 use super::*;
 
 thread_local! {
+    pub(super) static EXPANDED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static EXPANDED_WIDTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -29,10 +30,12 @@ fn cropped_chroma_matches_full_rows_and_expands_only_requested_columns() {
                 color: None,
             };
             let mut full = Vec::new();
+            EXPANDED_ROWS.set(0);
             rgb8_rows(&frame, 0..width, 0..height, 1000, |row| {
                 full.extend_from_slice(row)
             })
             .unwrap();
+            assert_eq!(EXPANDED_ROWS.get(), ch as usize, "{chroma:?}");
             for left in 0..width {
                 for right in left + 1..=width {
                     EXPANDED_WIDTH.set(0);

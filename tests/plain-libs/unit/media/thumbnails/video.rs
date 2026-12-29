@@ -90,46 +90,40 @@ thread_local! {
 
 #[test]
 fn avc_crops_match_scalar_colors_at_every_chroma_boundary() {
-    let frame = patterned_avc(130, 8);
-    for y in 0..frame.height {
-        for left in 0..frame.width {
-            for width in 1..=frame.width - left {
-                let mut actual = vec![0; width * 3];
-                avc_rgb_row(&frame, y, left, &mut actual);
-                assert_eq!(AVC_BLOCKS.get(), (width - left % 2) / 32);
-                for (x, rgb) in (left..left + width).zip(actual.chunks_exact(3)) {
-                    let index = y / 2 * frame.chroma_width() + x / 2;
-                    let c = i32::from(frame.y[y * frame.width + x]) - 16;
-                    let d = i32::from(frame.u[index]) - 128;
-                    let e = i32::from(frame.v[index]) - 128;
-                    let expected = [
-                        298 * c + 409 * e,
-                        298 * c - 100 * d - 208 * e,
-                        298 * c + 516 * d,
-                    ]
-                    .map(|v| ((v + 128) >> 8).clamp(0, 255) as u8);
-                    assert_eq!(rgb, expected, "row {y}, crop {left}+{width}, x={x}");
+    let mut frame = patterned_avc(130, 8);
+    for full in [false, true] {
+        frame.full_range = full;
+        for y in 0..frame.height {
+            for left in 0..frame.width {
+                for width in 1..=frame.width - left {
+                    let mut actual = vec![0; width * 3];
+                    avc_rgb_row(&frame, y, left, &mut actual);
+                    assert_eq!(AVC_BLOCKS.get(), (width - left % 2) / 16);
+                    for (x, rgb) in (left..left + width).zip(actual.chunks_exact(3)) {
+                        let index = y / 2 * frame.chroma_width() + x / 2;
+                        let luma = i32::from(frame.y[y * frame.width + x]);
+                        let d = i32::from(frame.u[index]) - 128;
+                        let e = i32::from(frame.v[index]) - 128;
+                        let c = luma - 16;
+                        let expected = if full {
+                            [
+                                256 * luma + 359 * e,
+                                256 * luma - 88 * d - 183 * e,
+                                256 * luma + 454 * d,
+                            ]
+                        } else {
+                            [
+                                298 * c + 409 * e,
+                                298 * c - 100 * d - 208 * e,
+                                298 * c + 516 * d,
+                            ]
+                        }
+                        .map(|v| ((v + 128) >> 8).clamp(0, 255) as u8);
+                        assert_eq!(rgb, expected, "row {y}, crop {left}+{width}, x={x}");
+                    }
                 }
             }
         }
-    }
-}
-
-#[test]
-#[ignore]
-fn avc_1080p_thumbnail_post_decode_benchmark() {
-    let frame = DecodedFrame::Avc(patterned_avc(1920, 1080));
-    for crop in [false, true] {
-        let render = || render_frame(&frame, (256, 256), crop, None).unwrap();
-        std::hint::black_box(render());
-        let mut times = [0.0; 15];
-        for time in &mut times {
-            let start = std::time::Instant::now();
-            std::hint::black_box(render());
-            *time = start.elapsed().as_secs_f64() * 1000.;
-        }
-        times.sort_by(f64::total_cmp);
-        println!("AVC 1080p crop={crop} median_ms={:.3}", times[7]);
     }
 }
 
@@ -312,7 +306,7 @@ fn streamed_video_thumbnail_pixels_match_full_rgb_for_fit_and_crop() {
 }
 
 #[test]
-fn hevc_color_conversion_streams_only_cropped_rows_from_a_reused_band() {
+fn hevc_color_conversion_reuses_one_rgb_row_across_the_crop() {
     let plan = plan_keyframe(&testdata("video-h265.mp4")).unwrap();
     let decoded = decode_frame(plan).unwrap();
     let full_rgb = full_rgb(&decoded);
@@ -340,7 +334,7 @@ fn hevc_color_conversion_streams_only_cropped_rows_from_a_reused_band() {
     )
     .unwrap();
     assert_eq!(y, rows.end);
-    assert!(addresses.len() <= rows.len() / 2);
+    assert_eq!(addresses.len(), 1);
 }
 
 fn patterned_hevc(width: u32, height: u32) -> DecodedFrame {
@@ -365,27 +359,38 @@ fn patterned_hevc(width: u32, height: u32) -> DecodedFrame {
 
 #[test]
 #[ignore]
-fn hevc_region_benchmark() {
+fn video_thumbnail_post_decode_benchmark() {
     use std::hash::{DefaultHasher, Hash, Hasher};
-    let frame = patterned_hevc(1920, 1080);
-    for (w, h, crop) in [(256, 256, false), (256, 256, true), (144, 256, true)] {
-        let render = || render_frame(&frame, (w, h), crop, None).unwrap();
-        let expected = render();
-        let mut hash = DefaultHasher::new();
-        expected.raw().hash(&mut hash);
-        let mut times = Vec::new();
-        for _ in 0..15 {
-            let start = std::time::Instant::now();
-            let bitmap = render();
-            times.push(start.elapsed().as_secs_f64() * 1000.);
-            assert_eq!(bitmap.raw(), expected.raw());
+    for (width, height) in [(1920, 1080), (3840, 2160)] {
+        for (codec, frame) in [
+            ("AVC", DecodedFrame::Avc(patterned_avc(width, height))),
+            ("HEVC", patterned_hevc(width as u32, height as u32)),
+        ] {
+            for (w, h, crop, edge) in [
+                (512, 512, false, Some(256)),
+                (256, 256, false, None),
+                (256, 256, true, None),
+                (144, 256, true, None),
+            ] {
+                let render = || render_frame(&frame, (w, h), crop, edge).unwrap();
+                let expected = render();
+                let mut hash = DefaultHasher::new();
+                expected.raw().hash(&mut hash);
+                let mut times = [0.; 11];
+                for time in &mut times {
+                    let start = std::time::Instant::now();
+                    let bitmap = render();
+                    *time = start.elapsed().as_secs_f64() * 1000.;
+                    assert_eq!(bitmap.raw(), expected.raw());
+                }
+                times.sort_by(f64::total_cmp);
+                println!(
+                    "{codec} {width}x{height} {w}x{h}/{crop} hash={:x} render_ms={:.5}",
+                    hash.finish(),
+                    times[5]
+                );
+            }
         }
-        times.sort_by(f64::total_cmp);
-        println!(
-            "HEVC {w}x{h}/{crop} hash={:x} render_ms={:.5}",
-            hash.finish(),
-            times[7]
-        );
     }
 }
 
@@ -431,6 +436,7 @@ async fn thumbnail_stage_benchmark() {
     let photo = dir.path().join("large.jpg");
     let small = dir.path().join("medium.jpg");
     let png = dir.path().join("screen.png");
+    let uhd = dir.path().join("uhd.png");
     let pattern = |x: u32, y: u32| {
         crate::image::Rgb([
             (x / 5 + y / 7) as u8,
@@ -444,10 +450,17 @@ async fn thumbnail_stage_benchmark() {
     let image = crate::image::RgbImage::from_fn(1920, 1080, pattern);
     image.save(&small).unwrap();
     image.save(&png).unwrap();
+    crate::image::RgbaImage::from_fn(3840, 2160, |x, y| {
+        let [r, g, b] = pattern(x, y).0;
+        crate::image::Rgba([r, g, b, (x / 16 + y / 32) as u8])
+    })
+    .save(&uhd)
+    .unwrap();
     for path in [
         photo,
         small,
         png,
+        uhd,
         testdata("v-synthetic-prog.jpg").into(),
         testdata("video-h264-high.mp4").into(),
         testdata("video-h265.mp4").into(),

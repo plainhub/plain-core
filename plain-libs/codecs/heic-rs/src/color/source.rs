@@ -3,7 +3,7 @@
 //!
 //! The kernel asks for "luma row `y`" and "chroma rows `r0` and `r1`" and
 //! nothing else, so a grid never has to be composed onto a canvas for the
-//! colour pass: its rows are assembled into a band's scratch buffer as they
+//! colour pass: its rows are assembled into the scratch buffer as they
 //! are needed, from the tiles that hold them. A frame answers the same
 //! questions with slices of its planes and uses no scratch at all.
 
@@ -57,7 +57,7 @@ impl Source<'_> {
         self.chroma().chroma_size(self.width(), self.height()).0 as usize
     }
 
-    /// Scratch samples a band needs to assemble rows: none for a frame; one
+    /// Scratch samples needed to assemble rows: none for a frame; one
     /// luma row and one chroma row for a mosaic.
     pub fn stitch_len(&self) -> usize {
         match self {

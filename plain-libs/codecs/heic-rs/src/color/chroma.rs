@@ -1,16 +1,9 @@
-//! A band's cache of horizontally expanded chroma rows.
-//!
-//! In 4:2:0 every chroma row feeds two luma rows, and every luma row blends
-//! two chroma rows, so expanding chroma per luma row does each expansion
-//! twice and once more for each neighbour. Three slots are enough to expand
-//! each chroma row once per band: luma rows `2k` and `2k+1` read chroma rows
-//! `{k, k-1}` and `{k, k+1}`, and row `2k+2` reads `{k+1, k}`, which are both
-//! still here when the slot for `k-1` is the one evicted.
+//! Cache horizontally expanded chroma rows across the entire conversion.
 
 use crate::color::source::Source;
 use crate::upsample;
 
-/// How many expanded chroma rows a band keeps.
+/// Two neighbouring chroma rows plus the next one for 4:2:0 interpolation.
 const SLOTS: usize = 3;
 
 /// Expanded chroma rows, Cb then Cr in each slot, keyed by chroma row index.
@@ -58,7 +51,10 @@ impl<'s> Ring<'s> {
         let slot = self.rows.get_mut(s * 2 * w..(s + 1) * 2 * w)?;
         let (cb, cr) = slot.split_at_mut(w);
         #[cfg(test)]
-        super::tests::EXPANDED_WIDTH.set(cb.len());
+        {
+            super::tests::EXPANDED_WIDTH.set(cb.len());
+            super::tests::EXPANDED_ROWS.set(super::tests::EXPANDED_ROWS.get() + 1);
+        }
         upsample::horizontal_region(
             cb,
             src.chroma_row(false, r, tmp)?,
