@@ -165,3 +165,19 @@ fn aligned_zero_sized_buckets_keep_alignment_after_growth_and_reuse() {
         assert!(table.find(0, |_| true).is_none());
     }
 }
+
+#[test]
+fn oversized_reservation_preserves_entries_and_capacity() {
+    fn assert_send<T: Send>() {}
+    assert_send::<super::hash_table::OccupiedEntry<'static, usize>>();
+
+    let mut table = HashTable::new();
+    table.insert_unique(7, 7u64, |v| *v);
+    let capacity = table.capacity();
+    assert!(matches!(
+        table.try_reserve(1 << (usize::BITS - 4), |v| *v),
+        Err(super::TryReserveError::CapacityOverflow)
+    ));
+    assert_eq!(table.capacity(), capacity);
+    assert_eq!(table.find(7, |_| true), Some(&7));
+}

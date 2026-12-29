@@ -65,7 +65,7 @@ impl<'data> ReadBuf<'data> {
     }
     #[inline]
     pub fn filled(&self) -> &[u8] {
-        unsafe { &*(std::ptr::addr_of!(self.raw[0..self.filled]) as *const [u8]) }
+        unsafe { self.raw[..self.filled].assume_init_ref() }
     }
     #[inline]
     pub fn unfilled<'cursor>(&'cursor mut self) -> ReadBufCursor<'cursor> {
@@ -133,12 +133,7 @@ impl ReadBufCursor<'_> {
         );
         let amt = src.len();
         let end = self.buf.filled + amt;
-        unsafe {
-            self.buf.raw[self.buf.filled..end]
-                .as_mut_ptr()
-                .cast::<u8>()
-                .copy_from_nonoverlapping(src.as_ptr(), amt);
-        }
+        self.buf.raw[self.buf.filled..end].write_copy_of_slice(src);
         if self.buf.init < end {
             self.buf.init = end;
         }
@@ -150,15 +145,10 @@ impl ReadBufCursor<'_> {
         assert!(self.remaining() >= n, "n overflows remaining");
         let end = self.buf.filled + n;
         if self.buf.init < end {
-            unsafe {
-                self.buf.raw[self.buf.init..end]
-                    .as_mut_ptr()
-                    .write_bytes(0, end - self.buf.init);
-            }
+            self.buf.raw[self.buf.init..end].fill(MaybeUninit::new(0));
             self.buf.init = end;
         }
-        let slice = &mut self.buf.raw[self.buf.filled..end];
-        unsafe { &mut *(slice as *mut [MaybeUninit<u8>] as *mut [u8]) }
+        unsafe { self.buf.raw[self.buf.filled..end].assume_init_mut() }
     }
 }
 macro_rules! deref_async_read {

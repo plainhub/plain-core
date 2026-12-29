@@ -12,12 +12,7 @@ mod inner {
         #[inline]
         fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, ()> {
             match unsafe { NonNull::new(alloc(layout)) } {
-                Some(data) => Ok(unsafe {
-                    NonNull::new_unchecked(core::ptr::slice_from_raw_parts_mut(
-                        data.as_ptr(),
-                        layout.size(),
-                    ))
-                }),
+                Some(data) => Ok(NonNull::slice_from_raw_parts(data, layout.size())),
                 None => Err(()),
             }
         }

@@ -78,3 +78,17 @@ fn pinned_io_poll_forwards_pending_data_and_shutdown() {
     read().unwrap().unwrap();
     assert_eq!(buf.filled(), b"abc");
 }
+
+#[test]
+fn read_cursor_preserves_initialized_bytes_and_zeroes_only_new_space() {
+    let mut raw = [std::mem::MaybeUninit::uninit(); 6];
+    let mut buf = rt::ReadBuf::uninit(&mut raw);
+    let mut cursor = buf.unfilled();
+    cursor.initialize_unfilled_to(4).copy_from_slice(b"abcd");
+    cursor.put_slice(b"XY");
+    assert_eq!(cursor.initialize_unfilled_to(4), b"cd\0\0");
+    cursor.put_slice(b"");
+    assert_eq!(cursor.remaining(), 4);
+    cursor.put_slice(b"done");
+    assert_eq!(buf.filled(), b"XYdone");
+}

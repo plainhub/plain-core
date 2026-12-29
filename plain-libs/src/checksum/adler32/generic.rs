@@ -2,7 +2,7 @@ use super::{BASE, NMAX};
 const UNROLL_MORE: bool = true;
 macro_rules! do1 {
     ($ sum1 : expr , $ sum2 : expr , $ chunk : expr , $ i : expr) => {
-        $sum1 += unsafe { *$chunk.get_unchecked($i) } as u32;
+        $sum1 += $chunk[$i] as u32;
         $sum2 += $sum1;
     };
 }

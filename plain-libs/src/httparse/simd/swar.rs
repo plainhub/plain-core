@@ -4,20 +4,16 @@ type ByteBlock = [u8; BLOCK_SIZE];
 #[inline]
 pub fn match_uri_vectored(bytes: &mut Bytes) {
     loop {
-        if let Some(bytes8) = bytes.peek_n::<ByteBlock>(BLOCK_SIZE) {
+        if let Some(bytes8) = bytes.as_ref().first_chunk().copied() {
             let n = match_uri_char_8_swar(bytes8);
-            unsafe {
-                bytes.advance(n);
-            }
+            bytes.advance(n);
             if n == BLOCK_SIZE {
                 continue;
             }
         }
         if let Some(b) = bytes.peek() {
             if is_uri_token(b) {
-                unsafe {
-                    bytes.advance(1);
-                }
+                bytes.advance(1);
                 continue;
             }
         }
@@ -27,20 +23,16 @@ pub fn match_uri_vectored(bytes: &mut Bytes) {
 #[inline]
 pub fn match_header_value_vectored(bytes: &mut Bytes) {
     loop {
-        if let Some(bytes8) = bytes.peek_n::<ByteBlock>(BLOCK_SIZE) {
+        if let Some(bytes8) = bytes.as_ref().first_chunk().copied() {
             let n = match_header_value_char_8_swar(bytes8);
-            unsafe {
-                bytes.advance(n);
-            }
+            bytes.advance(n);
             if n == BLOCK_SIZE {
                 continue;
             }
         }
         if let Some(b) = bytes.peek() {
             if is_header_value_token(b) {
-                unsafe {
-                    bytes.advance(1);
-                }
+                bytes.advance(1);
                 continue;
             }
         }
@@ -49,16 +41,14 @@ pub fn match_header_value_vectored(bytes: &mut Bytes) {
 }
 #[inline]
 pub fn match_header_name_vectored(bytes: &mut Bytes) {
-    while let Some(block) = bytes.peek_n::<ByteBlock>(BLOCK_SIZE) {
+    while let Some(block) = bytes.as_ref().first_chunk().copied() {
         let n = match_block(is_header_name_token, block);
-        unsafe {
-            bytes.advance(n);
-        }
+        bytes.advance(n);
         if n != BLOCK_SIZE {
             return;
         }
     }
-    unsafe { bytes.advance(match_tail(is_header_name_token, bytes.as_ref())) };
+    bytes.advance(match_tail(is_header_name_token, bytes.as_ref()));
 }
 #[cold]
 #[inline]

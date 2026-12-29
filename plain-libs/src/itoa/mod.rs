@@ -1,5 +1,4 @@
 mod u128_ext;
-use core::hint;
 use core::mem::{self, MaybeUninit};
 use core::str;
 pub struct Buffer {
@@ -25,12 +24,7 @@ impl Buffer {
         Buffer { bytes }
     }
     pub fn format<I: Integer>(&mut self, i: I) -> &str {
-        let buf_ptr = self.bytes.as_mut_ptr().cast::<I::Buffer>();
-        let string = i.write(unsafe { &mut *buf_ptr });
-        if string.len() > I::MAX_STR_LEN {
-            unsafe { hint::unreachable_unchecked() };
-        }
-        string
+        i.write(&mut self.bytes)
     }
 }
 pub trait Integer: private::Sealed {
@@ -38,8 +32,7 @@ pub trait Integer: private::Sealed {
 }
 mod private {
     pub trait Sealed: Copy {
-        type Buffer: 'static;
-        fn write(self, buf: &mut Self::Buffer) -> &str;
+        fn write(self, buf: &mut [core::mem::MaybeUninit<u8>]) -> &str;
     }
 }
 macro_rules! impl_Integer {
@@ -53,9 +46,9 @@ macro_rules! impl_Integer {
             const MAX_STR_LEN: usize = $Unsigned::MAX.ilog10() as usize + 1;
         }
         impl private::Sealed for $Unsigned {
-            type Buffer = [MaybeUninit<u8>; Self::MAX_STR_LEN];
             #[inline]
-            fn write(self, buf: &mut Self::Buffer) -> &str {
+            fn write(self, buf: &mut [MaybeUninit<u8>]) -> &str {
+                let buf = buf.first_chunk_mut::<{ Self::MAX_STR_LEN }>().unwrap();
                 let offset = Unsigned::fmt(self, buf);
                 unsafe { slice_buffer_to_str(buf, offset) }
             }
@@ -64,9 +57,9 @@ macro_rules! impl_Integer {
             const MAX_STR_LEN: usize = $Signed::MAX.ilog10() as usize + 2;
         }
         impl private::Sealed for $Signed {
-            type Buffer = [MaybeUninit<u8>; Self::MAX_STR_LEN];
             #[inline]
-            fn write(self, buf: &mut Self::Buffer) -> &str {
+            fn write(self, buf: &mut [MaybeUninit<u8>]) -> &str {
+                let buf = buf.first_chunk_mut::<{ Self::MAX_STR_LEN }>().unwrap();
                 let mut offset = Self::MAX_STR_LEN - $Unsigned::MAX_STR_LEN;
                 offset += Unsigned::fmt(
                     self.unsigned_abs(),
@@ -94,9 +87,8 @@ macro_rules! impl_Integer_size {
         }
         #[cfg (target_pointer_width = $width)]
         impl private::Sealed for $t {
-            type Buffer = <$primitive as private::Sealed>::Buffer;
             #[inline]
-            fn write(self, buf: &mut Self::Buffer) -> &str {
+            fn write(self, buf: &mut [MaybeUninit<u8>]) -> &str {
                 (self as $primitive).write(buf)
             }
         }
@@ -122,15 +114,17 @@ fn divmod100(value: u32) -> (u32, u32) {
     (div, value - div * 100)
 }
 unsafe fn slice_buffer_to_str(buf: &[MaybeUninit<u8>], offset: usize) -> &str {
-    let written = unsafe { buf.get_unchecked(offset..) };
-    unsafe { str::from_utf8_unchecked(&*(written as *const [MaybeUninit<u8>] as *const [u8])) }
+    let written = &buf[offset..];
+    unsafe { str::from_utf8_unchecked(written.assume_init_ref()) }
 }
 trait Unsigned: Integer {
+    type Buffer;
     fn fmt(self, buf: &mut Self::Buffer) -> usize;
 }
 macro_rules! impl_Unsigned {
     ($Unsigned : ident) => {
         impl Unsigned for $Unsigned {
+            type Buffer = [MaybeUninit<u8>; Self::MAX_STR_LEN];
             fn fmt(self, buf: &mut Self::Buffer) -> usize {
                 let mut offset = buf.len();
                 let mut remain = self;
@@ -178,6 +172,7 @@ impl_Unsigned!(u16);
 impl_Unsigned!(u32);
 impl_Unsigned!(u64);
 impl Unsigned for u128 {
+    type Buffer = [MaybeUninit<u8>; Self::MAX_STR_LEN];
     fn fmt(self, buf: &mut Self::Buffer) -> usize {
         if self == 0 {
             let offset = buf.len() - 1;

@@ -177,7 +177,7 @@ impl<'h, 'b> Request<'h, 'b> {
         &mut self,
         buf: &'b [u8],
         config: &ParserConfig,
-        mut headers: &'h mut [MaybeUninit<Header<'b>>],
+        headers: &'h mut [MaybeUninit<Header<'b>>],
     ) -> Result<usize> {
         let orig_len = buf.len();
         let mut bytes = Bytes::new(buf);
@@ -192,10 +192,16 @@ impl<'h, 'b> Request<'h, 'b> {
             complete!(skip_spaces(&mut bytes));
         }
         self.version = Some(complete!(parse_version(&mut bytes)));
-        newline!(bytes);
+        match next!(bytes) {
+            b'\r' => {
+                expect ! (bytes . next () == b'\n' => Err (Error::NewLine));
+            }
+            b'\n' => {}
+            _ => return Err(Error::NewLine),
+        }
         let len = orig_len - bytes.len();
-        let headers_len = complete!(parse_headers_iter_uninit(
-            &mut headers,
+        let (headers_len, headers) = complete!(parse_headers_iter_uninit(
+            headers,
             &mut bytes,
             &HeaderParserConfig {
                 allow_spaces_after_header_name: false,
@@ -204,7 +210,7 @@ impl<'h, 'b> Request<'h, 'b> {
                 ignore_invalid_headers: config.ignore_invalid_headers_in_requests
             },
         ));
-        self.headers = unsafe { assume_init_slice(headers) };
+        self.headers = headers;
         Ok(Status::Complete(len + headers_len))
     }
 
@@ -232,16 +238,11 @@ fn skip_empty_lines(bytes: &mut Bytes<'_>) -> Result<()> {
         let b = bytes.peek();
         match b {
             Some(b'\r') => {
-                unsafe { bytes.bump() };
+                bytes.advance(1);
                 expect ! (bytes . next () == b'\n' => Err (Error::NewLine));
             }
-            Some(b'\n') => unsafe {
-                bytes.bump();
-            },
-            Some(..) => {
-                bytes.slice();
-                return Ok(Status::Complete(()));
-            }
+            Some(b'\n') => bytes.advance(1),
+            Some(..) => return Ok(Status::Complete(())),
             None => return Ok(Status::Partial),
         }
     }
@@ -251,13 +252,8 @@ fn skip_spaces(bytes: &mut Bytes<'_>) -> Result<()> {
     loop {
         let b = bytes.peek();
         match b {
-            Some(b' ') => {
-                unsafe { bytes.bump() };
-            }
-            Some(..) => {
-                bytes.slice();
-                return Ok(Status::Complete(()));
-            }
+            Some(b' ') => bytes.advance(1),
+            Some(..) => return Ok(Status::Complete(())),
             None => return Ok(Status::Partial),
         }
     }
@@ -300,13 +296,13 @@ impl<'h, 'b> Response<'h, 'b> {
         &mut self,
         buf: &'b [u8],
         config: &ParserConfig,
-        mut headers: &'h mut [MaybeUninit<Header<'b>>],
+        headers: &'h mut [MaybeUninit<Header<'b>>],
     ) -> Result<usize> {
         let orig_len = buf.len();
         let mut bytes = Bytes::new(buf);
         complete!(skip_empty_lines(&mut bytes));
         self.version = Some(complete!(parse_version(&mut bytes)));
-        space ! (bytes or Error::Version);
+        expect ! (bytes . next () == b' ' => Err (Error::Version));
         if config.allow_multiple_spaces_in_response_status_delimiters {
             complete!(skip_spaces(&mut bytes));
         }
@@ -316,23 +312,20 @@ impl<'h, 'b> Response<'h, 'b> {
                 if config.allow_multiple_spaces_in_response_status_delimiters {
                     complete!(skip_spaces(&mut bytes));
                 }
-                bytes.slice();
                 self.reason = Some(complete!(parse_reason(&mut bytes)));
             }
             b'\r' => {
                 expect ! (bytes . next () == b'\n' => Err (Error::Status));
-                bytes.slice();
                 self.reason = Some("");
             }
             b'\n' => {
-                bytes.slice();
                 self.reason = Some("");
             }
             _ => return Err(Error::Status),
         }
         let len = orig_len - bytes.len();
-        let headers_len = complete!(parse_headers_iter_uninit(
-            &mut headers,
+        let (headers_len, headers) = complete!(parse_headers_iter_uninit(
+            headers,
             &mut bytes,
             &HeaderParserConfig {
                 allow_spaces_after_header_name: config.allow_spaces_after_header_name_in_responses,
@@ -342,7 +335,7 @@ impl<'h, 'b> Response<'h, 'b> {
                 ignore_invalid_headers: config.ignore_invalid_headers_in_responses
             }
         ));
-        self.headers = unsafe { assume_init_slice(headers) };
+        self.headers = headers;
         Ok(Status::Complete(len + headers_len))
     }
 }
@@ -369,12 +362,10 @@ pub const EMPTY_HEADER: Header<'static> = Header {
 };
 #[inline]
 pub fn parse_version(bytes: &mut Bytes) -> Result<u8> {
-    if let Some(eight) = bytes.peek_n::<[u8; 8]>(8) {
+    if let Some(eight) = bytes.rest.first_chunk().copied() {
         let h10: u64 = u64::from_ne_bytes(*b"HTTP/1.0");
         let h11: u64 = u64::from_ne_bytes(*b"HTTP/1.1");
-        unsafe {
-            bytes.advance(8);
-        }
+        bytes.advance(8);
         let block = u64::from_ne_bytes(eight);
         return if block == h10 {
             Ok(Status::Complete(0))
@@ -395,68 +386,55 @@ pub fn parse_version(bytes: &mut Bytes) -> Result<u8> {
 }
 #[inline]
 pub fn parse_method<'a>(bytes: &mut Bytes<'a>) -> Result<&'a str> {
-    const GET: [u8; 4] = *b"GET ";
-    const POST: [u8; 4] = *b"POST";
-    match bytes.peek_n::<[u8; 4]>(4) {
-        Some(GET) => {
-            let method = unsafe {
-                bytes.advance(4);
-                str::from_utf8_unchecked(bytes.slice_skip(1))
-            };
-            Ok(Status::Complete(method))
-        }
-        Some(POST) if unsafe { bytes.peek_ahead(4) } == Some(b' ') => {
-            let method = unsafe {
-                bytes.advance(5);
-                str::from_utf8_unchecked(bytes.slice_skip(1))
-            };
-            Ok(Status::Complete(method))
-        }
-        _ => parse_token(bytes),
-    }
+    let len = if bytes.rest.starts_with(b"GET ") {
+        3
+    } else if bytes.rest.starts_with(b"POST ") {
+        4
+    } else {
+        return parse_token(bytes);
+    };
+    let method = &bytes.rest[..len];
+    bytes.advance(len + 1);
+    Ok(Status::Complete(unsafe { str::from_utf8_unchecked(method) }))
 }
 #[inline]
 fn parse_reason<'a>(bytes: &mut Bytes<'a>) -> Result<&'a str> {
+    let start = *bytes;
     let mut seen_obs_text = false;
     loop {
-        let b = next!(bytes);
-        if b == b'\r' {
-            expect ! (bytes . next () == b'\n' => Err (Error::Status));
-            return Ok(Status::Complete(unsafe {
-                let bytes = bytes.slice_skip(2);
-                if !seen_obs_text {
-                    str::from_utf8_unchecked(bytes)
-                } else {
-                    ""
-                }
-            }));
-        } else if b == b'\n' {
-            return Ok(Status::Complete(unsafe {
-                let bytes = bytes.slice_skip(1);
-                if !seen_obs_text {
-                    str::from_utf8_unchecked(bytes)
-                } else {
-                    ""
-                }
-            }));
-        } else if !(b == 0x09 || b == b' ' || (0x21..=0x7E).contains(&b) || b >= 0x80) {
-            return Err(Error::Status);
-        } else if b >= 0x80 {
-            seen_obs_text = true;
+        let end = *bytes;
+        match next!(bytes) {
+            b'\r' => {
+                expect ! (bytes . next () == b'\n' => Err (Error::Status));
+            }
+            b'\n' => {}
+            b'\t' | b' '..=b'~' => continue,
+            0x80..=0xff => {
+                seen_obs_text = true;
+                continue;
+            }
+            _ => return Err(Error::Status),
         }
+        return Ok(Status::Complete(if seen_obs_text {
+            ""
+        } else {
+            unsafe { str::from_utf8_unchecked(start.until(&end)) }
+        }));
     }
 }
 #[inline]
 fn parse_token<'a>(bytes: &mut Bytes<'a>) -> Result<&'a str> {
+    let start = *bytes;
     let b = next!(bytes);
     if !is_method_token(b) {
         return Err(Error::Token);
     }
     loop {
+        let end = *bytes;
         let b = next!(bytes);
         if b == b' ' {
             return Ok(Status::Complete(unsafe {
-                str::from_utf8_unchecked(bytes.slice_skip(1))
+                str::from_utf8_unchecked(start.until(&end))
             }));
         } else if !is_method_token(b) {
             return Err(Error::Token);
@@ -465,14 +443,14 @@ fn parse_token<'a>(bytes: &mut Bytes<'a>) -> Result<&'a str> {
 }
 #[inline]
 pub fn parse_uri<'a>(bytes: &mut Bytes<'a>) -> Result<&'a str> {
-    let start = bytes.pos();
+    let start = *bytes;
     simd::match_uri_vectored(bytes);
-    let end = bytes.pos();
+    let uri = start.until(bytes);
     if next!(bytes) == b' ' {
-        if end == start {
+        if uri.is_empty() {
             return Err(Error::Token);
         }
-        match str::from_utf8(unsafe { bytes.slice_skip(1) }) {
+        match str::from_utf8(uri) {
             Ok(uri) => Ok(Status::Complete(uri)),
             Err(_) => Err(Error::Token),
         }
@@ -491,37 +469,15 @@ fn parse_code(bytes: &mut Bytes<'_>) -> Result<u16> {
 }
 pub fn parse_headers<'b: 'h, 'h>(
     src: &'b [u8],
-    mut dst: &'h mut [Header<'b>],
+    dst: &'h mut [Header<'b>],
 ) -> Result<(usize, &'h [Header<'b>])> {
-    let mut iter = Bytes::new(src);
-    let pos = complete!(parse_headers_iter(
-        &mut dst,
-        &mut iter,
+    let dst = dst as *mut [Header<'_>] as *mut [MaybeUninit<Header<'_>>];
+    let (pos, headers) = complete!(parse_headers_iter_uninit(
+        unsafe { &mut *dst },
+        &mut Bytes::new(src),
         &HeaderParserConfig::default()
     ));
-    Ok(Status::Complete((pos, dst)))
-}
-#[inline]
-fn parse_headers_iter<'a>(
-    headers: &mut &mut [Header<'a>],
-    bytes: &mut Bytes<'a>,
-    config: &HeaderParserConfig,
-) -> Result<usize> {
-    parse_headers_iter_uninit(unsafe { deinit_slice_mut(headers) }, bytes, config)
-}
-unsafe fn deinit_slice_mut<'a, 'b, T>(s: &'a mut &'b mut [T]) -> &'a mut &'b mut [MaybeUninit<T>] {
-    unsafe {
-        let s: *mut &mut [T] = s;
-        let s = s as *mut &mut [MaybeUninit<T>];
-        &mut *s
-    }
-}
-unsafe fn assume_init_slice<T>(s: &mut [MaybeUninit<T>]) -> &mut [T] {
-    unsafe {
-        let s: *mut [MaybeUninit<T>] = s;
-        let s = s as *mut [T];
-        &mut *s
-    }
+    Ok(Status::Complete((pos, headers)))
 }
 #[derive(Clone, Debug, Default)]
 struct HeaderParserConfig {
@@ -530,47 +486,29 @@ struct HeaderParserConfig {
     allow_space_before_first_header_name: bool,
     ignore_invalid_headers: bool,
 }
-fn parse_headers_iter_uninit<'a>(
-    headers: &mut &mut [MaybeUninit<Header<'a>>],
+fn parse_headers_iter_uninit<'h, 'a>(
+    headers: &'h mut [MaybeUninit<Header<'a>>],
     bytes: &mut Bytes<'a>,
     config: &HeaderParserConfig,
-) -> Result<usize> {
-    struct ShrinkOnDrop<'r1, 'r2, 'a> {
-        headers: &'r1 mut &'r2 mut [MaybeUninit<Header<'a>>],
-        num_headers: usize,
-    }
-    impl Drop for ShrinkOnDrop<'_, '_, '_> {
-        fn drop(&mut self) {
-            let headers = mem::take(self.headers);
-            let headers = unsafe { headers.get_unchecked_mut(..self.num_headers) };
-            *self.headers = headers;
-        }
-    }
-    let mut autoshrink = ShrinkOnDrop {
-        headers,
-        num_headers: 0,
-    };
-    let start = bytes.as_ref().as_ptr() as usize;
-    let mut result = Err(Error::TooManyHeaders);
-    let mut iter = autoshrink.headers.iter_mut();
+) -> Result<(usize, &'h mut [Header<'a>])> {
+    let start = bytes.len();
+    let mut num_headers = 0;
     macro_rules! maybe_continue_after_obsolete_line_folding { ($bytes : ident , $label : lifetime) => { if config . allow_obsolete_multiline_headers { match $bytes . peek () { None => { return Ok (Status::Partial) ; } Some (b' ') | Some (b'\t') => { continue $label ; } _ => { } , } } } }
     'headers: loop {
-        macro_rules! handle_invalid_char { ($bytes : ident , $b : ident , $err : ident) => { if ! config . ignore_invalid_headers { return Err (Error::$err) ; } let mut b = $b ; loop { if b == b'\r' { expect ! (bytes . next () == b'\n' => Err (Error::$err)) ; break ; } if b == b'\n' { break ; } if b == b'\0' { return Err (Error::$err) ; } b = next ! ($bytes) ; } $bytes . slice () ; continue 'headers ; } ; }
+        macro_rules! handle_invalid_char { ($bytes : ident , $b : ident , $err : ident) => { if ! config . ignore_invalid_headers { return Err (Error::$err) ; } let mut b = $b ; loop { if b == b'\r' { expect ! (bytes . next () == b'\n' => Err (Error::$err)) ; break ; } if b == b'\n' { break ; } if b == b'\0' { return Err (Error::$err) ; } b = next ! ($bytes) ; } continue 'headers ; } ; }
+        let name_start = *bytes;
         let b = next!(bytes);
-        if b == b'\r' {
-            expect ! (bytes . next () == b'\n' => Err (Error::NewLine));
-            let end = bytes.as_ref().as_ptr() as usize;
-            result = Ok(Status::Complete(end - start));
-            break;
-        }
-        if b == b'\n' {
-            let end = bytes.as_ref().as_ptr() as usize;
-            result = Ok(Status::Complete(end - start));
-            break;
+        if b == b'\r' || b == b'\n' {
+            if b == b'\r' {
+                expect ! (bytes . next () == b'\n' => Err (Error::NewLine));
+            }
+            // The count advances only after writing a complete header.
+            let written = unsafe { headers[..num_headers].assume_init_mut() };
+            return Ok(Status::Complete((start - bytes.len(), written)));
         }
         if !is_header_name_token(b) {
             if config.allow_space_before_first_header_name
-                && autoshrink.num_headers == 0
+                && num_headers == 0
                 && (b == b' ' || b == b'\t')
             {
                 while let Some(peek) = bytes.peek() {
@@ -580,7 +518,6 @@ fn parse_headers_iter_uninit<'a>(
                         break;
                     }
                 }
-                bytes.slice();
                 continue 'headers;
             } else {
                 handle_invalid_char!(bytes, b, HeaderName);
@@ -588,8 +525,8 @@ fn parse_headers_iter_uninit<'a>(
         }
         let header_name: &str = 'name: loop {
             simd::match_header_name_vectored(bytes);
+            let bslice = name_start.until(bytes);
             let mut b = next!(bytes);
-            let bslice = unsafe { bytes.slice_skip(1) };
             let name = unsafe { str::from_utf8_unchecked(bslice) };
             if b == b':' {
                 break 'name name;
@@ -598,23 +535,21 @@ fn parse_headers_iter_uninit<'a>(
                 while b == b' ' || b == b'\t' {
                     b = next!(bytes);
                     if b == b':' {
-                        bytes.slice();
                         break 'name name;
                     }
                 }
             }
             handle_invalid_char!(bytes, b, HeaderName);
         };
-        let mut b;
         let value_slice = 'value: loop {
-            'whitespace_after_colon: loop {
-                b = next!(bytes);
+            let value_start = 'whitespace_after_colon: loop {
+                let start = *bytes;
+                let b = next!(bytes);
                 if b == b' ' || b == b'\t' {
-                    bytes.slice();
                     continue 'whitespace_after_colon;
                 }
                 if is_header_value_token(b) {
-                    break 'whitespace_after_colon;
+                    break 'whitespace_after_colon start;
                 }
                 if b == b'\r' {
                     expect ! (bytes . next () == b'\n' => Err (Error::HeaderValue));
@@ -622,30 +557,22 @@ fn parse_headers_iter_uninit<'a>(
                     handle_invalid_char!(bytes, b, HeaderValue);
                 }
                 maybe_continue_after_obsolete_line_folding ! (bytes , 'whitespace_after_colon);
-                let whitespace_slice = bytes.slice();
-                break 'value &whitespace_slice[0..0];
-            }
+                break 'value &start.rest[..0];
+            };
             'value_lines: loop {
                 simd::match_header_value_vectored(bytes);
+                let end = *bytes;
                 let b = next!(bytes);
-                let skip = if b == b'\r' {
+                if b == b'\r' {
                     expect ! (bytes . next () == b'\n' => Err (Error::HeaderValue));
-                    2
-                } else if b == b'\n' {
-                    1
-                } else {
+                } else if b != b'\n' {
                     handle_invalid_char!(bytes, b, HeaderValue);
-                };
-                maybe_continue_after_obsolete_line_folding ! (bytes , 'value_lines);
-                unsafe {
-                    break 'value bytes.slice_skip(skip);
                 }
+                maybe_continue_after_obsolete_line_folding ! (bytes , 'value_lines);
+                break 'value value_start.until(&end);
             }
         };
-        let uninit_header = match iter.next() {
-            Some(header) => header,
-            None => break 'headers,
-        };
+        let slot = headers.get_mut(num_headers).ok_or(Error::TooManyHeaders)?;
         let header_value = if let Some(last_visible) = value_slice
             .iter()
             .rposition(|b| *b != b' ' && *b != b'\t' && *b != b'\r' && *b != b'\n')
@@ -654,13 +581,12 @@ fn parse_headers_iter_uninit<'a>(
         } else {
             value_slice
         };
-        *uninit_header = MaybeUninit::new(Header {
+        slot.write(Header {
             name: header_name,
             value: header_value,
         });
-        autoshrink.num_headers += 1;
+        num_headers += 1;
     }
-    result
 }
 
 #[cfg(test)]

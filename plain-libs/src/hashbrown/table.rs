@@ -293,12 +293,6 @@ where
     bucket: Bucket<T>,
     table: &'a mut HashTable<T, A>,
 }
-unsafe impl<T, A> Send for OccupiedEntry<'_, T, A>
-where
-    T: Send,
-    A: Send + Allocator,
-{
-}
 unsafe impl<T, A> Sync for OccupiedEntry<'_, T, A>
 where
     T: Sync,

@@ -54,3 +54,19 @@ fn header_iterator_thread_bounds_do_not_require_both_send_and_sync() {
     send::<header::ValueDrain<'_, std::cell::Cell<u8>>>();
     sync::<header::ValueDrain<'_, SyncOnly>>();
 }
+
+#[test]
+fn header_names_normalize_and_validate_across_the_scratch_buffer_limit() {
+    assert_eq!(
+        HeaderName::from_bytes(b"Content-Type").unwrap(),
+        header::CONTENT_TYPE
+    );
+    for len in [1, 63, 64, 65, 128] {
+        let mut bytes = vec![b'A'; len];
+        let name = HeaderName::from_bytes(&bytes).unwrap();
+        assert_eq!(name.as_str(), "a".repeat(len));
+        assert!(HeaderName::from_lowercase(&bytes).is_err());
+        bytes[len - 1] = 0;
+        assert!(HeaderName::from_bytes(&bytes).is_err());
+    }
+}

@@ -52,6 +52,6 @@ pub(crate) trait TagSliceExt {
 impl TagSliceExt for [mem::MaybeUninit<Tag>] {
     #[inline]
     fn fill_tag(&mut self, tag: Tag) {
-        unsafe { self.as_mut_ptr().write_bytes(tag.0, self.len()) }
+        self.fill(mem::MaybeUninit::new(tag));
     }
 }

@@ -16,7 +16,10 @@ fn detect_runtime_feature() -> u8 {
 }
 static RUNTIME_FEATURE: AtomicU8 = AtomicU8::new(0);
 #[inline]
-fn get_runtime_feature() -> u8 {
+fn get_runtime_feature(len: usize) -> u8 {
+    if len < 16 {
+        return NOP;
+    }
     let mut feature = RUNTIME_FEATURE.load(Ordering::Relaxed);
     if feature == 0 {
         feature = detect_runtime_feature();
@@ -27,9 +30,10 @@ fn get_runtime_feature() -> u8 {
 pub fn match_header_name_vectored(bytes: &mut Bytes) {
     super::swar::match_header_name_vectored(bytes);
 }
+#[inline]
 pub fn match_uri_vectored(bytes: &mut Bytes) {
     unsafe {
-        match get_runtime_feature() {
+        match get_runtime_feature(bytes.len()) {
             AVX2 => avx2::match_uri_vectored(bytes),
             SSE42 => sse42::match_uri_vectored(bytes),
             _ => super::swar::match_uri_vectored(bytes),
@@ -38,10 +42,14 @@ pub fn match_uri_vectored(bytes: &mut Bytes) {
 }
 pub fn match_header_value_vectored(bytes: &mut Bytes) {
     unsafe {
-        match get_runtime_feature() {
+        match get_runtime_feature(bytes.len()) {
             AVX2 => avx2::match_header_value_vectored(bytes),
             SSE42 => sse42::match_header_value_vectored(bytes),
             _ => super::swar::match_header_value_vectored(bytes),
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/httparse/simd/runtime.rs"]
+mod tests;

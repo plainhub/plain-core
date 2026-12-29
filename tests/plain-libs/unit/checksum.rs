@@ -21,6 +21,11 @@ fn shared_adler_preserves_vectors_chunking_and_simd_boundaries() {
     ] {
         let bytes = &data[..len];
         let expected = reference_adler(1, bytes);
+        assert_eq!(
+            adler32::generic::adler32_rust(1, bytes),
+            expected,
+            "length {len}"
+        );
         assert_eq!(adler32::adler32(1, bytes), expected, "length {len}");
         for size in [1, 17, 65, 1024, 5552] {
             let mut checksum = Adler32::new();

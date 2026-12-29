@@ -121,13 +121,7 @@ impl TableLayout {
         let ctrl_offset =
             size.checked_mul(buckets)?.checked_add(ctrl_align - 1)? & !(ctrl_align - 1);
         let len = ctrl_offset.checked_add(buckets + Group::WIDTH)?;
-        if len > isize::MAX as usize - (ctrl_align - 1) {
-            return None;
-        }
-        Some((
-            unsafe { Layout::from_size_align_unchecked(len, ctrl_align) },
-            ctrl_offset,
-        ))
+        Some((Layout::from_size_align(len, ctrl_align).ok()?, ctrl_offset))
     }
 }
 pub(crate) struct Bucket<T> {

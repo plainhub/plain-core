@@ -17,3 +17,18 @@ fn full_width_integer_formatting_matches_decimal_contract() {
         assert_eq!(buffer.format(value), value.to_string());
     }
 }
+
+#[test]
+fn reused_buffer_formats_each_integer_width_without_stale_digits() {
+    let mut buf = Buffer::new();
+    macro_rules! check {
+        ($($ty:ty),+) => {$(
+            for n in [<$ty>::MAX, 0, <$ty>::MIN, 9, 10, 99, 100] {
+                assert_eq!(buf.format(n), n.to_string());
+            }
+        )+};
+    }
+    check!(
+        i8, u8, i16, u16, i32, u32, i64, u64, i128, u128, isize, usize
+    );
+}

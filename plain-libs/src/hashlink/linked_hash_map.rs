@@ -280,7 +280,7 @@ impl<'a, K, V, S> RawVacantEntryMut<'a, K, V, S> {
         unsafe {
             ensure_guard_node(self.values);
             let mut new_node = allocate_node(self.free);
-            new_node.as_mut().put_entry((key, value));
+            new_node.as_mut().entry.write((key, value));
             attach_before(new_node, NonNull::new_unchecked(self.values.as_ptr()));
             let node = self
                 .entry
@@ -367,8 +367,16 @@ struct Node<K, V> {
 }
 impl<K, V> Node<K, V> {
     #[inline]
-    unsafe fn put_entry(&mut self, entry: (K, V)) {
-        unsafe { self.entry.as_mut_ptr().write(entry) }
+    fn empty() -> NonNull<Self> {
+        Box::into_non_null(Box::new(Self {
+            entry: MaybeUninit::uninit(),
+            links: Links {
+                value: ValueLinks {
+                    next: NonNull::dangling(),
+                    prev: NonNull::dangling(),
+                },
+            },
+        }))
     }
     #[inline]
     unsafe fn entry_ref(&self) -> &(K, V) {
@@ -400,19 +408,9 @@ impl<T> OptNonNullExt<T> for Option<NonNull<T>> {
     }
 }
 #[inline]
-unsafe fn ensure_guard_node<K, V>(head: &mut Option<NonNull<Node<K, V>>>) {
+fn ensure_guard_node<K, V>(head: &mut Option<NonNull<Node<K, V>>>) {
     if head.is_none() {
-        let mut p = unsafe {
-            NonNull::new_unchecked(Box::into_raw(Box::new(Node {
-                entry: MaybeUninit::uninit(),
-                links: Links {
-                    value: ValueLinks {
-                        next: NonNull::dangling(),
-                        prev: NonNull::dangling(),
-                    },
-                },
-            })))
-        };
+        let mut p = Node::empty();
         unsafe { p.as_mut().links.value = ValueLinks { next: p, prev: p } };
         *head = Some(p);
     }
@@ -468,17 +466,7 @@ unsafe fn allocate_node<K, V>(free_list: &mut Option<NonNull<Node<K, V>>>) -> No
         }
         free
     } else {
-        unsafe {
-            NonNull::new_unchecked(Box::into_raw(Box::new(Node {
-                entry: MaybeUninit::uninit(),
-                links: Links {
-                    value: ValueLinks {
-                        next: NonNull::dangling(),
-                        prev: NonNull::dangling(),
-                    },
-                },
-            })))
-        }
+        Node::empty()
     }
 }
 #[inline]

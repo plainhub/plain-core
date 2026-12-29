@@ -16,5 +16,3 @@ macro_rules! complete {
     };
 }
 macro_rules! byte_map { ($($p : pat_param) |+) => { { const fn make_map () -> [bool ; 256] { let mut ret = [false ; 256] ; let mut i = 0 ; while i < 256 { ret [i] = matches ! (i as u8 , $($p) |+) ; i += 1 ; } ret } make_map () } } }
-macro_rules! space { ($bytes : ident or $err : expr) => ({ expect ! ($bytes . next () == b' ' => Err ($err)) ; $bytes . slice () ; }) }
-macro_rules! newline { ($bytes : ident) => ({ match next ! ($bytes) { b'\r' => { expect ! ($bytes . next () == b'\n' => Err (Error::NewLine)) ; $bytes . slice () ; } , b'\n' => { $bytes . slice () ; } , _ => return Err (Error::NewLine) } }) }

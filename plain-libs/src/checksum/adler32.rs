@@ -1,6 +1,6 @@
 #[cfg(target_arch = "x86_64")]
 mod avx2;
-mod generic;
+pub(super) mod generic;
 #[cfg(target_arch = "aarch64")]
 mod neon;
 #[cfg(any(target_arch = "wasm32", target_arch = "wasm64"))]
