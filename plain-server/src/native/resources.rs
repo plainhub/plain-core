@@ -46,7 +46,7 @@ impl NativeResources {
                     starts_view: false,
                 }).await.map_err(|error| error.to_string())?;
                 if let Content::Thumbnail { bytes, name } = content {
-                    let bytes = bytes.map_err(|error| error.to_string())?.ok_or("resource unavailable")?;
+                    let bytes = bytes.map_err(|error| error.to_string())?.ok_or("resource unavailable")?.into_bytes();
                     if bytes.len() as u64 > MAX_RESOURCE_RESPONSE_BYTES { return Err("resource response exceeds limit".into()); }
                     let mime = content::thumbnail_mime(&bytes).to_owned();
                     let file = self.state.remote_cache.reserve().await?.stage_stream_in(&self.state.cache.root().join("native_resources"), bytes.len() as u64, futures_util::stream::once(async move { Ok(bytes) }), |_, _| {}).await?;

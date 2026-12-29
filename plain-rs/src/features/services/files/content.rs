@@ -3,6 +3,7 @@ use crate::features::services::files::links;
 use crate::features::services::files::previews;
 use crate::runtime::Runtime as CoreRuntime;
 use plain_libs::serde_json::json;
+use plain_libs::utils::http::TaggedBytes;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -86,7 +87,7 @@ pub enum Content {
         name: String,
     },
     Thumbnail {
-        bytes: Result<Option<bytes::Bytes>, crate::features::services::images::thumbnails::Error>,
+        bytes: Result<Option<TaggedBytes>, crate::features::services::images::thumbnails::Error>,
         name: String,
     },
     NotFound,
@@ -208,7 +209,7 @@ pub async fn read(
                 .map_err(plain_libs::anyhow::Error::msg)?;
                 return Ok(match cover {
                     Some(bytes) => Content::Thumbnail {
-                        bytes: Ok(Some(bytes.into())),
+                        bytes: Ok(Some(TaggedBytes::new(bytes))),
                         name: filename.to_owned(),
                     },
                     None => Content::NotFound,

@@ -1,12 +1,13 @@
 use super::*;
+use bytes::Bytes;
 use std::sync::Arc;
 
 fn key(n: u32) -> PathBuf {
     PathBuf::from(format!("/cache/thumbs/ab/{n:04}.jpg"))
 }
 
-fn data(n: usize) -> Bytes {
-    Bytes::from(vec![7u8; n])
+fn data(n: usize) -> TaggedBytes {
+    TaggedBytes::new(vec![7u8; n])
 }
 
 #[test]
@@ -15,7 +16,7 @@ fn eviction_keeps_readers_alive_without_copying_and_last_reader_releases_storage
     let storage: Arc<[u8]> = vec![9; 64].into();
     let pointer = storage.as_ptr();
     let owner = Arc::downgrade(&storage);
-    lru.put(key(0), Bytes::from_owner(storage));
+    lru.put(key(0), TaggedBytes::new(Bytes::from_owner(storage)));
     let readers: Vec<_> = (0..300).map(|_| lru.get(&key(0)).unwrap()).collect();
     assert!(readers.iter().all(|bytes| bytes.as_ptr() == pointer));
     lru.put(key(1), data(64));
@@ -71,7 +72,11 @@ fn entry_count_cap() {
 fn replace_same_key_does_not_double_count() {
     let lru = ThumbLru::new(1 << 20, 100);
     lru.put(key(1), data(100));
+    let original = lru.get(&key(1)).unwrap();
+    let tag = original.etag();
     lru.put(key(1), data(200));
+    assert_ne!(lru.get(&key(1)).unwrap().etag(), tag);
+    assert_eq!(original.etag().as_ptr(), tag.as_ptr());
     let (n, bytes) = lru.stats();
     assert_eq!((n, bytes), (1, 200));
 }
@@ -90,7 +95,7 @@ fn a_full_cache_evicts_without_rescanning_resident_images() {
 #[test]
 fn replacement_clear_and_slot_reuse_match_a_recency_model() {
     let lru = ThumbLru::new(160, 8);
-    let mut model = std::collections::VecDeque::<(PathBuf, Bytes)>::new();
+    let mut model = std::collections::VecDeque::<(PathBuf, TaggedBytes)>::new();
     let mut random = 7u64;
     for i in 0..5000 {
         random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -118,7 +123,7 @@ fn replacement_clear_and_slot_reuse_match_a_recency_model() {
                 model.push_back(entry);
                 bytes
             });
-            assert_eq!(lru.get(&path), expected);
+            assert_eq!(lru.get(&path).as_deref(), expected.as_deref());
         }
         assert_eq!(
             lru.stats(),

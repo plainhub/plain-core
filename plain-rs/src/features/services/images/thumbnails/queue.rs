@@ -1,15 +1,15 @@
-use super::{CoreRuntime, Request, Thumbnails};
+use super::{CoreRuntime, Request, TaggedBytes, Thumbnails};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 use tokio::sync::{Notify, watch};
 
-type Output = Result<Option<bytes::Bytes>, String>;
-type Reply = Option<Arc<Output>>;
+type Output = Result<Option<TaggedBytes>, String>;
+type Reply = Option<Output>;
 
 pub(crate) struct Generation {
     pub(super) request: Request,
@@ -129,9 +129,7 @@ impl Queue {
         self.ready.notify_one();
         let reply = waiting.receiver.as_mut().unwrap();
         reply.changed().await.map_err(|_| "Rust core stopped")?;
-        let result = reply.borrow_and_update().as_ref().unwrap().clone();
-        drop(waiting);
-        Arc::unwrap_or_clone(result)
+        reply.borrow_and_update().as_ref().unwrap().clone()
     }
 
     pub(super) async fn run(state: CoreRuntime) {
@@ -174,12 +172,12 @@ impl Queue {
         let result = match &job {
             Job::Thumbnail(request) => Thumbnails::generate(state, request).await,
             Job::Photo { request, .. } => super::decode_sdk(state, request, false)
-                .await.map(|bytes| bytes.map(bytes::Bytes::from)),
+                .await.map(|bytes| bytes.map(TaggedBytes::new)),
             #[cfg(feature = "runtime-media")]
             Job::ThumbHash { path, video, size } => {
                 plain_libs::media::thumbnails::render_thumb_hash(path, *video, *size)
                     .await
-                    .map(|hash| hash.map(bytes::Bytes::from))
+                    .map(|hash| hash.map(TaggedBytes::new))
                     .map_err(|error| error.to_string())
             }
         };
@@ -192,7 +190,7 @@ impl Queue {
             .replies
             .remove(job.key())
             .unwrap();
-        let _ = reply.reply.send(Some(Arc::new(result)));
+        let _ = reply.reply.send(Some(result));
     }
 
     #[cfg(any(test, feature = "test-seams"))]

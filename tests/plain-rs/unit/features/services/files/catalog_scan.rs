@@ -1241,7 +1241,7 @@ async fn indexing_finishes_before_thumbnail_decode_and_preserves_disk_cache() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(first, second);
+    assert_eq!(first.as_ref(), second.as_ref());
     assert_eq!(state.thumbnails.native_decodes.load(Ordering::SeqCst), 1);
     catalog
         .scan_directory(sources.path().to_str().unwrap())

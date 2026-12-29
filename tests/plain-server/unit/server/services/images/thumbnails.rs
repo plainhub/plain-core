@@ -1,5 +1,6 @@
 use crate::server::ContentServer;
 use crate::server::ServerState;
+use plain_libs::utils::http::TaggedBytes;
 use plain_rs::features::services::images::thumbnails::Request;
 use sha2::Digest;
 use std::sync::{Arc, atomic::Ordering};
@@ -26,7 +27,7 @@ async fn render_conditional(
     request: Request,
     conditional: Option<&str>,
 ) -> (u16, plain_libs::axum::http::HeaderMap, Vec<u8>) {
-    let bytes = state.thumbnails.get(state, request).await;
+    let bytes = state.thumbnails.get(state, request).await.map(|image| image.map(TaggedBytes::new));
     let response = crate::http::file_response::thumbnail::respond(bytes, conditional);
     let status = response.status().as_u16();
     let headers = response.headers().clone();

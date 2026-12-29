@@ -189,7 +189,7 @@ async fn generate(state: &CoreRuntime, candidate: &Candidate) -> Result<Option<B
         .map_err(|error| error.to_string())?;
     Ok(
         (current.len() == metadata.len() && current.modified().ok() == Some(modified))
-            .then_some(hash),
+            .then_some(hash.into_bytes()),
     )
 }
 

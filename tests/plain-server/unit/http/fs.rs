@@ -1421,27 +1421,26 @@ async fn fs_300_cached_thumbnails_do_not_write_recent_files() {
     let (_root, core, state, _key) = test_state();
     let files = plain_libs::temporary::tempdir().unwrap();
     let path = files.path().join("thumbnail.jpg");
-    std::fs::write(
-        &path,
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../plain-rs/testdata/v-prog420.jpg"
-        )),
-    )
-    .unwrap();
+    plain_libs::image::RgbImage::new(800, 600).save(&path).unwrap();
     let id = file_id(&state, path.to_str().unwrap());
     let query = format!("id={id}&action=PREVIEW&size=SM");
     let store = state.store.get().unwrap();
     let before = store.write_attempts_for_test();
     let response = call_fs(&state, &query, &[]).await;
     assert_eq!(response.status(), StatusCode::OK);
+    let tag = response.headers()[header::ETAG].clone();
     let expected = body_bytes(response).await;
     let responses =
         futures_util::future::join_all((0..300).map(|_| call_fs(&state, &query, &[]))).await;
     for response in responses {
         assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::ETAG].as_bytes().as_ptr(), tag.as_bytes().as_ptr());
         assert_eq!(body_bytes(response).await, expected);
     }
+    let conditional = call_fs(&state, &query, &[(&header::IF_NONE_MATCH, tag.to_str().unwrap())]).await;
+    assert_eq!(conditional.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(conditional.headers()[header::ETAG].as_bytes().as_ptr(), tag.as_bytes().as_ptr());
+    assert!(body_bytes(conditional).await.is_empty());
     assert_eq!(
         store.write_attempts_for_test() - before,
         0,

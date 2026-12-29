@@ -5,6 +5,7 @@ mod queue;
 mod backfill;
 
 use bytes::Bytes;
+use plain_libs::utils::http::TaggedBytes;
 use disk_cache::DiskCache;
 pub(crate) use queue::Generation;
 use queue::{Job, Queue};
@@ -330,7 +331,7 @@ impl Thumbnails {
             request.width = THUMBNAIL_SIZE;
             request.height = THUMBNAIL_SIZE;
         }
-        self.get_exact(state, request).await
+        Ok(self.get_exact(state, request).await?.map(TaggedBytes::into_bytes))
     }
 
     pub(crate) async fn photo(
@@ -338,7 +339,7 @@ impl Thumbnails {
         path: String,
         edge: u32,
         access_order: u64,
-    ) -> Result<Option<Bytes>, Error> {
+    ) -> Result<Option<TaggedBytes>, Error> {
         // PhotoKit owns access control and caching for Photos assets. Reuse
         // the work queue without persisting a second cache of private photos.
         let key = format!("photo:{edge}:{path}");
@@ -359,7 +360,7 @@ impl Thumbnails {
         &self,
         state: &CoreRuntime,
         mut request: Request,
-    ) -> Result<Option<Bytes>, Error> {
+    ) -> Result<Option<TaggedBytes>, Error> {
         let access_order = request
             .access_order
             .take()
@@ -376,7 +377,7 @@ impl Thumbnails {
         state: &CoreRuntime,
         mut request: Request,
         access_order: u64,
-    ) -> Result<Option<Bytes>, String> {
+    ) -> Result<Option<TaggedBytes>, String> {
         if request.width == 0 || request.height == 0 || !Path::new(&request.path).is_absolute() {
             return Err("positive thumbnail dimensions and absolute path required".into());
         }
@@ -425,7 +426,7 @@ impl Thumbnails {
                     request.short_edge,
                 )
                 .map_err(|error| error.to_string())?
-                .map(Bytes::from)
+                .map(TaggedBytes::new)
             } else {
                 bytes
             };
@@ -446,7 +447,7 @@ impl Thumbnails {
         self.queue.submit(Job::Thumbnail(job), access_order).await
     }
 
-    async fn generate(state: &CoreRuntime, job: &Generation) -> Result<Option<Bytes>, String> {
+    async fn generate(state: &CoreRuntime, job: &Generation) -> Result<Option<TaggedBytes>, String> {
         let Generation { request, cached, source, .. } = job;
         let cached_for_io = cached.clone();
         let thumbnails = state.thumbnails.clone();
@@ -486,6 +487,7 @@ impl Thumbnails {
                 Err(error) => log::warn!("Thumbnail cache write did not finish: {error}"),
             }
         }
+        let bytes = TaggedBytes::new(bytes);
         #[cfg(feature = "media")]
         state.thumbnails.hot.put(hot_key, bytes.clone());
         #[cfg(not(feature = "media"))]
@@ -546,7 +548,7 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 impl Thumbnails {
-    fn cached_bytes(&self, path: &PathBuf) -> Result<Option<Bytes>, String> {
+    fn cached_bytes(&self, path: &PathBuf) -> Result<Option<TaggedBytes>, String> {
         #[cfg(feature = "media")]
         if let Some(bytes) = self.hot.get(path) {
             return Ok(Some(bytes));
@@ -563,7 +565,7 @@ impl Thumbnails {
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             match std::fs::read(candidate) {
                 Ok(bytes) if !bytes.is_empty() => {
-                    let bytes = Bytes::from(bytes);
+                    let bytes = TaggedBytes::new(bytes);
                     #[cfg(feature = "media")]
                     self.hot.put(path.clone(), bytes.clone());
                     return Ok(Some(bytes));

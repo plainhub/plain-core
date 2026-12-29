@@ -1,11 +1,11 @@
-use bytes::Bytes;
+use crate::utils::http::TaggedBytes;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 struct Entry {
     key: PathBuf,
-    data: Bytes,
+    data: TaggedBytes,
     previous: Option<usize>,
     next: Option<usize>,
 }
@@ -81,14 +81,14 @@ impl ThumbLru {
         }
     }
 
-    pub fn get(&self, key: &PathBuf) -> Option<Bytes> {
+    pub fn get(&self, key: &PathBuf) -> Option<TaggedBytes> {
         let mut inner = self.inner.lock().unwrap();
         let index = *inner.map.get(key)?;
         inner.touch(index);
         Some(inner.entries[index].as_ref().unwrap().data.clone())
     }
 
-    pub fn put(&self, key: PathBuf, data: Bytes) {
+    pub fn put(&self, key: PathBuf, data: TaggedBytes) {
         let mut inner = self.inner.lock().unwrap();
         let size = data.len();
         let keep = if let Some(&index) = inner.map.get(&key) {

@@ -45,7 +45,7 @@ async fn newest_requests_run_first_and_reaccess_promotes_one_shared_job() {
     );
     let mut reaccess = Box::pin(queue.submit(job("first"), 4));
     assert!(poll!(&mut reaccess).is_pending());
-    let bytes = bytes::Bytes::from_static(b"shared image");
+    let bytes = TaggedBytes::new(b"shared image".as_slice());
     {
         let mut pending = queue.pending.lock().unwrap();
         assert_eq!(
@@ -61,12 +61,14 @@ async fn newest_requests_run_first_and_reaccess_promotes_one_shared_job() {
         for (_, entry) in pending.replies.drain() {
             entry
                 .reply
-                .send(Some(Arc::new(Ok(Some(bytes.clone())))))
+                .send(Some(Ok(Some(bytes.clone()))))
                 .unwrap();
         }
     }
     for result in [first.await, second.await, third.await, reaccess.await] {
-        assert_eq!(result.unwrap().unwrap().as_ptr(), bytes.as_ptr());
+        let shared = result.unwrap().unwrap();
+        assert_eq!(shared.as_ptr(), bytes.as_ptr());
+        assert_eq!(shared.etag().as_ptr(), bytes.etag().as_ptr());
     }
 }
 
@@ -158,7 +160,7 @@ async fn disconnecting_an_active_job_keeps_it_available_for_reaccess() {
         .remove("photo")
         .unwrap()
         .reply
-        .send(Some(Arc::new(Ok(None))))
+        .send(Some(Ok(None)))
         .unwrap();
     drop(pending);
     assert!(reaccess.await.unwrap().is_none());
@@ -177,7 +179,7 @@ async fn dropping_an_old_reply_does_not_remove_a_new_job_for_the_same_key() {
             .remove("photo")
             .unwrap()
             .reply
-            .send(Some(Arc::new(Ok(None))))
+            .send(Some(Ok(None)))
             .unwrap();
     }
     let mut new = Box::pin(queue.submit(job("photo"), 2));

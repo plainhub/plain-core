@@ -923,12 +923,13 @@ async fn png_thumbnail_cache_preserves_alpha_and_uses_requested_size() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(std::fs::read(cache.join(format!("{key}.png"))).unwrap(), bytes);
+        assert_eq!(std::fs::read(cache.join(format!("{key}.png"))).unwrap(), bytes.as_ref());
         let image = plain_libs::image::load_from_memory(&bytes).unwrap().into_rgba8();
         assert_eq!(image.dimensions(), (size, size));
         assert_eq!(image.get_pixel(0, 0)[3], 0);
-        let cached = state.thumbnails.get_exact(&state, request).await.unwrap();
-        assert_eq!(cached.as_ref(), Some(&bytes));
+        let cached = state.thumbnails.get_exact(&state, request).await.unwrap().unwrap();
+        assert_eq!(cached.as_ref(), bytes.as_ref());
+        assert_eq!(cached.etag().as_ptr(), bytes.etag().as_ptr());
     }
     assert_eq!(
         state.thumbnails.native_decodes.load(std::sync::atomic::Ordering::Relaxed),
@@ -947,16 +948,14 @@ fn cached_sdk_png_uses_its_real_extension_and_hot_hits_do_not_read_disk() {
     let bytes = b"\x89PNG\r\n\x1a\nencoded-sdk-output";
     std::fs::write(&actual, bytes).unwrap();
     let service = super::Thumbnails::new();
-    assert_eq!(
-        service.cached_bytes(&requested).unwrap().unwrap(),
-        bytes.as_slice()
-    );
+    let loaded = service.cached_bytes(&requested).unwrap().unwrap();
+    assert_eq!(loaded.as_ref(), bytes);
+    let tag = loaded.etag();
     let reads = service.cache_reads.load(Ordering::SeqCst);
     assert_eq!(reads, 2);
-    assert_eq!(
-        service.cached_bytes(&requested).unwrap().unwrap(),
-        bytes.as_slice()
-    );
+    let hit = service.cached_bytes(&requested).unwrap().unwrap();
+    assert_eq!(hit.as_ref(), bytes);
+    assert_eq!(hit.etag().as_ptr(), tag.as_ptr());
     assert_eq!(service.cache_reads.load(Ordering::SeqCst), reads);
     assert!(!requested.exists());
     assert!(!requested.with_extension("thumb").exists());

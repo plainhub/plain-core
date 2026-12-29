@@ -1,3 +1,43 @@
+use bytes::Bytes;
+use std::sync::{Arc, OnceLock};
+
+#[derive(Clone, Debug)]
+pub struct TaggedBytes {
+    bytes: Bytes,
+    etag: Arc<OnceLock<Bytes>>,
+}
+
+impl TaggedBytes {
+    pub fn new(bytes: impl Into<Bytes>) -> Self {
+        Self {
+            bytes: bytes.into(),
+            etag: Arc::default(),
+        }
+    }
+
+    pub fn etag(&self) -> Bytes {
+        use sha2::{Digest, Sha256};
+        self.etag
+            .get_or_init(|| {
+                let hash = Sha256::digest(&self.bytes);
+                Bytes::from(format!("\"{}\"", super::hex::bytes_to_hex(&hash)))
+            })
+            .clone()
+    }
+
+    pub fn into_bytes(self) -> Bytes {
+        self.bytes
+    }
+}
+
+impl std::ops::Deref for TaggedBytes {
+    type Target = Bytes;
+
+    fn deref(&self) -> &Bytes {
+        &self.bytes
+    }
+}
+
 /// Outcome of parsing an HTTP `Range` header against a representation size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeParse {

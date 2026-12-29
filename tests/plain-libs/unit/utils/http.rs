@@ -72,3 +72,25 @@ fn content_disposition_encodes_non_ascii() {
         "inline; filename=\"%E4%B8%AD%E6%96%87.pdf\"; filename*=utf-8''%E4%B8%AD%E6%96%87.pdf"
     );
 }
+
+#[test]
+fn etag_is_lazy_and_shared_by_concurrent_readers() {
+    let data = TaggedBytes::new(b"abc".as_slice());
+    assert!(data.etag.get().is_none());
+    std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..8)
+            .map(|_| {
+                let copy = data.clone();
+                scope.spawn(move || copy.etag())
+            })
+            .collect();
+        for reader in readers {
+            let tag = reader.join().unwrap();
+            assert_eq!(tag.as_ptr(), data.etag.get().unwrap().as_ptr());
+            assert_eq!(
+                tag,
+                r#""ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad""#
+            );
+        }
+    });
+}
