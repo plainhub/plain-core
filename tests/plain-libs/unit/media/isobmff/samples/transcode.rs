@@ -25,7 +25,7 @@ fn converts_hevc_to_playable_avc_preserving_frame_count_and_duration() {
         );
         let mut decoder = crate::h264::decoder::Decoder::new();
         decoder
-            .decode_nals(track.parameter_sets.iter().map(Vec::as_slice))
+            .decode_nals(track.parameter_sets.iter().map(Vec::as_slice), true)
             .unwrap();
         let mut first = None;
         let mut changed = false;
@@ -36,7 +36,7 @@ fn converts_hevc_to_playable_avc_preserving_frame_count_and_duration() {
                 .unwrap();
             let n = u32_at(&sample, 0).unwrap() as usize;
             assert_eq!(n, sample.len() - 4);
-            let frame = decoder.decode_nals([&sample[4..]]).unwrap().unwrap();
+            let frame = decoder.decode_nals([&sample[4..]], true).unwrap().unwrap();
             assert_eq!((frame.width, frame.height), (320, 240));
             assert!(frame.y.iter().min() != frame.y.iter().max());
             changed |= first.get_or_insert_with(|| frame.y.clone()) != &frame.y;
@@ -209,14 +209,14 @@ fn converts_3gp_video_and_speech_with_matching_start_and_duration() {
         );
         let mut decoder = crate::h264::decoder::Decoder::new();
         decoder
-            .decode_nals(video.parameter_sets.iter().map(Vec::as_slice))
+            .decode_nals(video.parameter_sets.iter().map(Vec::as_slice), true)
             .unwrap();
         for (index, expected) in levels.into_iter().enumerate() {
             let bytes = video
                 .read_sample(&mut out, index as u32 + 1, 1 << 20)
                 .unwrap()
                 .unwrap();
-            let frame = decoder.decode_nals([&bytes[4..]]).unwrap().unwrap();
+            let frame = decoder.decode_nals([&bytes[4..]], true).unwrap().unwrap();
             assert_eq!(*frame.y.iter().max().unwrap(), expected);
         }
         let metadata = movie(&mut out).unwrap();

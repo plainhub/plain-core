@@ -244,7 +244,8 @@ fn decode_frame(plan: FramePlan) -> Result<DecodedFrame> {
         } else {
             &[]
         };
-        match decoder.decode_nals(sets.iter().map(Vec::as_slice).chain(sample.nals())) {
+        let nals = sets.iter().map(Vec::as_slice).chain(sample.nals());
+        match decoder.decode_nals(nals, false) {
             Ok(Some(frame)) => return Ok(DecodedFrame::Avc(frame)),
             Ok(None) => {}
             Err(error) => last_error = Some(error),

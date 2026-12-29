@@ -198,7 +198,7 @@ fn h264_baseline_and_high_preserve_all_decoded_planes() {
         let track = VideoTrack::read_avc(&mut file).unwrap();
         let mut decoder = Decoder::new();
         decoder
-            .decode_nals(track.parameter_sets.iter().map(Vec::as_slice))
+            .decode_nals(track.parameter_sets.iter().map(Vec::as_slice), true)
             .unwrap();
         let mut checksum = crate::checksum::Adler32::new();
         assert_eq!(track.sample_count, 72);
@@ -208,7 +208,7 @@ fn h264_baseline_and_high_preserve_all_decoded_planes() {
                 .unwrap()
                 .unwrap();
             let sample = Sample::new(bytes, track.nal_length_size).unwrap();
-            let frame = decoder.decode_nals(sample.nals()).unwrap().unwrap();
+            let frame = decoder.decode_nals(sample.nals(), true).unwrap().unwrap();
             for plane in [&frame.y, &frame.u, &frame.v] {
                 checksum.write(plane);
             }

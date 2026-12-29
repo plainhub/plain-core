@@ -116,7 +116,6 @@ pub struct FrameDecoder {
     cw: usize,
     ch: usize,
     ccw: usize,
-    cch: usize,
     rec_y: Vec<u8>,
     rec_u: Vec<u8>,
     rec_v: Vec<u8>,
@@ -145,8 +144,6 @@ pub struct FrameDecoder {
     scaling8: Option<[[i32; 64]; 2]>,
     transform_8x8_mode: bool,
     transform_bypass: bool,
-    route_skip_mbs: u32,
-    route_coded_mbs: u32,
     slice_bounds: Vec<(usize, bool)>,
     cur_idc2: bool,
     mb_t8x8: Vec<bool>,
@@ -357,7 +354,6 @@ impl FrameDecoder {
             cw,
             ch,
             ccw,
-            cch,
             rec_y: vec![0; cw * ch],
             rec_u: vec![0; ccw * cch],
             rec_v: vec![0; ccw * cch],
@@ -389,8 +385,6 @@ impl FrameDecoder {
             scaling8: None,
             transform_8x8_mode,
             transform_bypass: false,
-            route_skip_mbs: 0,
-            route_coded_mbs: 0,
             slice_bounds: Vec::new(),
             cur_idc2: false,
             mb_t8x8: refill(pool.mb_t8x8, mb_w * mb_h, false),
@@ -551,9 +545,6 @@ impl FrameDecoder {
             );
         }
     }
-    pub fn route_counters(&self) -> (u32, u32) {
-        (self.route_skip_mbs, self.route_coded_mbs)
-    }
     pub fn set_transform_bypass(&mut self, on: bool) {
         self.transform_bypass = on;
     }
@@ -620,7 +611,6 @@ impl FrameDecoder {
         }
     }
     fn step_qp(&mut self, delta: i32) -> Result<(), MbError> {
-        self.route_coded_mbs += 1;
         self.cur_qp = (self.cur_qp as i32 + delta + 52).rem_euclid(52) as u8;
         if self.transform_bypass && self.cur_qp == 0 {
             return Err(MbError::Unsupported(
@@ -1028,6 +1018,8 @@ impl FrameDecoder {
         }
     }
     pub fn as_reference_pooled(&self, pool: &mut Vec<Vec<u8>>) -> crate::h264::decoder::RefFrame {
+        #[cfg(test)]
+        tests::REFERENCES.set(tests::REFERENCES.get() + 1);
         let (mv, ref_idx, mv1, ref_idx1, ref_poc, w4) = if self.b_possible {
             (
                 self.mv_y.clone(),
@@ -3513,7 +3505,6 @@ impl FrameDecoder {
                         for k in 0..seg {
                             self.pz_push(mbx + k, mby, recon);
                         }
-                        self.route_skip_mbs += seg as u32;
                         self.mb_qp[addr..addr + seg].fill(self.cur_qp);
                         if !recon {
                             for k in 0..seg {
@@ -5243,7 +5234,6 @@ impl FrameDecoder {
         if !(wgt.is_none() || wgt == Some((32, 32))) {
             return false;
         }
-        self.route_skip_mbs += 1;
         self.bz_push(mb_x, mb_y, BzKind::ZeroBi);
         if let Some(b) = self.bzero.get_mut(addr) {
             *b = true;
@@ -5305,7 +5295,6 @@ impl FrameDecoder {
         Ok(())
     }
     fn decode_b_skip(&mut self, mb_x: usize, mb_y: usize) -> Result<(), MbError> {
-        self.route_skip_mbs += 1;
         self.wait_refs_for_mb(mb_y);
         let (nref0, nref1) = (self.refs.len(), self.refs1.len());
         if nref0 == 0 || nref1 == 0 {
@@ -6358,7 +6347,6 @@ impl FrameDecoder {
         }
     }
     fn decode_p_skip(&mut self, mb_x: usize, mb_y: usize) -> Result<(), MbError> {
-        self.route_skip_mbs += 1;
         self.wait_refs_for_mb(mb_y);
         if self.refs.is_empty() {
             return Err(MbError::Unsupported("P_Skip without reference"));
@@ -7357,40 +7345,25 @@ impl FrameDecoder {
         (self.into_frame(crop_r, crop_b), pool)
     }
     pub fn into_frame(self, crop_r: usize, crop_b: usize) -> YuvFrame {
-        if crop_r == 0 && crop_b == 0 {
-            return YuvFrame {
-                full_range: false,
-                width: self.cw,
-                height: self.ch,
-                y: self.rec_y,
-                u: self.rec_u,
-                v: self.rec_v,
-            };
-        }
-        let dw = self.cw - 2 * crop_r;
-        let dh = self.ch - 2 * crop_b;
-        let mut y = vec![0u8; dw * dh];
-        for row in 0..dh {
-            y[row * dw..row * dw + dw]
-                .copy_from_slice(&self.rec_y[row * self.cw..row * self.cw + dw]);
-        }
-        let (cdw, cdh) = (dw / 2, dh / 2);
-        let mut u = vec![0u8; cdw * cdh];
-        let mut v = vec![0u8; cdw * cdh];
-        for row in 0..cdh {
-            u[row * cdw..row * cdw + cdw]
-                .copy_from_slice(&self.rec_u[row * self.ccw..row * self.ccw + cdw]);
-            v[row * cdw..row * cdw + cdw]
-                .copy_from_slice(&self.rec_v[row * self.ccw..row * self.ccw + cdw]);
-        }
-        let _ = self.cch;
+        let width = self.cw - 2 * crop_r;
+        let height = self.ch - 2 * crop_b;
+        let crop = |mut plane: Vec<u8>, stride: usize, w: usize, h: usize| {
+            if w != stride {
+                for row in 1..h {
+                    let start = row * stride;
+                    plane.copy_within(start..start + w, row * w);
+                }
+            }
+            plane.truncate(w * h);
+            plane
+        };
         YuvFrame {
             full_range: false,
-            width: dw,
-            height: dh,
-            y,
-            u,
-            v,
+            width,
+            height,
+            y: crop(self.rec_y, self.cw, width, height),
+            u: crop(self.rec_u, self.ccw, width / 2, height / 2),
+            v: crop(self.rec_v, self.ccw, width / 2, height / 2),
         }
     }
 }
@@ -9747,3 +9720,7 @@ fn un_scan_8x8(scan: &[i32; 64]) -> [i32; 64] {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/h264/decoder/mb16.rs"]
+mod tests;

@@ -35,7 +35,7 @@ impl CameraDecoder {
             {
                 return Err("Unexpected camera NAL".into());
             }
-            let frame = self.decoder.decode_nals([nal]).map_err(|e| e.to_string())?;
+            let frame = self.decoder.decode_nals([nal], true).map_err(|e| e.to_string())?;
             if kind == 7
                 && self.decoder.sps.values().any(|s| {
                     s.pic_width_in_mbs != WIDTH / 16

@@ -19,11 +19,6 @@ pub(crate) fn row_publish_on() -> bool {
 pub(crate) fn row_progress_on() -> bool {
     frame_mt::row_progress_on()
 }
-fn abl_deblock() -> bool {
-    {
-        return false;
-    }
-}
 use crate::h264::common::bit_reader::OutOfData;
 use crate::h264::common::nal::emulation_unprevent;
 use crate::h264::common::{BitReader, NalUnitType, YuvFrame};
@@ -356,46 +351,12 @@ enum Mmco {
     Reset,
     CurrentLong(u32),
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ContentRoute {
-    Light,
-    Mid,
-    DenseInter,
-    EntropyExtreme,
-}
-fn route_for(
-    cabac: bool,
-    t8x8: bool,
-    bits_per_mb: f64,
-    skip_frac: f64,
-    coded_frac: f64,
-) -> ContentRoute {
-    let (root_coded, light_skip, extreme_bits) = if !cabac {
-        (0.6116, 0.6433, 406.4)
-    } else if t8x8 {
-        (0.4244, 0.6358, 331.7)
-    } else {
-        (0.3709, 0.6343, 315.2)
-    };
-    if coded_frac <= root_coded {
-        if skip_frac > light_skip {
-            ContentRoute::Light
-        } else {
-            ContentRoute::Mid
-        }
-    } else if bits_per_mb <= extreme_bits {
-        ContentRoute::DenseInter
-    } else {
-        ContentRoute::EntropyExtreme
-    }
-}
 struct PendingPic {
     fd: mb16::FrameDecoder,
     frame_num: u32,
     poc: i32,
     next_mb: usize,
     total_mb: usize,
-    slice_count: u16,
     deblock: bool,
     filter_offset_a: i32,
     filter_offset_b: i32,
@@ -406,25 +367,14 @@ struct PendingPic {
     is_reference: bool,
     idr_long_term: bool,
     mmco_ops: Vec<Mmco>,
-    route_bits: u64,
-    route_cabac: bool,
-    route_t8x8: bool,
-}
-fn no_pool() -> bool {
-    {
-        return false;
-    }
 }
 #[derive(Default)]
 pub struct Decoder {
-    last_route: Option<ContentRoute>,
-    route_ema: Option<(f64, f64, f64)>,
     pub(crate) sps: std::collections::BTreeMap<u32, crate::h264::decoder::sync::Arc<Sps>>,
     pub(crate) pps: std::collections::BTreeMap<u32, crate::h264::decoder::sync::Arc<Pps>>,
     pub(crate) refs: Vec<Ref>,
     cur: Option<PendingPic>,
     pub(crate) poc: PocState,
-    pub(crate) last_poc: i32,
     pub(crate) prev_ref_frame_num: u32,
     grid_pool: GridPool,
     sc_reorder0: Vec<(u32, u32)>,
@@ -440,7 +390,6 @@ pub struct Decoder {
     detached_log2_max_frame_num: u32,
     detached_max_refs: usize,
     detached_idr_long_term: bool,
-    pub(crate) frame_mt_row_progress: bool,
 }
 #[derive(Clone, Default)]
 pub(crate) struct PocState {
@@ -516,24 +465,26 @@ impl Decoder {
     pub(crate) fn decode_nals<'a>(
         &mut self,
         nals: impl IntoIterator<Item = &'a [u8]>,
+        retain_reference: bool,
     ) -> Result<Option<YuvFrame>, DecodeError> {
         let mut frame = None;
-        for nal in nals {
+        let mut nals = nals.into_iter().peekable();
+        while let Some(nal) = nals.next() {
             if nal.is_empty() {
                 continue;
             }
             let nal_type = NalUnitType::from_id(nal[0]);
-            let rbsp = emulation_unprevent(&nal[1..]);
+            let rbsp = || emulation_unprevent(&nal[1..]);
             match nal_type {
                 NalUnitType::Sps => {
-                    let s = Sps::parse(&rbsp)?;
+                    let s = Sps::parse(&rbsp())?;
                     self.sps.insert(
                         s.seq_parameter_set_id,
                         crate::h264::decoder::sync::Arc::new(s),
                     );
                 }
                 NalUnitType::Pps => {
-                    let p = Pps::parse(&rbsp)?;
+                    let p = Pps::parse(&rbsp())?;
                     self.pps.insert(
                         p.pic_parameter_set_id,
                         crate::h264::decoder::sync::Arc::new(p),
@@ -542,7 +493,8 @@ impl Decoder {
                 NalUnitType::IdrSlice | NalUnitType::NonIdrSlice => {
                     let nal_ref_idc = (nal[0] >> 5) & 3;
                     let is_idr = nal_type == NalUnitType::IdrSlice;
-                    if let Some(f) = self.decode_slice(&rbsp, is_idr, nal_ref_idc)? {
+                    let retain = retain_reference || nals.peek().is_some();
+                    if let Some(f) = self.decode_slice(&rbsp(), is_idr, nal_ref_idc, retain)? {
                         frame = Some(f);
                     }
                 }
@@ -557,6 +509,7 @@ impl Decoder {
         rbsp: &[u8],
         is_idr: bool,
         nal_ref_idc: u8,
+        retain_reference: bool,
     ) -> Result<Option<YuvFrame>, DecodeError> {
         let mut r = BitReader::new(rbsp);
         let first_mb_in_slice = r.read_ue()? as usize;
@@ -741,11 +694,7 @@ impl Decoder {
                 pps.constrained_intra_pred_flag,
                 pps.transform_8x8_mode_flag,
                 sps.profile_idc != 66,
-                if no_pool() {
-                    GridPool::default()
-                } else {
-                    core::mem::take(&mut self.grid_pool)
-                },
+                core::mem::take(&mut self.grid_pool),
             );
             if is_b {
                 fd.set_b_context(
@@ -778,11 +727,7 @@ impl Decoder {
                 frame_num,
                 poc: pic_poc,
                 next_mb: 0,
-                route_bits: 0,
-                route_cabac: pps.entropy_coding_mode_flag,
-                route_t8x8: pps.transform_8x8_mode_flag,
                 total_mb: sps.pic_width_in_mbs * sps.pic_height_in_mbs,
-                slice_count: 0,
                 deblock,
                 filter_offset_a,
                 filter_offset_b,
@@ -826,14 +771,8 @@ impl Decoder {
             pic.mmco_ops.extend(mmco_ops);
         }
         let pic = self.cur.as_mut().expect("pending picture set above");
-        pic.fd.set_deblock_params(
-            deblock && !abl_deblock(),
-            filter_offset_a,
-            filter_offset_b,
-            deblock_idc2,
-        );
+        pic.fd.set_deblock_params(deblock, filter_offset_a, filter_offset_b, deblock_idc2);
         let first = first_mb_in_slice.min(pic.total_mb);
-        pic.route_bits += r.data().len() as u64;
         let next = if cabac {
             r.align_to_byte().map_err(|_| DecodeError::Truncated)?;
             let (data, start) = (r.data(), r.bit_pos() / 8);
@@ -847,28 +786,10 @@ impl Decoder {
             mb16::MbError::Unsupported(s) => DecodeError::Unsupported(s),
         })?;
         pic.next_mb = next;
-        pic.slice_count += 1;
         if pic.next_mb < pic.total_mb {
             return Ok(None);
         }
         let pic = self.cur.take().expect("pending picture");
-        {
-            let (skips, coded) = pic.fd.route_counters();
-            let mbs = pic.total_mb.max(1) as f64;
-            let bits_per_mb = pic.route_bits as f64 * 8.0 / mbs;
-            let (skip_frac, coded_frac) = (skips as f64 / mbs, coded as f64 / mbs);
-            let (eb, es, ec) = match self.route_ema {
-                None => (bits_per_mb, skip_frac, coded_frac),
-                Some((pb, ps, pc)) => (
-                    pb + (bits_per_mb - pb) / 8.0,
-                    ps + (skip_frac - ps) / 8.0,
-                    pc + (coded_frac - pc) / 8.0,
-                ),
-            };
-            self.route_ema = Some((eb, es, ec));
-            let route = route_for(pic.route_cabac, pic.route_t8x8, eb, es, ec);
-            self.last_route = Some(route);
-        }
         let PendingPic {
             mut fd,
             frame_num,
@@ -885,23 +806,17 @@ impl Decoder {
             mut mmco_ops,
             ..
         } = pic;
-        self.last_poc = poc;
-        if deblock && !abl_deblock() {
+        if deblock {
             fd.deblock(filter_offset_a, filter_offset_b);
         }
-        let reference = if is_reference {
-            Some(fd.as_reference_pooled(&mut self.plane_pool))
-        } else {
-            None
-        };
-        if let Some(mut reference) = reference {
+        if is_reference && retain_reference {
+            let mut reference = fd.as_reference_pooled(&mut self.plane_pool);
             reference.frame_num = frame_num;
             reference.poc = poc;
             if idr_long_term {
                 reference.long_term = true;
                 reference.long_term_idx = 0;
             }
-            let reference = reference;
             if self.detach_dpb {
                 self.detached_mmco = core::mem::take(&mut mmco_ops);
                 self.detached_frame_num = frame_num;

@@ -1,4 +1,4 @@
-use std::vec::Vec;
+use std::borrow::Cow;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NalUnitType {
     NonIdrSlice,
@@ -23,39 +23,22 @@ impl NalUnitType {
     }
 }
 
-pub fn emulation_unprevent(ebsp: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    let mut zeros = 0usize;
-    let mut i = 0;
-    let mut any = false;
-    while i < ebsp.len() {
-        let b = ebsp[i];
-        if zeros >= 2 && b == 0x03 && i + 1 < ebsp.len() && ebsp[i + 1] <= 0x03 {
-            any = true;
-            break;
+pub fn emulation_unprevent(ebsp: &[u8]) -> Cow<'_, [u8]> {
+    let mut start = 0;
+    let mut out = Vec::new();
+    for i in crate::memchr::memmem::find_iter(ebsp, &[0, 0, 3]) {
+        if matches!(ebsp.get(i + 3), Some(0..=3)) {
+            out.extend_from_slice(&ebsp[start..i + 2]);
+            start = i + 3;
         }
-        zeros = if b == 0 { zeros + 1 } else { 0 };
-        i += 1;
     }
-    if !any {
-        return std::borrow::Cow::Borrowed(ebsp);
+    if start == 0 {
+        return Cow::Borrowed(ebsp);
     }
-    let mut out = Vec::with_capacity(ebsp.len());
-    let mut zeros = 0usize;
-    let mut i = 0;
-    while i < ebsp.len() {
-        let b = ebsp[i];
-        if zeros >= 2 && b == 0x03 && i + 1 < ebsp.len() && ebsp[i + 1] <= 0x03 {
-            zeros = 0;
-            i += 1;
-            continue;
-        }
-        out.push(b);
-        if b == 0 {
-            zeros += 1;
-        } else {
-            zeros = 0;
-        }
-        i += 1;
-    }
-    std::borrow::Cow::Owned(out)
+    out.extend_from_slice(&ebsp[start..]);
+    Cow::Owned(out)
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/h264/common/nal.rs"]
+mod tests;
