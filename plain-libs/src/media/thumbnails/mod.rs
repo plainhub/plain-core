@@ -88,19 +88,23 @@ pub fn read_original_thumbnail(
     }
     let mut reader = BufReader::new(file);
     let head = reader.fill_buf()?;
-    if let Ok(source) = sniff::sniff_header(head) {
-        if !source.kind.can_passthrough() {
-            return Ok(None);
-        }
-        // A square bounding box and a short-edge limit are independent of EXIF orientation.
-        if width != 0 && width == height
-            && (source.width.max(source.height) > width
-                || short_edge.is_some_and(|limit| source.width.min(source.height) > limit))
-        {
-            return Ok(None);
-        }
-    }
     let jpeg = head.starts_with(b"\xff\xd8");
+    match sniff::sniff_header(head) {
+        Ok(source) => {
+            if !source.kind.can_passthrough() {
+                return Ok(None);
+            }
+            // A square bounding box and a short-edge limit are independent of EXIF orientation.
+            if width != 0 && width == height
+                && (source.width.max(source.height) > width
+                    || short_edge.is_some_and(|limit| source.width.min(source.height) > limit))
+            {
+                return Ok(None);
+            }
+        }
+        Err(sniff::SniffError::Unknown) if !jpeg => return Ok(None),
+        Err(_) => {}
+    }
     let fits = |source: Sniffed| {
         source.orientation == 1
             && target_size(source.width, source.height, (width, height), short_edge)

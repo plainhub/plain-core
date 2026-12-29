@@ -15,6 +15,7 @@ pub(crate) struct Generation {
     pub(super) request: Request,
     pub(super) key: String,
     pub(super) cached: PathBuf,
+    pub(super) source: super::SourceVersion,
 }
 
 pub(super) enum Job {

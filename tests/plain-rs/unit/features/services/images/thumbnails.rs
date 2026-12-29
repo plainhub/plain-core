@@ -354,6 +354,8 @@ async fn hot_cache_serves_300_requests_without_disk_reads_and_rechecks_source() 
         .await
         .unwrap()
         .unwrap();
+    let keys = state.thumbnails.cache_keys.load(Ordering::Relaxed);
+    assert_eq!(keys, 1);
     let reads = state.thumbnails.cache_reads.load(Ordering::SeqCst);
     let mut requests = tokio::task::JoinSet::new();
     for index in 0..300 {
@@ -375,6 +377,7 @@ async fn hot_cache_serves_300_requests_without_disk_reads_and_rechecks_source() 
             "cache hits must share encoded storage"
         );
     }
+    assert_eq!(state.thumbnails.cache_keys.load(Ordering::Relaxed) - keys, 300);
     assert_eq!(state.thumbnails.cache_reads.load(Ordering::SeqCst), reads);
     assert_eq!(state.thumbnails.native_decodes.load(Ordering::SeqCst), 1);
     state.thumbnails.hot.clear();
@@ -391,6 +394,7 @@ async fn hot_cache_serves_300_requests_without_disk_reads_and_rechecks_source() 
         state.thumbnails.cache_reads.load(Ordering::SeqCst),
         reads + 1
     );
+    assert_eq!(state.thumbnails.cache_keys.load(Ordering::Relaxed), keys + 301);
     assert_eq!(state.thumbnails.native_decodes.load(Ordering::SeqCst), 1);
     plain_libs::image::RgbImage::from_pixel(900, 450, plain_libs::image::Rgb([10, 240, 10]))
         .save(&path)
@@ -911,7 +915,8 @@ async fn png_thumbnail_cache_preserves_alpha_and_uses_requested_size() {
             short_edge,
             ..request_for(&source)
         };
-        let key = super::source_fingerprint(&request).unwrap().unwrap();
+        let version = super::SourceVersion::read(&source.metadata().unwrap()).unwrap();
+        let key = state.thumbnails.cache_key(&request, version);
         let bytes = state
             .thumbnails
             .get_exact(&state, request.clone())

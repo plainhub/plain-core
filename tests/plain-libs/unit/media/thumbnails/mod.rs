@@ -129,6 +129,21 @@ fn passthrough_small_images() {
 }
 
 #[test]
+fn original_thumbnail_rejects_non_image_headers_without_reading_payloads() {
+    for header in [b"\0\0\0\x18ftypisom".as_slice(), b"ID3", b"II*\0", b"RIFF\0\0\0\0WAVE"] {
+        let mut data = header.to_vec();
+        data.resize(PASSTHROUGH_MAX_BYTES as usize, 0);
+        let mut input = std::io::Cursor::new(data);
+        assert!(
+            read_original_thumbnail(&mut input, PASSTHROUGH_MAX_BYTES, 256, 256, None)
+                .unwrap()
+                .is_none()
+        );
+        assert!(input.position() <= 8192, "read {} bytes", input.position());
+    }
+}
+
+#[test]
 fn original_jpeg_with_late_dimensions_skips_the_scan_when_it_needs_resizing() {
     use std::io::{Cursor, Read, Seek, SeekFrom};
 

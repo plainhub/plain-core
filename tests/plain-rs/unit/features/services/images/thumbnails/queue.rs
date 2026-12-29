@@ -15,6 +15,10 @@ fn job(key: impl Into<String>) -> Job {
         },
         key: key.into(),
         cached: PathBuf::new(),
+        source: super::super::SourceVersion {
+            size: 0,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+        },
     })
 }
 

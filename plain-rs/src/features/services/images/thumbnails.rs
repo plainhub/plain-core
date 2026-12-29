@@ -54,6 +54,8 @@ pub struct Thumbnails {
     hot: plain_libs::media::thumbnails::lru::ThumbLru,
     #[cfg(any(test, feature = "test-seams"))]
     cache_reads: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    cache_keys: std::sync::atomic::AtomicUsize,
     outputs: Mutex<HashMap<String, oneshot::Sender<Vec<u8>>>>,
     #[cfg(any(test, feature = "test-seams"))]
     pub native_decodes: std::sync::atomic::AtomicUsize,
@@ -94,6 +96,8 @@ impl Thumbnails {
             hot: plain_libs::media::thumbnails::lru::ThumbLru::new(128 * 1024 * 1024, 4096),
             #[cfg(any(test, feature = "test-seams"))]
             cache_reads: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            cache_keys: std::sync::atomic::AtomicUsize::new(0),
             outputs: Mutex::new(HashMap::new()),
             #[cfg(any(test, feature = "test-seams"))]
             native_decodes: std::sync::atomic::AtomicUsize::new(0),
@@ -102,42 +106,52 @@ impl Thumbnails {
         }
     }
 }
-async fn fingerprint(request: &Request) -> Result<Option<String>, String> {
-    let request = request.clone();
-    tokio::task::spawn_blocking(move || source_fingerprint(&request))
-        .await
-        .map_err(|error| error.to_string())?
-}
-fn source_fingerprint(request: &Request) -> Result<Option<String>, String> {
-    let metadata = match std::fs::metadata(&request.path) {
-        Ok(v) if v.is_file() => v,
-        Ok(_) => return Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
-    };
-    cache_key(request, &metadata).map(Some)
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SourceVersion {
+    size: u64,
+    modified: std::time::SystemTime,
 }
 
-fn cache_key(request: &Request, metadata: &std::fs::Metadata) -> Result<String, String> {
-    let modified = metadata.modified().map_err(|e| e.to_string())?;
-    let system =
-        crate::features::services::images::thumbnail_decoder::uses_system_thumbnail(request);
-    let input = json!([
-        request.path,
-        metadata.len(),
-        format!("{modified:?}"),
-        request.width,
-        request.height,
-        request.center_crop,
-        if system { &request.file_id } else { "" },
-        if system { &request.file_name } else { "" },
-        request.short_edge,
-    ])
-    .to_string();
-    Ok(plain_libs::utils::hex::bytes_to_hex(&Sha256::digest(
-        input.as_bytes(),
-    )))
+impl SourceVersion {
+    fn read(metadata: &std::fs::Metadata) -> Result<Self, String> {
+        Ok(Self {
+            size: metadata.len(),
+            modified: metadata.modified().map_err(|error| error.to_string())?,
+        })
+    }
+
+    fn matches(self, metadata: std::io::Result<std::fs::Metadata>) -> Result<bool, String> {
+        match metadata {
+            Ok(current) => Ok(current.is_file() && Self::read(&current)? == self),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.to_string()),
+        }
+    }
 }
+
+impl Thumbnails {
+    fn cache_key(&self, request: &Request, source: SourceVersion) -> String {
+        #[cfg(test)]
+        self.cache_keys.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let system =
+            crate::features::services::images::thumbnail_decoder::uses_system_thumbnail(request);
+        let input = json!([
+            request.path,
+            source.size,
+            format!("{:?}", source.modified),
+            request.width,
+            request.height,
+            request.center_crop,
+            if system { &request.file_id } else { "" },
+            if system { &request.file_name } else { "" },
+            request.short_edge,
+        ])
+        .to_string();
+        plain_libs::utils::hex::bytes_to_hex(&Sha256::digest(input.as_bytes()))
+    }
+}
+
 fn validate_output(bytes: &[u8]) -> Result<(), String> {
     if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
         return Err("invalid thumbnail output size".into());
@@ -375,8 +389,9 @@ impl Thumbnails {
             .acquire_owned()
             .await
             .map_err(|error| error.to_string())?;
-        let state_for_io = state.clone();
-        let Some((request, key, cached, bytes)) = tokio::task::spawn_blocking(move || {
+        let thumbnails = state.thumbnails.clone();
+        let cache_dir = state.cache.thumbnails();
+        let Some((job, bytes)) = tokio::task::spawn_blocking(move || {
             let _lookup = lookup;
             let canonical = match std::fs::canonicalize(&request.path) {
                 Ok(path) => path,
@@ -389,8 +404,9 @@ impl Thumbnails {
                 return Err("regular thumbnail source required".into());
             }
             let file = std::fs::File::open(&request.path).map_err(|error| error.to_string())?;
-            let key = cache_key(&request, &metadata)?;
-            let cached = state_for_io.cache.thumbnails().join(format!(
+            let source = SourceVersion::read(&metadata)?;
+            let key = thumbnails.cache_key(&request, source);
+            let cached = cache_dir.join(format!(
                 "{key}.{}",
                 if plain_libs::utils::mime::mime_from_ext(&request.path) == "image/png" {
                     "png"
@@ -398,12 +414,12 @@ impl Thumbnails {
                     "jpg"
                 }
             ));
-            let bytes = state_for_io.thumbnails.cached_bytes(&cached)?;
+            let bytes = thumbnails.cached_bytes(&cached)?;
             #[cfg(feature = "media")]
             let bytes = if bytes.is_none() {
                 plain_libs::media::thumbnails::read_original_thumbnail(
                     &file,
-                    metadata.len(),
+                    source.size,
                     request.width,
                     request.height,
                     request.short_edge,
@@ -414,10 +430,10 @@ impl Thumbnails {
                 bytes
             };
             drop(file);
-            if bytes.is_some() && source_fingerprint(&request)?.as_deref() != Some(&key) {
+            if bytes.is_some() && !source.matches(std::fs::metadata(&request.path))? {
                 return Ok(None);
             }
-            Ok(Some((request, key, cached, bytes)))
+            Ok(Some((Generation { request, key, cached, source }, bytes)))
         })
         .await
         .map_err(|error| error.to_string())??
@@ -427,42 +443,23 @@ impl Thumbnails {
         if bytes.is_some() {
             return Ok(bytes);
         }
-        self.queue
-            .submit(
-                Job::Thumbnail(Generation {
-                    request,
-                    key,
-                    cached,
-                }),
-                access_order,
-            )
-            .await
+        self.queue.submit(Job::Thumbnail(job), access_order).await
     }
 
     async fn generate(state: &CoreRuntime, job: &Generation) -> Result<Option<Bytes>, String> {
-        let Generation {
-            request,
-            key,
-            cached,
-        } = job;
+        let Generation { request, cached, source, .. } = job;
         let cached_for_io = cached.clone();
         let thumbnails = state.thumbnails.clone();
         let bytes = tokio::task::spawn_blocking(move || thumbnails.cached_bytes(&cached_for_io))
             .await
             .map_err(|error| error.to_string())??;
         if let Some(bytes) = bytes {
-            return Ok(
-                if fingerprint(request).await?.as_deref() == Some(key.as_str()) {
-                    Some(bytes)
-                } else {
-                    None
-                },
-            );
+            return Ok(source.matches(tokio::fs::metadata(&request.path).await)?.then_some(bytes));
         }
         let Some(bytes) = decode(state, request).await? else {
             return Ok(None);
         };
-        if fingerprint(request).await?.as_deref() != Some(key.as_str()) {
+        if !source.matches(tokio::fs::metadata(&request.path).await)? {
             return Ok(None);
         }
         let hot_key = cached.clone();
