@@ -152,7 +152,6 @@ pub struct FrameDecoder {
     flt_rows: usize,
     pk_prev: Vec<crate::h264::common::deblock::MbPack>,
     pk_cur: Vec<crate::h264::common::deblock::MbPack>,
-    nnz_dbr: Vec<u8>,
     bak_y: Vec<u8>,
     bak_u: Vec<u8>,
     bak_v: Vec<u8>,
@@ -174,12 +173,10 @@ pub struct FrameDecoder {
     db_ena: bool,
     db_oa: i32,
     db_ob: i32,
-    mb_kind: Vec<u8>,
     weights: Option<WeightTable>,
     row_wait: bool,
     col_ok: bool,
     col_w4: usize,
-    any_t8: bool,
     any_idc2: bool,
     skip_zero_next: usize,
     bzspan: Option<(usize, usize, usize, BzKind)>,
@@ -286,7 +283,6 @@ pub struct GridPool {
     bs_frame: Vec<crate::h264::common::deblock::MbBs>,
     pk_prev: Vec<crate::h264::common::deblock::MbPack>,
     pk_cur: Vec<crate::h264::common::deblock::MbPack>,
-    nnz_dbr: Vec<u8>,
     bak_y: Vec<u8>,
     bak_u: Vec<u8>,
     bak_v: Vec<u8>,
@@ -301,7 +297,6 @@ pub struct GridPool {
     mv1: Vec<(i32, i32)>,
     ref_idx1: Vec<i32>,
     mb_t8x8: Vec<bool>,
-    mb_kind: Vec<u8>,
     bzero: Vec<bool>,
     sc_cat: Vec<u8>,
     sc_cbp: Vec<u8>,
@@ -401,7 +396,6 @@ impl FrameDecoder {
                 v.clear();
                 v
             },
-            nnz_dbr: refill(pool.nnz_dbr, (mb_w * 4) * (mb_h * 4), 0),
             bak_y: refill(pool.bak_y, cw, 0),
             bak_u: refill(pool.bak_u, ccw, 0),
             bak_v: refill(pool.bak_v, ccw, 0),
@@ -423,16 +417,10 @@ impl FrameDecoder {
             db_ena: false,
             db_oa: 0,
             db_ob: 0,
-            mb_kind: refill(
-                pool.mb_kind,
-                mb_w * mb_h,
-                crate::h264::common::deblock::MB_KIND_UNSET,
-            ),
             weights: None,
             row_wait: crate::h264::decoder::row_progress_on(),
             col_ok: false,
             col_w4: 0,
-            any_t8: false,
             any_idc2: false,
             skip_zero_next: usize::MAX,
             bzero: refill(pool.bzero, mb_w * mb_h, false),
@@ -493,7 +481,7 @@ impl FrameDecoder {
         if self.edc_tx.is_some() {
             return;
         }
-        if !rowdb_on() || !self.db_ena || self.flt_rows == 0 {
+        if !self.db_ena || self.flt_rows == 0 {
             return;
         }
         publish_filtered_rows_to_slot(
@@ -742,48 +730,11 @@ impl FrameDecoder {
     }
     fn derive_bs_row(&mut self, r: usize) {
         self.span_flush();
-        use crate::h264::common::deblock::{
-            BlockInfo, MbBs, MbKind, derive_mb_kind, derive_mb_records, pack_mb,
-        };
-        let (mb_w, w4) = (self.mb_w, self.mb_w * 4);
-        if self.any_t8 {
-            for br in r * 4..r * 4 + 4 {
-                let a = br * w4;
-                self.nnz_dbr[a..a + w4].copy_from_slice(&self.nnz_y[a..a + w4]);
-            }
-            let t8_row_pre = &self.mb_t8x8[r * mb_w..][..mb_w];
-            for mb_x in 0..mb_w {
-                if !t8_row_pre[mb_x] {
-                    continue;
-                }
-                let base = r * 4 * w4 + mb_x * 4;
-                let mut src = [[0u8; 4]; 4];
-                for (k, row) in src.iter_mut().enumerate() {
-                    row.copy_from_slice(&self.nnz_y[base + k * w4..][..4]);
-                }
-                let mut out = [[0u8; 4]; 4];
-                for b8 in 0..4usize {
-                    let (cx, cy) = ((b8 % 2) * 2, (b8 / 2) * 2);
-                    let any =
-                        (src[cy][cx] | src[cy][cx + 1] | src[cy + 1][cx] | src[cy + 1][cx + 1]) > 0;
-                    for sy in 0..2 {
-                        for sx in 0..2 {
-                            out[cy + sy][cx + sx] = any as u8;
-                        }
-                    }
-                }
-                for (k, row) in out.iter().enumerate() {
-                    self.nnz_dbr[base + k * w4..][..4].copy_from_slice(row);
-                }
-            }
-        }
+        use crate::h264::common::deblock::{BlockInfo, derive_mb_records, intra_mb_bs, pack_mb};
+        let mb_w = self.mb_w;
         let info = BlockInfo {
             inter: &self.inter_y,
-            nnz: if self.any_t8 {
-                &self.nnz_dbr
-            } else {
-                &self.nnz_y
-            },
+            nnz: &self.nnz_y,
             mv: &self.mv_y,
             ref_id: &self.ref_idx_y,
             mv1: &self.mv1,
@@ -792,65 +743,23 @@ impl FrameDecoder {
             } else {
                 &self.ref_idx1
             },
-            w4,
-            t8x8: &self.mb_t8x8,
-            bs: &[],
+            w4: mb_w * 4,
             poc0: &self.ref_poc0,
             poc1: &self.ref_poc1,
-            kind: &self.mb_kind,
         };
-        let has1 = !info.ref_id1.is_empty();
         core::mem::swap(&mut self.pk_prev, &mut self.pk_cur);
         self.pk_cur.clear();
-        let kl = kind_loads();
         let row0 = r * mb_w;
-        let bs_row = &mut self.bs_frame[row0..][..mb_w];
-        let t8_row = &self.mb_t8x8[row0..][..mb_w];
-        let kind_row: &[u8] = if self.mb_kind.is_empty() {
-            &[]
-        } else {
-            &self.mb_kind[row0..][..mb_w]
-        };
         for mb_x in 0..mb_w {
-            self.pk_cur.push(pack_mb(&info, has1, mb_x, r));
-
-            match kind_row.get(mb_x).copied().and_then(MbKind::from_u8) {
-                Some(MbKind::Intra) => {
-                    bs_row[mb_x] = crate::h264::common::deblock::intra_mb_bs(mb_x, r);
-                }
-                Some(k @ (MbKind::Skip | MbKind::InterUniform)) if kl => {
-                    bs_row[mb_x] = derive_mb_kind(&info, mb_x, r, k);
-                }
-                _ => {
-                    let Some(cur) = self.pk_cur.get(mb_x) else {
-                        continue;
-                    };
-                    let left = if mb_x > 0 {
-                        self.pk_cur.get(mb_x - 1)
-                    } else {
-                        None
-                    };
-                    let top = if r > 0 { self.pk_prev.get(mb_x) } else { None };
-                    let mb_t8 = t8_row[mb_x];
-                    let (mut bv, mut bh) = ([[0i32; 4]; 4], [[0i32; 4]; 4]);
-                    crate::h264::common::deblock::census_note_packed();
-                    let flat = derive_mb_records(cur, left, top, mb_t8, &mut bv, &mut bh);
-
-                    let m = if flat {
-                        debug_assert!(bv[1..] == [[0i32; 4]; 3] && bh[1..] == [[0i32; 4]; 3]);
-                        let mut m = MbBs::default();
-                        m.v[0] = core::array::from_fn(|sg| bv[0][sg] as u8);
-                        m.h[0] = core::array::from_fn(|sg| bh[0][sg] as u8);
-                        m
-                    } else {
-                        MbBs {
-                            v: core::array::from_fn(|e| core::array::from_fn(|sg| bv[e][sg] as u8)),
-                            h: core::array::from_fn(|e| core::array::from_fn(|sg| bh[e][sg] as u8)),
-                        }
-                    };
-                    bs_row[mb_x] = m;
-                }
-            }
+            let addr = row0 + mb_x;
+            let t8 = self.mb_t8x8[addr];
+            let cur = pack_mb(&info, mb_x, r, t8);
+            self.bs_frame[addr] = if cur.inter {
+                derive_mb_records(&cur, self.pk_cur.last(), self.pk_prev.get(mb_x), t8)
+            } else {
+                intra_mb_bs(mb_x, r)
+            };
+            self.pk_cur.push(cur);
         }
         if self.any_idc2 && self.slice_bounds.len() > 1 {
             for mb_x in 0..mb_w {
@@ -874,29 +783,8 @@ impl FrameDecoder {
     }
     #[inline(always)]
     fn row_hook_at(&mut self, addr: usize, mby: usize) {
-        if rowdb_on() {
-            if !rowhook_eager() && mby <= self.bs_rows {
-                return;
-            }
-        }
-        self.row_hook(addr, mby);
-    }
-    fn row_hook(&mut self, addr: usize, mby: usize) {
-        debug_assert_eq!(mby, addr / self.mb_w, "row_hook: mby must be addr's row");
-        let eager = rowhook_eager();
-        if !rowdb_on() {
-            self.edc_flush();
-            let done = mby;
-            if done > self.bs_rows {
-                self.bs_rows = done;
-                self.publish_progress();
-            }
-            return;
-        }
+        debug_assert_eq!(mby, addr / self.mb_w);
         let done = mby;
-        if !eager && done <= self.bs_rows {
-            return;
-        }
         if done <= self.bs_rows {
             return;
         }
@@ -929,7 +817,7 @@ impl FrameDecoder {
             self.bs_rows += 1;
             if self.db_ena {
                 self.save_bak(r);
-                self.filter_row(r);
+                self.filter_rows(r..r + 1);
                 self.flt_rows = r + 1;
             }
             self.publish_progress();
@@ -942,37 +830,19 @@ impl FrameDecoder {
         self.bak_u.copy_from_slice(&self.rec_u[c0..c0 + self.ccw]);
         self.bak_v.copy_from_slice(&self.rec_v[c0..c0 + self.ccw]);
     }
-    fn filter_row(&mut self, r: usize) {
-        let info = crate::h264::common::deblock::BlockInfo {
-            inter: &self.inter_y,
-            nnz: if self.any_t8 {
-                &self.nnz_dbr
-            } else {
-                &self.nnz_y
-            },
-            mv: &self.mv_y,
-            ref_id: &self.ref_idx_y,
-            mv1: &self.mv1,
-            ref_id1: &self.ref_idx1,
-            w4: self.mb_w * 4,
-            t8x8: &self.mb_t8x8,
-            bs: &self.bs_frame,
-            poc0: &[],
-            poc1: &[],
-            kind: &self.mb_kind,
-        };
-        crate::h264::common::deblock::filter_frame_rows_pre(
+    fn filter_rows(&mut self, rows: core::ops::Range<usize>) {
+        crate::h264::common::deblock::filter_frame_rows(
             &mut self.rec_y,
             &mut self.rec_u,
             &mut self.rec_v,
             self.mb_w,
-            self.mb_h,
-            r..r + 1,
+            rows,
             &self.mb_qp,
             self.chroma_qp_offset,
             self.db_oa,
             self.db_ob,
-            &info,
+            &self.bs_frame,
+            &self.mb_t8x8,
         );
     }
     #[inline]
@@ -1185,7 +1055,7 @@ impl FrameDecoder {
         is_p: bool,
         first_mb: usize,
     ) -> Result<usize, MbError> {
-        let eligible = edc_on() && rowdb_on() && !is_i && (is_p || self.is_b);
+        let eligible = edc_on() && !is_i && (is_p || self.is_b);
         let threaded = eligible && edc_spawn_worker(self.mb_w, self.mb_h, self.bits_per_mb, true);
         if !threaded {
             let r = self.decode_slice_cabac_inner(
@@ -1449,9 +1319,6 @@ impl FrameDecoder {
                         }
                         match mbt {
                             0 => {
-                                if let Some(k) = self.mb_kind.get_mut(mby * self.mb_w + mbx) {
-                                    *k = crate::h264::common::deblock::MB_KIND_INTER_UNIFORM;
-                                }
                                 let r0 = refidx!(
                                     0,
                                     &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
@@ -1628,7 +1495,6 @@ impl FrameDecoder {
                         if let Some(p) = self.mb_t8x8.get_mut(addr) {
                             *p = t8;
                         }
-                        self.any_t8 |= t8;
                         if cbp == 0 && nores_on() {
                             last_delta_qp = 0;
                             if let Some(p) = self.mb_qp.get_mut(addr) {
@@ -2326,7 +2192,6 @@ impl FrameDecoder {
                         if let Some(p) = self.mb_t8x8.get_mut(addr) {
                             *p = t8;
                         }
-                        self.any_t8 |= t8;
                         if cbp == 0 && nores_on() {
                             last_delta_qp = 0;
                             if let Some(p) = self.mb_qp.get_mut(addr) {
@@ -2491,9 +2356,6 @@ impl FrameDecoder {
                 }
                 self.edc_intra_sync();
                 self.span_flush();
-                if let Some(p) = self.mb_kind.get_mut(mby * self.mb_w + mbx) {
-                    *p = crate::h264::common::deblock::MB_KIND_INTRA;
-                }
                 if mb_type == 25 {
                     let pcm = cab.pcm_start_byte();
                     let end = pcm + 384;
@@ -2723,7 +2585,6 @@ impl FrameDecoder {
                 if let Some(p) = self.mb_t8x8.get_mut(addr) {
                     *p = t8;
                 }
-                self.any_t8 |= t8;
                 let top_ok = mby > 0
                     && self.nbr_in_slice(mbx, mby - 1)
                     && self.intra_nbr_ok(mbx * 4, mby * 4 - 1);
@@ -3398,7 +3259,7 @@ impl FrameDecoder {
         first_mb: usize,
     ) -> Result<usize, MbError> {
         self.span_flush();
-        let eligible = edc_on() && rowdb_on() && (is_p || self.is_b);
+        let eligible = edc_on() && (is_p || self.is_b);
         let threaded = eligible && edc_spawn_worker(self.mb_w, self.mb_h, self.bits_per_mb, false);
         if !threaded {
             return self.decode_slice_cavlc_inner(r, is_p, first_mb);
@@ -3579,9 +3440,6 @@ impl FrameDecoder {
         mb_y: usize,
         mb_type: u32,
     ) -> Result<(), MbError> {
-        if let Some(p) = self.mb_kind.get_mut(mb_y * self.mb_w + mb_x) {
-            *p = crate::h264::common::deblock::MB_KIND_INTRA;
-        }
         if mb_type == 0 {
             if self.transform_8x8_mode && r.read_bit()? {
                 self.decode_i8x8(r, mb_x, mb_y)?;
@@ -3614,11 +3472,6 @@ impl FrameDecoder {
     ) -> Result<(), MbError> {
         if self.refs.is_empty() {
             return Err(MbError::Unsupported("inter without reference"));
-        }
-        if mode == 0 {
-            if let Some(k) = self.mb_kind.get_mut(mb_y * self.mb_w + mb_x) {
-                *k = crate::h264::common::deblock::MB_KIND_INTER_UNIFORM;
-            }
         }
         let w4 = self.mb_w * 4;
         let (ch, cch) = (self.mb_h * 16, self.mb_h * 8);
@@ -3745,7 +3598,6 @@ impl FrameDecoder {
             if let Some(f) = self.mb_t8x8.get_mut(mb_y * self.mb_w + mb_x) {
                 *f = true;
             }
-            self.any_t8 = true;
         }
         if cbp != 0 {
             self.step_qp(r.read_se()?)?;
@@ -5201,8 +5053,6 @@ impl FrameDecoder {
             self.coded_y[a..a + len].fill(true);
             self.modes_y[a..a + len].fill(2);
         }
-        self.mb_kind[row * self.mb_w + x0..row * self.mb_w + x0 + n]
-            .fill(crate::h264::common::deblock::MB_KIND_SKIP);
         if recon {
             self.recon_p_skip_band(x0, row, n);
         }
@@ -6366,9 +6216,6 @@ impl FrameDecoder {
                 return Ok(());
             }
         } else {
-            if let Some(p) = self.mb_kind.get_mut(mb_y * self.mb_w + mb_x) {
-                *p = crate::h264::common::deblock::MB_KIND_SKIP;
-            }
             self.set_mb_mv(mb_x, mb_y, mv, true, 0);
             let w4 = self.mb_w * 4;
             for dy in 0..4 {
@@ -6952,7 +6799,6 @@ impl FrameDecoder {
         if let Some(p) = self.mb_t8x8.get_mut(mb_y * self.mb_w + mb_x) {
             *p = true;
         }
-        self.any_t8 = true;
         let mut modes8 = [2u8; 4];
         for (b8, mode) in modes8.iter_mut().enumerate() {
             let (b8x, b8y) = (b8 % 2, b8 / 2);
@@ -7205,101 +7051,14 @@ impl FrameDecoder {
         );
         Ok(())
     }
-    pub fn deblock(&mut self, offset_a: i32, offset_b: i32) {
+    pub fn deblock(&mut self) {
         self.span_flush();
         self.edc_flush();
-        if rowdb_on() {
-            while self.bs_rows < self.mb_h {
-                let r = self.bs_rows;
-                self.derive_bs_row(r);
-                self.bs_rows += 1;
-            }
+        while self.bs_rows < self.mb_h {
+            self.derive_bs_row(self.bs_rows);
+            self.bs_rows += 1;
         }
-        let rowdb = rowdb_on();
-        let nnz_db_storage;
-        let nnz_db: &[u8] = if rowdb {
-            &[]
-        } else if self.mb_t8x8.iter().any(|&t| t) {
-            let mut n = self.nnz_y.clone();
-            let w4 = self.mb_w * 4;
-            for mb_y in 0..self.mb_h {
-                for mb_x in 0..self.mb_w {
-                    if !self
-                        .mb_t8x8
-                        .get(mb_y * self.mb_w + mb_x)
-                        .copied()
-                        .unwrap_or(false)
-                    {
-                        continue;
-                    }
-                    for b8 in 0..4 {
-                        let (bx, by) = (mb_x * 4 + (b8 % 2) * 2, mb_y * 4 + (b8 / 2) * 2);
-                        let any = (0..2).any(|sy| {
-                            self.nnz_y[(by + sy) * w4 + bx..][..2]
-                                .iter()
-                                .any(|&v| v > 0)
-                        });
-                        for sy in 0..2 {
-                            n[(by + sy) * w4 + bx..][..2].fill(u8::from(any));
-                        }
-                    }
-                }
-            }
-            nnz_db_storage = n;
-            &nnz_db_storage
-        } else {
-            &self.nnz_y
-        };
-        let mut info = crate::h264::common::deblock::BlockInfo {
-            inter: if rowdb { &[] } else { &self.inter_y },
-            nnz: nnz_db,
-            mv: if rowdb { &[] } else { &self.mv_y },
-            ref_id: if rowdb { &[] } else { &self.ref_idx_y },
-            mv1: if rowdb { &[] } else { &self.mv1 },
-            ref_id1: if rowdb || self.ref_poc1.is_empty() {
-                &[]
-            } else {
-                &self.ref_idx1
-            },
-            w4: self.mb_w * 4,
-            t8x8: &self.mb_t8x8,
-            bs: &[],
-            poc0: if rowdb { &[] } else { &self.ref_poc0 },
-            poc1: if rowdb { &[] } else { &self.ref_poc1 },
-            kind: &self.mb_kind,
-        };
-        let bs_store;
-        if rowdb {
-            bs_store = core::mem::take(&mut self.bs_frame);
-            info.bs = &bs_store;
-        } else if bs_pre_on() {
-            let mut buf = Vec::new();
-            crate::h264::common::deblock::precompute_bs_frame(
-                &info, self.mb_w, self.mb_h, &mut buf,
-            );
-            bs_store = buf;
-            info.bs = &bs_store;
-        } else {
-            bs_store = Vec::new();
-        }
-        let first_row = if rowdb { self.flt_rows } else { 0 };
-        crate::h264::common::deblock::filter_frame_rows_pre(
-            &mut self.rec_y,
-            &mut self.rec_u,
-            &mut self.rec_v,
-            self.mb_w,
-            self.mb_h,
-            first_row..self.mb_h,
-            &self.mb_qp,
-            self.chroma_qp_offset,
-            offset_a,
-            offset_b,
-            &info,
-        );
-        drop(info);
-        if rowdb {
-            self.bs_frame = bs_store;
-        }
+        self.filter_rows(self.flt_rows..self.mb_h);
     }
     pub fn into_frame_recycle(mut self, crop_r: usize, crop_b: usize) -> (YuvFrame, GridPool) {
         let [c0, c1] = core::mem::take(&mut self.nnz_c);
@@ -7311,7 +7070,6 @@ impl FrameDecoder {
             bs_frame: core::mem::take(&mut self.bs_frame),
             pk_prev: core::mem::take(&mut self.pk_prev),
             pk_cur: core::mem::take(&mut self.pk_cur),
-            nnz_dbr: core::mem::take(&mut self.nnz_dbr),
             bak_y: core::mem::take(&mut self.bak_y),
             bak_u: core::mem::take(&mut self.bak_u),
             bak_v: core::mem::take(&mut self.bak_v),
@@ -7326,7 +7084,6 @@ impl FrameDecoder {
             mv1: core::mem::take(&mut self.mv1),
             ref_idx1: core::mem::take(&mut self.ref_idx1),
             mb_t8x8: core::mem::take(&mut self.mb_t8x8),
-            mb_kind: core::mem::take(&mut self.mb_kind),
             bzero: core::mem::take(&mut self.bzero),
             sc_cat: core::mem::take(&mut self.sc_cat),
             sc_cbp: core::mem::take(&mut self.sc_cbp),
@@ -8322,32 +8079,18 @@ impl PixelCtx {
         }
     }
     fn filter_row(&mut self, r: usize) {
-        let info = crate::h264::common::deblock::BlockInfo {
-            inter: &[],
-            nnz: &[],
-            mv: &[],
-            ref_id: &[],
-            mv1: &[],
-            ref_id1: &[],
-            w4: self.mb_w * 4,
-            t8x8: &self.t8_grid,
-            bs: &self.bs_store,
-            poc0: &[],
-            poc1: &[],
-            kind: &[],
-        };
-        crate::h264::common::deblock::filter_frame_rows_pre(
+        crate::h264::common::deblock::filter_frame_rows(
             &mut self.rec_y,
             &mut self.rec_u,
             &mut self.rec_v,
             self.mb_w,
-            self.mb_h,
             r..r + 1,
             &self.qp_grid,
             self.chroma_qp_offset,
             self.db_oa,
             self.db_ob,
-            &info,
+            &self.bs_store,
+            &self.t8_grid,
         );
     }
     fn save_bak(&mut self, r: usize) {
@@ -9263,26 +9006,6 @@ fn edc_spawn_worker(mb_w: usize, mb_h: usize, bits_per_mb: f64, cabac: bool) -> 
             return false;
         }
         edc_mt().unwrap_or_else(|| edc_dispatch(mb_w, mb_h, bits_per_mb, cabac))
-    }
-}
-fn bs_pre_on() -> bool {
-    {
-        return true;
-    }
-}
-fn kind_loads() -> bool {
-    {
-        return false;
-    }
-}
-fn rowdb_on() -> bool {
-    {
-        return true;
-    }
-}
-fn rowhook_eager() -> bool {
-    {
-        return false;
     }
 }
 #[inline]

@@ -296,6 +296,21 @@ fn render_frame(
     let top = (source_h - crop_h) / 2;
     let mut rows = Rows::<3>::new(crop_w, crop_h, target_w, target_h);
     match frame {
+        DecodedFrame::Avc(frame) if rows.remaining() > 1 => {
+            let mut y = top;
+            while y < top + crop_h {
+                let pair = y % 2 == 0 && rows.remaining() >= 2;
+                let count = if pair { 2 } else { 1 };
+                rows.accumulate(count, |sums, add| {
+                    if pair {
+                        avc_row::<32, true, _>(frame, y as usize, left as usize, sums, add);
+                    } else {
+                        avc_row::<32, false, _>(frame, y as usize, left as usize, sums, add);
+                    }
+                });
+                y += count;
+            }
+        }
         DecodedFrame::Avc(frame) => {
             let mut rgb = vec![0; crop_w as usize * 3];
             for y in top..top + crop_h {
@@ -333,9 +348,21 @@ fn compute_video_timepoint(duration_secs: u32) -> f64 {
 }
 
 pub(crate) fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8]) {
+    avc_row::<16, false, _>(frame, y, left, rgb, false);
+}
+
+fn avc_row<const BLOCK: usize, const PAIR: bool, T: Copy + From<u8> + std::ops::AddAssign>(
+    frame: &YuvFrame,
+    y: usize,
+    left: usize,
+    rgb: &mut [T],
+    add: bool,
+) {
     let (pixels, _) = rgb.as_chunks_mut::<3>();
     let start = y * frame.width + left;
     let luma = &frame.y[start..start + pixels.len()];
+    let next = if PAIR { start + frame.width } else { start };
+    let second = &frame.y[next..next + pixels.len()];
     let chroma = (y / 2) * frame.chroma_width() + left / 2;
     let u = &frame.u[chroma..];
     let v = &frame.v[chroma..];
@@ -345,42 +372,71 @@ pub(crate) fn avc_rgb_row(frame: &YuvFrame, y: usize, left: usize, rgb: &mut [u8
         [16, 298, 409, 100, 208, 516]
     }
     .map(Wrapping);
-    let pixel = |y: u8, u: u8, v: u8| {
-        let c = scale * (Wrapping(i32::from(y)) - offset) + Wrapping(128);
+    let pixel = |a: u8, b: u8, u: u8, v: u8| {
         let d = Wrapping(i32::from(u) - 128);
         let e = Wrapping(i32::from(v) - 128);
-        [c + rv * e, c - gu * d - gv * e, c + bu * d].map(|v| (v.0 >> 8).clamp(0, 255) as u8)
+        let delta = [rv * e, -gu * d - gv * e, bu * d];
+        let convert = |y: u8| {
+            let c = scale * (Wrapping(i32::from(y)) - offset) + Wrapping(128);
+            delta.map(|x| T::from(((c + x).0.clamp(0, i32::from(u16::MAX)) >> 8) as u8))
+        };
+        let mut color = convert(a);
+        if PAIR {
+            let other = convert(b);
+            for i in 0..3 {
+                color[i] += other[i];
+            }
+        }
+        color
+    };
+    let store = |dst: &mut [T; 3], color: [T; 3]| {
+        if add {
+            for i in 0..3 {
+                dst[i] += color[i];
+            }
+        } else {
+            *dst = color;
+        }
     };
 
     let odd = left % 2;
     if odd != 0 {
-        pixels[0] = pixel(luma[0], u[0], v[0]);
+        store(&mut pixels[0], pixel(luma[0], second[0], u[0], v[0]));
     }
 
     // Expand chroma before the matrix so each lane reads one sample from each plane.
-    const BLOCK: usize = 16;
+    let (other, end) = second[odd..].as_chunks::<BLOCK>();
     let (blocks, tail) = luma[odd..].as_chunks::<BLOCK>();
     let (out, last) = pixels[odd..].as_chunks_mut::<BLOCK>();
     #[cfg(test)]
-    tests::AVC_BLOCKS.set(blocks.len());
+    {
+        tests::AVC_BLOCKS.set(blocks.len());
+        if PAIR {
+            tests::AVC_PAIRS.set(tests::AVC_PAIRS.get() + 1);
+        }
+    }
     let mut pos = odd;
-    for (dst, ys) in out.iter_mut().zip(blocks) {
+    for ((dst, ys), zs) in out.iter_mut().zip(blocks).zip(other) {
         let expand = |plane: &[u8]| -> [u8; BLOCK] {
             let samples = &plane[pos..pos + BLOCK / 2];
             std::array::from_fn(|i| samples[i / 2])
         };
         let (us, vs) = (expand(u), expand(v));
-        let (mut r, mut g, mut b) = ([0; BLOCK], [0; BLOCK], [0; BLOCK]);
+        let (mut r, mut g, mut b) = (
+            [T::from(0); BLOCK],
+            [T::from(0); BLOCK],
+            [T::from(0); BLOCK],
+        );
         for i in 0..BLOCK {
-            [r[i], g[i], b[i]] = pixel(ys[i], us[i], vs[i]);
+            [r[i], g[i], b[i]] = pixel(ys[i], zs[i], us[i], vs[i]);
         }
         for i in 0..BLOCK {
-            dst[i] = [r[i], g[i], b[i]];
+            store(&mut dst[i], [r[i], g[i], b[i]]);
         }
         pos += BLOCK / 2;
     }
     for (i, dst) in last.iter_mut().enumerate() {
-        *dst = pixel(tail[i], u[pos + i / 2], v[pos + i / 2]);
+        store(dst, pixel(tail[i], end[i], u[pos + i / 2], v[pos + i / 2]));
     }
 }
 

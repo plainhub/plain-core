@@ -85,7 +85,28 @@ fn patterned_avc(width: usize, height: usize) -> YuvFrame {
 }
 
 thread_local! {
+    pub(super) static AVC_PAIRS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static AVC_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn avc_row_pairs_preserve_clipping_and_box_rounding_at_crop_boundaries() {
+    for full in [false, true] {
+        let mut frame = patterned_avc(256, 144);
+        frame.full_range = full;
+        let frame = DecodedFrame::Avc(frame);
+        for (w, h) in [(64, 36), (85, 48), (51, 23), (31, 39), (173, 97)] {
+            let expected = scale::resize_to_fill(full_rgb(&frame), w, h);
+            AVC_PAIRS.set(0);
+            let actual = render_frame(&frame, (w, h), true, None).unwrap();
+            assert_eq!(actual.raw(), expected.raw(), "full={full}, {w}x{h}");
+            match (w, h) {
+                (64, 36) => assert_eq!(AVC_PAIRS.get(), 72),
+                (173, 97) => assert_eq!(AVC_PAIRS.get(), 0),
+                _ => assert!(AVC_PAIRS.get() > 0),
+            }
+        }
+    }
 }
 
 #[test]

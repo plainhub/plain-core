@@ -357,9 +357,6 @@ struct PendingPic {
     poc: i32,
     next_mb: usize,
     total_mb: usize,
-    deblock: bool,
-    filter_offset_a: i32,
-    filter_offset_b: i32,
     crop_r: usize,
     crop_b: usize,
     max_refs: usize,
@@ -728,9 +725,6 @@ impl Decoder {
                 poc: pic_poc,
                 next_mb: 0,
                 total_mb: sps.pic_width_in_mbs * sps.pic_height_in_mbs,
-                deblock,
-                filter_offset_a,
-                filter_offset_b,
                 crop_r: sps.frame_crop_right as usize,
                 crop_b: sps.frame_crop_bottom as usize,
                 max_refs: sps.max_num_ref_frames.max(1) as usize,
@@ -764,9 +758,6 @@ impl Decoder {
             if let Some(w) = weights {
                 pic.fd.set_weights(w);
             }
-            pic.deblock = deblock;
-            pic.filter_offset_a = filter_offset_a;
-            pic.filter_offset_b = filter_offset_b;
             pic.idr_long_term |= idr_long_term;
             pic.mmco_ops.extend(mmco_ops);
         }
@@ -794,9 +785,6 @@ impl Decoder {
             mut fd,
             frame_num,
             poc,
-            deblock,
-            filter_offset_a,
-            filter_offset_b,
             crop_r,
             crop_b,
             max_refs,
@@ -807,7 +795,7 @@ impl Decoder {
             ..
         } = pic;
         if deblock {
-            fd.deblock(filter_offset_a, filter_offset_b);
+            fd.deblock();
         }
         if is_reference && retain_reference {
             let mut reference = fd.as_reference_pooled(&mut self.plane_pool);

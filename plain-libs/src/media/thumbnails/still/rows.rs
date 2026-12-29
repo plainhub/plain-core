@@ -76,17 +76,31 @@ where
             self.output.extend_from_slice(row);
             return;
         }
-        if self.buffered == 0 {
-            for (sum, value) in self.vertical.iter_mut().zip(row) {
-                *sum = T::from(*value);
+        self.accumulate(1, |vertical, add| {
+            if add {
+                for (sum, value) in vertical.iter_mut().zip(row) {
+                    *sum += T::from(*value);
+                }
+            } else {
+                for (sum, value) in vertical.iter_mut().zip(row) {
+                    *sum = T::from(*value);
+                }
             }
-        } else {
-            for (sum, value) in self.vertical.iter_mut().zip(row) {
-                *sum += T::from(*value);
-            }
-        }
-        self.seen += 1;
-        self.buffered += 1;
+        });
+    }
+
+    pub(in crate::media::thumbnails) fn remaining(&self) -> u32 {
+        (self.factor - self.buffered).min(self.height - self.seen)
+    }
+
+    pub(in crate::media::thumbnails) fn accumulate(
+        &mut self,
+        count: u32,
+        write: impl FnOnce(&mut [T], bool),
+    ) {
+        write(&mut self.vertical, self.buffered != 0);
+        self.seen += count;
+        self.buffered += count;
         if self.buffered == self.factor || self.seen == self.height {
             self.filter
                 .append::<CHANNELS>(&mut self.vertical, self.buffered, &mut self.output);
