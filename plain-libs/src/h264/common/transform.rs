@@ -1,5 +1,3 @@
-use std::vec;
-use std::vec::Vec;
 const NORM_ADJUST: [[i32; 3]; 6] = [
     [10, 16, 13],
     [11, 18, 14],
@@ -53,8 +51,6 @@ fn inv_1d(d0: i32, d1: i32, d2: i32, d3: i32) -> (i32, i32, i32, i32) {
     let e3 = d1 + (d3 >> 1);
     (e0 + e3, e1 + e2, e1 - e2, e0 - e3)
 }
-
-pub const ZIG4: [usize; 16] = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15];
 
 #[inline]
 pub fn dequantize_dc4(level: i32, qp: u8, weight0: Option<i32>) -> i32 {

@@ -3,7 +3,6 @@ pub use crate::ryu::d2s_full_table::{DOUBLE_POW5_INV_SPLIT, DOUBLE_POW5_SPLIT};
 use crate::ryu::d2s_intrinsics::{
     div5, div10, div100, mul_shift_all_64, multiple_of_power_of_2, multiple_of_power_of_5,
 };
-use core::mem::MaybeUninit;
 pub const DOUBLE_MANTISSA_BITS: u32 = 52;
 pub const DOUBLE_EXPONENT_BITS: u32 = 11;
 pub const DOUBLE_BIAS: i32 = 1023;
@@ -70,8 +69,6 @@ pub fn d2d(ieee_mantissa: u64, ieee_exponent: u32) -> FloatingDecimal64 {
     let mut vr: u64;
     let mut vp: u64;
     let mut vm: u64;
-    let mut vp_uninit: MaybeUninit<u64> = MaybeUninit::uninit();
-    let mut vm_uninit: MaybeUninit<u64> = MaybeUninit::uninit();
     let e10: i32;
     let mut vm_is_trailing_zeros = false;
     let mut vr_is_trailing_zeros = false;
@@ -80,24 +77,9 @@ pub fn d2d(ieee_mantissa: u64, ieee_exponent: u32) -> FloatingDecimal64 {
         e10 = q as i32;
         let k = DOUBLE_POW5_INV_BITCOUNT + pow5bits(q as i32) - 1;
         let i = -e2 + q as i32 + k;
-        vr = unsafe {
-            mul_shift_all_64(
-                m2,
-                #[cfg(any())]
-                &compute_inv_pow5(q),
-                #[cfg(not(any()))]
-                {
-                    debug_assert!(q < DOUBLE_POW5_INV_SPLIT.len() as u32);
-                    DOUBLE_POW5_INV_SPLIT.get_unchecked(q as usize)
-                },
-                i as u32,
-                vp_uninit.as_mut_ptr(),
-                vm_uninit.as_mut_ptr(),
-                mm_shift,
-            )
-        };
-        vp = unsafe { vp_uninit.assume_init() };
-        vm = unsafe { vm_uninit.assume_init() };
+        debug_assert!(q < DOUBLE_POW5_INV_SPLIT.len() as u32);
+        let mul = unsafe { DOUBLE_POW5_INV_SPLIT.get_unchecked(q as usize) };
+        (vp, vm, vr) = mul_shift_all_64(m2, mul, i as u32, mm_shift);
         if q <= 21 {
             let mv_mod5 = (mv as u32).wrapping_sub(5u32.wrapping_mul(div5(mv) as u32));
             if mv_mod5 == 0 {
@@ -114,24 +96,9 @@ pub fn d2d(ieee_mantissa: u64, ieee_exponent: u32) -> FloatingDecimal64 {
         let i = -e2 - q as i32;
         let k = pow5bits(i) - DOUBLE_POW5_BITCOUNT;
         let j = q as i32 - k;
-        vr = unsafe {
-            mul_shift_all_64(
-                m2,
-                #[cfg(any())]
-                &compute_pow5(i as u32),
-                #[cfg(not(any()))]
-                {
-                    debug_assert!(i < DOUBLE_POW5_SPLIT.len() as i32);
-                    DOUBLE_POW5_SPLIT.get_unchecked(i as usize)
-                },
-                j as u32,
-                vp_uninit.as_mut_ptr(),
-                vm_uninit.as_mut_ptr(),
-                mm_shift,
-            )
-        };
-        vp = unsafe { vp_uninit.assume_init() };
-        vm = unsafe { vm_uninit.assume_init() };
+        debug_assert!(i < DOUBLE_POW5_SPLIT.len() as i32);
+        let mul = unsafe { DOUBLE_POW5_SPLIT.get_unchecked(i as usize) };
+        (vp, vm, vr) = mul_shift_all_64(m2, mul, j as u32, mm_shift);
         if q <= 1 {
             vr_is_trailing_zeros = true;
             if accept_bounds {

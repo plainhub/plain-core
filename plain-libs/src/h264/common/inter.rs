@@ -80,7 +80,6 @@ fn clip_u8(v: i32) -> i32 {
 }
 const LUMA_TILE: usize = 21;
 pub struct McScratch {
-    tile: [u8; LUMA_TILE * LUMA_TILE],
     a: [u8; 256],
     b: [u8; 256],
 }
@@ -88,7 +87,11 @@ pub struct McScratch {
 pub fn with_mc_scratch<R>(f: impl FnOnce(&mut McScratch) -> R) -> R {
     MC_SCRATCH.with(|s| f(&mut s.borrow_mut()))
 }
-thread_local! { static MC_SCRATCH : core :: cell :: RefCell < McScratch > = const { core :: cell :: RefCell :: new (McScratch { tile : [0 ; LUMA_TILE * LUMA_TILE] , a : [0 ; 256] , b : [0 ; 256] , }) } ; }
+thread_local! {
+    static MC_SCRATCH: core::cell::RefCell<McScratch> = const {
+        core::cell::RefCell::new(McScratch { a: [0; 256], b: [0; 256] })
+    };
+}
 fn luma_h(t: &[u8], ts: usize, bw: usize, bh: usize, dr: usize, dc: usize, dst: &mut [u8]) {
     for r in 0..bh {
         let base = (2 + r + dr) * ts + 2 + dc;
@@ -250,15 +253,6 @@ fn mc_luma_subpel(
         _ => unreachable!("(0,0) is the full-pel path"),
     }
 }
-pub const HPEL_PAD_DEFAULT: usize = 32;
-pub fn hpel_pad() -> usize {
-    crate::h264::common::cached_knob!(usize, HPEL_PAD_DEFAULT, {
-        crate::h264::common::knob("RFF_HPEL_PAD")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(HPEL_PAD_DEFAULT)
-            .clamp(0, 128)
-    })
-}
 pub fn pad_plane_into(mut f: Vec<u8>, src: &[u8], w: usize, h: usize, pad: usize) -> Vec<u8> {
     let (pw, ph) = (w + 2 * pad, h + 2 * pad);
     if f.len() != pw * ph {
@@ -278,9 +272,6 @@ pub fn pad_plane_into(mut f: Vec<u8>, src: &[u8], w: usize, h: usize, pad: usize
     }
     f
 }
-
-pub const PAD_L: usize = 32;
-pub const PAD_C: usize = 16;
 
 pub fn mc_luma_padded(
     padded: &[u8],

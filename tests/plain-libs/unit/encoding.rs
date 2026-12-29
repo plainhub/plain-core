@@ -191,3 +191,19 @@ fn encoding_throughput() {
         println!("{name} validate {}", start.elapsed().as_nanos());
     }
 }
+
+#[test]
+fn short_utf8_prefix_lengths_match_for_all_multibyte_leads_and_second_bytes() {
+    for lead in 0xc0..=0xff {
+        for second in 0..=0xff {
+            let bytes = [lead, second, 0x80, 0x80];
+            for len in [3, 4] {
+                let input = &bytes[..len];
+                let expected = std::str::from_utf8(input)
+                    .err()
+                    .map_or(len, |e| e.valid_up_to());
+                assert_eq!(utf8_valid_up_to(input), expected, "{input:x?}");
+            }
+        }
+    }
+}

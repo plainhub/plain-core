@@ -14,36 +14,9 @@ use crate::h264::common::transform::{
     inverse_quant_chroma_dc_weighted, inverse_quant_luma_dc_scan,
 };
 use crate::h264::common::{BitReader, YuvFrame};
-use std::borrow::ToOwned;
 use std::boxed::Box;
-use std::format;
-use std::string::{String, ToString};
 use std::vec;
 use std::vec::Vec;
-pub struct MvField {
-    pub mb_w: usize,
-    pub mb_h: usize,
-    pub mv: Vec<(i32, i32)>,
-    pub ref_idx: Vec<i32>,
-    pub inter: Vec<bool>,
-}
-pub static MV_DUMP: crate::h264::decoder::sync::Mutex<Vec<MvField>> =
-    crate::h264::decoder::sync::Mutex::new(Vec::new());
-pub(crate) fn route_dump_on() -> bool {
-    {
-        return false;
-    }
-}
-pub(crate) fn dump_mb_on() -> bool {
-    {
-        return false;
-    }
-}
-pub fn mv_dump_on() -> bool {
-    {
-        return false;
-    }
-}
 fn publish_filtered_rows_to_slot(
     slot: &crate::h264::decoder::RefFrame,
     rec_y: &[u8],
@@ -840,7 +813,6 @@ impl FrameDecoder {
         core::mem::swap(&mut self.pk_prev, &mut self.pk_cur);
         self.pk_cur.clear();
         let kl = kind_loads();
-        let stats = false;
         let row0 = r * mb_w;
         let bs_row = &mut self.bs_frame[row0..][..mb_w];
         let t8_row = &self.mb_t8x8[row0..][..mb_w];
@@ -874,12 +846,6 @@ impl FrameDecoder {
                     crate::h264::common::deblock::census_note_packed();
                     let flat = derive_mb_records(cur, left, top, mb_t8, &mut bv, &mut bh);
 
-                    if stats
-                        && matches!(
-                            kind_row.get(mb_x).copied().and_then(MbKind::from_u8),
-                            Some(MbKind::Skip | MbKind::InterUniform)
-                        )
-                    {}
                     let m = if flat {
                         debug_assert!(bv[1..] == [[0i32; 4]; 3] && bh[1..] == [[0i32; 4]; 3]);
                         let mut m = MbBs::default();
@@ -892,7 +858,6 @@ impl FrameDecoder {
                             h: core::array::from_fn(|e| core::array::from_fn(|sg| bh[e][sg] as u8)),
                         }
                     };
-                    if stats && m.v == [[0u8; 4]; 4] && m.h == [[0u8; 4]; 4] {}
                     bs_row[mb_x] = m;
                 }
             }
@@ -1063,15 +1028,6 @@ impl FrameDecoder {
         }
     }
     pub fn as_reference_pooled(&self, pool: &mut Vec<Vec<u8>>) -> crate::h264::decoder::RefFrame {
-        if mv_dump_on() {
-            MV_DUMP.lock().unwrap().push(MvField {
-                mb_w: self.mb_w,
-                mb_h: self.mb_h,
-                mv: self.mv_y.clone(),
-                ref_idx: self.ref_idx_y.clone(),
-                inter: self.inter_y.clone(),
-            });
-        }
         let (mv, ref_idx, mv1, ref_idx1, ref_poc, w4) = if self.b_possible {
             (
                 self.mv_y.clone(),
@@ -1326,7 +1282,6 @@ impl FrameDecoder {
             is_i,
         );
         let (range, _offset) = cab.dbg_state();
-        let trace = false;
         debug_assert_eq!(range, 510, "CABAC init range must be 510");
         let mbw = self.mb_w;
         let total = self.mb_w * self.mb_h;
@@ -1910,9 +1865,7 @@ impl FrameDecoder {
                                 .get(addr.wrapping_sub(mbw))
                                 .copied()
                                 .unwrap_or(true)) as usize;
-                    let bmt = {
-                        mb_type_b_eng(&mut e, data, ctx, 27, bci)
-                    };
+                    let bmt = mb_type_b_eng(&mut e, data, ctx, 27, bci);
                     cab.commit(e);
                     if bmt < 23 {
                         let mut mvdc0 = [[0i16; 2]; 30];
@@ -2993,9 +2946,6 @@ impl FrameDecoder {
                 }
             }
         }
-        if trace {
-            eprintln!("# CABAC decoded {} MBs (of {total})", addr - first_mb);
-        }
         self.edc_flush();
         self.sc_cat = cat;
         self.sc_cbp = mb_cbp;
@@ -3518,9 +3468,7 @@ impl FrameDecoder {
             }
             self.row_hook_at(addr, mby);
             if is_p || self.is_b {
-                let skip_run = {
-                    r.read_ue()?
-                } as usize;
+                let skip_run = r.read_ue()? as usize;
                 if skip_run > total - addr {
                     return Err(MbError::Truncated);
                 }
@@ -3620,9 +3568,7 @@ impl FrameDecoder {
         is_p: bool,
     ) -> Result<(), MbError> {
         self.wait_refs_for_mb(mb_y);
-        let mut mb_type = {
-            r.read_ue()?
-        };
+        let mut mb_type = r.read_ue()?;
         if is_p {
             if mb_type <= 2 {
                 return self.decode_inter(r, mb_x, mb_y, mb_type as u8);
@@ -3800,9 +3746,7 @@ impl FrameDecoder {
         defer: bool,
     ) -> Result<(), MbError> {
         let w4 = self.mb_w * 4;
-        let cbp = {
-            read_cbp_inter(r)?
-        };
+        let cbp = read_cbp_inter(r)?;
         let cbp_luma = cbp & 15;
         let cbp_chroma = cbp >> 4;
         let t8x8 = cbp_luma > 0 && self.transform_8x8_mode && allow_8x8 && r.read_bit()?;
@@ -4225,9 +4169,7 @@ impl FrameDecoder {
             return;
         }
         let (ch, cch) = (self.mb_h * 16, self.mb_h * 8);
-        let weights = {
-            self.implicit_weights(refi0, refi1)
-        };
+        let weights = self.implicit_weights(refi0, refi1);
         let full = px == 0 && rw == 16;
         if refi0 >= 0
             && refi1 >= 0
@@ -6098,7 +6040,6 @@ impl FrameDecoder {
     fn edc_flush_slow(&mut self) {
         let mut jobs = core::mem::take(&mut self.edc_jobs);
         let band_ok = self.weights.is_none() || self.weights_id0;
-        let mut counted_until = 0usize;
         let mut i = 0usize;
         while i < jobs.len() {
             let j = &jobs[i];
@@ -6125,26 +6066,6 @@ impl FrameDecoder {
                         }
                         i += n;
                         continue;
-                    }
-                    if *mv != (0, 0) && i >= counted_until && false {
-                        let (x0, y0) = (*mbx, *mby);
-                        let mut n2 = 1usize;
-                        while let Some(EdcJob::Skip {
-                            mbx: nx,
-                            mby: ny,
-                            mv: nmv,
-                        }) = jobs.get(i + n2)
-                        {
-                            if *ny == y0 && *nx == x0 + n2 && nmv == mv {
-                                n2 += 1;
-                            } else {
-                                break;
-                            }
-                        }
-                        if n2 >= 2 {
-                            let fp = mv.0 % 4 == 0 && mv.1 % 4 == 0;
-                        }
-                        counted_until = i + n2;
                     }
                     self.recon_p_skip(*mbx, *mby, *mv);
                     if double_recon() {
@@ -7296,52 +7217,9 @@ impl FrameDecoder {
         );
         Ok(())
     }
-    fn dump_mb_map(&self) {
-        if !dump_mb_on() {
-            return;
-        }
-        let w4 = self.mb_w * 4;
-        let mut hist = [0usize; 4];
-        eprintln!("--- frame poc {} ---", self.cur_poc);
-        for mb_y in 0..self.mb_h {
-            let mut row = String::new();
-            for mb_x in 0..self.mb_w {
-                let b = (mb_y * 4) * w4 + mb_x * 4;
-                let Some(&r) = self.ref_idx_y.get(b) else {
-                    continue;
-                };
-                if r < 0 {
-                    row.push('i');
-                } else {
-                    if (r as usize) < 4 {
-                        hist[r as usize] += 1;
-                    }
-                    row.push((b'0' + (r as u8).min(9)) as char);
-                }
-            }
-            eprintln!("{row}");
-        }
-        eprintln!(
-            "ref histogram: {hist:?}   num_ref_active={} refs.len()={}   OUT-OF-RANGE={}",
-            self.num_ref_active,
-            self.refs.len(),
-            hist.iter().skip(self.refs.len()).sum::<usize>()
-        );
-        let list: Vec<String> = self
-            .refs
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let synth = if f.w4 == 0 { " SYNTH-GREY" } else { "" };
-                format!("[{i}] poc={} fn={}{synth}", f.poc, f.frame_num)
-            })
-            .collect();
-        eprintln!("  RefPicList0: {}", list.join("  "));
-    }
     pub fn deblock(&mut self, offset_a: i32, offset_b: i32) {
         self.span_flush();
         self.edc_flush();
-        self.dump_mb_map();
         if rowdb_on() {
             while self.bs_rows < self.mb_h {
                 let r = self.bs_rows;

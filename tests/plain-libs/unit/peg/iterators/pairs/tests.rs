@@ -7,54 +7,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 #[test]
-#[cfg(feature = "pretty-print")]
-fn test_pretty_print() {
-    let pairs = AbcParser::parse(Rule::a, "abcde").unwrap();
-
-    let expected = r#"{
-  "pos": [
-    0,
-    5
-  ],
-  "pairs": [
-    {
-      "pos": [
-        0,
-        3
-      ],
-      "rule": "a",
-      "inner": {
-        "pos": [
-          1,
-          2
-        ],
-        "pairs": [
-          {
-            "pos": [
-              1,
-              2
-            ],
-            "rule": "b",
-            "inner": "b"
-          }
-        ]
-      }
-    },
-    {
-      "pos": [
-        4,
-        5
-      ],
-      "rule": "c",
-      "inner": "e"
-    }
-  ]
-}"#;
-
-    assert_eq!(expected, pairs.to_json());
-}
-
-#[test]
 fn as_str() {
     let pairs = AbcParser::parse(Rule::a, "abcde").unwrap();
 

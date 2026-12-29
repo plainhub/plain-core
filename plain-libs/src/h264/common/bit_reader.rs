@@ -1,4 +1,3 @@
-use std::vec::Vec;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutOfData;
 impl core::fmt::Display for OutOfData {

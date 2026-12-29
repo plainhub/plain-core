@@ -1,4 +1,3 @@
-use std::vec;
 use std::vec::Vec;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NalUnitType {

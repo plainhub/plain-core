@@ -1,4 +1,3 @@
-use std::vec;
 use std::vec::Vec;
 # [rustfmt :: skip] const ALPHA : [i32 ; 52] = [0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 4 , 4 , 5 , 6 , 7 , 8 , 9 , 10 , 12 , 13 , 15 , 17 , 20 , 22 , 25 , 28 , 32 , 36 , 40 , 45 , 50 , 56 , 63 , 71 , 80 , 90 , 101 , 113 , 127 , 144 , 162 , 182 , 203 , 226 , 255 , 255 ,] ;
 # [rustfmt :: skip] const BETA : [i32 ; 52] = [0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 2 , 2 , 2 , 3 , 3 , 3 , 3 , 4 , 4 , 4 , 6 , 6 , 7 , 7 , 8 , 8 , 9 , 9 , 10 , 10 , 11 , 11 , 12 , 12 , 13 , 13 , 14 , 14 , 15 , 15 , 16 , 16 , 17 , 17 , 18 , 18 ,] ;
@@ -192,12 +191,6 @@ impl MbKind {
 pub struct MbBs {
     pub v: [[u8; 4]; 4],
     pub h: [[u8; 4]; 4],
-}
-impl MbBs {
-    pub const UNSET: MbBs = MbBs {
-        v: [[0xFF; 4]; 4],
-        h: [[0xFF; 4]; 4],
-    };
 }
 const NO_REF: i32 = i32::MIN;
 #[derive(Clone, Copy, Default)]
@@ -1047,7 +1040,6 @@ fn gather_tile(info: &BlockInfo, mb_x: usize, mb_y: usize) -> Tile {
     );
     t
 }
-static BS_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 fn branchless_bs() -> bool {
     {
         return true;
@@ -1056,7 +1048,6 @@ fn branchless_bs() -> bool {
 fn deblock_tile() -> bool {
     branchless_bs()
 }
-static BS_PRECOMP: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
 impl BlockInfo<'_> {
     #[inline]
@@ -1315,7 +1306,6 @@ fn filter_frame_rows_impl<const PRE: bool>(
         crate::h264::common::predict::chroma_qp((qpy_val + chroma_qp_offset).clamp(0, 51) as u8)
             as i32
     };
-    let fs = false;
     let two_pass = bs_twopass();
     let kind_off = kind_gate_off();
     let verify_kinds = verify_kind();

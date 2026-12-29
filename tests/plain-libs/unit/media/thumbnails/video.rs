@@ -189,6 +189,35 @@ fn error_paths_do_not_panic() {
 }
 
 #[test]
+fn h264_baseline_and_high_preserve_all_decoded_planes() {
+    for (name, expected) in [
+        ("video-h264-baseline.mp4", 0xa66c_8b19),
+        ("video-h264-high.mp4", 0x7051_2b0b),
+    ] {
+        let mut file = std::fs::File::open(testdata(name)).unwrap();
+        let track = VideoTrack::read_avc(&mut file).unwrap();
+        let mut decoder = Decoder::new();
+        decoder
+            .decode_nals(track.parameter_sets.iter().map(Vec::as_slice))
+            .unwrap();
+        let mut checksum = crate::checksum::Adler32::new();
+        assert_eq!(track.sample_count, 72);
+        for id in 1..=track.sample_count {
+            let bytes = track
+                .read_sample(&mut file, id, MAX_SAMPLE_BYTES as usize)
+                .unwrap()
+                .unwrap();
+            let sample = Sample::new(bytes, track.nal_length_size).unwrap();
+            let frame = decoder.decode_nals(sample.nals()).unwrap().unwrap();
+            for plane in [&frame.y, &frame.u, &frame.v] {
+                checksum.write(plane);
+            }
+        }
+        assert_eq!(checksum.finish(), expected, "{name}");
+    }
+}
+
+#[test]
 fn end_to_end_h264_mp4_frame() {
     for name in ["video-h264-baseline.mp4", "video-h264-high.mp4"] {
         let path = testdata(name);

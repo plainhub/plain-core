@@ -3,38 +3,6 @@ use crate::peg::macros::tests::*;
 use crate::peg::parser::Parser;
 
 #[test]
-#[cfg(feature = "pretty-print")]
-fn test_pretty_print() {
-    let pair = AbcParser::parse(Rule::a, "abcde").unwrap().next().unwrap();
-
-    let expected = r#"{
-  "pos": [
-    0,
-    3
-  ],
-  "rule": "a",
-  "inner": {
-    "pos": [
-      1,
-      2
-    ],
-    "pairs": [
-      {
-        "pos": [
-          1,
-          2
-        ],
-        "rule": "b",
-        "inner": "b"
-      }
-    ]
-  }
-}"#;
-
-    assert_eq!(expected, pair.to_json());
-}
-
-#[test]
 fn pair_into_inner() {
     let pair = AbcParser::parse(Rule::a, "abcde").unwrap().next().unwrap(); // the tokens a(b())
 

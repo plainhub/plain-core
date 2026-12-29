@@ -9,8 +9,6 @@ mod cabac;
 mod frame_mt;
 mod mb16;
 mod params;
-pub use mb16::MV_DUMP;
-pub use mb16::MvField;
 pub use params::{Pps, Sps};
 pub(crate) fn frame_threads() -> usize {
     frame_mt::frame_threads()
@@ -30,10 +28,7 @@ use crate::h264::common::bit_reader::OutOfData;
 use crate::h264::common::nal::emulation_unprevent;
 use crate::h264::common::{BitReader, NalUnitType, YuvFrame};
 use mb16::{FrameDecoder, GridPool, WeightTable};
-use std::borrow::ToOwned;
 use std::boxed::Box;
-use std::format;
-use std::string::{String, ToString};
 use std::vec;
 use std::vec::Vec;
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -528,9 +523,7 @@ impl Decoder {
                 continue;
             }
             let nal_type = NalUnitType::from_id(nal[0]);
-            let rbsp = {
-                emulation_unprevent(&nal[1..])
-            };
+            let rbsp = emulation_unprevent(&nal[1..]);
             match nal_type {
                 NalUnitType::Sps => {
                     let s = Sps::parse(&rbsp)?;
@@ -622,11 +615,6 @@ impl Decoder {
             if redundant_pic_cnt != 0 {
                 return Ok(None);
             }
-        }
-        if crate::h264::decoder::mb16::dump_mb_on() {
-            eprintln!(
-                "SLICE fn={frame_num} poc={pic_poc} nal_ref_idc={nal_ref_idc} is_p={is_p} is_b={is_b} first_mb={first_mb_in_slice}"
-            );
         }
         let direct_spatial = if is_b { r.read_bit()? } else { true };
         let mut num_ref_idx_l0 = pps.num_ref_idx_l0_default as usize;
@@ -860,18 +848,6 @@ impl Decoder {
         })?;
         pic.next_mb = next;
         pic.slice_count += 1;
-        if crate::h264::decoder::mb16::dump_mb_on() {
-            eprintln!(
-                "  slice decoded {}/{} MBs{}",
-                next,
-                pic.total_mb,
-                if next < pic.total_mb {
-                    "   <-- INCOMPLETE"
-                } else {
-                    ""
-                }
-            );
-        }
         if pic.next_mb < pic.total_mb {
             return Ok(None);
         }
@@ -892,12 +868,6 @@ impl Decoder {
             self.route_ema = Some((eb, es, ec));
             let route = route_for(pic.route_cabac, pic.route_t8x8, eb, es, ec);
             self.last_route = Some(route);
-            if crate::h264::decoder::mb16::route_dump_on() {
-                eprintln!(
-                    "ROUTE cabac={} t8x8={} bits_per_mb={bits_per_mb:.2} skip_frac={skip_frac:.4} coded_frac={coded_frac:.4} ema=({eb:.2},{es:.4},{ec:.4}) -> {route:?}",
-                    pic.route_cabac, pic.route_t8x8
-                );
-            }
         }
         let PendingPic {
             mut fd,
@@ -927,9 +897,6 @@ impl Decoder {
         if let Some(mut reference) = reference {
             reference.frame_num = frame_num;
             reference.poc = poc;
-            if crate::h264::decoder::mb16::dump_mb_on() {
-                eprintln!("DPB-ADD fn={frame_num} poc={poc}");
-            }
             if idr_long_term {
                 reference.long_term = true;
                 reference.long_term_idx = 0;
@@ -1401,26 +1368,6 @@ fn apply_list_modification(
         };
         let found = init.iter().find(|r| matches(r)).cloned();
         let Some(found) = found else {
-            if crate::h264::decoder::mb16::dump_mb_on() {
-                let cand: Vec<String> = init
-                    .iter()
-                    .map(|r| {
-                        let f = r.fn_num() as i64;
-                        let pn = if f > curr { f - max } else { f };
-                        format!(
-                            "(fn={} poc={} lt={} picnum={})",
-                            r.fn_num(),
-                            r.pic_poc(),
-                            r.is_long_term(),
-                            pn
-                        )
-                    })
-                    .collect();
-                eprintln!(
-                    "MODFAIL idc={idc} val={val}  curr_frame_num={curr} max={max}  init={}",
-                    cand.join(" ")
-                );
-            }
             return Err(DecodeError::Truncated);
         };
         if refidx > list.len() {

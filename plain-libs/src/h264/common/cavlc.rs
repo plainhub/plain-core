@@ -1,7 +1,5 @@
 use crate::h264::common::BitReader;
 use crate::h264::common::bit_reader::{Cursor, OutOfData};
-use std::vec;
-use std::vec::Vec;
 
 #[inline]
 pub fn un_scan_4x4_dcac(s: &[i32; 16]) -> [i32; 16] {
@@ -44,17 +42,6 @@ pub fn un_scan_4x4_ac_into(s: &[i32], d: &mut [i32; 16]) {
 }
 # [rustfmt :: skip] const CBP_INTRA : [u8 ; 48] = [47 , 31 , 15 , 0 , 23 , 27 , 29 , 30 , 7 , 11 , 13 , 14 , 39 , 43 , 45 , 46 , 16 , 3 , 5 , 10 , 12 , 19 , 21 , 26 , 28 , 35 , 37 , 42 , 44 , 1 , 2 , 4 , 8 , 17 , 18 , 20 , 24 , 6 , 9 , 22 , 25 , 32 , 33 , 34 , 36 , 40 , 38 , 41 ,] ;
 # [rustfmt :: skip] const CBP_INTER : [u8 ; 48] = [0 , 16 , 1 , 2 , 4 , 8 , 32 , 3 , 5 , 10 , 12 , 15 , 47 , 7 , 11 , 13 , 14 , 6 , 9 , 31 , 35 , 37 , 42 , 44 , 33 , 34 , 36 , 40 , 39 , 43 , 45 , 46 , 17 , 18 , 20 , 24 , 19 , 21 , 26 , 28 , 23 , 27 , 29 , 30 , 22 , 25 , 38 , 41 ,] ;
-const fn invert_cbp(table: &[u8; 48]) -> [u8; 48] {
-    let mut inv = [0u8; 48];
-    let mut i = 0;
-    while i < 48 {
-        inv[table[i] as usize] = i as u8;
-        i += 1;
-    }
-    inv
-}
-const INV_CBP_INTRA: [u8; 48] = invert_cbp(&CBP_INTRA);
-const INV_CBP_INTER: [u8; 48] = invert_cbp(&CBP_INTER);
 pub fn read_cbp_intra(r: &mut BitReader) -> Result<u32, OutOfData> {
     let code_num = r.read_ue()? as usize;
     CBP_INTRA.get(code_num).map(|&v| v as u32).ok_or(OutOfData)

@@ -17,9 +17,6 @@ use core::iter::Filter;
 use core::ptr;
 use core::str;
 
-#[cfg(any())]
-use serde::ser::SerializeStruct;
-
 use super::flat_pairs::{self, FlatPairs};
 use super::line_index::LineIndex;
 use super::pair::{self, Pair};
@@ -152,11 +149,6 @@ impl<'i, R: RuleType> Pairs<'i, R> {
         self.pairs_count == 0
     }
 
-    #[cfg(any())]
-    pub fn to_json(&self) -> String {
-        ::serde_json::to_string_pretty(self).expect("Failed to pretty-print Pairs to json.")
-    }
-
     fn pair(&self) -> usize {
         match self.queue[self.start] {
             QueueableToken::Start {
@@ -268,23 +260,6 @@ impl<'i, R: Hash> Hash for Pairs<'i, R> {
         (self.input as *const str).hash(state);
         self.start.hash(state);
         self.end.hash(state);
-    }
-}
-
-#[cfg(any())]
-impl<R: RuleType> ::serde::Serialize for Pairs<'_, R> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: ::serde::Serializer,
-    {
-        let start = self.pos(self.start);
-        let end = self.pos(self.end - 1);
-        let pairs = self.clone().collect::<Vec<_>>();
-
-        let mut ser = serializer.serialize_struct("Pairs", 2)?;
-        ser.serialize_field("pos", &(start, end))?;
-        ser.serialize_field("pairs", &pairs)?;
-        ser.end()
     }
 }
 

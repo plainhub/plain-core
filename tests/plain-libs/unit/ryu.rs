@@ -29,3 +29,19 @@ fn decimal_pairs_keep_positive_exponents_unsigned() {
         assert_eq!(buffer.format(value), text);
     }
 }
+
+#[test]
+fn shortest_decimals_at_binary_rounding_boundaries() {
+    let mut buffer = Buffer::new();
+    for (value, expected) in [
+        (f64::from_bits(1), "5e-324"),
+        (f64::MIN_POSITIVE.next_down(), "2.225073858507201e-308"),
+        (f64::MIN_POSITIVE, "2.2250738585072014e-308"),
+        (1.0_f64.next_down(), "0.9999999999999999"),
+        (1.0_f64.next_up(), "1.0000000000000002"),
+        (1e23, "1e23"),
+        (f64::MAX, "1.7976931348623157e308"),
+    ] {
+        assert_eq!(buffer.format(value), expected);
+    }
+}

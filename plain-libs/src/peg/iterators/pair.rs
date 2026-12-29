@@ -9,17 +9,12 @@
 
 use alloc::format;
 use alloc::rc::Rc;
-#[cfg(any())]
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::ptr;
 use core::str;
-
-#[cfg(any())]
-use serde::ser::SerializeStruct;
 
 use super::line_index::LineIndex;
 use super::pairs::{self, Pairs};
@@ -113,11 +108,6 @@ impl<'i, R: RuleType> Pair<'i, R> {
         let end = self.pair();
 
         tokens::new(self.queue, self.input, self.start, end + 1)
-    }
-
-    #[cfg(any())]
-    pub fn to_json(&self) -> String {
-        ::serde_json::to_string_pretty(self).expect("Failed to pretty-print Pair to json.")
     }
 
     pub fn line_col(&self) -> (usize, usize) {
@@ -214,31 +204,6 @@ impl<'i, R: Hash> Hash for Pair<'i, R> {
         (&*self.queue as *const Vec<QueueableToken<'i, R>>).hash(state);
         (self.input as *const str).hash(state);
         self.start.hash(state);
-    }
-}
-
-#[cfg(any())]
-impl<R: RuleType> ::serde::Serialize for Pair<'_, R> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: ::serde::Serializer,
-    {
-        let start = self.pos(self.start);
-        let end = self.pos(self.pair());
-        let rule = format!("{:?}", self.as_rule());
-        let inner = self.clone().into_inner();
-
-        let mut ser = serializer.serialize_struct("Pairs", 3)?;
-        ser.serialize_field("pos", &(start, end))?;
-        ser.serialize_field("rule", &rule)?;
-
-        if inner.peek().is_none() {
-            ser.serialize_field("inner", &self.as_str())?;
-        } else {
-            ser.serialize_field("inner", &inner)?;
-        }
-
-        ser.end()
     }
 }
 

@@ -1,4 +1,3 @@
-use core::ptr;
 pub fn div5(x: u64) -> u64 {
     x / 5
 }
@@ -35,17 +34,10 @@ pub fn mul_shift_64(m: u64, mul: &(u64, u64), j: u32) -> u64 {
     let b2 = m as u128 * mul.1 as u128;
     (((b0 >> 64) + b2) >> (j - 64)) as u64
 }
-pub unsafe fn mul_shift_all_64(
-    m: u64,
-    mul: &(u64, u64),
-    j: u32,
-    vp: *mut u64,
-    vm: *mut u64,
-    mm_shift: u32,
-) -> u64 {
-    unsafe {
-        ptr::write(vp, mul_shift_64(4 * m + 2, mul, j));
-        ptr::write(vm, mul_shift_64(4 * m - 1 - mm_shift as u64, mul, j));
-        mul_shift_64(4 * m, mul, j)
-    }
+pub fn mul_shift_all_64(m: u64, mul: &(u64, u64), j: u32, mm_shift: u32) -> (u64, u64, u64) {
+    (
+        mul_shift_64(4 * m + 2, mul, j),
+        mul_shift_64(4 * m - 1 - mm_shift as u64, mul, j),
+        mul_shift_64(4 * m, mul, j),
+    )
 }
