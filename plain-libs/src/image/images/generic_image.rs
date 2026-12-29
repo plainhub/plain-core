@@ -19,9 +19,6 @@ pub trait GenericImageView {
         x < width && y < height
     }
     fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel;
-    unsafe fn unsafe_get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
-        self.get_pixel(x, y)
-    }
     fn pixels(&self) -> Pixels<'_, Self>
     where
         Self: Sized,
@@ -110,9 +107,6 @@ impl<I: ?Sized> Clone for Pixels<'_, I> {
 pub trait GenericImage: GenericImageView {
     fn get_pixel_mut(&mut self, x: u32, y: u32) -> &mut Self::Pixel;
     fn put_pixel(&mut self, x: u32, y: u32, pixel: Self::Pixel);
-    unsafe fn unsafe_put_pixel(&mut self, x: u32, y: u32, pixel: Self::Pixel) {
-        self.put_pixel(x, y, pixel);
-    }
     fn blend_pixel(&mut self, x: u32, y: u32, pixel: Self::Pixel);
     fn copy_from<O>(&mut self, other: &O, x: u32, y: u32) -> ImageResult<()>
     where

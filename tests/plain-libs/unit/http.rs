@@ -19,3 +19,27 @@ fn bytes_headers_and_uri_parts_keep_shared_storage_and_validation() {
     let request = Request::from_parts(parts, body);
     assert_eq!(request.body().as_ptr(), bytes.as_ptr());
 }
+
+#[test]
+fn integer_formats_and_status_code_bounds() {
+    let mut buf = crate::itoa::Buffer::new();
+    for i in i16::MIN..=i16::MAX {
+        assert_eq!(buf.format(i), i.to_string());
+        let code = crate::http::StatusCode::from_u16(i as u16);
+        if (100..=999).contains(&i) {
+            let code = code.unwrap();
+            assert_eq!(code.as_str(), i.to_string());
+            assert_eq!(code.as_bytes_with_space(), format!("{i} ").as_bytes());
+            assert_eq!(
+                crate::http::StatusCode::from_bytes(code.as_bytes()).unwrap(),
+                code
+            );
+        } else {
+            assert!(code.is_err());
+        }
+    }
+    for i in [i128::MIN, i128::MAX, -1, 0, 1] {
+        assert_eq!(buf.format(i), i.to_string());
+        assert_eq!(buf.format(i as u128), (i as u128).to_string());
+    }
+}

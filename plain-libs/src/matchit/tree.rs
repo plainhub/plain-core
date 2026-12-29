@@ -1,5 +1,4 @@
 use crate::matchit::{InsertError, MatchError, Params};
-use std::cell::UnsafeCell;
 use std::cmp::min;
 use std::mem;
 #[derive(PartialEq, Eq, PartialOrd, Ord, Debug, Clone)]
@@ -9,18 +8,17 @@ pub(crate) enum NodeType {
     CatchAll,
     Static,
 }
+#[derive(Clone)]
 pub struct Node<T> {
     priority: u32,
     wild_child: bool,
     indices: Vec<u8>,
-    value: Option<UnsafeCell<T>>,
+    value: Option<T>,
     pub(crate) param_remapping: ParamRemapping,
     pub(crate) node_type: NodeType,
     pub(crate) prefix: Vec<u8>,
     pub(crate) children: Vec<Self>,
 }
-unsafe impl<T: Send> Send for Node<T> {}
-unsafe impl<T: Sync> Sync for Node<T> {}
 impl<T> Node<T> {
     pub fn insert(&mut self, route: impl Into<String>, val: T) -> Result<(), InsertError> {
         let route = route.into().into_bytes();
@@ -101,7 +99,7 @@ impl<T> Node<T> {
             if current.value.is_some() {
                 return Err(InsertError::conflict(&route, prefix, current));
             }
-            current.value = Some(UnsafeCell::new(val));
+            current.value = Some(val);
             current.param_remapping = param_remapping;
             return Ok(());
         }
@@ -146,7 +144,7 @@ impl<T> Node<T> {
             let (wildcard, wildcard_index) = match find_wildcard(prefix)? {
                 Some((w, i)) => (w, i),
                 None => {
-                    current.value = Some(UnsafeCell::new(val));
+                    current.value = Some(val);
                     current.prefix = prefix.to_owned();
                     return Ok(current);
                 }
@@ -175,7 +173,7 @@ impl<T> Node<T> {
                     current = &mut current.children[child];
                     continue;
                 }
-                current.value = Some(UnsafeCell::new(val));
+                current.value = Some(val);
                 return Ok(current);
             } else if wildcard[0] == b'*' {
                 if wildcard_index + wildcard.len() != prefix.len() {
@@ -196,7 +194,7 @@ impl<T> Node<T> {
                 let child = Self {
                     prefix: prefix.to_owned(),
                     node_type: NodeType::CatchAll,
-                    value: Some(UnsafeCell::new(val)),
+                    value: Some(val),
                     priority: 1,
                     ..Self::default()
                 };
@@ -217,7 +215,7 @@ impl<T> Node<T> {
     pub fn at<'n, 'p>(
         &'n self,
         full_path: &'p [u8],
-    ) -> Result<(&'n UnsafeCell<T>, Params<'n, 'p>), MatchError> {
+    ) -> Result<(&'n T, Params<'n, 'p>), MatchError> {
         let mut current = self;
         let mut path = full_path;
         let mut backtracking = false;
@@ -420,27 +418,6 @@ fn find_wildcard(path: &[u8]) -> Result<Option<(&[u8], usize)>, InsertError> {
         return Ok(Some((&path[start..], start)));
     }
     Ok(None)
-}
-impl<T> Clone for Node<T>
-where
-    T: Clone,
-{
-    fn clone(&self) -> Self {
-        let value = self.value.as_ref().map(|value| {
-            let value = unsafe { &*value.get() };
-            UnsafeCell::new(value.clone())
-        });
-        Self {
-            value,
-            prefix: self.prefix.clone(),
-            wild_child: self.wild_child,
-            node_type: self.node_type.clone(),
-            indices: self.indices.clone(),
-            children: self.children.clone(),
-            param_remapping: self.param_remapping.clone(),
-            priority: self.priority,
-        }
-    }
 }
 impl<T> Default for Node<T> {
     fn default() -> Self {

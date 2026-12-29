@@ -1,4 +1,4 @@
-use super::*;
+use super::hash_table::HashTable;
 #[test]
 fn collision_growth_lookup_and_removal_preserve_every_entry() {
     let mut table = HashTable::new();

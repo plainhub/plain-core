@@ -231,7 +231,7 @@ impl InnerConnection {
 }
 #[inline]
 pub(crate) unsafe fn get_autocommit(ptr: *mut ffi::sqlite3) -> bool {
-    unsafe { unsafe { ffi::sqlite3_get_autocommit(ptr) != 0 } }
+    unsafe { ffi::sqlite3_get_autocommit(ptr) != 0 }
 }
 #[inline]
 pub(crate) unsafe fn db_filename<N: Name>(
@@ -239,15 +239,13 @@ pub(crate) unsafe fn db_filename<N: Name>(
     ptr: *mut ffi::sqlite3,
     db_name: N,
 ) -> Option<&str> {
+    let db_name = db_name.as_cstr().unwrap();
     unsafe {
-        let db_name = db_name.as_cstr().unwrap();
-        unsafe {
-            let db_filename = ffi::sqlite3_db_filename(ptr, db_name.as_ptr());
-            if db_filename.is_null() {
-                None
-            } else {
-                CStr::from_ptr(db_filename).to_str().ok()
-            }
+        let db_filename = ffi::sqlite3_db_filename(ptr, db_name.as_ptr());
+        if db_filename.is_null() {
+            None
+        } else {
+            CStr::from_ptr(db_filename).to_str().ok()
         }
     }
 }

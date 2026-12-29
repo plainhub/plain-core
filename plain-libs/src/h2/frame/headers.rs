@@ -595,28 +595,25 @@ impl HeaderBlock {
                 }
             }};
         }
-        macro_rules! set_pseudo {
-            ($field : ident , $val : expr) => {{
-                if reg {
-                    malformed = true;
-                } else if self.pseudo.$field.is_some() {
-                    malformed = true;
-                } else {
-                    let __val = $val;
-                    headers_size +=
-                        decoded_header_size(stringify!($field).len() + 1, __val.as_str().len());
-                    if check_size!().is_break() {
-                        return ControlFlow::Break(());
-                    }
-                    if !self.is_over_size {
-                        self.pseudo.$field = Some(__val);
-                    }
-                }
-            }};
-        }
         let mut cursor = Cursor::new(src);
         let res = decoder.decode(&mut cursor, |header| {
             use crate::h2::hpack::Header::*;
+            let header_size = header.len();
+            macro_rules! set_pseudo {
+                ($field : ident , $val : expr) => {{
+                    if reg || self.pseudo.$field.is_some() {
+                        malformed = true;
+                    } else {
+                        headers_size += header_size;
+                        if check_size!().is_break() {
+                            return ControlFlow::Break(());
+                        }
+                        if !self.is_over_size {
+                            self.pseudo.$field = Some($val);
+                        }
+                    }
+                }};
+            }
             match header {
                 Field { name, value } => {
                     if name == header::CONNECTION
@@ -630,7 +627,6 @@ impl HeaderBlock {
                         malformed = true;
                     } else {
                         reg = true;
-                        let header_size = decoded_header_size(name.as_str().len(), value.len());
                         headers_size += header_size;
                         if check_size!().is_break() {
                             return ControlFlow::Break(());
@@ -688,7 +684,10 @@ impl HeaderBlock {
         }
         pseudo_size!(method)
             + pseudo_size!(scheme)
-            + pseudo_size!(status)
+            + self
+                .pseudo
+                .status
+                .map_or(0, |s| hpack::Header::Status(s).len())
             + pseudo_size!(authority)
             + pseudo_size!(path)
             + self.field_size

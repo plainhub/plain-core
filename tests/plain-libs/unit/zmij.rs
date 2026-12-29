@@ -19,3 +19,15 @@ fn float_bits_round_trip_including_subnormal_and_signed_zero() {
         );
     }
 }
+
+#[test]
+fn decimal_pairs_preserve_exponent_signs_and_leading_zeros() {
+    let mut buffer = Buffer::new();
+    for exponent in 100..200 {
+        for e in [exponent, -exponent] {
+            let text = format!("1e{e:+}");
+            let value = text.parse::<f64>().unwrap();
+            assert_eq!(buffer.format(value), text);
+        }
+    }
+}

@@ -17,6 +17,7 @@ async fn http1_client_server_keep_body_bytes_headers_and_path() {
                     );
                     Ok::<_, std::convert::Infallible>(
                         Response::builder()
+                            .status(299)
                             .header("x-answer", "yes")
                             .body(Full::new(Bytes::from_static(b"response")))
                             .unwrap(),
@@ -36,6 +37,7 @@ async fn http1_client_server_keep_body_bytes_headers_and_path() {
         .body(Full::new(Bytes::from_static(b"request")))
         .unwrap();
     let response = sender.send_request(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 299);
     assert_eq!(response.headers()["x-answer"], "yes");
     assert_eq!(
         response.into_body().collect().await.unwrap().to_bytes(),

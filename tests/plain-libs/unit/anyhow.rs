@@ -60,3 +60,23 @@ fn successful_ensure_does_not_evaluate_its_error_argument() {
     result.unwrap();
     assert_eq!(errors, 0);
 }
+
+#[test]
+fn failed_downcast_and_boxing_retain_context_and_release_the_cause_once() {
+    use std::sync::Arc;
+    let cause = Arc::new(String::from("detail"));
+    let error = Error::msg(cause.clone())
+        .context("reading")
+        .context("loading");
+    let error = error.downcast::<Root>().unwrap_err();
+    assert_eq!(Arc::strong_count(&cause), 2);
+    assert!(Arc::ptr_eq(
+        error.downcast_ref::<Arc<String>>().unwrap(),
+        &cause
+    ));
+    let boxed = error.into_boxed_dyn_error();
+    assert_eq!(boxed.to_string(), "loading");
+    assert_eq!(boxed.source().unwrap().to_string(), "reading");
+    drop(boxed);
+    assert_eq!(Arc::strong_count(&cause), 1);
+}

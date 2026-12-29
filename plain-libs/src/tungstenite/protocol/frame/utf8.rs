@@ -12,9 +12,6 @@ impl Utf8Bytes {
     pub fn as_str(&self) -> &str {
         unsafe { str::from_utf8_unchecked(&self.0) }
     }
-    pub unsafe fn from_bytes_unchecked(bytes: Bytes) -> Self {
-        Self(bytes)
-    }
 }
 impl std::ops::Deref for Utf8Bytes {
     type Target = str;

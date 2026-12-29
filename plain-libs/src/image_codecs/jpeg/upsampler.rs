@@ -61,3 +61,7 @@ pub fn upsample_no_op(
 pub fn generic_sampler() -> UpSampler {
     scalar::upsample_generic
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/image_codecs/jpeg/upsampler.rs"]
+mod tests;

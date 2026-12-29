@@ -124,7 +124,7 @@ impl RawStatement {
 }
 #[inline]
 pub(crate) unsafe fn expanded_sql(ptr: *mut ffi::sqlite3_stmt) -> Option<SqliteMallocString> {
-    unsafe { unsafe { SqliteMallocString::from_raw(ffi::sqlite3_expanded_sql(ptr)) } }
+    unsafe { SqliteMallocString::from_raw(ffi::sqlite3_expanded_sql(ptr)) }
 }
 #[inline]
 pub(crate) unsafe fn stmt_status(
@@ -132,10 +132,8 @@ pub(crate) unsafe fn stmt_status(
     status: StatementStatus,
     reset: bool,
 ) -> i32 {
-    unsafe {
-        assert!(!ptr.is_null());
-        unsafe { ffi::sqlite3_stmt_status(ptr, status as c_int, c_int::from(reset)) }
-    }
+    assert!(!ptr.is_null());
+    unsafe { ffi::sqlite3_stmt_status(ptr, status as c_int, c_int::from(reset)) }
 }
 impl Drop for RawStatement {
     fn drop(&mut self) {

@@ -66,3 +66,37 @@ fn errors_preserve_status_text_from_conversions_and_exact_source_chains() {
     let error = error::CapacityError::MessageTooLong { size: 42, max_size: 7 };
     assert_eq!(error.to_string(), "Message too long: 42 > 7");
 }
+
+#[test]
+fn ws_utf8_boundaries() {
+    use crate::tungstenite::Utf8Bytes;
+    for src in ["", "A", "中🦀"] {
+        let raw = bytes::Bytes::copy_from_slice(src.as_bytes());
+        let s = Utf8Bytes::try_from(raw.clone()).unwrap();
+        assert_eq!(s.as_str(), src);
+        if !src.is_empty() {
+            assert_eq!(s.as_str().as_ptr(), raw.as_ptr());
+        }
+    }
+    for invalid in [&[0x80][..], &[0xe4, 0xb8], &[0xed, 0xa0, 0x80]] {
+        assert!(Utf8Bytes::try_from(bytes::Bytes::copy_from_slice(invalid)).is_err());
+    }
+}
+
+#[test]
+fn socket_split_multibyte_character_across_frames() {
+    use crate::tungstenite::{Message, WebSocket, protocol::Role};
+    let text = "x🦀中".as_bytes();
+    for n in 1..text.len() {
+        let mut data = vec![1, n as u8];
+        data.extend_from_slice(&text[..n]);
+        data.extend_from_slice(&[128, (text.len() - n) as u8]);
+        data.extend_from_slice(&text[n..]);
+        let mut socket =
+            WebSocket::from_raw_socket(std::io::Cursor::new(data.clone()), Role::Client, None);
+        assert!(matches!(socket.read(), Ok(Message::Text(s)) if s.as_str() == "x🦀中"));
+        *data.last_mut().unwrap() = 0xff;
+        let mut socket = WebSocket::from_raw_socket(std::io::Cursor::new(data), Role::Client, None);
+        assert!(socket.read().is_err());
+    }
+}

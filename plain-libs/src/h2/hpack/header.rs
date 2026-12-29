@@ -120,7 +120,7 @@ impl Header {
             Header::Scheme(ref v) => v.as_ref(),
             Header::Path(ref v) => v.as_ref(),
             Header::Protocol(ref v) => v.as_ref(),
-            Header::Status(ref v) => v.as_str().as_ref(),
+            Header::Status(ref v) => v.as_bytes(),
         }
     }
     pub fn value_eq(&self, other: &Header) -> bool {

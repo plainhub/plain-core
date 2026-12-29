@@ -19,3 +19,13 @@ fn float_bits_round_trip_including_subnormal_and_signed_zero() {
         );
     }
 }
+
+#[test]
+fn decimal_pairs_keep_positive_exponents_unsigned() {
+    let mut buffer = Buffer::new();
+    for exponent in 100..200 {
+        let text = format!("1e{exponent}");
+        let value = text.parse::<f64>().unwrap();
+        assert_eq!(buffer.format(value), text);
+    }
+}

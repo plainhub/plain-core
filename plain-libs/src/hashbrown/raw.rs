@@ -13,7 +13,7 @@ use core::slice;
 use std::alloc::{Layout, handle_alloc_error};
 #[inline]
 unsafe fn offset_from<T>(to: *const T, from: *const T) -> usize {
-    unsafe { unsafe { to.offset_from(from) as usize } }
+    unsafe { to.offset_from(from) as usize }
 }
 #[derive(Copy, Clone)]
 enum Fallibility {

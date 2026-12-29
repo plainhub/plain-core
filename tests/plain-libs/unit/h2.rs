@@ -10,6 +10,7 @@ async fn http2_request_headers_data_trailers_and_shutdown_round_trip() {
         let mut send = response
             .send_response(
                 crate::http::Response::builder()
+                    .status(299)
                     .header("x-answer", "yes")
                     .body(())
                     .unwrap(),
@@ -32,6 +33,7 @@ async fn http2_request_headers_data_trailers_and_shutdown_round_trip() {
         .unwrap();
     let (response, _) = sender.send_request(request, true).unwrap();
     let response = response.await.unwrap();
+    assert_eq!(response.status().as_u16(), 299);
     assert_eq!(response.headers()["x-answer"], "yes");
     let mut body = response.into_body();
     let data = body.data().await.unwrap().unwrap();

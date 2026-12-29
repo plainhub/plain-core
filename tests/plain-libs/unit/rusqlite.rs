@@ -60,3 +60,56 @@ fn query_map_reports_conversion_errors_without_skipping_later_rows() {
     assert_eq!(rows.next().unwrap().unwrap(), 3);
     assert!(rows.next().is_none());
 }
+
+#[test]
+fn sqlite_hooks_keep_callback_arguments_and_transaction_effects() {
+    use hooks::{Action, AuthContext, Authorization};
+    use std::sync::mpsc::channel;
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE items(id INTEGER PRIMARY KEY)")
+        .unwrap();
+    let (updates, rows) = channel();
+    db.update_hook(Some(move |op: Action, db: &str, table: &str, id: i64| {
+        updates
+            .send((op, db.to_owned(), table.to_owned(), id))
+            .unwrap();
+    }))
+    .unwrap();
+    let (commit, commits) = channel();
+    db.commit_hook(Some(move || {
+        commit.send(()).unwrap();
+        false
+    }))
+    .unwrap();
+    let (rollback, rollbacks) = channel();
+    db.rollback_hook(Some(move || rollback.send(()).unwrap()))
+        .unwrap();
+    db.execute_batch(
+        "INSERT INTO items VALUES (1); BEGIN; DELETE FROM items WHERE id = 1; ROLLBACK;",
+    )
+    .unwrap();
+    assert_eq!(commits.try_iter().count(), 1);
+    assert_eq!(rollbacks.try_iter().count(), 1);
+    assert_eq!(
+        rows.try_iter().collect::<Vec<_>>(),
+        [
+            (Action::SQLITE_INSERT, "main".into(), "items".into(), 1),
+            (Action::SQLITE_DELETE, "main".into(), "items".into(), 1),
+        ]
+    );
+    db.authorizer(Some(|_: AuthContext<'_>| Authorization::Deny))
+        .unwrap();
+    assert!(db.prepare("SELECT id FROM items").is_err());
+    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    db.progress_handler(1, Some(|| true)).unwrap();
+    assert!(db.execute_batch("SELECT id FROM items").is_err());
+    db.progress_handler(0, None::<fn() -> bool>).unwrap();
+    let mut stmt = db.prepare("SELECT id FROM items WHERE id = ?1").unwrap();
+    assert_eq!(stmt.query_row([1], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    assert_eq!(
+        stmt.expanded_sql().as_deref(),
+        Some("SELECT id FROM items WHERE id = 1")
+    );
+    assert!(stmt.get_status(StatementStatus::VmStep) > 0);
+}

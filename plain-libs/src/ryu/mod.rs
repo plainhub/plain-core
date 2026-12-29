@@ -3,7 +3,6 @@ mod common;
 mod d2s;
 mod d2s_full_table;
 mod d2s_intrinsics;
-mod digit_table;
 mod f2s;
 mod f2s_intrinsics;
 mod pretty;

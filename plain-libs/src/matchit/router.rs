@@ -20,13 +20,8 @@ impl<T> Router<T> {
         self.root.insert(route, value)
     }
     pub fn at<'m, 'p>(&'m self, path: &'p str) -> Result<Match<'m, 'p, &'m T>, MatchError> {
-        match self.root.at(path.as_bytes()) {
-            Ok((value, params)) => Ok(Match {
-                value: unsafe { &*value.get() },
-                params,
-            }),
-            Err(e) => Err(e),
-        }
+        let (value, params) = self.root.at(path.as_bytes())?;
+        Ok(Match { value, params })
     }
 }
 #[derive(Debug)]

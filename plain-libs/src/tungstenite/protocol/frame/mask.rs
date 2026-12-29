@@ -32,3 +32,7 @@ pub fn apply_mask_fast32(buf: &mut [u8], mask: [u8; 4]) {
     }
     apply_mask_fallback(suffix, mask_u32.to_ne_bytes());
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/plain-libs/unit/tungstenite/protocol/frame/mask.rs"]
+mod tests;

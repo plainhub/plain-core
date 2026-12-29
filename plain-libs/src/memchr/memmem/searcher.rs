@@ -241,7 +241,7 @@ unsafe fn searcher_kind_empty(
     _haystack: &[u8],
     _needle: &[u8],
 ) -> Option<usize> {
-    unsafe { Some(0) }
+    Some(0)
 }
 unsafe fn searcher_kind_one_byte(
     searcher: &Searcher,

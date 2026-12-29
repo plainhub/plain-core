@@ -287,8 +287,7 @@ impl Http1Transaction for Server {
                 }
                 other => panic!("unexpected response version: {other:?}"),
             }
-            extend(dst, msg.head.subject.as_str().as_bytes());
-            extend(dst, b" ");
+            extend(dst, msg.head.subject.as_bytes_with_space());
             if let Some(reason) = custom_reason_phrase {
                 extend(dst, reason.as_bytes());
             } else {

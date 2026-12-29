@@ -257,65 +257,51 @@ struct ErrorVTable {
     object_backtrace: unsafe fn(Ref<ErrorImpl>) -> Option<&Backtrace>,
 }
 unsafe fn object_drop<E>(e: Own<ErrorImpl>) {
-    unsafe {
-        let unerased_own = e.cast::<ErrorImpl<E>>();
-        drop(unsafe { unerased_own.boxed() });
-    }
+    let unerased_own = e.cast::<ErrorImpl<E>>();
+    drop(unsafe { unerased_own.boxed() });
 }
 unsafe fn object_drop_front<E>(e: Own<ErrorImpl>, target: TypeId) {
-    unsafe {
-        let _ = target;
-        let unerased_own = e.cast::<ErrorImpl<ManuallyDrop<E>>>();
-        drop(unsafe { unerased_own.boxed() });
-    }
+    let _ = target;
+    let unerased_own = e.cast::<ErrorImpl<ManuallyDrop<E>>>();
+    drop(unsafe { unerased_own.boxed() });
 }
 unsafe fn object_ref<E>(e: Ref<ErrorImpl>) -> Ref<dyn StdError + Send + Sync + 'static>
 where
     E: StdError + Send + Sync + 'static,
 {
-    unsafe {
-        let unerased_ref = e.cast::<ErrorImpl<E>>();
-        Ref::from_raw(unsafe {
-            NonNull::new_unchecked(ptr::addr_of!((*unerased_ref.as_ptr())._object).cast_mut())
-        })
-    }
+    let unerased_ref = e.cast::<ErrorImpl<E>>();
+    Ref::from_raw(unsafe {
+        NonNull::new_unchecked(ptr::addr_of!((*unerased_ref.as_ptr())._object).cast_mut())
+    })
 }
 unsafe fn object_boxed<E>(e: Own<ErrorImpl>) -> Box<dyn StdError + Send + Sync + 'static>
 where
     E: StdError + Send + Sync + 'static,
 {
-    unsafe {
-        let unerased_own = e.cast::<ErrorImpl<E>>();
-        unsafe { unerased_own.boxed() }
-    }
+    let unerased_own = e.cast::<ErrorImpl<E>>();
+    unsafe { unerased_own.boxed() }
 }
 unsafe fn object_reallocate_boxed<E>(e: Own<ErrorImpl>) -> Box<dyn StdError + Send + Sync + 'static>
 where
     E: StdError + Send + Sync + 'static,
 {
-    unsafe {
-        let unerased_own = e.cast::<ErrorImpl<E>>();
-        Box::new(unsafe { unerased_own.boxed() }._object)
-    }
+    let unerased_own = e.cast::<ErrorImpl<E>>();
+    Box::new(unsafe { unerased_own.boxed() }._object)
 }
 unsafe fn object_downcast<E>(e: Ref<ErrorImpl>, target: TypeId) -> Option<Ref<()>>
 where
     E: 'static,
 {
-    unsafe {
-        if TypeId::of::<E>() == target {
-            let unerased_ref = e.cast::<ErrorImpl<E>>();
-            Some(
-                Ref::from_raw(unsafe {
-                    NonNull::new_unchecked(
-                        ptr::addr_of!((*unerased_ref.as_ptr())._object).cast_mut(),
-                    )
-                })
-                .cast::<()>(),
-            )
-        } else {
-            None
-        }
+    if TypeId::of::<E>() == target {
+        let unerased_ref = e.cast::<ErrorImpl<E>>();
+        Some(
+            Ref::from_raw(unsafe {
+                NonNull::new_unchecked(ptr::addr_of!((*unerased_ref.as_ptr())._object).cast_mut())
+            })
+            .cast::<()>(),
+        )
+    } else {
+        None
     }
 }
 fn no_backtrace(e: Ref<ErrorImpl>) -> Option<&Backtrace> {
@@ -327,18 +313,16 @@ where
     C: 'static,
     E: 'static,
 {
-    unsafe {
-        if TypeId::of::<C>() == target {
-            let unerased_ref = e.cast::<ErrorImpl<ContextError<C, E>>>();
-            let inner = unsafe { ptr::addr_of!((*unerased_ref.as_ptr())._object.context) };
-            Some(Ref::from_raw(unsafe { NonNull::new_unchecked(inner.cast_mut()) }).cast::<()>())
-        } else if TypeId::of::<E>() == target {
-            let unerased_ref = e.cast::<ErrorImpl<ContextError<C, E>>>();
-            let inner = unsafe { ptr::addr_of!((*unerased_ref.as_ptr())._object.error) };
-            Some(Ref::from_raw(unsafe { NonNull::new_unchecked(inner.cast_mut()) }).cast::<()>())
-        } else {
-            None
-        }
+    if TypeId::of::<C>() == target {
+        let unerased_ref = e.cast::<ErrorImpl<ContextError<C, E>>>();
+        let inner = unsafe { ptr::addr_of!((*unerased_ref.as_ptr())._object.context) };
+        Some(Ref::from_raw(unsafe { NonNull::new_unchecked(inner.cast_mut()) }).cast::<()>())
+    } else if TypeId::of::<E>() == target {
+        let unerased_ref = e.cast::<ErrorImpl<ContextError<C, E>>>();
+        let inner = unsafe { ptr::addr_of!((*unerased_ref.as_ptr())._object.error) };
+        Some(Ref::from_raw(unsafe { NonNull::new_unchecked(inner.cast_mut()) }).cast::<()>())
+    } else {
+        None
     }
 }
 unsafe fn context_drop_rest<C, E>(e: Own<ErrorImpl>, target: TypeId)
@@ -346,60 +330,52 @@ where
     C: 'static,
     E: 'static,
 {
-    unsafe {
-        if TypeId::of::<C>() == target {
-            let unerased_own = e.cast::<ErrorImpl<ContextError<ManuallyDrop<C>, E>>>();
-            drop(unsafe { unerased_own.boxed() });
-        } else {
-            let unerased_own = e.cast::<ErrorImpl<ContextError<C, ManuallyDrop<E>>>>();
-            drop(unsafe { unerased_own.boxed() });
-        }
+    if TypeId::of::<C>() == target {
+        let unerased_own = e.cast::<ErrorImpl<ContextError<ManuallyDrop<C>, E>>>();
+        drop(unsafe { unerased_own.boxed() });
+    } else {
+        let unerased_own = e.cast::<ErrorImpl<ContextError<C, ManuallyDrop<E>>>>();
+        drop(unsafe { unerased_own.boxed() });
     }
 }
 unsafe fn context_chain_downcast<C>(e: Ref<ErrorImpl>, target: TypeId) -> Option<Ref<()>>
 where
     C: 'static,
 {
-    unsafe {
-        let unerased_ref = e.cast::<ErrorImpl<ContextError<C, Error>>>();
-        if TypeId::of::<C>() == target {
-            let inner = unsafe { ptr::addr_of!((*unerased_ref.as_ptr())._object.context) };
-            Some(Ref::from_raw(unsafe { NonNull::new_unchecked(inner.cast_mut()) }).cast::<()>())
-        } else {
-            let unerased = unsafe { unerased_ref.deref() };
-            let source = &unerased._object.error;
-            unsafe { (vtable(source.inner.ptr).object_downcast)(source.inner.by_ref(), target) }
-        }
+    let unerased_ref = e.cast::<ErrorImpl<ContextError<C, Error>>>();
+    if TypeId::of::<C>() == target {
+        let inner = unsafe { ptr::addr_of!((*unerased_ref.as_ptr())._object.context) };
+        Some(Ref::from_raw(unsafe { NonNull::new_unchecked(inner.cast_mut()) }).cast::<()>())
+    } else {
+        let unerased = unsafe { unerased_ref.deref() };
+        let source = &unerased._object.error;
+        unsafe { (vtable(source.inner.ptr).object_downcast)(source.inner.by_ref(), target) }
     }
 }
 unsafe fn context_chain_drop_rest<C>(e: Own<ErrorImpl>, target: TypeId)
 where
     C: 'static,
 {
-    unsafe {
-        if TypeId::of::<C>() == target {
-            let unerased_own = e.cast::<ErrorImpl<ContextError<ManuallyDrop<C>, Error>>>();
-            drop(unsafe { unerased_own.boxed() });
-        } else {
-            let unerased_own = e.cast::<ErrorImpl<ContextError<C, ManuallyDrop<Error>>>>();
-            let unerased = unsafe { unerased_own.boxed() };
-            let inner = unerased._object.error.inner;
-            drop(unerased);
-            let vtable = unsafe { vtable(inner.ptr) };
-            unsafe { (vtable.object_drop_rest)(inner, target) };
-        }
+    if TypeId::of::<C>() == target {
+        let unerased_own = e.cast::<ErrorImpl<ContextError<ManuallyDrop<C>, Error>>>();
+        drop(unsafe { unerased_own.boxed() });
+    } else {
+        let unerased_own = e.cast::<ErrorImpl<ContextError<C, ManuallyDrop<Error>>>>();
+        let unerased = unsafe { unerased_own.boxed() };
+        let inner = unerased._object.error.inner;
+        drop(unerased);
+        let vtable = unsafe { vtable(inner.ptr) };
+        unsafe { (vtable.object_drop_rest)(inner, target) };
     }
 }
 unsafe fn context_backtrace<C>(e: Ref<ErrorImpl>) -> Option<&Backtrace>
 where
     C: 'static,
 {
-    unsafe {
-        let unerased_ref = e.cast::<ErrorImpl<ContextError<C, Error>>>();
-        let unerased = unsafe { unerased_ref.deref() };
-        let backtrace = unsafe { ErrorImpl::backtrace(unerased._object.error.inner.by_ref()) };
-        Some(backtrace)
-    }
+    let unerased_ref = e.cast::<ErrorImpl<ContextError<C, Error>>>();
+    let unerased = unsafe { unerased_ref.deref() };
+    let backtrace = unsafe { ErrorImpl::backtrace(unerased._object.error.inner.by_ref()) };
+    Some(backtrace)
 }
 #[repr(C)]
 pub(crate) struct ErrorImpl<E = ()> {

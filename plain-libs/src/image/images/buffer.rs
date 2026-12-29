@@ -845,13 +845,6 @@ where
     fn to_pixel_view(&self) -> Option<ViewOfPixel<'_, Self::Pixel>> {
         self.as_flat_samples().into_view().ok()
     }
-    #[inline(always)]
-    unsafe fn unsafe_get_pixel(&self, x: u32, y: u32) -> P {
-        unsafe {
-            let indices = self.pixel_indices_unchecked(x, y);
-            *<P as Pixel>::from_slice(self.data.get_unchecked(indices))
-        }
-    }
     fn buffer_with_dimensions(&self, width: u32, height: u32) -> ImageBuffer<P, Vec<P::Subpixel>> {
         let mut buffer = ImageBuffer::new(width, height);
         buffer.copy_color_space_from(self);
@@ -868,14 +861,6 @@ where
     }
     fn put_pixel(&mut self, x: u32, y: u32, pixel: P) {
         *self.get_pixel_mut(x, y) = pixel;
-    }
-    #[inline(always)]
-    unsafe fn unsafe_put_pixel(&mut self, x: u32, y: u32, pixel: P) {
-        unsafe {
-            let indices = self.pixel_indices_unchecked(x, y);
-            let p = <P as Pixel>::from_slice_mut(self.data.get_unchecked_mut(indices));
-            *p = pixel;
-        }
     }
     fn blend_pixel(&mut self, x: u32, y: u32, p: P) {
         self.get_pixel_mut(x, y).blend(&p);

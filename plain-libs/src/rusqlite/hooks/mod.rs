@@ -352,13 +352,11 @@ impl InnerConnection {
             F: FnMut() -> bool,
         {
             unsafe {
-                unsafe {
-                    let r = catch_unwind(|| {
-                        let boxed_hook: *mut F = p_arg.cast::<F>();
-                        (*boxed_hook)()
-                    });
-                    c_int::from(r.unwrap_or_default())
-                }
+                let r = catch_unwind(|| {
+                    let boxed_hook: *mut F = p_arg.cast::<F>();
+                    (*boxed_hook)()
+                });
+                c_int::from(r.unwrap_or_default())
             }
         }
         let x = hook.as_ref().map(|_| call_boxed_closure::<F> as _);
@@ -377,12 +375,10 @@ impl InnerConnection {
             F: FnMut(),
         {
             unsafe {
-                unsafe {
-                    drop(catch_unwind(|| {
-                        let boxed_hook: *mut F = p_arg.cast::<F>();
-                        (*boxed_hook)();
-                    }));
-                }
+                drop(catch_unwind(|| {
+                    let boxed_hook: *mut F = p_arg.cast::<F>();
+                    (*boxed_hook)();
+                }));
             }
         }
         let x = hook.as_ref().map(|_| call_boxed_closure::<F> as _);
@@ -405,19 +401,17 @@ impl InnerConnection {
         ) where
             F: FnMut(Action, &str, &str, i64),
         {
+            let action = Action::from(action_code);
             unsafe {
-                let action = Action::from(action_code);
-                unsafe {
-                    drop(catch_unwind(|| {
-                        let boxed_hook: *mut F = p_arg.cast::<F>();
-                        (*boxed_hook)(
-                            action,
-                            expect_utf8(p_db_name, "database name"),
-                            expect_utf8(p_table_name, "table name"),
-                            row_id,
-                        );
-                    }));
-                }
+                drop(catch_unwind(|| {
+                    let boxed_hook: *mut F = p_arg.cast::<F>();
+                    (*boxed_hook)(
+                        action,
+                        expect_utf8(p_db_name, "database name"),
+                        expect_utf8(p_table_name, "table name"),
+                        row_id,
+                    );
+                }));
             }
         }
         let x = hook.as_ref().map(|_| call_boxed_closure::<F> as _);
@@ -436,13 +430,11 @@ impl InnerConnection {
             F: FnMut() -> bool,
         {
             unsafe {
-                unsafe {
-                    let r = catch_unwind(|| {
-                        let boxed_handler: *mut F = p_arg.cast::<F>();
-                        (*boxed_handler)()
-                    });
-                    c_int::from(r.unwrap_or_default())
-                }
+                let r = catch_unwind(|| {
+                    let boxed_handler: *mut F = p_arg.cast::<F>();
+                    (*boxed_handler)()
+                });
+                c_int::from(r.unwrap_or_default())
             }
         }
         let x = handler.as_ref().map(|_| call_boxed_closure::<F> as _);
@@ -468,26 +460,24 @@ impl InnerConnection {
             F: FnMut(AuthContext<'c>) -> Authorization + Send + 'static,
         {
             unsafe {
-                unsafe {
-                    catch_unwind(|| {
-                        let action = AuthAction::from_raw(
-                            action_code,
-                            expect_optional_utf8(param1, "authorizer param 1"),
-                            expect_optional_utf8(param2, "authorizer param 2"),
-                        );
-                        let auth_ctx = AuthContext {
-                            action,
-                            database_name: expect_optional_utf8(db_name, "database name"),
-                            accessor: expect_optional_utf8(
-                                trigger_or_view_name,
-                                "accessor (inner-most trigger or view)",
-                            ),
-                        };
-                        let boxed_hook: *mut F = p_arg.cast::<F>();
-                        (*boxed_hook)(auth_ctx)
-                    })
-                    .map_or_else(|_| ffi::SQLITE_ERROR, Authorization::into_raw)
-                }
+                catch_unwind(|| {
+                    let action = AuthAction::from_raw(
+                        action_code,
+                        expect_optional_utf8(param1, "authorizer param 1"),
+                        expect_optional_utf8(param2, "authorizer param 2"),
+                    );
+                    let auth_ctx = AuthContext {
+                        action,
+                        database_name: expect_optional_utf8(db_name, "database name"),
+                        accessor: expect_optional_utf8(
+                            trigger_or_view_name,
+                            "accessor (inner-most trigger or view)",
+                        ),
+                    };
+                    let boxed_hook: *mut F = p_arg.cast::<F>();
+                    (*boxed_hook)(auth_ctx)
+                })
+                .map_or_else(|_| ffi::SQLITE_ERROR, Authorization::into_raw)
             }
         }
         let x_auth = authorizer
@@ -501,25 +491,21 @@ impl InnerConnection {
 }
 unsafe fn expect_utf8<'a>(p_str: *const c_char, description: &'static str) -> &'a str {
     unsafe {
-        unsafe {
-            expect_optional_utf8(p_str, description)
-                .unwrap_or_else(|| panic!("received empty {description}"))
-        }
+        expect_optional_utf8(p_str, description)
+            .unwrap_or_else(|| panic!("received empty {description}"))
     }
 }
 unsafe fn expect_optional_utf8<'a>(
     p_str: *const c_char,
     description: &'static str,
 ) -> Option<&'a str> {
+    if p_str.is_null() {
+        return None;
+    }
     unsafe {
-        if p_str.is_null() {
-            return None;
-        }
-        unsafe {
-            CStr::from_ptr(p_str)
-                .to_str()
-                .unwrap_or_else(|_| panic!("received non-utf8 string as {description}"))
-                .into()
-        }
+        CStr::from_ptr(p_str)
+            .to_str()
+            .unwrap_or_else(|_| panic!("received non-utf8 string as {description}"))
+            .into()
     }
 }

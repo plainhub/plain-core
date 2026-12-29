@@ -98,3 +98,7 @@ impl StatementCache {
         cache.clear();
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/plain-libs/unit/rusqlite/cache.rs"]
+mod tests;

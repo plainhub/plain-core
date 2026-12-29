@@ -5,17 +5,13 @@ pub(crate) use small_cstr::SmallCString;
 mod sqlite_string;
 pub(crate) use sqlite_string::{SqliteMallocString, alloc};
 pub(crate) unsafe extern "C" fn free_boxed_value<T>(p: *mut std::ffi::c_void) {
-    unsafe {
-        drop(unsafe { Box::from_raw(p.cast::<T>()) });
-    }
+    drop(unsafe { Box::from_raw(p.cast::<T>()) });
 }
 pub(crate) unsafe fn from_raw_parts<'a, T>(data: *const T, len: std::ffi::c_int) -> &'a [T] {
-    unsafe {
-        if len > 0 {
-            return unsafe { std::slice::from_raw_parts(data, len as usize) };
-        }
-        &[]
+    if len > 0 {
+        return unsafe { std::slice::from_raw_parts(data, len as usize) };
     }
+    &[]
 }
 use crate::rusqlite::Result;
 use std::ffi::CStr;

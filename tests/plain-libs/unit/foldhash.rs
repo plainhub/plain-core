@@ -13,3 +13,24 @@ fn one_state_preserves_its_seed_and_distinguishes_inputs() {
         assert!(values.insert(a.finish()));
     }
 }
+
+#[test]
+fn byte_hash_is_independent_of_alignment_at_word_and_chunk_boundaries() {
+    let state = fast::RandomState::default();
+    let hash = |bytes: &[u8]| {
+        let mut h = state.build_hasher();
+        h.write(bytes);
+        h.finish()
+    };
+    let data: Vec<u8> = (0..520).map(|i| (i * 37) as u8).collect();
+    for len in [
+        1, 7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 129, 511, 512, 513,
+    ] {
+        let expected = hash(&data[..len]);
+        for offset in 1..8 {
+            let mut bytes = vec![0; offset];
+            bytes.extend_from_slice(&data[..len]);
+            assert_eq!(hash(&bytes[offset..]), expected);
+        }
+    }
+}

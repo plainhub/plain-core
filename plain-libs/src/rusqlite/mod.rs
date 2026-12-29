@@ -63,11 +63,9 @@ impl<T> OptionalExtension<T> for Result<T> {
     }
 }
 unsafe fn errmsg_to_string(errmsg: *const c_char) -> String {
-    unsafe {
-        unsafe { CStr::from_ptr(errmsg) }
-            .to_string_lossy()
-            .into_owned()
-    }
+    unsafe { CStr::from_ptr(errmsg) }
+        .to_string_lossy()
+        .into_owned()
 }
 fn str_for_sqlite(
     s: &[u8],

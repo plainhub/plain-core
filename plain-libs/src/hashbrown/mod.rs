@@ -13,7 +13,6 @@ pub mod hash_table {
     pub use crate::hashbrown::table::*;
 }
 pub use crate::equivalent::Equivalent;
-pub use crate::hashbrown::table::HashTable;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TryReserveError {
     CapacityOverflow,

@@ -218,55 +218,49 @@ pub fn error_from_sqlite_code(code: c_int, message: Option<String>) -> Error {
 macro_rules! err { ($code : expr $(,) ?) => { $crate::rusqlite::error::error_from_sqlite_code ($code , None) } ; ($code : expr , $msg : literal $(,) ?) => { $crate::rusqlite::error::error_from_sqlite_code ($code , Some (format ! ($msg))) } ; ($code : expr , $err : expr $(,) ?) => { $crate::rusqlite::error::error_from_sqlite_code ($code , Some (format ! ($err))) } ; ($code : expr , $fmt : expr , $($arg : tt) *) => { $crate::rusqlite::error::error_from_sqlite_code ($code , Some (format ! ($fmt , $($arg) *))) } ; }
 #[cold]
 pub unsafe fn error_from_handle(db: *mut ffi::sqlite3, code: c_int) -> Error {
-    unsafe { error_from_sqlite_code(code, unsafe { error_msg(db, code) }) }
+    error_from_sqlite_code(code, unsafe { error_msg(db, code) })
 }
 unsafe fn error_msg(db: *mut ffi::sqlite3, code: c_int) -> Option<String> {
     unsafe {
-        unsafe {
-            if db.is_null() || ffi::sqlite3_errcode(db) != code {
-                let err_str = ffi::sqlite3_errstr(code);
-                if err_str.is_null() {
-                    None
-                } else {
-                    Some(errmsg_to_string(err_str))
-                }
+        if db.is_null() || ffi::sqlite3_errcode(db) != code {
+            let err_str = ffi::sqlite3_errstr(code);
+            if err_str.is_null() {
+                None
             } else {
-                Some(errmsg_to_string(ffi::sqlite3_errmsg(db)))
+                Some(errmsg_to_string(err_str))
             }
+        } else {
+            Some(errmsg_to_string(ffi::sqlite3_errmsg(db)))
         }
     }
 }
 pub unsafe fn decode_result_raw(db: *mut ffi::sqlite3, code: c_int) -> Result<()> {
-    unsafe {
-        if code == ffi::SQLITE_OK {
-            Ok(())
-        } else {
-            Err(unsafe { error_from_handle(db, code) })
-        }
+    if code == ffi::SQLITE_OK {
+        Ok(())
+    } else {
+        Err(unsafe { error_from_handle(db, code) })
     }
 }
 #[cold]
 pub unsafe fn error_with_offset(db: *mut ffi::sqlite3, code: c_int, sql: &str) -> Error {
     unsafe {
-        unsafe {
-            if db.is_null() {
-                error_from_sqlite_code(code, None)
-            } else {
-                let error = ffi::Error::new(code);
-                let msg = error_msg(db, code);
-                if ffi::ErrorCode::Unknown == error.code {
-                    let offset = ffi::sqlite3_error_offset(db);
-                    if offset >= 0 {
-                        return Error::SqlInputError {
-                            error,
-                            msg: msg.unwrap_or("error".to_owned()),
-                            sql: sql.to_owned(),
-                            offset,
-                        };
-                    }
+        if db.is_null() {
+            error_from_sqlite_code(code, None)
+        } else {
+            let error = ffi::Error::new(code);
+            let msg = error_msg(db, code);
+            if ffi::ErrorCode::Unknown == error.code {
+                let offset = ffi::sqlite3_error_offset(db);
+                if offset >= 0 {
+                    return Error::SqlInputError {
+                        error,
+                        msg: msg.unwrap_or("error".to_owned()),
+                        sql: sql.to_owned(),
+                        offset,
+                    };
                 }
-                Error::SqliteFailure(error, msg)
             }
+            Error::SqliteFailure(error, msg)
         }
     }
 }
@@ -278,19 +272,17 @@ pub fn check(code: c_int) -> Result<()> {
     }
 }
 pub unsafe fn to_sqlite_error(e: &Error, err_msg: *mut *mut c_char) -> c_int {
-    unsafe {
-        use crate::rusqlite::util::alloc;
-        match e {
-            Error::SqliteFailure(err, s) => {
-                if let Some(s) = s {
-                    unsafe { *err_msg = alloc(s) };
-                }
-                err.extended_code
+    use crate::rusqlite::util::alloc;
+    match e {
+        Error::SqliteFailure(err, s) => {
+            if let Some(s) = s {
+                unsafe { *err_msg = alloc(s) };
             }
-            err => {
-                unsafe { *err_msg = alloc(&err.to_string()) };
-                ffi::SQLITE_ERROR
-            }
+            err.extended_code
+        }
+        err => {
+            unsafe { *err_msg = alloc(&err.to_string()) };
+            ffi::SQLITE_ERROR
         }
     }
 }
@@ -300,15 +292,13 @@ pub unsafe fn set_errmsg(
     msg: Option<&std::ffi::CStr>,
 ) -> Result<()> {
     unsafe {
-        unsafe {
-            decode_result_raw(
+        decode_result_raw(
+            db,
+            ffi::sqlite3_set_errmsg(
                 db,
-                ffi::sqlite3_set_errmsg(
-                    db,
-                    code,
-                    msg.map_or(std::ptr::null(), std::ffi::CStr::as_ptr),
-                ),
-            )
-        }
+                code,
+                msg.map_or(std::ptr::null(), std::ffi::CStr::as_ptr),
+            ),
+        )
     }
 }

@@ -94,3 +94,47 @@ fn resize_crop_and_orientation_preserve_the_existing_pixel_operations() {
         assert!(scaled.pixels().all(|p| p.0 == [12, 25, 253]));
     }
 }
+
+#[test]
+fn pixel_read_and_write_edges() {
+    use crate::image::{GenericImage, GenericImageView, ImageBuffer, Rgb};
+    let mut pixels = ImageBuffer::<Rgb<u8>, Vec<u8>>::new(2, 3);
+    for y in 0..3 {
+        for x in 0..2 {
+            GenericImage::put_pixel(&mut pixels, x, y, Rgb([x as u8, y as u8, 1]));
+        }
+    }
+    for y in 0..3 {
+        for x in 0..2 {
+            assert_eq!(
+                GenericImageView::get_pixel(&pixels, x, y),
+                Rgb([x as u8, y as u8, 1])
+            );
+        }
+    }
+}
+
+#[test]
+fn jpeg_decoding_preserves_gray_ramp_across_block_boundaries() {
+    let source: Vec<u8> = (0..32 * 16)
+        .flat_map(|i| [((i % 32) * 7) as u8; 3])
+        .collect();
+    let mut encoded = Vec::new();
+    codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 100)
+        .encode(&source, 32, 16, ExtendedColorType::Rgb8)
+        .unwrap();
+    let image = ImageReader::new(Cursor::new(encoded))
+        .with_guessed_format()
+        .unwrap()
+        .decode()
+        .unwrap()
+        .to_rgb8();
+    assert_eq!(image.dimensions(), (32, 16));
+    assert!(
+        image
+            .as_raw()
+            .iter()
+            .zip(source)
+            .all(|(actual, expected)| actual.abs_diff(expected) <= 2)
+    );
+}

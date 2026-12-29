@@ -15,3 +15,15 @@ fn form_escaping_duplicate_keys_and_float_bytes_are_preserved() {
     );
     assert!(from_str::<std::collections::HashMap<String, u8>>("a=256").is_err());
 }
+
+#[test]
+fn url_form_keeps_exponent_spelling() {
+    assert_eq!(
+        crate::serde_urlencoded::ser::to_string([("k", 1.0e30f64)]).unwrap(),
+        "k=1e30"
+    );
+    assert_eq!(
+        crate::serde_urlencoded::ser::to_string([("k", 1.0e30f32)]).unwrap(),
+        "k=1e30"
+    );
+}

@@ -108,15 +108,12 @@ impl_Integer_size ! (isize as i32 #[cfg (target_pointer_width = "32")]);
 impl_Integer_size ! (usize as u32 #[cfg (target_pointer_width = "32")]);
 impl_Integer_size ! (isize as i64 #[cfg (target_pointer_width = "64")]);
 impl_Integer_size ! (usize as u64 #[cfg (target_pointer_width = "64")]);
-#[repr(C, align(2))]
-struct DecimalPairs([u8; 200]);
-static DECIMAL_PAIRS: DecimalPairs = DecimalPairs(
-    *b"0001020304050607080910111213141516171819\
+pub(crate) static DECIMAL_PAIRS: [u8; 200] = *b"0001020304050607080910111213141516171819\
        2021222324252627282930313233343536373839\
        4041424344454647484950515253545556575859\
        6061626364656667686970717273747576777879\
-       8081828384858687888990919293949596979899",
-);
+       8081828384858687888990919293949596979899";
+
 fn divmod100(value: u32) -> (u32, u32) {
     debug_assert!(value < 10_000);
     const EXP: u32 = 19;
@@ -125,10 +122,8 @@ fn divmod100(value: u32) -> (u32, u32) {
     (div, value - div * 100)
 }
 unsafe fn slice_buffer_to_str(buf: &[MaybeUninit<u8>], offset: usize) -> &str {
-    unsafe {
-        let written = unsafe { buf.get_unchecked(offset..) };
-        unsafe { str::from_utf8_unchecked(&*(written as *const [MaybeUninit<u8>] as *const [u8])) }
-    }
+    let written = unsafe { buf.get_unchecked(offset..) };
+    unsafe { str::from_utf8_unchecked(&*(written as *const [MaybeUninit<u8>] as *const [u8])) }
 }
 trait Unsigned: Integer {
     fn fmt(self, buf: &mut Self::Buffer) -> usize;
@@ -153,14 +148,10 @@ macro_rules! impl_Unsigned {
                     remain /= scale;
                     let (pair1, pair2) = divmod100(quad as u32);
                     unsafe {
-                        buf[offset + 0]
-                            .write(*DECIMAL_PAIRS.0.get_unchecked(pair1 as usize * 2 + 0));
-                        buf[offset + 1]
-                            .write(*DECIMAL_PAIRS.0.get_unchecked(pair1 as usize * 2 + 1));
-                        buf[offset + 2]
-                            .write(*DECIMAL_PAIRS.0.get_unchecked(pair2 as usize * 2 + 0));
-                        buf[offset + 3]
-                            .write(*DECIMAL_PAIRS.0.get_unchecked(pair2 as usize * 2 + 1));
+                        buf[offset + 0].write(*DECIMAL_PAIRS.get_unchecked(pair1 as usize * 2 + 0));
+                        buf[offset + 1].write(*DECIMAL_PAIRS.get_unchecked(pair1 as usize * 2 + 1));
+                        buf[offset + 2].write(*DECIMAL_PAIRS.get_unchecked(pair2 as usize * 2 + 0));
+                        buf[offset + 3].write(*DECIMAL_PAIRS.get_unchecked(pair2 as usize * 2 + 1));
                     }
                 }
                 if remain > 9 {
@@ -168,10 +159,8 @@ macro_rules! impl_Unsigned {
                     let (last, pair) = divmod100(remain as u32);
                     remain = last as Self;
                     unsafe {
-                        buf[offset + 0]
-                            .write(*DECIMAL_PAIRS.0.get_unchecked(pair as usize * 2 + 0));
-                        buf[offset + 1]
-                            .write(*DECIMAL_PAIRS.0.get_unchecked(pair as usize * 2 + 1));
+                        buf[offset + 0].write(*DECIMAL_PAIRS.get_unchecked(pair as usize * 2 + 0));
+                        buf[offset + 1].write(*DECIMAL_PAIRS.get_unchecked(pair as usize * 2 + 1));
                     }
                 }
                 if remain != 0 || self == 0 {
@@ -214,10 +203,10 @@ impl Unsigned for u128 {
             remain /= 1_00_00;
             let (pair1, pair2) = divmod100(quad as u32);
             unsafe {
-                buf[offset + 0].write(*DECIMAL_PAIRS.0.get_unchecked(pair1 as usize * 2 + 0));
-                buf[offset + 1].write(*DECIMAL_PAIRS.0.get_unchecked(pair1 as usize * 2 + 1));
-                buf[offset + 2].write(*DECIMAL_PAIRS.0.get_unchecked(pair2 as usize * 2 + 0));
-                buf[offset + 3].write(*DECIMAL_PAIRS.0.get_unchecked(pair2 as usize * 2 + 1));
+                buf[offset + 0].write(*DECIMAL_PAIRS.get_unchecked(pair1 as usize * 2 + 0));
+                buf[offset + 1].write(*DECIMAL_PAIRS.get_unchecked(pair1 as usize * 2 + 1));
+                buf[offset + 2].write(*DECIMAL_PAIRS.get_unchecked(pair2 as usize * 2 + 0));
+                buf[offset + 3].write(*DECIMAL_PAIRS.get_unchecked(pair2 as usize * 2 + 1));
             }
         }
         if remain > 9 {
@@ -225,8 +214,8 @@ impl Unsigned for u128 {
             let (last, pair) = divmod100(remain as u32);
             remain = last as u64;
             unsafe {
-                buf[offset + 0].write(*DECIMAL_PAIRS.0.get_unchecked(pair as usize * 2 + 0));
-                buf[offset + 1].write(*DECIMAL_PAIRS.0.get_unchecked(pair as usize * 2 + 1));
+                buf[offset + 0].write(*DECIMAL_PAIRS.get_unchecked(pair as usize * 2 + 0));
+                buf[offset + 1].write(*DECIMAL_PAIRS.get_unchecked(pair as usize * 2 + 1));
             }
         }
         if remain != 0 {
@@ -245,21 +234,21 @@ fn enc_16lsd<const OFFSET: usize>(buf: &mut [MaybeUninit<u8>], n: u64) {
         let (pair1, pair2) = divmod100(quad as u32);
         unsafe {
             buf[quad_index * 4 + OFFSET + 0]
-                .write(*DECIMAL_PAIRS.0.get_unchecked(pair1 as usize * 2 + 0));
+                .write(*DECIMAL_PAIRS.get_unchecked(pair1 as usize * 2 + 0));
             buf[quad_index * 4 + OFFSET + 1]
-                .write(*DECIMAL_PAIRS.0.get_unchecked(pair1 as usize * 2 + 1));
+                .write(*DECIMAL_PAIRS.get_unchecked(pair1 as usize * 2 + 1));
             buf[quad_index * 4 + OFFSET + 2]
-                .write(*DECIMAL_PAIRS.0.get_unchecked(pair2 as usize * 2 + 0));
+                .write(*DECIMAL_PAIRS.get_unchecked(pair2 as usize * 2 + 0));
             buf[quad_index * 4 + OFFSET + 3]
-                .write(*DECIMAL_PAIRS.0.get_unchecked(pair2 as usize * 2 + 1));
+                .write(*DECIMAL_PAIRS.get_unchecked(pair2 as usize * 2 + 1));
         }
     }
     let (pair1, pair2) = divmod100(remain as u32);
     unsafe {
-        buf[OFFSET + 0].write(*DECIMAL_PAIRS.0.get_unchecked(pair1 as usize * 2 + 0));
-        buf[OFFSET + 1].write(*DECIMAL_PAIRS.0.get_unchecked(pair1 as usize * 2 + 1));
-        buf[OFFSET + 2].write(*DECIMAL_PAIRS.0.get_unchecked(pair2 as usize * 2 + 0));
-        buf[OFFSET + 3].write(*DECIMAL_PAIRS.0.get_unchecked(pair2 as usize * 2 + 1));
+        buf[OFFSET + 0].write(*DECIMAL_PAIRS.get_unchecked(pair1 as usize * 2 + 0));
+        buf[OFFSET + 1].write(*DECIMAL_PAIRS.get_unchecked(pair1 as usize * 2 + 1));
+        buf[OFFSET + 2].write(*DECIMAL_PAIRS.get_unchecked(pair2 as usize * 2 + 0));
+        buf[OFFSET + 3].write(*DECIMAL_PAIRS.get_unchecked(pair2 as usize * 2 + 1));
     }
 }
 fn div_rem_1e16(n: u128) -> (u128, u64) {
