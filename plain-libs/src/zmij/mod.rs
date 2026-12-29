@@ -230,21 +230,16 @@ impl FloatTraits for f64 {
 #[rustfmt::skip] const POW10_FIXUPS : [u32 ; 20] = [0x0a4e363f , 0x00001840 , 0x00006400 , 0x24200040 , 0x00000000 , 0x0c000000 , 0x82c81380 , 0x5e4ce01f , 0xd730f60f , 0x0000001b , 0x00000000 , 0xcdf7fffc , 0x6e8201d8 , 0x40cd3fd1 , 0xdb642501 , 0x00000d0d , 0x14042400 , 0x53713840 , 0x11781db4 , 0x00000000 ,] ;
 #[repr(C, align(64))]
 struct Pow10SignificandTable {
-    data: [u64; if Self::COMPRESS {
-        0
-    } else {
-        Self::NUM_POW10S * 2
-    }],
+    data: [u64; Self::NUM_POW10S * 2],
 }
 impl Pow10SignificandTable {
-    const COMPRESS: bool = cfg!(any());
-    const SPLIT_TABLES: bool = !Self::COMPRESS && cfg!(target_arch = "aarch64");
+    const SPLIT_TABLES: bool = cfg!(target_arch = "aarch64");
     const NUM_POW10S: usize = 618;
     #[inline]
     const fn compute(i: u32) -> uint128 {
         const STRIDE: u32 = POW10_MINOR.len() as u32;
-        let m = unsafe { *POW10_MINOR.as_ptr().add(((i + 10) % STRIDE) as usize) };
-        let h = unsafe { *POW10_MAJOR.as_ptr().add(((i + 10) / STRIDE) as usize) };
+        let m = POW10_MINOR[((i + 10) % STRIDE) as usize];
+        let h = POW10_MAJOR[((i + 10) / STRIDE) as usize];
         let h1 = umul128_hi64(h.lo, m);
         let c0 = h.lo.wrapping_mul(m);
         let c1 = h1.wrapping_add(h.hi.wrapping_mul(m));
@@ -257,18 +252,13 @@ impl Pow10SignificandTable {
                 lo: (c1 << 1) | (c0 >> 63),
             }
         };
-        result.lo -=
-            ((unsafe { *POW10_FIXUPS.as_ptr().add((i >> 5) as usize) } >> (i & 31)) & 1) as u64;
+        result.lo -= ((POW10_FIXUPS[(i >> 5) as usize] >> (i & 31)) & 1) as u64;
         result
     }
     const fn new() -> Self {
-        let mut data = [0; if Self::COMPRESS {
-            0
-        } else {
-            Self::NUM_POW10S * 2
-        }];
+        let mut data = [0; Self::NUM_POW10S * 2];
         let mut i = 0;
-        while i < Self::NUM_POW10S && !Self::COMPRESS {
+        while i < Self::NUM_POW10S {
             let result = Self::compute(i as u32);
             if Self::SPLIT_TABLES {
                 data[Self::NUM_POW10S - i - 1] = result.hi;
@@ -285,9 +275,6 @@ impl Pow10SignificandTable {
     unsafe fn get_unchecked(&self, dec_exp: i32) -> uint128 {
         const DEC_EXP_MIN: i32 = -293;
         let i = dec_exp - DEC_EXP_MIN;
-        if Self::COMPRESS {
-            return Self::compute(i as u32);
-        }
         if !Self::SPLIT_TABLES {
             let p = unsafe { self.data.as_ptr().add((i * 2) as usize) };
             return uint128 {
@@ -318,23 +305,14 @@ const fn compute_exp_shift(bin_exp: i32, dec_exp: i32) -> u8 {
     (bin_exp + pow10_bin_exp + 1) as u8
 }
 struct ExpShiftTable {
-    data: [u8; if Self::ENABLE {
-        f64::EXP_MASK as usize + 1
-    } else {
-        0
-    }],
+    data: [u8; f64::EXP_MASK as usize + 1],
 }
 impl ExpShiftTable {
-    const ENABLE: bool = cfg!(not(any()));
     const EXTRA_SHIFT: usize = 6;
     const fn new() -> Self {
-        let mut data = [0u8; if Self::ENABLE {
-            f64::EXP_MASK as usize + 1
-        } else {
-            0
-        }];
+        let mut data = [0u8; f64::EXP_MASK as usize + 1];
         let mut raw_exp = 0;
-        while raw_exp < data.len() && Self::ENABLE {
+        while raw_exp < data.len() {
             let mut bin_exp = raw_exp as i32 - f64::EXP_OFFSET;
             if raw_exp == 0 {
                 bin_exp += 1;
@@ -348,24 +326,15 @@ impl ExpShiftTable {
     }
 }
 struct ExpStringTable {
-    data: [u64; if Self::ENABLE {
-        (f64::MAX_10_EXP - Self::MIN_DEC_EXP + 1) as usize
-    } else {
-        0
-    }],
+    data: [u64; (f64::MAX_10_EXP - Self::MIN_DEC_EXP + 1) as usize],
 }
 impl ExpStringTable {
-    const ENABLE: bool = cfg!(not(any()));
     const MIN_DEC_EXP: i32 = f64::MIN_10_EXP - f64::MAX_DIGITS10 as i32;
     const OFFSET: i32 = -Self::MIN_DEC_EXP;
     const fn new() -> Self {
-        let mut data = [0u64; if Self::ENABLE {
-            (f64::MAX_10_EXP - Self::MIN_DEC_EXP + 1) as usize
-        } else {
-            0
-        }];
+        let mut data = [0u64; (f64::MAX_10_EXP - Self::MIN_DEC_EXP + 1) as usize];
         let mut e = Self::MIN_DEC_EXP;
-        while e <= f64::MAX_10_EXP && Self::ENABLE {
+        while e <= f64::MAX_10_EXP {
             let abs_e = e.unsigned_abs() as u64;
             let mut val = abs_e % 10 + b'0' as u64;
             if abs_e >= 10 {
@@ -396,7 +365,7 @@ impl ExpFloatShuffleTable {
     const ENABLE: bool = cfg!(any(
         all(target_arch = "x86_64", target_feature = "sse4.1", not(miri)),
         all(target_arch = "aarch64", target_feature = "neon", not(miri)),
-    )) && ExpStringTable::ENABLE;
+    ));
     const EXP_POS: u8 = 8;
     const LAST_DIGIT_POS: u8 = 12;
     const POINT_POS: u8 = 13;
@@ -990,14 +959,10 @@ where
         #[cfg(target_arch = "aarch64")]
         asm ! ("/*{0:w}*/" , inout (reg) dec_exp);
     }
-    let mut shift = if ExpShiftTable::ENABLE {
-        *unsafe {
-            d.exp_shifts
-                .data
-                .get_unchecked((bin_exp + i64::from(f64::EXP_OFFSET)) as usize)
-        }
-    } else {
-        compute_exp_shift(bin_exp as i32, dec_exp + 1).wrapping_add(EXTRA_SHIFT as u8)
+    let mut shift = *unsafe {
+        d.exp_shifts
+            .data
+            .get_unchecked((bin_exp + i64::from(f64::EXP_OFFSET)) as usize)
     };
     let even = UInt::from(1) - (bin_sig & UInt::from(1));
     if num_bits == 32 {
@@ -1171,49 +1136,20 @@ where
         *buffer.add(1) = b'.';
     }
     buffer = unsafe { buffer.add(length + usize::from(length > 1)) };
-    if ExpStringTable::ENABLE {
-        let mut exp_data = unsafe {
-            *d.exp_strings
-                .data
-                .get_unchecked((dec_exp + ExpStringTable::OFFSET) as usize)
-        };
-        let len = (exp_data >> 48) as usize;
-        exp_data = exp_data.to_le();
-        unsafe {
-            ptr::copy_nonoverlapping(
-                ptr::addr_of!(exp_data).cast::<u8>(),
-                buffer,
-                if Float::MAX_10_EXP >= 100 { 5 } else { 4 },
-            );
-            return buffer.add(len);
-        }
-    }
-    let sign_ptr = buffer;
-    let e_sign = if dec_exp >= 0 {
-        (u16::from(b'+') << 8) | u16::from(b'e')
-    } else {
-        (u16::from(b'-') << 8) | u16::from(b'e')
+    let mut exp_data = unsafe {
+        *d.exp_strings
+            .data
+            .get_unchecked((dec_exp + ExpStringTable::OFFSET) as usize)
     };
-    buffer = unsafe { buffer.add(1) };
-    dec_exp = if dec_exp >= 0 { dec_exp } else { -dec_exp };
-    buffer = unsafe { buffer.add(usize::from(dec_exp >= 10)) };
-    if Float::MAX_10_EXP >= 100 {
-        let digit = if USE_UMUL128_HI64 {
-            umul128_hi64(dec_exp as u64, 0x290000000000000) as u32
-        } else {
-            (dec_exp as u32 * DIV100_SIG) >> DIV100_EXP
-        };
-        unsafe {
-            *buffer = b'0' + digit as u8;
-        }
-        buffer = unsafe { buffer.add(usize::from(dec_exp >= 100)) };
-        dec_exp -= (digit * 100) as i32;
-    }
-    let (pairs, _) = crate::itoa::DECIMAL_PAIRS.as_chunks::<2>();
+    let len = (exp_data >> 48) as usize;
+    exp_data = exp_data.to_le();
     unsafe {
-        buffer.cast::<[u8; 2]>().write(pairs[dec_exp as usize]);
-        sign_ptr.cast::<u16>().write_unaligned(e_sign.to_le());
-        buffer.add(2)
+        ptr::copy_nonoverlapping(
+            ptr::addr_of!(exp_data).cast::<u8>(),
+            buffer,
+            if Float::MAX_10_EXP >= 100 { 5 } else { 4 },
+        );
+        buffer.add(len)
     }
 }
 pub struct Buffer {

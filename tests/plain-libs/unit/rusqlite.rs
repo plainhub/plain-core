@@ -134,3 +134,22 @@ fn moving_a_connection_preserves_its_cached_statement_and_data() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn prepare_and_step_errors_preserve_statement_reuse_and_pragma_validation() {
+    let db = Connection::open_in_memory().unwrap();
+    assert!(db.prepare("SELECT FROM").is_err());
+    let mut stmt = db.prepare("SELECT ?1").unwrap();
+    assert!(matches!(
+        stmt.execute([7]),
+        Err(Error::ExecuteReturnedResults)
+    ));
+    assert_eq!(stmt.query_row([9], |row| row.get::<_, i32>(0)).unwrap(), 9);
+
+    db.pragma_update(Some("main"), "user_version", 42).unwrap();
+    assert!(db.pragma_update(None, "user_version=0; --", 0).is_err());
+    let version: i32 = db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 42);
+}

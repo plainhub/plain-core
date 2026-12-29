@@ -102,24 +102,14 @@ impl<'a> Runner<'a> {
                 }
             }
         }
-        debug!(
-            "determinization complete, memory usage: {}, \
-             dense DFA size: {}, \
-             is reverse? {}",
-            self.memory_usage(),
-            self.dfa.memory_usage(),
-            self.nfa.is_reverse(),
-        );
         let mut matches: BTreeMap<StateID, Vec<PatternID>> = BTreeMap::new();
         self.cache.clear();
         for (i, state) in self.builder_states.into_iter().enumerate() {
             if let Some(pat_ids) = state.match_pattern_ids() {
                 let id = self.dfa.to_state_id(i);
-                log! { total_pat_len += pat_ids . len () ; }
                 matches.insert(id, pat_ids);
             }
         }
-        log! { use core :: mem :: size_of ; let per_elem = size_of ::< StateID > () + size_of ::< Vec < PatternID >> () ; let pats = total_pat_len * size_of ::< PatternID > () ; let mem = (matches . len () * per_elem) + pats ; log :: debug ! ("matches map built, memory usage: {mem}") ; }
         self.dfa.shuffle(matches)?;
         Ok(())
     }

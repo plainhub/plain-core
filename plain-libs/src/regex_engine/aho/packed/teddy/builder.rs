@@ -8,11 +8,9 @@ use std::sync::Arc;
 impl Searcher {
     pub(crate) fn new(patterns: &Arc<Patterns>) -> Option<Self> {
         if !cfg!(target_endian = "little") {
-            debug!("skipping Teddy because target isn't little endian");
             return None;
         }
         if patterns.len() > 64 {
-            debug!("skipping Teddy because of too many patterns");
             return None;
         }
         #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
@@ -27,65 +25,22 @@ impl Searcher {
             }
             let fat = has_avx2 && beefy;
             if mask_len == 1 && patterns.len() > 16 {
-                debug!(
-                    "skipping Teddy (mask len: 1) because there are \
-                             too many patterns",
-                );
                 return None;
             }
             match (mask_len, has_avx2, fat) {
-                (1, false, _) => {
-                    debug!("Teddy choice: 128-bit slim, 1 byte");
-                    SlimSSSE3::<1>::new(patterns)
-                }
-                (1, true, false) => {
-                    debug!("Teddy choice: 256-bit slim, 1 byte");
-                    SlimAVX2::<1>::new(patterns)
-                }
-                (1, true, true) => {
-                    debug!("Teddy choice: 256-bit fat, 1 byte");
-                    FatAVX2::<1>::new(patterns)
-                }
-                (2, false, _) => {
-                    debug!("Teddy choice: 128-bit slim, 2 bytes");
-                    SlimSSSE3::<2>::new(patterns)
-                }
-                (2, true, false) => {
-                    debug!("Teddy choice: 256-bit slim, 2 bytes");
-                    SlimAVX2::<2>::new(patterns)
-                }
-                (2, true, true) => {
-                    debug!("Teddy choice: 256-bit fat, 2 bytes");
-                    FatAVX2::<2>::new(patterns)
-                }
-                (3, false, _) => {
-                    debug!("Teddy choice: 128-bit slim, 3 bytes");
-                    SlimSSSE3::<3>::new(patterns)
-                }
-                (3, true, false) => {
-                    debug!("Teddy choice: 256-bit slim, 3 bytes");
-                    SlimAVX2::<3>::new(patterns)
-                }
-                (3, true, true) => {
-                    debug!("Teddy choice: 256-bit fat, 3 bytes");
-                    FatAVX2::<3>::new(patterns)
-                }
-                (4, false, _) => {
-                    debug!("Teddy choice: 128-bit slim, 4 bytes");
-                    SlimSSSE3::<4>::new(patterns)
-                }
-                (4, true, false) => {
-                    debug!("Teddy choice: 256-bit slim, 4 bytes");
-                    SlimAVX2::<4>::new(patterns)
-                }
-                (4, true, true) => {
-                    debug!("Teddy choice: 256-bit fat, 4 bytes");
-                    FatAVX2::<4>::new(patterns)
-                }
-                _ => {
-                    debug!("no supported Teddy configuration found");
-                    None
-                }
+                (1, false, _) => SlimSSSE3::<1>::new(patterns),
+                (1, true, false) => SlimAVX2::<1>::new(patterns),
+                (1, true, true) => FatAVX2::<1>::new(patterns),
+                (2, false, _) => SlimSSSE3::<2>::new(patterns),
+                (2, true, false) => SlimAVX2::<2>::new(patterns),
+                (2, true, true) => FatAVX2::<2>::new(patterns),
+                (3, false, _) => SlimSSSE3::<3>::new(patterns),
+                (3, true, false) => SlimAVX2::<3>::new(patterns),
+                (3, true, true) => FatAVX2::<3>::new(patterns),
+                (4, false, _) => SlimSSSE3::<4>::new(patterns),
+                (4, true, false) => SlimAVX2::<4>::new(patterns),
+                (4, true, true) => FatAVX2::<4>::new(patterns),
+                _ => None,
             }
         }
         #[cfg(all(
@@ -97,26 +52,11 @@ impl Searcher {
             use self::aarch64::SlimNeon;
             let mask_len = core::cmp::min(4, patterns.minimum_len());
             match mask_len {
-                1 => {
-                    debug!("Teddy choice: 128-bit slim, 1 byte");
-                    SlimNeon::<1>::new(patterns)
-                }
-                2 => {
-                    debug!("Teddy choice: 128-bit slim, 2 bytes");
-                    SlimNeon::<2>::new(patterns)
-                }
-                3 => {
-                    debug!("Teddy choice: 128-bit slim, 3 bytes");
-                    SlimNeon::<3>::new(patterns)
-                }
-                4 => {
-                    debug!("Teddy choice: 128-bit slim, 4 bytes");
-                    SlimNeon::<4>::new(patterns)
-                }
-                _ => {
-                    debug!("no supported Teddy configuration found");
-                    None
-                }
+                1 => SlimNeon::<1>::new(patterns),
+                2 => SlimNeon::<2>::new(patterns),
+                3 => SlimNeon::<3>::new(patterns),
+                4 => SlimNeon::<4>::new(patterns),
+                _ => None,
             }
         }
         #[cfg(not(any(

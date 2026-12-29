@@ -127,7 +127,16 @@ impl InnerConnection {
         };
         let c_sql = sql.as_bytes().as_ptr().cast::<c_char>();
         let mut c_tail: *const c_char = ptr::null();
-        let r = cfg_select! { any () => { unsafe { use crate::rusqlite::unlock_notify ; let mut rc ; loop { rc = ffi::sqlite3_prepare_v3 (self . db () , c_sql , len , flags . bits () , & raw mut c_stmt , & raw mut c_tail ,) ; if ! unlock_notify::is_locked (self . db , rc) { break ; } rc = unlock_notify::wait_for_unlock_notify (self . db) ; if rc != ffi::SQLITE_OK { break ; } } rc } } _ => { unsafe { ffi::sqlite3_prepare_v3 (self . db () , c_sql , len , flags . bits () , & mut c_stmt , & mut c_tail ,) } } };
+        let r = unsafe {
+            ffi::sqlite3_prepare_v3(
+                self.db(),
+                c_sql,
+                len,
+                flags.bits(),
+                &mut c_stmt,
+                &mut c_tail,
+            )
+        };
         if r != ffi::SQLITE_OK {
             return Err(unsafe { error_with_offset(self.db, r, sql) });
         }

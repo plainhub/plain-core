@@ -34,9 +34,7 @@ impl<'a> SymBuf<'a> {
     #[inline(always)]
     pub fn push_dist(&mut self, dist: u16, len: u8) {
         let buf = &mut self.buf.as_mut_slice()[self.filled..][..3];
-        unsafe {
-            core::ptr::write_unaligned(buf.as_mut_ptr().cast::<[u8; 2]>(), dist.to_le_bytes())
-        };
+        buf[..2].copy_from_slice(&dist.to_le_bytes());
         buf[2] = len;
         self.filled += 3;
     }

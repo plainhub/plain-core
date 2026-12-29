@@ -26,8 +26,7 @@ impl SingleByteDecoder {
             match dest.copy_ascii_from_check_space_bmp(&mut source) {
                 CopyAsciiResult::Stop(ret) => return ret,
                 CopyAsciiResult::GoOn((mut non_ascii, mut handle)) => 'middle: loop {
-                    let mapped =
-                        unsafe { *(self.table.get_unchecked(non_ascii as usize - 0x80usize)) };
+                    let mapped = self.table[(non_ascii & 0x7f) as usize];
                     if mapped == 0u16 {
                         return (
                             DecoderResult::Malformed(1, 0),

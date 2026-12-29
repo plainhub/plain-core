@@ -1,5 +1,5 @@
 use crate::hashbrown::TryReserveError;
-use crate::hashbrown::alloc::{Allocator, Global, do_alloc};
+use crate::hashbrown::alloc::{Allocator, Global};
 use crate::hashbrown::control::{BitMaskIter, Group, Tag, TagSliceExt};
 use crate::hashbrown::scopeguard::{ScopeGuard, guard};
 use crate::hashbrown::util::{likely, unlikely};
@@ -562,50 +562,23 @@ impl RawTableInner {
         }
     }
 }
-pub(crate) fn prev_pow2(z: usize) -> usize {
-    let shift = mem::size_of::<usize>() * 8 - 1;
-    1 << (shift - (z.leading_zeros() as usize))
-}
-fn maximum_buckets_in(
-    allocation_size: usize,
-    table_layout: TableLayout,
-    group_width: usize,
-) -> usize {
-    let x = (allocation_size - group_width) / (table_layout.size + 1);
-    prev_pow2(x)
-}
 impl RawTableInner {
     unsafe fn new_uninitialized<A>(
         alloc: &A,
         table_layout: TableLayout,
-        mut buckets: usize,
+        buckets: usize,
         fallibility: Fallibility,
     ) -> Result<Self, TryReserveError>
     where
         A: Allocator,
     {
         debug_assert!(buckets.is_power_of_two());
-        let Some((layout, mut ctrl_offset)) = table_layout.calculate_layout_for(buckets) else {
+        let Some((layout, ctrl_offset)) = table_layout.calculate_layout_for(buckets) else {
             return Err(fallibility.capacity_overflow());
         };
-        let ptr: NonNull<u8> = match do_alloc(alloc, layout) {
-            Ok(block) => {
-                if block.len() != layout.size() {
-                    let x = maximum_buckets_in(block.len(), table_layout, Group::WIDTH);
-                    debug_assert!(x >= buckets);
-                    let (oversized_layout, oversized_ctrl_offset) = {
-                        let option = table_layout.calculate_layout_for(x);
-                        unsafe { option.unwrap_unchecked() }
-                    };
-                    debug_assert!(oversized_layout.size() <= block.len());
-                    debug_assert!(oversized_ctrl_offset >= ctrl_offset);
-                    ctrl_offset = oversized_ctrl_offset;
-                    buckets = x;
-                }
-                block.cast()
-            }
-            Err(_) => return Err(fallibility.alloc_err(layout)),
-        };
+        let ptr = alloc
+            .allocate(layout)
+            .map_err(|_| fallibility.alloc_err(layout))?;
         let ctrl = unsafe { NonNull::new_unchecked(ptr.as_ptr().add(ctrl_offset)) };
         Ok(Self {
             ctrl,

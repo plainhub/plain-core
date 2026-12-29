@@ -46,8 +46,6 @@ pub fn deflate_stored(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockS
             .pending
             .extend(&(!len as u16).to_le_bytes());
         flush_pending(stream);
-        stream.state.bit_writer.cmpr_bits_add(len << 3);
-        stream.state.bit_writer.sent_bits_add(len << 3);
         if left > 0 {
             let left = Ord::min(left, len);
             let src = &stream.state.window.filled()[stream.state.block_start as usize..];
@@ -96,7 +94,6 @@ pub fn deflate_stored(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockS
         state.block_start = state.strstart as isize;
     }
     if last {
-        stream.state.bit_writer.bits_used = 8;
         return BlockState::FinishDone;
     }
     if flush != DeflateFlush::NoFlush
@@ -148,7 +145,6 @@ pub fn deflate_stored(stream: &mut DeflateStream, flush: DeflateFlush) -> BlockS
         flush_pending(stream);
     }
     if last {
-        stream.state.bit_writer.bits_used = 8;
         BlockState::FinishStarted
     } else {
         BlockState::NeedMore

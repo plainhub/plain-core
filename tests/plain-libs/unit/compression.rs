@@ -242,3 +242,18 @@ fn in_memory_readers_borrow_compressed_bytes_and_preserve_the_trailing_slice() {
     assert_eq!(tail, b"tail");
     assert_eq!(tail.as_ptr(), input[GZIP.len()..].as_ptr());
 }
+
+#[test]
+fn deflate_preserves_matches_beyond_one_byte_distances() {
+    let block: Vec<u8> = (0..=255).chain([0]).collect();
+    let input = block.repeat(4);
+    let mut encoder = write::ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&input).unwrap();
+    let packed = encoder.finish().unwrap();
+    assert!(packed.len() < 2 * block.len());
+    let mut output = Vec::new();
+    read::ZlibDecoder::new(&packed[..])
+        .read_to_end(&mut output)
+        .unwrap();
+    assert_eq!(output, input);
+}

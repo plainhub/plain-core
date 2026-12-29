@@ -19,7 +19,6 @@ use crate::compression::backend::{
     Code, DEF_WBITS, InflateFlush, MAX_WBITS, MIN_WBITS, ReturnCode,
     c_api::{GzHeader, Z_DEFLATED, ZChecksum, ZSize, ZStream},
     inflate::writer::Writer,
-    traceln,
 };
 use crate::cpu_features::CpuFeatures;
 const INFLATE_STRICT: bool = false;
@@ -343,7 +342,6 @@ impl State<'_> {
                         if here.op == 0 {
                             break 'top Mode::Lit;
                         } else if here.op & 32 != 0 {
-                            traceln!("inflate:         end of block");
                             self.back = usize::MAX;
                             mode = Mode::Type;
                             restore!();
@@ -365,7 +363,6 @@ impl State<'_> {
                     Mode::Lit => {
                         if writer.is_full() {
                             restore!();
-                            traceln!("Ok: writer is full ({} bytes)", self.writer.capacity());
                             return ControlFlow::Break(ReturnCode::Ok);
                         }
                         writer.push(self.length as u8);
@@ -385,7 +382,6 @@ impl State<'_> {
                             bit_reader.drop_bits(extra as u8);
                             self.back += extra;
                         }
-                        traceln!("inflate: length {}", self.length);
                         self.was = self.length;
                         break 'top Mode::Dist;
                     }
@@ -450,16 +446,11 @@ impl State<'_> {
                                 self.bad("invalid distance code too far back\0"),
                             );
                         }
-                        traceln!("inflate: distance {}", self.offset);
                         break 'top Mode::Match;
                     }
                     Mode::Match => {
                         if writer.is_full() {
                             restore!();
-                            traceln!(
-                                "BufError: writer is full ({} bytes)",
-                                self.writer.capacity()
-                            );
                             return ControlFlow::Break(ReturnCode::Ok);
                         }
                         let left = writer.remaining();
@@ -808,12 +799,10 @@ impl State<'_> {
                         self.bit_reader.drop_bits(1);
                         match self.bit_reader.bits(2) {
                             0b00 => {
-                                traceln!("inflate:     stored block (last = {last})");
                                 self.bit_reader.drop_bits(2);
                                 break 'blk Mode::Stored;
                             }
                             0b01 => {
-                                traceln!("inflate:     fixed codes block (last = {last})");
                                 self.len_table = Table {
                                     codes: Codes::Fixed,
                                     bits: 9,
@@ -831,12 +820,10 @@ impl State<'_> {
                                 }
                             }
                             0b10 => {
-                                traceln!("inflate:     dynamic codes block (last = {last})");
                                 self.bit_reader.drop_bits(2);
                                 break 'blk Mode::Table;
                             }
                             0b11 => {
-                                traceln!("inflate:     invalid block type");
                                 self.bit_reader.drop_bits(2);
                                 mode = Mode::Bad;
                                 break 'label self.bad("invalid block type\0");
@@ -852,13 +839,11 @@ impl State<'_> {
                         self.bit_reader.next_byte_boundary();
                         need_bits!(self, 32);
                         let hold = self.bit_reader.bits(32) as u32;
-                        traceln!("hold {hold:#x}");
                         if hold as u16 != !((hold >> 16) as u16) {
                             mode = Mode::Bad;
                             break 'label self.bad("invalid stored block lengths\0");
                         }
                         self.length = hold as usize & 0xFFFF;
-                        traceln!("inflate:     stored length {}", self.length);
                         self.bit_reader.init_bits();
                         if let InflateFlush::Trees = self.flush {
                             break 'label self.inflate_leave(ReturnCode::Ok);
@@ -884,7 +869,7 @@ impl State<'_> {
                         break 'blk Mode::Type;
                     }
                     Mode::Check => {
-                        if !cfg!(any()) && self.wrap != 0 {
+                        if self.wrap != 0 {
                             need_bits!(self, 32);
                             self.total += self.writer.len();
                             if self.wrap & 4 != 0 {
@@ -929,13 +914,11 @@ impl State<'_> {
                             self.bit_reader.drop_bits(extra as u8);
                             self.back += extra;
                         }
-                        traceln!("inflate: length {}", self.length);
                         self.was = self.length;
                         break 'blk Mode::Dist;
                     }
                     Mode::Lit => {
                         if self.writer.is_full() {
-                            traceln!("Ok: writer is full ({} bytes)", self.writer.capacity());
                             break 'label self.inflate_leave(ReturnCode::Ok);
                         }
                         self.writer.push(self.length as u8);
@@ -987,15 +970,10 @@ impl State<'_> {
                             mode = Mode::Bad;
                             break 'label self.bad("invalid distance code too far back\0");
                         }
-                        traceln!("inflate: distance {}", self.offset);
                         break 'blk Mode::Match;
                     }
                     Mode::Match => 'match_: loop {
                         if self.writer.is_full() {
-                            traceln!(
-                                "BufError: writer is full ({} bytes)",
-                                self.writer.capacity()
-                            );
                             break 'label self.inflate_leave(ReturnCode::Ok);
                         }
                         let left = self.writer.remaining();
@@ -1525,7 +1503,6 @@ pub fn reset_with_config(stream: &mut InflateStream, config: InflateConfig) -> R
         }
     }
     if window_bits != 0 && !(MIN_WBITS..=MAX_WBITS).contains(&window_bits) {
-        traceln!("invalid windowBits");
         return ReturnCode::StreamError;
     }
     stream.state.wrap = wrap as u8;

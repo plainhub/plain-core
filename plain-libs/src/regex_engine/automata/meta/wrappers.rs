@@ -45,7 +45,6 @@ impl PikeVMEngine {
             .configure(pikevm_config)
             .build_from_nfa(nfa.clone())
             .map_err(BuildError::nfa)?;
-        debug!("PikeVM built");
         Ok(PikeVMEngine(engine))
     }
     #[inline(always)]
@@ -132,10 +131,6 @@ impl BoundedBacktrackerEngine {
                 .configure(backtrack_config)
                 .build_from_nfa(nfa.clone())
                 .map_err(BuildError::nfa)?;
-            debug!(
-                "BoundedBacktracker built (max haystack length: {:?})",
-                engine.max_haystack_len()
-            );
             Ok(Some(BoundedBacktrackerEngine(engine)))
         }
     }
@@ -215,7 +210,6 @@ impl OnePassEngine {
             if info.props_union().explicit_captures_len() == 0
                 && !info.props_union().look_set().contains_word_unicode()
             {
-                debug!("not building OnePass because it isn't worth it");
                 return None;
             }
             let onepass_config = onepass::Config::new()
@@ -223,17 +217,10 @@ impl OnePassEngine {
                 .starts_for_each_pattern(true)
                 .byte_classes(info.config().get_byte_classes())
                 .size_limit(info.config().get_onepass_size_limit());
-            let result = onepass::Builder::new()
+            let engine = onepass::Builder::new()
                 .configure(onepass_config)
-                .build_from_nfa(nfa.clone());
-            let engine = match result {
-                Ok(engine) => engine,
-                Err(_err) => {
-                    debug!("OnePass failed to build: {_err}");
-                    return None;
-                }
-            };
-            debug!("OnePass built, {} bytes", engine.memory_usage());
+                .build_from_nfa(nfa.clone())
+                .ok()?;
             Some(OnePassEngine(engine))
         }
     }
@@ -321,17 +308,11 @@ impl HybridEngine {
                 .skip_cache_capacity_check(false)
                 .minimum_cache_clear_count(Some(3))
                 .minimum_bytes_per_state(Some(10));
-            let result = hybrid::dfa::Builder::new()
+            let fwd = hybrid::dfa::Builder::new()
                 .configure(dfa_config.clone())
-                .build_from_nfa(nfa.clone());
-            let fwd = match result {
-                Ok(fwd) => fwd,
-                Err(_err) => {
-                    debug!("forward lazy DFA failed to build: {_err}");
-                    return None;
-                }
-            };
-            let result = hybrid::dfa::Builder::new()
+                .build_from_nfa(nfa.clone())
+                .ok()?;
+            let rev = hybrid::dfa::Builder::new()
                 .configure(
                     dfa_config
                         .clone()
@@ -339,16 +320,9 @@ impl HybridEngine {
                         .prefilter(None)
                         .specialize_start_states(false),
                 )
-                .build_from_nfa(nfarev.clone());
-            let rev = match result {
-                Ok(rev) => rev,
-                Err(_err) => {
-                    debug!("reverse lazy DFA failed to build: {_err}");
-                    return None;
-                }
-            };
+                .build_from_nfa(nfarev.clone())
+                .ok()?;
             let engine = hybrid::regex::Regex::new(fwd, rev);
-            debug!("lazy DFA built");
             Some(HybridEngine(engine))
         }
     }
@@ -487,12 +461,6 @@ impl DFAEngine {
             }
             if let Some(state_limit) = info.config().get_dfa_state_limit() {
                 if nfa.states().len() > state_limit {
-                    debug!(
-                        "skipping full DFA because NFA has {} states, \
-                         which exceeds the heuristic limit of {}",
-                        nfa.states().len(),
-                        state_limit,
-                    );
                     return None;
                 }
             }
@@ -506,17 +474,11 @@ impl DFAEngine {
                 .specialize_start_states(pre.is_some())
                 .determinize_size_limit(size_limit)
                 .dfa_size_limit(size_limit);
-            let result = dfa::dense::Builder::new()
+            let fwd = dfa::dense::Builder::new()
                 .configure(dfa_config.clone())
-                .build_from_nfa(&nfa);
-            let fwd = match result {
-                Ok(fwd) => fwd,
-                Err(_err) => {
-                    debug!("forward full DFA failed to build: {_err}");
-                    return None;
-                }
-            };
-            let result = dfa::dense::Builder::new()
+                .build_from_nfa(&nfa)
+                .ok()?;
+            let rev = dfa::dense::Builder::new()
                 .configure(
                     dfa_config
                         .clone()
@@ -525,19 +487,9 @@ impl DFAEngine {
                         .prefilter(None)
                         .specialize_start_states(false),
                 )
-                .build_from_nfa(&nfarev);
-            let rev = match result {
-                Ok(rev) => rev,
-                Err(_err) => {
-                    debug!("reverse full DFA failed to build: {_err}");
-                    return None;
-                }
-            };
+                .build_from_nfa(&nfarev)
+                .ok()?;
             let engine = dfa::regex::Regex::new(fwd, rev);
-            debug!(
-                "fully compiled forward and reverse DFAs built, {} bytes",
-                engine.forward().memory_usage() + engine.reverse().memory_usage(),
-            );
             Some(DFAEngine(engine))
         }
     }
@@ -646,17 +598,10 @@ impl ReverseHybridEngine {
                 .skip_cache_capacity_check(false)
                 .minimum_cache_clear_count(Some(3))
                 .minimum_bytes_per_state(Some(10));
-            let result = hybrid::dfa::Builder::new()
+            let rev = hybrid::dfa::Builder::new()
                 .configure(dfa_config)
-                .build_from_nfa(nfarev.clone());
-            let rev = match result {
-                Ok(rev) => rev,
-                Err(_err) => {
-                    debug!("lazy reverse DFA failed to build: {_err}");
-                    return None;
-                }
-            };
-            debug!("lazy reverse DFA built");
+                .build_from_nfa(nfarev.clone())
+                .ok()?;
             Some(ReverseHybridEngine(rev))
         }
     }
@@ -725,12 +670,6 @@ impl ReverseDFAEngine {
             }
             if let Some(state_limit) = info.config().get_dfa_state_limit() {
                 if nfarev.states().len() > state_limit {
-                    debug!(
-                        "skipping full reverse DFA because NFA has {} states, \
-                         which exceeds the heuristic limit of {}",
-                        nfarev.states().len(),
-                        state_limit,
-                    );
                     return None;
                 }
             }
@@ -746,20 +685,10 @@ impl ReverseDFAEngine {
                 .specialize_start_states(false)
                 .determinize_size_limit(size_limit)
                 .dfa_size_limit(size_limit);
-            let result = dfa::dense::Builder::new()
+            let rev = dfa::dense::Builder::new()
                 .configure(dfa_config)
-                .build_from_nfa(&nfarev);
-            let rev = match result {
-                Ok(rev) => rev,
-                Err(_err) => {
-                    debug!("full reverse DFA failed to build: {_err}");
-                    return None;
-                }
-            };
-            debug!(
-                "fully compiled reverse DFA built, {} bytes",
-                rev.memory_usage()
-            );
+                .build_from_nfa(&nfarev)
+                .ok()?;
             Some(ReverseDFAEngine(rev))
         }
     }

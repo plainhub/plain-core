@@ -84,12 +84,10 @@ impl Builder {
     }
     pub(crate) fn build(&self) -> Option<Prefilter> {
         if !self.enabled {
-            debug!("prefilter not enabled, skipping");
             return None;
         }
         if !self.ascii_case_insensitive {
             if let Some(pre) = self.memmem.build() {
-                debug!("using memmem prefilter");
                 return Some(pre);
             }
         }
@@ -100,12 +98,6 @@ impl Builder {
             let minlen = self.packed.as_ref().map_or(0, |p| p.minimum_len());
             let packed = self.packed.as_ref().and_then(|b| b.build()).map(|s| {
                 let memory_usage = s.memory_usage();
-                debug!(
-                    "built packed prefilter (len: {}, \
-                         minimum pattern len: {}, memory usage: {}) \
-                         for consideration",
-                    patlen, minlen, memory_usage,
-                );
                 Prefilter {
                     finder: Arc::new(Packed(s)),
                     memory_usage,
@@ -115,93 +107,37 @@ impl Builder {
         };
         match (self.start_bytes.build(), self.rare_bytes.build()) {
             (prestart @ Some(_), prerare @ Some(_)) => {
-                debug!(
-                    "both start (len={}, rank={}) and \
-                     rare (len={}, rank={}) byte prefilters \
-                     are available",
-                    self.start_bytes.count,
-                    self.start_bytes.rank_sum,
-                    self.rare_bytes.count,
-                    self.rare_bytes.rank_sum,
-                );
                 if patlen <= 16
                     && minlen >= 2
                     && self.start_bytes.count >= 3
                     && self.rare_bytes.count >= 3
                 {
-                    debug!(
-                        "start and rare byte prefilters available, but \
-                             they're probably slower than packed so using \
-                             packed"
-                    );
                     return packed;
                 }
                 let has_fewer_bytes = self.start_bytes.count < self.rare_bytes.count;
                 let has_rarer_bytes = self.start_bytes.rank_sum <= self.rare_bytes.rank_sum + 50;
                 if has_fewer_bytes {
-                    debug!(
-                        "using start byte prefilter because it has fewer
-                         bytes to search for than the rare byte prefilter",
-                    );
                     prestart
                 } else if has_rarer_bytes {
-                    debug!(
-                        "using start byte prefilter because its byte \
-                         frequency rank was determined to be \
-                         \"good enough\" relative to the rare byte prefilter \
-                         byte frequency rank",
-                    );
                     prestart
                 } else {
-                    debug!("using rare byte prefilter");
                     prerare
                 }
             }
             (prestart @ Some(_), None) => {
                 if patlen <= 16 && minlen >= 2 && self.start_bytes.count >= 3 {
-                    debug!(
-                        "start byte prefilter available, but \
-                         it's probably slower than packed so using \
-                         packed"
-                    );
                     return packed;
                 }
-                debug!(
-                    "have start byte prefilter but not rare byte prefilter, \
-                     so using start byte prefilter",
-                );
                 prestart
             }
             (None, prerare @ Some(_)) => {
                 if patlen <= 16 && minlen >= 2 && self.rare_bytes.count >= 3 {
-                    debug!(
-                        "rare byte prefilter available, but \
-                         it's probably slower than packed so using \
-                         packed"
-                    );
                     return packed;
                 }
-                debug!(
-                    "have rare byte prefilter but not start byte prefilter, \
-                     so using rare byte prefilter",
-                );
                 prerare
             }
-            (None, None) if self.ascii_case_insensitive => {
-                debug!(
-                    "no start or rare byte prefilter and ASCII case \
-                     insensitivity was enabled, so skipping prefilter",
-                );
-                None
-            }
-            (None, None) => {
-                if packed.is_some() {
-                    debug!("falling back to packed prefilter");
-                } else {
-                    debug!("no prefilter available");
-                }
-                packed
-            }
+            (None, None) if self.ascii_case_insensitive => None,
+            (None, None) => packed,
         }
     }
     pub(crate) fn add(&mut self, bytes: &[u8]) {
@@ -239,7 +175,9 @@ impl MemmemBuilder {
         fn imp(builder: &MemmemBuilder) -> Option<Prefilter> {
             let pattern = builder.one.as_ref()?;
             assert_eq!(1, builder.count);
-            let finder = Arc::new(Memmem(crate::memchr::memmem::Finder::new(pattern).into_owned()));
+            let finder = Arc::new(Memmem(
+                crate::memchr::memmem::Finder::new(pattern).into_owned(),
+            ));
             let memory_usage = pattern.len();
             Some(Prefilter {
                 finder,

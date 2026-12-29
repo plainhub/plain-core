@@ -120,42 +120,32 @@ pub(crate) enum Choice {
 impl Choice {
     pub(crate) fn new<B: AsRef<[u8]>>(kind: MatchKind, needles: &[B]) -> Option<Choice> {
         if needles.len() == 0 {
-            debug!("prefilter building failed: found empty set of literals");
             return None;
         }
         if needles.iter().any(|n| n.as_ref().is_empty()) {
-            debug!("prefilter building failed: literals match empty string");
             return None;
         }
         if let Some(pre) = Memchr::new(kind, needles) {
-            debug!("prefilter built: memchr");
             return Some(Choice::Memchr(pre));
         }
         if let Some(pre) = Memchr2::new(kind, needles) {
-            debug!("prefilter built: memchr2");
             return Some(Choice::Memchr2(pre));
         }
         if let Some(pre) = Memchr3::new(kind, needles) {
-            debug!("prefilter built: memchr3");
             return Some(Choice::Memchr3(pre));
         }
         if let Some(pre) = Memmem::new(kind, needles) {
-            debug!("prefilter built: memmem");
             return Some(Choice::Memmem(pre));
         }
         if let Some(pre) = Teddy::new(kind, needles) {
-            debug!("prefilter built: teddy");
             return Some(Choice::Teddy(pre));
         }
         if let Some(pre) = ByteSet::new(kind, needles) {
-            debug!("prefilter built: byteset");
             return Some(Choice::ByteSet(pre));
         }
         if let Some(pre) = AhoCorasick::new(kind, needles.iter()) {
-            debug!("prefilter built: aho-corasick");
             return Some(Choice::AhoCorasick(pre));
         }
-        debug!("prefilter building failed: no strategy could be found");
         None
     }
 }
@@ -169,12 +159,6 @@ where
     for hir in hirs {
         prefixes.union(&mut extractor.extract(hir.borrow()));
     }
-    debug!(
-        "prefixes (len={:?}, exact={:?}) extracted before optimization: {:?}",
-        prefixes.len(),
-        prefixes.is_exact(),
-        prefixes
-    );
     match kind {
         MatchKind::All => {
             prefixes.sort();
@@ -184,12 +168,6 @@ where
             prefixes.optimize_for_prefix_by_preference();
         }
     }
-    debug!(
-        "prefixes (len={:?}, exact={:?}) extracted after optimization: {:?}",
-        prefixes.len(),
-        prefixes.is_exact(),
-        prefixes
-    );
     prefixes
 }
 pub(crate) fn suffixes<H>(kind: MatchKind, hirs: &[H]) -> literal::Seq
@@ -202,12 +180,6 @@ where
     for hir in hirs {
         suffixes.union(&mut extractor.extract(hir.borrow()));
     }
-    debug!(
-        "suffixes (len={:?}, exact={:?}) extracted before optimization: {:?}",
-        suffixes.len(),
-        suffixes.is_exact(),
-        suffixes
-    );
     match kind {
         MatchKind::All => {
             suffixes.sort();
@@ -217,11 +189,5 @@ where
             suffixes.optimize_for_suffix_by_preference();
         }
     }
-    debug!(
-        "suffixes (len={:?}, exact={:?}) extracted after optimization: {:?}",
-        suffixes.len(),
-        suffixes.is_exact(),
-        suffixes
-    );
     suffixes
 }

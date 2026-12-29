@@ -22,19 +22,13 @@ impl AhoCorasick {
             } else {
                 crate::regex_engine::aho::AhoCorasickKind::ContiguousNFA
             };
-            let result = crate::regex_engine::aho::AhoCorasick::builder()
+            let ac = crate::regex_engine::aho::AhoCorasick::builder()
                 .kind(Some(ac_kind))
                 .match_kind(ac_match_kind)
                 .start_kind(crate::regex_engine::aho::StartKind::Both)
                 .prefilter(false)
-                .build(needles);
-            let ac = match result {
-                Ok(ac) => ac,
-                Err(_err) => {
-                    debug!("aho-corasick prefilter failed to build: {_err}");
-                    return None;
-                }
-            };
+                .build(needles)
+                .ok()?;
             Some(AhoCorasick { ac })
         }
     }

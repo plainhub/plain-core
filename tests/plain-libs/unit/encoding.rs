@@ -207,3 +207,46 @@ fn short_utf8_prefix_lengths_match_for_all_multibyte_leads_and_second_bytes() {
         }
     }
 }
+
+#[test]
+fn utf16_chunk_splits_keep_partial_units_and_surrogate_pairs() {
+    let text = "0123456789abcdef中🙂Ωabc";
+    for encoding in [UTF_16LE, UTF_16BE] {
+        let mut bytes = vec![0];
+        for unit in text.encode_utf16() {
+            bytes.extend(if encoding == UTF_16BE {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            });
+        }
+        let bytes = &bytes[1..];
+        for split in 0..=bytes.len() {
+            let mut decoder = encoding.new_decoder_without_bom_handling();
+            let mut output = String::with_capacity(text.len() + 4);
+            for (part, last) in [(&bytes[..split], false), (&bytes[split..], true)] {
+                assert_eq!(
+                    decoder.decode_to_string(part, &mut output, last),
+                    (CoderResult::InputEmpty, part.len(), false)
+                );
+            }
+            assert_eq!(output, text);
+        }
+    }
+}
+
+#[test]
+fn single_byte_table_edges_and_unmapped_bytes_keep_their_meaning() {
+    let (text, errors) = WINDOWS_1251.decode_without_bom_handling(b"A\x80\xffZ");
+    assert!(!errors);
+    assert_eq!(text, "AЂяZ");
+    let invalid = b"A\x80\xffZ";
+    assert!(
+        WINDOWS_1253
+            .decode_without_bom_handling_and_without_replacement(invalid)
+            .is_none()
+    );
+    let (text, errors) = WINDOWS_1253.decode_without_bom_handling(invalid);
+    assert!(errors);
+    assert_eq!(text, "A€\u{fffd}Z");
+}

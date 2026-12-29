@@ -102,12 +102,6 @@ impl Builder {
             self.pattern_id.is_none(),
             "must call 'finish_pattern' first"
         );
-        debug!(
-            "intermediate NFA compilation via builder is complete, \
-             intermediate NFA size: {} states, {} bytes on heap",
-            self.states.len(),
-            self.memory_usage(),
-        );
         let mut nfa = nfa::Inner::default();
         nfa.set_utf8(self.utf8);
         nfa.set_reverse(self.reverse);
@@ -239,15 +233,6 @@ impl Builder {
         }
         nfa.remap(&remap);
         let final_nfa = nfa.into_nfa();
-        debug!(
-            "NFA compilation via builder complete, \
-             final NFA size: {} states, {} bytes on heap, \
-             has empty? {:?}, utf8? {:?}",
-            final_nfa.states().len(),
-            final_nfa.memory_usage(),
-            final_nfa.has_empty(),
-            final_nfa.is_utf8(),
-        );
         Ok(final_nfa)
     }
     pub fn start_pattern(&mut self) -> Result<PatternID, BuildError> {

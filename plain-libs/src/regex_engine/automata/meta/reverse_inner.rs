@@ -6,30 +6,20 @@ use crate::regex_engine::syntax::hir::{
 use std::vec::Vec;
 pub(super) fn has_no_earlier_match(concat_prefix: &Hir, literals: &[Literal]) -> bool {
     if literals.is_empty() || literals.iter().any(|lit| lit.is_empty()) {
-        debug!(
-            "reverse inner is not early return safe because \
-                 no non-empty inner literals were found"
-        );
         return false;
     }
     if literals.len() == 1 {
         let prefix_may_contain =
             prefix::hir_can_contain_literal(concat_prefix, literals[0].as_bytes());
-        debug!(
-            "reverse inner prefix can contain inner literals? \
-             {prefix_may_contain}"
-        );
         if !prefix_may_contain {
             return true;
         }
     }
     let fixed_length = prefix::hir_has_fixed_length(concat_prefix);
-    debug!("reverse inner has fixed length prefix? {fixed_length}");
     if fixed_length {
         return true;
     }
     let class_separator = prefix::has_disjoint_class_separator(concat_prefix, &literals);
-    debug!("reverse inner has disjoint class separator? {class_separator}");
     if class_separator {
         return true;
     }
@@ -44,20 +34,11 @@ pub(crate) struct InnerPrefilter {
 impl InnerPrefilter {
     pub(crate) fn new(hirs: &[&Hir]) -> Option<InnerPrefilter> {
         if hirs.len() != 1 {
-            debug!(
-                "skipping reverse inner optimization since it only \
-                 supports 1 pattern, {} were given",
-                hirs.len(),
-            );
             return None;
         }
         let mut concat = match top_concat(hirs[0]) {
             Some(concat) => concat,
             None => {
-                debug!(
-                    "skipping reverse inner optimization because a top-level \
-                     concatenation could not found",
-                );
                 return None;
             }
         };
@@ -68,10 +49,6 @@ impl InnerPrefilter {
                 Some(pre) => pre,
             };
             if !pre.is_fast() {
-                debug!(
-                    "skipping extracted inner prefilter because \
-                     it probably isn't fast"
-                );
                 continue;
             }
             let concat_suffix = Hir::concat(concat.split_off(i));
@@ -92,10 +69,6 @@ impl InnerPrefilter {
                 literals: inner_literals,
             });
         }
-        debug!(
-            "skipping reverse inner optimization because a top-level \
-             sub-expression with a fast prefilter could not be found"
-        );
         None
     }
 }
@@ -103,18 +76,8 @@ fn prefilter_with_literals(hir: &Hir) -> Option<(Prefilter, Vec<Literal>)> {
     let mut extractor = literal::Extractor::new();
     extractor.kind(literal::ExtractKind::Prefix);
     let mut prefixes = extractor.extract(hir);
-    debug!(
-        "inner prefixes (len={:?}) extracted before optimization: {:?}",
-        prefixes.len(),
-        prefixes
-    );
     prefixes.make_inexact();
     prefixes.optimize_for_prefix_by_preference();
-    debug!(
-        "inner prefixes (len={:?}) extracted after optimization: {:?}",
-        prefixes.len(),
-        prefixes
-    );
     let lits = prefixes.literals()?;
     let pre = Prefilter::new(MatchKind::LeftmostFirst, lits)?;
     Some((pre, lits.to_vec()))

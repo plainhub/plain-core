@@ -166,7 +166,6 @@ impl Compiler {
             .builder
             .borrow_mut()
             .build(compiled.start, unanchored_prefix.start)?;
-        debug!("HIR-to-NFA compilation complete, config: {:?}", self.config);
         Ok(nfa)
     }
     fn c(&self, expr: &Hir) -> Result<ThompsonRef, BuildError> {

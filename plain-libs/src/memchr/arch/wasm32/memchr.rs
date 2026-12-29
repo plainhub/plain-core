@@ -1,4 +1,4 @@
-macro_rules! defraw { ($ty : ident , $find : ident , $start : ident , $end : ident , $($needles : ident) ,+) => { { use crate::memchr::arch::wasm32::simd128::memchr::$ty ; debug ! ("chose simd128 for {}" , stringify ! ($ty)) ; debug_assert ! ($ty::is_available ()) ; $ty::new_unchecked ($($needles) ,+) .$find ($start , $end) } } }
+macro_rules! defraw { ($ty : ident , $find : ident , $start : ident , $end : ident , $($needles : ident) ,+) => { { use crate::memchr::arch::wasm32::simd128::memchr::$ty ; debug_assert ! ($ty::is_available ()) ; $ty::new_unchecked ($($needles) ,+) .$find ($start , $end) } } }
 #[inline(always)]
 pub(crate) unsafe fn memchr_raw(n1: u8, start: *const u8, end: *const u8) -> Option<*const u8> {
     unsafe { defraw!(One, find_raw, start, end, n1) }

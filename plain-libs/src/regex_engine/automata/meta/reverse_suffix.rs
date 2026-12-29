@@ -10,18 +10,15 @@ pub(super) fn has_no_earlier_match(hirs: &[&Hir], suffix: &[u8]) -> bool {
         return false;
     };
     let fixed_length = prefix::hir_has_fixed_length(&prefix);
-    debug!("reverse suffix has fixed length prefix? {fixed_length}");
     if fixed_length {
         return true;
     }
     let class_separator =
         prefix::has_disjoint_class_separator(&prefix, &[Literal::inexact(suffix)]);
-    debug!("reverse suffix has disjoint class separator? {class_separator}");
     if class_separator {
         return true;
     }
     let internal = prefix::hir_can_contain_literal(&prefix, suffix);
-    debug!("reverse suffix has internal suffix? {internal}");
     if !internal {
         return true;
     }

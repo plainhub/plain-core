@@ -12,7 +12,6 @@ use crate::compression::backend::{
     allocate::Allocator,
     c_api::{GzHeader, InternalState, ZChecksum, ZStream},
     crc32::{Crc32Fold, crc32},
-    trace,
     weak_slice::{WeakArrayMut, WeakSliceMut},
 };
 use core::{ffi::CStr, marker::PhantomData, mem::MaybeUninit, ops::ControlFlow, ptr::NonNull};
@@ -349,7 +348,6 @@ struct BitWriter<'a> {
     pub(crate) pending: Pending<'a>,
     pub(crate) bit_buffer: u64,
     pub(crate) bits_valid: u8,
-    pub(crate) bits_used: u8,
 }
 #[inline]
 const fn encode_len(ltree: &[Value], lc: u8) -> (u64, usize) {
@@ -391,7 +389,6 @@ impl<'a> BitWriter<'a> {
             pending,
             bit_buffer: 0,
             bits_valid: 0,
-            bits_used: 0,
         }
     }
     fn flush_bits(&mut self) {
@@ -408,28 +405,14 @@ impl<'a> BitWriter<'a> {
         let keep_bytes = self.bits_valid.div_ceil(8);
         let src = &self.bit_buffer.to_le_bytes();
         self.pending.extend(&src[..keep_bytes as usize]);
-        self.bits_used = match self.bits_valid {
-            0 => 8,
-            _ => ((self.bits_valid - 1) & 7) + 1,
-        };
         self.bit_buffer = 0;
         self.bits_valid = 0;
-        self.sent_bits_align();
     }
-    fn send_bits_trace(&self, _value: u64, _len: u8) {
-        trace!(" l {:>2} v {:>4x} ", _len, _value);
-    }
-    fn cmpr_bits_add(&mut self, _len: usize) {}
-    fn cmpr_bits_align(&mut self) {}
-    fn sent_bits_add(&mut self, _len: usize) {}
-    fn sent_bits_align(&mut self) {}
     #[inline(always)]
     fn send_bits(&mut self, val: u64, len: u8) {
         debug_assert!(len <= 64);
         debug_assert!(self.bits_valid <= 64);
         let total_bits = len + self.bits_valid;
-        self.send_bits_trace(val, len);
-        self.sent_bits_add(len as usize);
         if total_bits < Self::BIT_BUF_SIZE {
             self.bit_buffer |= val << self.bits_valid;
             self.bits_valid = total_bits;
@@ -461,7 +444,6 @@ impl<'a> BitWriter<'a> {
     pub(crate) fn emit_tree(&mut self, block_type: BlockType, is_last_block: bool) {
         let header_bits = ((block_type as u64) << 1) | (is_last_block as u64);
         self.send_bits(header_bits, 3);
-        trace!("\n--- Emit Tree: Last: {}\n", is_last_block as u8);
     }
     pub(crate) fn emit_end_block_and_align(&mut self, ltree: &[Value], is_last_block: bool) {
         self.emit_end_block(ltree, is_last_block);
@@ -472,12 +454,6 @@ impl<'a> BitWriter<'a> {
     fn emit_end_block(&mut self, ltree: &[Value], _is_last_block: bool) {
         const END_BLOCK: usize = 256;
         self.send_code(END_BLOCK, ltree);
-        trace!(
-            "\n+++ Emit End Block: Last: {} Pending: {} Total Out: {}\n",
-            _is_last_block as u8,
-            self.pending.pending().len(),
-            "<unknown>"
-        );
     }
     pub(crate) fn emit_lit(&mut self, ltree: &[Value], c: u8) -> u16 {
         self.send_code(c as usize, ltree);
@@ -789,7 +765,6 @@ impl<'a> State<'a> {
         self.bl_desc.stat_desc = &StaticTreeDesc::BL;
         self.bit_writer.bit_buffer = 0;
         self.bit_writer.bits_valid = 0;
-        self.bit_writer.bits_used = 0;
         self.init_block();
     }
     fn init_block(&mut self) {
@@ -871,7 +846,6 @@ pub(crate) fn zng_tr_stored_block(
 ) {
     state.bit_writer.emit_tree(BlockType::StoredBlock, is_last);
     state.bit_writer.emit_align();
-    state.bit_writer.cmpr_bits_align();
     let input_block: &[u8] = &state.window.filled()[window_range];
     let stored_len = input_block.len() as u16;
     state.bit_writer.pending.extend(&stored_len.to_le_bytes());
@@ -879,12 +853,8 @@ pub(crate) fn zng_tr_stored_block(
         .bit_writer
         .pending
         .extend(&(!stored_len).to_le_bytes());
-    state.bit_writer.cmpr_bits_add(32);
-    state.bit_writer.sent_bits_add(32);
     if stored_len > 0 {
         state.bit_writer.pending.extend(input_block);
-        state.bit_writer.cmpr_bits_add((stored_len << 3) as usize);
-        state.bit_writer.sent_bits_add((stored_len << 3) as usize);
     }
 }
 pub(crate) const STD_MIN_MATCH: usize = 3;
@@ -1127,7 +1097,6 @@ fn gen_codes(tree: &mut [Value], max_code: usize, bl_count: &[u16]) {
         code + bl_count[MAX_BITS] - 1 == (1 << MAX_BITS) - 1,
         "inconsistent bit counts"
     );
-    trace!("\ngen_codes: max_code {max_code} ");
     for n in 0..=max_code {
         let len = tree[n].len();
         if len == 0 {
@@ -1136,20 +1105,6 @@ fn gen_codes(tree: &mut [Value], max_code: usize, bl_count: &[u16]) {
         assert!((1..=15).contains(&len), "code length must be 1-15");
         *tree[n].code_mut() = next_code[len as usize].reverse_bits() >> (16 - len);
         next_code[len as usize] += 1;
-        if tree != self::trees_tbl::STATIC_LTREE.as_slice() {
-            trace!(
-                "\nn {:>3} {} l {:>2} c {:>4x} ({:x}) ",
-                n,
-                if isgraph(n as u8) {
-                    char::from_u32(n as u32).unwrap()
-                } else {
-                    ' '
-                },
-                len,
-                tree[n].code(),
-                next_code[len as usize] - 1
-            );
-        }
     }
 }
 const REP_3_6: usize = 16;
@@ -1209,26 +1164,21 @@ fn send_all_trees(state: &mut State, lcodes: usize, dcodes: usize, blcodes: usiz
         lcodes <= L_CODES && dcodes <= D_CODES && blcodes <= BL_CODES,
         "too many codes"
     );
-    trace!("\nbl counts: ");
     state.bit_writer.send_bits(lcodes as u64 - 257, 5);
     state.bit_writer.send_bits(dcodes as u64 - 1, 5);
     state.bit_writer.send_bits(blcodes as u64 - 4, 4);
     for rank in 0..blcodes {
-        trace!("\nbl code {:>2} ", StaticTreeDesc::BL_ORDER[rank]);
         state.bit_writer.send_bits(
             state.bl_desc.dyn_tree[StaticTreeDesc::BL_ORDER[rank] as usize].len() as u64,
             3,
         );
     }
-    trace!("\nbl tree: sent {}", state.bit_writer.bits_sent);
     state
         .bit_writer
         .send_tree(&state.l_desc.dyn_tree, &state.bl_desc.dyn_tree, lcodes - 1);
-    trace!("\nlit tree: sent {}", state.bit_writer.bits_sent);
     state
         .bit_writer
         .send_tree(&state.d_desc.dyn_tree, &state.bl_desc.dyn_tree, dcodes - 1);
-    trace!("\ndist tree: sent {}", state.bit_writer.bits_sent);
 }
 fn build_bl_tree(state: &mut State) -> usize {
     scan_tree(
@@ -1256,10 +1206,6 @@ fn build_bl_tree(state: &mut State) -> usize {
         max_blindex -= 1;
     }
     state.opt_len += 3 * (max_blindex + 1) + 5 + 5 + 4;
-    trace!(
-        "\ndyn trees: dyn {}, stat {}",
-        state.opt_len, state.static_len
-    );
     max_blindex
 }
 fn zng_tr_flush_block(
@@ -1285,33 +1231,16 @@ fn zng_tr_flush_block(
             core::mem::swap(&mut tmp, &mut state.l_desc);
             build_tree(state, &mut tmp);
             core::mem::swap(&mut tmp, &mut state.l_desc);
-            trace!(
-                "\nlit data: dyn {}, stat {}",
-                state.opt_len, state.static_len
-            );
         }
         {
             let mut tmp = TreeDesc::EMPTY;
             core::mem::swap(&mut tmp, &mut state.d_desc);
             build_tree(state, &mut tmp);
             core::mem::swap(&mut tmp, &mut state.d_desc);
-            trace!(
-                "\ndist data: dyn {}, stat {}",
-                state.opt_len, state.static_len
-            );
         }
         max_blindex = build_bl_tree(state);
         opt_lenb = (state.opt_len + 3 + 7) >> 3;
         static_lenb = (state.static_len + 3 + 7) >> 3;
-        trace!(
-            "\nopt {}({}) stat {}({}) stored {} lit {} ",
-            opt_lenb,
-            state.opt_len,
-            static_lenb,
-            state.static_len,
-            stored_len,
-            state.sym_buf.iter().count()
-        );
         if static_lenb <= opt_lenb || state.strategy == Strategy::Fixed {
             opt_lenb = static_lenb;
         }
@@ -1622,7 +1551,6 @@ pub(crate) fn flush_pending(stream: &mut DeflateStream) {
     if len == 0 {
         return;
     }
-    trace!("\n[FLUSH {len} bytes]");
     unsafe { core::ptr::copy_nonoverlapping(pending.as_ptr(), stream.next_out, len) };
     stream.next_out = stream.next_out.wrapping_add(len);
     stream.total_out += len as crate::compression::backend::c_api::ZSize;

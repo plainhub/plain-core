@@ -489,7 +489,6 @@ impl Default for Builder {
 }
 impl Builder {
     pub fn build_from_noncontiguous(&self, nnfa: &noncontiguous::NFA) -> Result<NFA, BuildError> {
-        debug!("building contiguous NFA");
         let byte_classes = if self.byte_classes {
             nnfa.byte_classes().clone()
         } else {
@@ -538,13 +537,6 @@ impl Builder {
         new.max_match_id = remap[old.max_match_id];
         new.start_unanchored_id = remap[old.start_unanchored_id];
         new.start_anchored_id = remap[old.start_anchored_id];
-        debug!(
-            "contiguous NFA built, <states: {:?}, size: {:?}, \
-             alphabet len: {:?}>",
-            nfa.state_len,
-            nfa.memory_usage(),
-            nfa.byte_classes.alphabet_len(),
-        );
         nfa.repr.shrink_to_fit();
         nfa.pattern_lens.shrink_to_fit();
         Ok(nfa)

@@ -51,9 +51,9 @@ impl Utf16Decoder {
             if self.lead_byte.is_none()
                 && self.lead_surrogate == 0
                 && let Some((read, written)) = if self.be {
-                    dest.copy_utf16_from::<BigEndian>(&mut source)
+                    dest.copy_utf16_from::<true>(&mut source)
                 } else {
-                    dest.copy_utf16_from::<LittleEndian>(&mut source)
+                    dest.copy_utf16_from::<false>(&mut source)
                 }
             {
                 return (DecoderResult::Malformed(2, 0), read, written);
@@ -102,11 +102,7 @@ impl Utf16Decoder {
                 }
                 Some(lead) => {
                     self.lead_byte = None;
-                    let code_unit = if self.be {
-                        u16::from(lead) << 8 | u16::from(b)
-                    } else {
-                        u16::from(b) << 8 | u16::from(lead)
-                    };
+                    let code_unit = utf16_unit([lead, b], self.be);
                     let high_bits = code_unit & 0xFC00u16;
                     if high_bits == 0xD800u16 {
                         if self.lead_surrogate != 0 {

@@ -433,13 +433,7 @@ impl Builder {
         I: IntoIterator<Item = P>,
         P: AsRef<[u8]>,
     {
-        debug!("building non-contiguous NFA");
         let nfa = Compiler::new(self)?.compile(patterns)?;
-        debug!(
-            "non-contiguous NFA built, <states: {:?}, size: {:?}>",
-            nfa.states.len(),
-            nfa.memory_usage()
-        );
         Ok(nfa)
     }
     pub fn match_kind(&mut self, kind: MatchKind) -> &mut Builder {

@@ -89,28 +89,15 @@ impl AhoCorasickBuilder {
     {
         let nfa = self.nfa_noncontiguous.build(patterns)?;
         let (aut, kind): (Arc<dyn AcAutomaton>, AhoCorasickKind) = match self.kind {
-            None => {
-                debug!(
-                    "asked for automatic Aho-Corasick implementation, \
-                     criteria: <patterns: {:?}, max pattern len: {:?}, \
-                     start kind: {:?}>",
-                    nfa.patterns_len(),
-                    nfa.max_pattern_len(),
-                    self.start_kind,
-                );
-                self.build_auto(nfa)
-            }
+            None => self.build_auto(nfa),
             Some(AhoCorasickKind::NoncontiguousNFA) => {
-                debug!("forcefully chose noncontiguous NFA");
                 (Arc::new(nfa), AhoCorasickKind::NoncontiguousNFA)
             }
             Some(AhoCorasickKind::ContiguousNFA) => {
-                debug!("forcefully chose contiguous NFA");
                 let cnfa = self.nfa_contiguous.build_from_noncontiguous(&nfa)?;
                 (Arc::new(cnfa), AhoCorasickKind::ContiguousNFA)
             }
             Some(AhoCorasickKind::DFA) => {
-                debug!("forcefully chose DFA");
                 let dfa = self.dfa.build_from_noncontiguous(&nfa)?;
                 (Arc::new(dfa), AhoCorasickKind::DFA)
             }
@@ -123,31 +110,12 @@ impl AhoCorasickBuilder {
     }
     fn build_auto(&self, nfa: noncontiguous::NFA) -> (Arc<dyn AcAutomaton>, AhoCorasickKind) {
         let try_dfa = !matches!(self.start_kind, StartKind::Both) && nfa.patterns_len() <= 100;
-        if try_dfa {
-            match self.dfa.build_from_noncontiguous(&nfa) {
-                Ok(dfa) => {
-                    debug!("chose a DFA");
-                    return (Arc::new(dfa), AhoCorasickKind::DFA);
-                }
-                Err(_err) => {
-                    debug!("failed to build DFA, trying something else: {}", _err);
-                }
-            }
+        if try_dfa && let Ok(dfa) = self.dfa.build_from_noncontiguous(&nfa) {
+            return (Arc::new(dfa), AhoCorasickKind::DFA);
         }
-        match self.nfa_contiguous.build_from_noncontiguous(&nfa) {
-            Ok(nfa) => {
-                debug!("chose contiguous NFA");
-                return (Arc::new(nfa), AhoCorasickKind::ContiguousNFA);
-            }
-            Err(_err) => {
-                debug!(
-                    "failed to build contiguous NFA, \
-                     trying something else: {}",
-                    _err
-                );
-            }
+        if let Ok(nfa) = self.nfa_contiguous.build_from_noncontiguous(&nfa) {
+            return (Arc::new(nfa), AhoCorasickKind::ContiguousNFA);
         }
-        debug!("chose non-contiguous NFA");
         (Arc::new(nfa), AhoCorasickKind::NoncontiguousNFA)
     }
     pub fn match_kind(&mut self, kind: MatchKind) -> &mut AhoCorasickBuilder {

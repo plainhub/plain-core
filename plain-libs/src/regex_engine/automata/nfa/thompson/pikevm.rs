@@ -9,9 +9,6 @@ use crate::regex_engine::automata::{
     },
 };
 use std::{vec, vec::Vec};
-macro_rules! instrument {
-    ($ fun : expr) => {};
-}
 #[derive(Clone, Debug, Default)]
 pub struct Config {
     match_kind: Option<MatchKind>,
@@ -163,7 +160,6 @@ impl PikeVM {
             input.haystack().len() < core::usize::MAX,
             "byte slice lengths must be less than usize MAX",
         );
-        instrument!(|c| c.reset(&self.nfa));
         let allmatches = self.config.get_match_kind().continue_past_first_match();
         let (anchored, start_id) = match self.start_config(input) {
             None => return None,
@@ -207,7 +203,6 @@ impl PikeVM {
             next.set.clear();
             at += 1;
         }
-        instrument!(|c| c.eprint(&self.nfa));
         hm
     }
     fn which_overlapping_imp(&self, cache: &mut Cache, input: &Input<'_>, patset: &mut PatternSet) {
@@ -219,7 +214,6 @@ impl PikeVM {
             input.haystack().len() < core::usize::MAX,
             "byte slice lengths must be less than usize MAX",
         );
-        instrument!(|c| c.reset(&self.nfa));
         let allmatches = self.config.get_match_kind().continue_past_first_match();
         let (anchored, start_id) = match self.start_config(input) {
             None => return,
@@ -247,7 +241,6 @@ impl PikeVM {
             core::mem::swap(curr, next);
             next.set.clear();
         }
-        instrument!(|c| c.eprint(&self.nfa));
     }
     #[inline(always)]
     fn nexts(
@@ -259,7 +252,6 @@ impl PikeVM {
         at: usize,
         slots: &mut [Option<NonMaxUsize>],
     ) -> Option<PatternID> {
-        instrument!(|c| c.record_state_set(&curr.set));
         let mut pid = None;
         let ActiveStates {
             ref set,
@@ -287,7 +279,6 @@ impl PikeVM {
         at: usize,
         patset: &mut PatternSet,
     ) {
-        instrument!(|c| c.record_state_set(&curr.set));
         let utf8empty = self.get_nfa().has_empty() && self.get_nfa().is_utf8();
         let ActiveStates {
             ref set,
@@ -317,7 +308,6 @@ impl PikeVM {
         at: usize,
         sid: StateID,
     ) -> Option<PatternID> {
-        instrument!(|c| c.record_step(sid));
         match *self.nfa.state(sid) {
             State::Fail
             | State::Look { .. }
@@ -361,10 +351,6 @@ impl PikeVM {
         at: usize,
         sid: StateID,
     ) {
-        instrument!(|c| {
-            c.record_closure(sid);
-            c.record_stack_push(sid);
-        });
         stack.push(FollowEpsilon::Explore(sid));
         while let Some(frame) = stack.pop() {
             match frame {
@@ -388,7 +374,6 @@ impl PikeVM {
         mut sid: StateID,
     ) {
         loop {
-            instrument!(|c| c.record_set_insert(sid));
             if !next.set.insert(sid) {
                 return;
             }
@@ -416,11 +401,6 @@ impl PikeVM {
                         None => return,
                         Some(&sid) => sid,
                     };
-                    instrument!(|c| {
-                        for &alt in &alternates[1..] {
-                            c.record_stack_push(alt);
-                        }
-                    });
                     stack.extend(
                         alternates[1..]
                             .iter()
@@ -431,12 +411,10 @@ impl PikeVM {
                 }
                 State::BinaryUnion { alt1, alt2 } => {
                     sid = alt1;
-                    instrument!(|c| c.record_stack_push(sid));
                     stack.push(FollowEpsilon::Explore(alt2));
                 }
                 State::Capture { next, slot, .. } => {
                     if slot.as_usize() < curr_slots.len() {
-                        instrument!(|c| c.record_stack_push(sid));
                         stack.push(FollowEpsilon::RestoreCapture {
                             slot,
                             offset: curr_slots[slot],
@@ -542,11 +520,6 @@ impl SlotTable {
             .checked_mul(self.slots_per_state)
             .and_then(|x| x.checked_add(self.slots_for_captures))
             .expect("slot table length doesn't overflow");
-        trace!(
-            "resizing PikeVM active states table to {} entries \
-             (slots_per_state={})",
-            len, self.slots_per_state,
-        );
         self.table.resize(len, None);
     }
     fn memory_usage(&self) -> usize {

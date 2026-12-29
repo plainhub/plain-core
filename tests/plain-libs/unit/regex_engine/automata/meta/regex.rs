@@ -35,3 +35,29 @@ fn batch_priority_and_parse_errors_preserve_input_order() {
         );
     }
 }
+
+#[test]
+fn search_and_capture_offsets_survive_engine_fallbacks() {
+    for (dfa, hybrid) in [(true, false), (false, true), (false, false)] {
+        let config = Regex::config()
+            .dfa(dfa)
+            .hybrid(hybrid)
+            .onepass(false)
+            .backtrack(false);
+        let re = Regex::builder()
+            .configure(config)
+            .build(r"ab([0-9]+)z")
+            .unwrap();
+        let text = "界ab42z!";
+        assert!(re.is_match(text));
+        assert!(!re.is_match("ab42"));
+        assert_eq!(re.find(text).unwrap().range(), 3..8);
+        assert_eq!(re.search_half(&Input::new(text)).unwrap().offset(), 8);
+        let mut caps = re.create_captures();
+        re.captures(text, &mut caps);
+        assert_eq!(caps.get_group(1).unwrap().range(), 5..7);
+        let mut matched = PatternSet::new(1);
+        re.which_overlapping_matches(&Input::new(text), &mut matched);
+        assert_eq!(matched.len(), 1);
+    }
+}

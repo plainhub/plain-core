@@ -169,7 +169,6 @@ impl Statement<'_> {
     }
     #[inline]
     fn execute_with_bound_parameters(&mut self) -> Result<usize> {
-        self.check_update()?;
         let r = self.stmt.step();
         let rr = self.stmt.reset();
         match r {
@@ -186,11 +185,6 @@ impl Statement<'_> {
         let mut stmt = unsafe { RawStatement::new(ptr::null_mut()) };
         mem::swap(&mut stmt, &mut self.stmt);
         self.conn.decode_result(stmt.finalize())
-    }
-    #[inline]
-    fn check_update(&self) -> Result<()> {
-        cfg_select! { any () => { if self . column_count () > 0 && self . stmt . readonly () { return Err (Error::ExecuteReturnedResults) ; } } _ => { } }
-        Ok(())
     }
     pub fn expanded_sql(&self) -> Option<String> {
         self.stmt

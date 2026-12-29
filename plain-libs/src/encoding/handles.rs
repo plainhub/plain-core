@@ -1,79 +1,31 @@
 use super::DecoderResult;
 use crate::encoding::ascii::*;
 use crate::encoding::utf_8::utf8_valid_up_to;
-pub trait Endian {
-    const OPPOSITE_ENDIAN: bool;
-}
-impl UnalignedU16Slice {
-    #[inline(always)]
-    pub unsafe fn new(ptr: *const u8, len: usize) -> UnalignedU16Slice {
-        { UnalignedU16Slice { ptr, len } }
-    }
-    #[inline(always)]
-    pub fn trim_last(&mut self) {
-        assert!(self.len > 0);
-        self.len -= 1;
-    }
-    #[inline(always)]
-    pub fn at(&self, i: usize) -> u16 {
-        use core::mem::MaybeUninit;
-        assert!(i < self.len);
-        unsafe {
-            let mut u: MaybeUninit<u16> = MaybeUninit::uninit();
-            ::core::ptr::copy_nonoverlapping(self.ptr.add(i * 2), u.as_mut_ptr() as *mut u8, 2);
-            u.assume_init()
-        }
-    }
-    #[inline(always)]
-    pub fn len(&self) -> usize {
-        self.len
-    }
-    #[inline(always)]
-    pub fn tail(&self, from: usize) -> UnalignedU16Slice {
-        assert!(from <= self.len);
-        unsafe { UnalignedU16Slice::new(self.ptr.add(from * 2), self.len - from) }
+#[inline(always)]
+pub(super) fn utf16_unit(bytes: [u8; 2], big_endian: bool) -> u16 {
+    if big_endian {
+        u16::from_be_bytes(bytes)
+    } else {
+        u16::from_le_bytes(bytes)
     }
 }
 #[inline(always)]
-fn copy_unaligned_basic_latin_to_ascii_alu<E: Endian>(
-    src: UnalignedU16Slice,
+fn copy_utf16_ascii<const BE: bool>(
+    src: &[[u8; 2]],
     dst: &mut [u8],
-    offset: usize,
 ) -> CopyAsciiResult<usize, (u16, usize)> {
-    let len = ::core::cmp::min(src.len(), dst.len());
-    let mut i = 0usize;
-    loop {
-        if i == len {
-            return CopyAsciiResult::Stop(i + offset);
-        }
-        let unit = swap_if_opposite_endian::<E>(src.at(i));
+    let len = src.len().min(dst.len());
+    for i in 0..len {
+        let unit = utf16_unit(src[i], BE);
         if unit > 0x7F {
-            return CopyAsciiResult::GoOn((unit, i + offset));
+            return CopyAsciiResult::GoOn((unit, i));
         }
         dst[i] = unit as u8;
-        i += 1;
     }
+    CopyAsciiResult::Stop(len)
 }
 #[inline(always)]
-fn swap_if_opposite_endian<E: Endian>(unit: u16) -> u16 {
-    if E::OPPOSITE_ENDIAN {
-        unit.swap_bytes()
-    } else {
-        unit
-    }
-}
-#[inline(always)]
-fn copy_unaligned_basic_latin_to_ascii<E: Endian>(
-    src: UnalignedU16Slice,
-    dst: &mut [u8],
-) -> CopyAsciiResult<usize, (u16, usize)> {
-    copy_unaligned_basic_latin_to_ascii_alu::<E>(src, dst, 0)
-}
-#[inline(always)]
-fn convert_unaligned_utf16_to_utf8<E: Endian>(
-    src: UnalignedU16Slice,
-    dst: &mut [u8],
-) -> (usize, usize, bool) {
+fn convert_utf16_to_utf8<const BE: bool>(src: &[[u8; 2]], dst: &mut [u8]) -> (usize, usize, bool) {
     if dst.len() < 4 {
         return (0, 0, false);
     }
@@ -82,21 +34,16 @@ fn convert_unaligned_utf16_to_utf8<E: Endian>(
     let src_len = src.len();
     let dst_len_minus_three = dst.len() - 3;
     'outer: loop {
-        let mut non_ascii = match copy_unaligned_basic_latin_to_ascii::<E>(
-            src.tail(src_pos),
-            &mut dst[dst_pos..],
-        ) {
-            CopyAsciiResult::GoOn((unit, read_written)) => {
-                src_pos += read_written;
-                dst_pos += read_written;
+        let mut non_ascii = match copy_utf16_ascii::<BE>(&src[src_pos..], &mut dst[dst_pos..]) {
+            CopyAsciiResult::GoOn((unit, count)) => {
+                src_pos += count;
+                dst_pos += count;
                 unit
             }
-            CopyAsciiResult::Stop(read_written) => {
-                return (src_pos + read_written, dst_pos + read_written, false);
-            }
+            CopyAsciiResult::Stop(count) => return (src_pos + count, dst_pos + count, false),
         };
         if dst_pos >= dst_len_minus_three {
-            break 'outer;
+            break;
         }
         src_pos += 1;
         'inner: loop {
@@ -117,7 +64,7 @@ fn convert_unaligned_utf16_to_utf8<E: Endian>(
                 }
             } else if non_ascii_minus_surrogate_start <= (0xDBFF - 0xD800) {
                 if src_pos < src_len {
-                    let second = swap_if_opposite_endian::<E>(src.at(src_pos));
+                    let second = utf16_unit(src[src_pos], BE);
                     let second_minus_low_surrogate_start = second.wrapping_sub(0xDC00);
                     if second_minus_low_surrogate_start <= (0xDFFF - 0xDC00) {
                         src_pos += 1;
@@ -140,10 +87,10 @@ fn convert_unaligned_utf16_to_utf8<E: Endian>(
             } else {
                 return (src_pos, dst_pos, true);
             }
-            if dst_pos >= dst_len_minus_three || src_pos == src_len {
+            if dst_pos >= dst_len_minus_three || src_pos >= src_len {
                 break 'outer;
             }
-            let unit = swap_if_opposite_endian::<E>(src.at(src_pos));
+            let unit = utf16_unit(src[src_pos], BE);
             src_pos += 1;
             if unit > 0x7F {
                 non_ascii = unit;
@@ -496,26 +443,20 @@ impl<'a> Utf8Destination<'a> {
         self.pos += valid_len;
     }
     #[inline(always)]
-    pub fn copy_utf16_from<E: Endian>(
+    pub fn copy_utf16_from<const BE: bool>(
         &mut self,
         source: &mut ByteSource,
     ) -> Option<(usize, usize)> {
-        let src_remaining = &source.slice[source.pos..];
-        let dst_remaining = &mut self.slice[self.pos..];
-        let mut src_unaligned =
-            unsafe { UnalignedU16Slice::new(src_remaining.as_ptr(), src_remaining.len() / 2) };
-        if src_unaligned.len() == 0 {
-            return None;
-        }
-        let mut last_unit = src_unaligned.at(src_unaligned.len() - 1);
-        if E::OPPOSITE_ENDIAN {
-            last_unit = last_unit.swap_bytes();
-        }
-        if super::in_range16(last_unit, 0xD800, 0xDC00) {
-            src_unaligned.trim_last();
-        }
+        let (units, _) = source.slice[source.pos..].as_chunks::<2>();
+        let (&last, prefix) = units.split_last()?;
+        let last_unit = utf16_unit(last, BE);
+        let units = if super::in_range16(last_unit, 0xD800, 0xDC00) {
+            prefix
+        } else {
+            units
+        };
         let (read, written, had_error) =
-            convert_unaligned_utf16_to_utf8::<E>(src_unaligned, dst_remaining);
+            convert_utf16_to_utf8::<BE>(units, &mut self.slice[self.pos..]);
         source.pos += read * 2;
         self.pos += written;
         if had_error {
@@ -533,13 +474,6 @@ pub enum Space<T> {
 pub enum CopyAsciiResult<T, U> {
     Stop(T),
     GoOn(U),
-}
-pub struct BigEndian;
-pub struct LittleEndian;
-#[derive(Debug, Copy, Clone)]
-struct UnalignedU16Slice {
-    ptr: *const u8,
-    len: usize,
 }
 pub struct ByteSource<'a> {
     slice: &'a [u8],
@@ -572,11 +506,4 @@ where
 pub struct Utf8Destination<'a> {
     slice: &'a mut [u8],
     pos: usize,
-}
-
-impl Endian for BigEndian {
-    const OPPOSITE_ENDIAN: bool = cfg!(target_endian = "little");
-}
-impl Endian for LittleEndian {
-    const OPPOSITE_ENDIAN: bool = cfg!(target_endian = "big");
 }

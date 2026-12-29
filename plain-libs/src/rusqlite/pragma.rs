@@ -9,19 +9,19 @@ impl Sql {
     pub fn new() -> Self {
         Self { buf: String::new() }
     }
-    pub fn push_pragma(
-        &mut self,
-        _conn: &Connection,
-        schema_name: Option<&str>,
-        pragma_name: &str,
-    ) -> Result<()> {
+    pub fn push_pragma(&mut self, schema_name: Option<&str>, pragma_name: &str) -> Result<()> {
         self.push_keyword("PRAGMA")?;
         self.push_space();
         if let Some(schema_name) = schema_name {
             self.push_schema_name(schema_name);
             self.push_dot();
         }
-        cfg_select! { any (any () , any () , not (any ())) => { if ! pragma_name . is_empty () && is_identifier (pragma_name) { self . buf . push_str (pragma_name) ; Ok (()) } else { Err (err ! (ffi::SQLITE_MISUSE , "Invalid pragma \"{pragma_name}\"")) } } _ => { const SQL : & str = "SELECT 1 FROM pragma_pragma_list WHERE name = ?" ; let mut stmt = cfg_select ! { all () => { _conn . prepare_cached (SQL) } _ => { _conn . prepare (SQL) } } ?; if stmt . exists ([pragma_name]) ? { self . buf . push_str (pragma_name) ; Ok (()) } else { Err (err ! (ffi::SQLITE_MISUSE , "Invalid pragma \"{pragma_name}\"")) } } }
+        if !pragma_name.is_empty() && is_identifier(pragma_name) {
+            self.buf.push_str(pragma_name);
+            Ok(())
+        } else {
+            Err(err!(ffi::SQLITE_MISUSE, "Invalid pragma \"{pragma_name}\""))
+        }
     }
     pub fn push_keyword(&mut self, keyword: &str) -> Result<()> {
         if !keyword.is_empty() && is_keyword(keyword) {
@@ -120,7 +120,7 @@ impl Connection {
         F: FnOnce(&Row<'_>) -> Result<T>,
     {
         let mut query = Sql::new();
-        query.push_pragma(self, schema_name, pragma_name)?;
+        query.push_pragma(schema_name, pragma_name)?;
         self.query_row(&query, [], f)
     }
 
@@ -136,7 +136,7 @@ impl Connection {
         V: ToSql,
     {
         let mut sql = Sql::new();
-        sql.push_pragma(self, schema_name, pragma_name)?;
+        sql.push_pragma(schema_name, pragma_name)?;
         sql.open_brace();
         sql.push_value(&pragma_value)?;
         sql.close_brace();
@@ -158,7 +158,7 @@ impl Connection {
         V: ToSql,
     {
         let mut sql = Sql::new();
-        sql.push_pragma(self, schema_name, pragma_name)?;
+        sql.push_pragma(schema_name, pragma_name)?;
         sql.push_equal_sign();
         sql.push_value(&pragma_value)?;
         self.execute_batch(&sql)

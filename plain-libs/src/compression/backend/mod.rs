@@ -1,6 +1,6 @@
-pub mod crc32;
 pub(crate) mod allocate;
 pub(crate) mod c_api;
+pub mod crc32;
 pub(crate) mod deflate;
 pub(crate) mod inflate;
 pub(crate) const MIN_WBITS: i32 = 8;
@@ -9,15 +9,6 @@ pub(crate) const MAX_WBITS: i32 = 15;
 mod stable;
 mod weak_slice;
 pub use stable::{Deflate, Inflate, InflateError, Status};
-macro_rules! traceln {
-    ($ ($ arg : tt) *) => {};
-}
-pub(crate) use traceln;
-macro_rules! trace {
-    ($ ($ arg : tt) *) => {};
-}
-pub(crate) use trace;
-
 pub(crate) const ENOUGH_LENS: usize = 1332;
 pub(crate) const ENOUGH_DISTS: usize = 592;
 pub(crate) const ADLER32_INITIAL_VALUE: usize = 1;

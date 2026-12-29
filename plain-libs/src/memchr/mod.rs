@@ -8,8 +8,6 @@ pub use crate::memchr::memchr::{
     Memchr, Memchr2, Memchr3, memchr, memchr_iter, memchr2, memchr2_iter, memchr3, memchr3_iter,
     memrchr, memrchr_iter, memrchr2, memrchr2_iter, memrchr3, memrchr3_iter,
 };
-#[macro_use]
-mod macros;
 pub mod arch;
 mod cow;
 pub(crate) mod ext;

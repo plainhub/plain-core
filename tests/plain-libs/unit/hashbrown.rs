@@ -181,3 +181,16 @@ fn oversized_reservation_preserves_entries_and_capacity() {
     assert_eq!(table.capacity(), capacity);
     assert_eq!(table.find(7, |_| true), Some(&7));
 }
+
+#[test]
+fn reserved_buckets_fit_the_requested_entries_without_rehashing() {
+    for count in [3, 4, 7, 8, 14, 15, 28, 29, 1024] {
+        let mut table = HashTable::with_capacity(count);
+        let capacity = table.capacity();
+        for value in 0..count {
+            table.insert_unique(value as u64, value, |_| panic!("unexpected rehash"));
+        }
+        assert_eq!(table.capacity(), capacity);
+        assert_eq!(table.len(), count);
+    }
+}

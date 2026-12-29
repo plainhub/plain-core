@@ -61,7 +61,7 @@ impl RawStatement {
     }
     #[inline]
     pub fn step(&self) -> c_int {
-        cfg_select! { any () => { use crate::rusqlite::unlock_notify ; let mut db = ptr::null_mut::< ffi::sqlite3 > () ; loop { unsafe { let mut rc = ffi::sqlite3_step (self . ptr) ; if (rc & 0xff) != ffi::SQLITE_LOCKED { break rc ; } if db . is_null () { db = ffi::sqlite3_db_handle (self . ptr) ; } if ! unlock_notify::is_locked (db , rc) { break rc ; } rc = unlock_notify::wait_for_unlock_notify (db) ; if rc != ffi::SQLITE_OK { break rc ; } self . reset () ; } } } _ => { unsafe { ffi::sqlite3_step (self . ptr) } } }
+        unsafe { ffi::sqlite3_step(self.ptr) }
     }
     #[inline]
     pub fn reset(&self) -> c_int {

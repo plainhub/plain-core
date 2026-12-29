@@ -273,13 +273,11 @@ impl Cache {
             bytes_searched: 0,
             progress: None,
         };
-        debug!("pre-init lazy DFA cache size: {}", cache.memory_usage());
         Lazy {
             dfa,
             cache: &mut cache,
         }
         .init_cache();
-        debug!("post-init lazy DFA cache size: {}", cache.memory_usage());
         cache
     }
     pub fn reset(&mut self, dfa: &DFA) {
@@ -484,55 +482,10 @@ impl<'i, 'c> Lazy<'i, 'c> {
                 if let Some(min_bytes_per) = c.get_minimum_bytes_per_state() {
                     let len = self.cache.search_total_len();
                     let min_bytes = min_bytes_per.saturating_mul(self.cache.states.len());
-                    if len == 0 {
-                        trace!(
-                            "number of bytes searched is 0, but \
-                             a minimum bytes per state searched ({}) is \
-                             enabled, maybe Cache::search_update \
-                             is not being used?",
-                            min_bytes_per,
-                        );
-                    }
                     if len < min_bytes {
-                        trace!(
-                            "lazy DFA cache has been cleared {} times, \
-                             which exceeds the limit of {}, \
-                             AND its bytes searched per state is less \
-                             than the configured minimum of {}, \
-                             therefore lazy DFA is giving up \
-                             (bytes searched since cache clear = {}, \
-                              number of states = {})",
-                            self.cache.clear_count,
-                            min_count,
-                            min_bytes_per,
-                            len,
-                            self.cache.states.len(),
-                        );
                         return Err(CacheError::bad_efficiency());
-                    } else {
-                        trace!(
-                            "lazy DFA cache has been cleared {} times, \
-                             which exceeds the limit of {}, \
-                             AND its bytes searched per state is greater \
-                             than the configured minimum of {}, \
-                             therefore lazy DFA is continuing! \
-                             (bytes searched since cache clear = {}, \
-                              number of states = {})",
-                            self.cache.clear_count,
-                            min_count,
-                            min_bytes_per,
-                            len,
-                            self.cache.states.len(),
-                        );
                     }
                 } else {
-                    trace!(
-                        "lazy DFA cache has been cleared {} times, \
-                         which exceeds the limit of {}, \
-                         since there is no configured bytes per state \
-                         minimum, lazy DFA is giving up",
-                        self.cache.clear_count, min_count,
-                    );
                     return Err(CacheError::too_many_cache_clears());
                 }
             }
@@ -558,10 +511,6 @@ impl<'i, 'c> Lazy<'i, 'c> {
         if let Some(ref mut progress) = self.cache.progress {
             progress.start = progress.at;
         }
-        trace!(
-            "lazy DFA cache has been cleared (count: {})",
-            self.cache.clear_count
-        );
         self.init_cache();
         if let Some((old_id, state)) = self.cache.state_saver.take_to_save() {
             assert!(
@@ -702,19 +651,11 @@ impl<'i, 'c> LazyRef<'i, 'c> {
     fn state_fits_in_cache(&self, state: &State) -> bool {
         let needed =
             self.cache.memory_usage() + self.memory_usage_for_one_more_state(state.memory_usage());
-        trace!(
-            "lazy DFA cache capacity state check: {:?} ?<=? {:?}",
-            needed, self.dfa.cache_capacity
-        );
         needed <= self.dfa.cache_capacity
     }
     fn state_builder_fits_in_cache(&self, state: &StateBuilderNFA) -> bool {
         let needed = self.cache.memory_usage()
             + self.memory_usage_for_one_more_state(state.as_bytes().len());
-        trace!(
-            "lazy DFA cache capacity state builder check: {:?} ?<=? {:?}",
-            needed, self.dfa.cache_capacity
-        );
         needed <= self.dfa.cache_capacity
     }
     fn memory_usage_for_one_more_state(&self, state_heap_size: usize) -> usize {
@@ -902,11 +843,6 @@ impl Builder {
         let mut cache_capacity = self.config.get_cache_capacity();
         if cache_capacity < min_cache {
             if self.config.get_skip_cache_capacity_check() {
-                debug!(
-                    "given capacity ({cache_capacity}) is too small, \
-                     since skip_cache_capacity_check is enabled, \
-                     setting cache capacity to minimum ({min_cache})",
-                );
                 cache_capacity = min_cache;
             } else {
                 return Err(BuildError::insufficient_cache_capacity(

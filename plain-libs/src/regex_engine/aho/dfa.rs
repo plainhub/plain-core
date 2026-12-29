@@ -223,7 +223,6 @@ impl Builder {
         self.build_from_noncontiguous(&nnfa)
     }
     pub fn build_from_noncontiguous(&self, nnfa: &noncontiguous::NFA) -> Result<DFA, BuildError> {
-        debug!("building DFA");
         let byte_classes = if self.byte_classes {
             nnfa.byte_classes().clone()
         } else {
@@ -290,14 +289,6 @@ impl Builder {
             }
             StartKind::Anchored => self.finish_build_one_start(Anchored::Yes, nnfa, &mut dfa),
         }
-        debug!(
-            "DFA built, <states: {:?}, size: {:?}, \
-             alphabet len: {:?}, stride: {:?}>",
-            dfa.state_len,
-            dfa.memory_usage(),
-            dfa.byte_classes.alphabet_len(),
-            dfa.byte_classes.stride(),
-        );
         dfa.trans.shrink_to_fit();
         dfa.pattern_lens.shrink_to_fit();
         dfa.matches.shrink_to_fit();

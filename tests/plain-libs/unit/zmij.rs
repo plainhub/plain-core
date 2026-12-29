@@ -31,3 +31,15 @@ fn decimal_pairs_preserve_exponent_signs_and_leading_zeros() {
         }
     }
 }
+
+#[test]
+fn finite_f32_values_round_trip_across_the_exponent_table() {
+    let mut buffer = Buffer::new();
+    for exponent in 0..255 {
+        for mantissa in [0, 1, 0x7fffff] {
+            let bits = (exponent << 23) | mantissa;
+            let text = buffer.format(f32::from_bits(bits));
+            assert_eq!(text.parse::<f32>().unwrap().to_bits(), bits);
+        }
+    }
+}

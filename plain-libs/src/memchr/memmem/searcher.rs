@@ -24,14 +24,12 @@ impl Searcher {
         let rabinkarp = rabinkarp::Finder::new(needle);
         if needle.len() <= 1 {
             return if needle.is_empty() {
-                trace!("building empty substring searcher");
                 Searcher {
                     call: searcher_kind_empty,
                     kind: SearcherKind { empty: () },
                     rabinkarp,
                 }
             } else {
-                trace!("building one-byte substring searcher");
                 debug_assert_eq!(1, needle.len());
                 Searcher {
                     call: searcher_kind_one_byte,
@@ -55,7 +53,6 @@ impl Searcher {
         {
             if let Some(pp) = avx2::Finder::with_pair(needle, pair) {
                 if do_packed_search(needle) {
-                    trace!("building x86_64 AVX2 substring searcher");
                     let kind = SearcherKind { avx2: pp };
                     Searcher {
                         call: searcher_kind_avx2,
@@ -70,7 +67,6 @@ impl Searcher {
                 }
             } else if let Some(pp) = sse2::Finder::with_pair(needle, pair) {
                 if do_packed_search(needle) {
-                    trace!("building x86_64 SSE2 substring searcher");
                     let kind = SearcherKind { sse2: pp };
                     Searcher {
                         call: searcher_kind_sse2,
@@ -94,7 +90,6 @@ impl Searcher {
         {
             if let Some(pp) = simd128::Finder::with_pair(needle, pair) {
                 if do_packed_search(needle) {
-                    trace!("building wasm32 simd128 substring searcher");
                     let kind = SearcherKind { simd128: pp };
                     Searcher {
                         call: searcher_kind_simd128,
@@ -118,7 +113,6 @@ impl Searcher {
         {
             if let Some(pp) = neon::Finder::with_pair(needle, pair) {
                 if do_packed_search(needle) {
-                    trace!("building aarch64 neon substring searcher");
                     let kind = SearcherKind { neon: pp };
                     Searcher {
                         call: searcher_kind_neon,
@@ -161,7 +155,6 @@ impl Searcher {
         let finder = twoway::Finder::new(needle);
         match prestrat {
             None => {
-                trace!("building scalar two-way substring searcher");
                 let kind = SearcherKind { two_way: finder };
                 Searcher {
                     call: searcher_kind_two_way,
@@ -170,10 +163,6 @@ impl Searcher {
                 }
             }
             Some(prestrat) => {
-                trace!(
-                    "building scalar two-way \
-                     substring searcher with a prefilter"
-                );
                 let two_way_with_prefilter = TwoWayWithPrefilter { finder, prestrat };
                 let kind = SearcherKind {
                     two_way_with_prefilter,
@@ -367,15 +356,12 @@ impl SearcherRev {
     pub(crate) fn new(needle: &[u8]) -> SearcherRev {
         let kind = if needle.len() <= 1 {
             if needle.is_empty() {
-                trace!("building empty reverse substring searcher");
                 SearcherRevKind::Empty
             } else {
-                trace!("building one-byte reverse substring searcher");
                 debug_assert_eq!(1, needle.len());
                 SearcherRevKind::OneByte { needle: needle[0] }
             }
         } else {
-            trace!("building scalar two-way reverse substring searcher");
             let finder = twoway::FinderRev::new(needle);
             SearcherRevKind::TwoWay { finder }
         };
@@ -431,7 +417,6 @@ impl Prefilter {
         needle: &[u8],
     ) -> Option<Prefilter> {
         const MAX_FALLBACK_RANK: u8 = 250;
-        trace!("building fallback prefilter");
         let rarest_offset = pair.index1();
         let rarest_byte = needle[usize::from(rarest_offset)];
         let rarest_rank = ranker.rank(rarest_byte);
@@ -452,7 +437,6 @@ impl Prefilter {
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     #[inline]
     fn sse2(finder: sse2::Finder, needle: &[u8]) -> Prefilter {
-        trace!("building x86_64 SSE2 prefilter");
         let rarest_offset = finder.pair().index1();
         let rarest_byte = needle[usize::from(rarest_offset)];
         Prefilter {
@@ -465,7 +449,6 @@ impl Prefilter {
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     #[inline]
     fn avx2(finder: avx2::Finder, needle: &[u8]) -> Prefilter {
-        trace!("building x86_64 AVX2 prefilter");
         let rarest_offset = finder.pair().index1();
         let rarest_byte = needle[usize::from(rarest_offset)];
         Prefilter {
@@ -478,7 +461,6 @@ impl Prefilter {
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     #[inline]
     fn simd128(finder: simd128::Finder, needle: &[u8]) -> Prefilter {
-        trace!("building wasm32 simd128 prefilter");
         let rarest_offset = finder.pair().index1();
         let rarest_byte = needle[usize::from(rarest_offset)];
         Prefilter {
@@ -491,7 +473,6 @@ impl Prefilter {
     #[cfg(target_arch = "aarch64")]
     #[inline]
     fn neon(finder: neon::Finder, needle: &[u8]) -> Prefilter {
-        trace!("building aarch64 neon prefilter");
         let rarest_offset = finder.pair().index1();
         let rarest_byte = needle[usize::from(rarest_offset)];
         Prefilter {
