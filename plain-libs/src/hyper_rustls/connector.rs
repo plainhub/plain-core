@@ -105,17 +105,6 @@ impl ResolveServerName for DefaultServerNameResolver {
         ServerName::try_from(hostname.to_string()).map_err(|e| Box::new(e) as _)
     }
 }
-pub struct FixedServerNameResolver {
-    name: ServerName<'static>,
-}
-impl ResolveServerName for FixedServerNameResolver {
-    fn resolve(
-        &self,
-        _: &Uri,
-    ) -> Result<ServerName<'static>, Box<dyn std::error::Error + Sync + Send>> {
-        Ok(self.name.clone())
-    }
-}
 impl<F, E> ResolveServerName for F
 where
     F: Fn(&Uri) -> Result<ServerName<'static>, E>,

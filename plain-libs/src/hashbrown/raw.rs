@@ -2,7 +2,7 @@ use crate::hashbrown::TryReserveError;
 use crate::hashbrown::alloc::{Allocator, Global, do_alloc};
 use crate::hashbrown::control::{BitMaskIter, Group, Tag, TagSliceExt};
 use crate::hashbrown::scopeguard::{ScopeGuard, guard};
-use crate::hashbrown::util::{invalid_mut, likely, unlikely};
+use crate::hashbrown::util::{likely, unlikely};
 use core::array;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
@@ -11,10 +11,6 @@ use core::ptr;
 use core::ptr::NonNull;
 use core::slice;
 use std::alloc::{Layout, handle_alloc_error};
-#[inline]
-unsafe fn offset_from<T>(to: *const T, from: *const T) -> usize {
-    unsafe { to.offset_from(from) as usize }
-}
 #[derive(Copy, Clone)]
 enum Fallibility {
     Fallible,
@@ -148,7 +144,7 @@ impl<T> Bucket<T> {
     #[inline]
     unsafe fn from_base_index(base: NonNull<T>, index: usize) -> Self {
         let ptr = if T::IS_ZERO_SIZED {
-            invalid_mut(index + 1)
+            ptr::without_provenance_mut(index + 1)
         } else {
             unsafe { base.as_ptr().sub(index) }
         };
@@ -161,25 +157,25 @@ impl<T> Bucket<T> {
         if T::IS_ZERO_SIZED {
             self.ptr.as_ptr() as usize - 1
         } else {
-            unsafe { offset_from(base.as_ptr(), self.ptr.as_ptr()) }
+            unsafe { base.as_ptr().offset_from(self.ptr.as_ptr()) as usize }
         }
     }
     #[inline]
     pub(crate) fn as_ptr(&self) -> *mut T {
-        if T::IS_ZERO_SIZED {
-            invalid_mut(mem::align_of::<T>())
-        } else {
-            unsafe { self.ptr.as_ptr().sub(1) }
-        }
+        self.as_non_null().as_ptr()
     }
     #[inline]
     fn as_non_null(&self) -> NonNull<T> {
-        unsafe { NonNull::new_unchecked(self.as_ptr()) }
+        if T::IS_ZERO_SIZED {
+            NonNull::dangling()
+        } else {
+            unsafe { self.ptr.sub(1) }
+        }
     }
     #[inline]
     unsafe fn next_n(&self, offset: usize) -> Self {
         let ptr = if T::IS_ZERO_SIZED {
-            invalid_mut(self.ptr.as_ptr() as usize + offset)
+            ptr::without_provenance_mut(self.ptr.as_ptr() as usize + offset)
         } else {
             unsafe { self.ptr.as_ptr().sub(offset) }
         };
@@ -565,9 +561,7 @@ impl RawTableInner {
     #[inline]
     const fn new() -> Self {
         Self {
-            ctrl: unsafe {
-                NonNull::new_unchecked(Group::static_empty().as_ptr().cast_mut().cast())
-            },
+            ctrl: NonNull::from_ref(Group::static_empty()).cast(),
             bucket_mask: 0,
             items: 0,
             growth_left: 0,
@@ -1289,7 +1283,7 @@ impl<T> Iterator for RawIterRange<T> {
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         let remaining_buckets = if self.end > self.next_ctrl {
-            unsafe { offset_from(self.end, self.next_ctrl) }
+            unsafe { self.end.offset_from(self.next_ctrl) as usize }
         } else {
             0
         };

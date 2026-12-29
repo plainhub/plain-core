@@ -25,7 +25,7 @@ where
 {
     pub fn new(ptr: Box<T>) -> Self {
         Own {
-            ptr: unsafe { NonNull::new_unchecked(Box::into_raw(ptr)) },
+            ptr: Box::into_non_null(ptr),
         }
     }
     pub fn cast<U: CastTo>(self) -> Own<U::Target> {

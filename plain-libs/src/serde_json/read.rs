@@ -316,8 +316,7 @@ impl<'a> SliceRead<'a> {
             let contains_backslash = chars_backslash.wrapping_sub(ONE_BYTES) & !chars_backslash;
             let masked = (contains_ctrl | contains_quote | contains_backslash) & (ONE_BYTES << 7);
             if masked != 0 {
-                self.index = unsafe { chunk.as_ptr().offset_from(self.slice.as_ptr()) } as usize
-                    + masked.trailing_zeros() as usize / 8;
+                self.index += index * STEP + masked.trailing_zeros() as usize / 8;
                 return;
             }
             if index == 1 {

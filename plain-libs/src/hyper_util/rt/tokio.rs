@@ -202,3 +202,7 @@ impl TokioSleep {
         self.project().inner.as_mut().reset(deadline.into());
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/hyper_util/rt/tokio.rs"]
+mod tests;

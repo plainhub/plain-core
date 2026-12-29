@@ -30,19 +30,10 @@ where
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        mut buf: crate::hyper::rt::ReadBufCursor<'_>,
+        buf: crate::hyper::rt::ReadBufCursor<'_>,
     ) -> Poll<Result<(), std::io::Error>> {
-        let n = unsafe {
-            let mut tbuf = tokio::io::ReadBuf::uninit(buf.as_mut());
-            match tokio::io::AsyncRead::poll_read(self.project().inner, cx, &mut tbuf) {
-                Poll::Ready(Ok(())) => tbuf.filled().len(),
-                other => return other,
-            }
-        };
-        unsafe {
-            buf.advance(n);
-        }
-        Poll::Ready(Ok(()))
+        let mut io = super::TokioIo::new(self.project().inner);
+        crate::hyper::rt::Read::poll_read(Pin::new(&mut io), cx, buf)
     }
 }
 impl<I> crate::hyper::rt::Write for WithHyperIo<I>

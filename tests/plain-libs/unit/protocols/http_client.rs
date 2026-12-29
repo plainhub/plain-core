@@ -281,3 +281,19 @@ async fn request_read_timeout_overrides_only_its_request_and_can_disable_inherit
     assert_eq!(streaming.request.as_ref().unwrap().read_timeout, Some(None));
     assert_eq!(client.0.read_timeout, Some(Duration::from_secs(30)));
 }
+
+#[tokio::test]
+async fn wrapped_upload_stream_forwards_bytes_without_copying_then_error_and_eof() {
+    use crate::http_body_util::BodyExt;
+
+    let bytes = Bytes::from_static(b"body");
+    let ptr = bytes.as_ptr();
+    let chunks = [Ok(bytes), Err(std::io::Error::other("upload failed"))];
+    let mut body = Body::wrap_stream(futures_util::stream::iter(chunks));
+    let data = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(data.as_ptr(), ptr);
+    assert_eq!(data, b"body".as_slice());
+    let error = body.frame().await.unwrap().unwrap_err();
+    assert_eq!(error.to_string(), "upload failed");
+    assert!(body.frame().await.is_none());
+}

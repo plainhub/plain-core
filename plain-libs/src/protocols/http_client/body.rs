@@ -1,11 +1,12 @@
 use super::{Error, error::BoxError};
-use bytes::Bytes;
-use futures_core::Stream;
 use crate::http_body::{Body as HttpBody, Frame, SizeHint};
 use crate::http_body_util::{
     BodyDataStream, BodyExt, Either, Full, StreamBody, combinators::UnsyncBoxBody,
 };
 use crate::hyper::body::Incoming;
+use bytes::Bytes;
+use futures_core::Stream;
+use futures_util::StreamExt;
 use std::{
     future::Future,
     pin::Pin,
@@ -22,9 +23,8 @@ impl Body {
         S: Stream<Item = Result<Bytes, E>> + Send + 'static,
         E: Into<BoxError>,
     {
-        Self(Either::Right(
-            StreamBody::new(DataFrames(stream)).boxed_unsync(),
-        ))
+        let frames = stream.map(|chunk| chunk.map(Frame::data).map_err(Into::into));
+        Self(Either::Right(StreamBody::new(frames).boxed_unsync()))
     }
 
     pub(super) fn try_clone(&self) -> Option<Self> {
@@ -32,23 +32,6 @@ impl Body {
             Either::Left(body) => Some(Self(Either::Left(body.clone()))),
             Either::Right(_) => None,
         }
-    }
-}
-
-struct DataFrames<S>(S);
-
-impl<S, E> Stream for DataFrames<S>
-where
-    S: Stream<Item = Result<Bytes, E>>,
-    E: Into<BoxError>,
-{
-    type Item = Result<Frame<Bytes>, BoxError>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        // SAFETY: The stream stays pinned inside its wrapper.
-        unsafe { self.map_unchecked_mut(|this| &mut this.0) }
-            .poll_next(cx)
-            .map(|item| item.map(|item| item.map(Frame::data).map_err(Into::into)))
     }
 }
 

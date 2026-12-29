@@ -147,3 +147,21 @@ fn disjoint_lookup_rejects_two_mutable_references_to_one_bucket() {
     table.insert_unique(0, 7, |_| 0);
     table.get_disjoint_mut([0; 2], |_, n| *n == 7);
 }
+
+#[test]
+fn aligned_zero_sized_buckets_keep_alignment_after_growth_and_reuse() {
+    #[repr(align(128))]
+    struct Empty;
+    let mut table = HashTable::new();
+    for _ in 0..2 {
+        for _ in 0..73 {
+            table.insert_unique(0, Empty, |_| 0);
+        }
+        assert_eq!(table.len(), 73);
+        for entry in table.iter_mut() {
+            assert!(std::ptr::from_mut(entry).is_aligned());
+        }
+        table.clear();
+        assert!(table.find(0, |_| true).is_none());
+    }
+}

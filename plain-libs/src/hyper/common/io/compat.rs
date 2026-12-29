@@ -1,13 +1,15 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
-#[derive(Debug)]
-pub(crate) struct Compat<T>(pub(crate) T);
+pin_project! {
+    #[derive(Debug)]
+    pub(crate) struct Compat<T> {
+        #[pin]
+        inner: T,
+    }
+}
 impl<T> Compat<T> {
     pub(crate) fn new(io: T) -> Self {
-        Compat(io)
-    }
-    fn p(self: Pin<&mut Self>) -> Pin<&mut T> {
-        unsafe { self.map_unchecked_mut(|me| &mut me.0) }
+        Self { inner: io }
     }
 }
 impl<T> tokio::io::AsyncRead for Compat<T>
@@ -25,7 +27,7 @@ where
             let mut buf = crate::hyper::rt::ReadBuf::uninit(tbuf.inner_mut());
             buf.set_init(init);
             buf.set_filled(filled);
-            match crate::hyper::rt::Read::poll_read(self.p(), cx, buf.unfilled()) {
+            match crate::hyper::rt::Read::poll_read(self.project().inner, cx, buf.unfilled()) {
                 Poll::Ready(Ok(())) => (buf.init_len(), buf.len()),
                 other => return other,
             }
@@ -47,25 +49,25 @@ where
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<Result<usize, std::io::Error>> {
-        crate::hyper::rt::Write::poll_write(self.p(), cx, buf)
+        crate::hyper::rt::Write::poll_write(self.project().inner, cx, buf)
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), std::io::Error>> {
-        crate::hyper::rt::Write::poll_flush(self.p(), cx)
+        crate::hyper::rt::Write::poll_flush(self.project().inner, cx)
     }
     fn poll_shutdown(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Result<(), std::io::Error>> {
-        crate::hyper::rt::Write::poll_shutdown(self.p(), cx)
+        crate::hyper::rt::Write::poll_shutdown(self.project().inner, cx)
     }
     fn is_write_vectored(&self) -> bool {
-        crate::hyper::rt::Write::is_write_vectored(&self.0)
+        crate::hyper::rt::Write::is_write_vectored(&self.inner)
     }
     fn poll_write_vectored(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         bufs: &[std::io::IoSlice<'_>],
     ) -> Poll<Result<usize, std::io::Error>> {
-        crate::hyper::rt::Write::poll_write_vectored(self.p(), cx, bufs)
+        crate::hyper::rt::Write::poll_write_vectored(self.project().inner, cx, bufs)
     }
 }

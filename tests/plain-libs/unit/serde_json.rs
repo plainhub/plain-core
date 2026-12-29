@@ -235,3 +235,17 @@ fn integer_visitors_preserve_json_limits_for_values_and_numbers() {
         );
     }
 }
+
+#[test]
+fn string_scanning_keeps_escape_and_control_offsets_inside_arrays() {
+    for n in 0..128 {
+        let prefix = "a".repeat(n);
+        let input = format!(r#"["first","{prefix}\n好"]"#);
+        let values = from_str::<[String; 2]>(&input).unwrap();
+        assert_eq!(values[1], format!("{prefix}\n好"));
+
+        let invalid = format!("[\"first\",\"{prefix}\x01\"]");
+        let error = from_str::<[String; 2]>(&invalid).unwrap_err();
+        assert_eq!(error.column(), invalid.find('\x01').unwrap() + 1);
+    }
+}

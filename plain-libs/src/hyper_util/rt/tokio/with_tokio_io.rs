@@ -18,21 +18,8 @@ where
         cx: &mut Context<'_>,
         tbuf: &mut tokio::io::ReadBuf<'_>,
     ) -> Poll<Result<(), std::io::Error>> {
-        let filled = tbuf.filled().len();
-        let sub_filled = unsafe {
-            let mut buf = crate::hyper::rt::ReadBuf::uninit(tbuf.unfilled_mut());
-            match crate::hyper::rt::Read::poll_read(self.project().inner, cx, buf.unfilled()) {
-                Poll::Ready(Ok(())) => buf.filled().len(),
-                other => return other,
-            }
-        };
-        let n_filled = filled + sub_filled;
-        let n_init = sub_filled;
-        unsafe {
-            tbuf.assume_init(n_init);
-            tbuf.set_filled(n_filled);
-        }
-        Poll::Ready(Ok(()))
+        let mut io = super::TokioIo::new(self.project().inner);
+        tokio::io::AsyncRead::poll_read(Pin::new(&mut io), cx, tbuf)
     }
 }
 impl<I> tokio::io::AsyncWrite for WithTokioIo<I>

@@ -1,8 +1,6 @@
 use crate::try_lock::TryLock;
 use std::fmt;
-use std::future::Future;
 use std::mem;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::SeqCst;
@@ -61,9 +59,6 @@ struct Inner {
     task: TryLock<Option<Waker>>,
 }
 impl Giver {
-    pub fn want(&mut self) -> impl Future<Output = Result<(), Closed>> + '_ {
-        Want(self)
-    }
     pub fn poll_want(&mut self, cx: &mut task::Context<'_>) -> Poll<Result<(), Closed>> {
         loop {
             let state = self.inner.state.load(SeqCst).into();
@@ -134,10 +129,6 @@ impl fmt::Debug for Giver {
 }
 impl SharedGiver {
     #[inline]
-    pub fn is_wanting(&self) -> bool {
-        self.inner.state.load(SeqCst) == usize::from(State::Want)
-    }
-    #[inline]
     pub fn is_canceled(&self) -> bool {
         self.inner.state.load(SeqCst) == usize::from(State::Closed)
     }
@@ -202,13 +193,6 @@ impl Inner {
     #[inline]
     fn state(&self) -> State {
         self.state.load(SeqCst).into()
-    }
-}
-struct Want<'a>(&'a mut Giver);
-impl Future for Want<'_> {
-    type Output = Result<(), Closed>;
-    fn poll(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
-        self.0.poll_want(cx)
     }
 }
 

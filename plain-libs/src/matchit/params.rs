@@ -66,13 +66,6 @@ impl<'k, 'v> Params<'k, 'v> {
     pub fn iter(&self) -> ParamsIter<'_, 'k, 'v> {
         ParamsIter::new(self)
     }
-    pub fn is_empty(&self) -> bool {
-        match &self.kind {
-            ParamsKind::None => true,
-            ParamsKind::Small(_, len) => *len == 0,
-            ParamsKind::Large(vec) => vec.is_empty(),
-        }
-    }
     pub(crate) fn push(&mut self, key: &'k [u8], value: &'v [u8]) {
         #[cold]
         fn drain_to_vec<T: Default>(len: usize, elem: T, arr: &mut [T; SMALL]) -> Vec<T> {

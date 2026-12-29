@@ -1,7 +1,6 @@
 use crate::axum::extract::Request;
 use crate::axum::util::AxumMutex;
 use crate::axum::{
-    Router,
     handler::Handler,
     routing::{Route, future::RouteFuture},
 };
@@ -81,35 +80,6 @@ where
     fn clone(&self) -> Self {
         Self {
             handler: self.handler.clone(),
-            into_route: self.into_route,
-        }
-    }
-}
-pub(crate) struct MakeErasedRouter<S> {
-    pub(crate) router: Router<S>,
-    pub(crate) into_route: fn(Router<S>, S) -> Route,
-}
-impl<S> ErasedIntoRoute<S, Infallible> for MakeErasedRouter<S>
-where
-    S: Clone + Send + Sync + 'static,
-{
-    fn clone_box(&self) -> Box<dyn ErasedIntoRoute<S, Infallible>> {
-        Box::new(self.clone())
-    }
-    fn into_route(self: Box<Self>, state: S) -> Route {
-        (self.into_route)(self.router, state)
-    }
-    fn call_with_state(self: Box<Self>, request: Request, state: S) -> RouteFuture<Infallible> {
-        self.router.call_with_state(request, state)
-    }
-}
-impl<S> Clone for MakeErasedRouter<S>
-where
-    S: Clone,
-{
-    fn clone(&self) -> Self {
-        Self {
-            router: self.router.clone(),
             into_route: self.into_route,
         }
     }

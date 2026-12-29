@@ -3,6 +3,6 @@ mod stream;
 mod log {}
 
 pub use crate::hyper_rustls::connector::{
-    DefaultServerNameResolver, FixedServerNameResolver, HttpsConnector, ResolveServerName,
+    DefaultServerNameResolver, HttpsConnector, ResolveServerName,
 };
 pub use crate::hyper_rustls::stream::MaybeHttpsStream;
