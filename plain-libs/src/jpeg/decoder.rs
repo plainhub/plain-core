@@ -7,13 +7,11 @@ use crate::jpeg::parser::{
 };
 use crate::jpeg::read_u8;
 use crate::jpeg::upsampler::Upsampler;
-use crate::jpeg::worker::{PreferWorkerKind, RowData, Worker, WorkerScope, compute_image_parallel};
 use core::cmp;
 use core::mem;
 use core::ops::Range;
 use std::borrow::ToOwned;
 use std::io::Read;
-use std::sync::Arc;
 use std::vec::Vec;
 use std::{format, vec};
 pub const MAX_COMPONENTS: usize = 4;
@@ -52,7 +50,7 @@ pub struct Decoder<R> {
     frame: Option<FrameInfo>,
     dc_huffman_tables: Vec<Option<HuffmanTable>>,
     ac_huffman_tables: Vec<Option<HuffmanTable>>,
-    quantization_tables: [Option<Arc<[u16; 64]>>; 4],
+    quantization_tables: [Option<[u16; 64]>; 4],
     restart_interval: u16,
     adobe_color_transform: Option<AdobeColorTransform>,
     is_jfif: bool,
@@ -99,23 +97,8 @@ impl<R: Read> Decoder<R> {
             None => None,
         }
     }
-    fn select_worker(frame: &FrameInfo, worker_preference: PreferWorkerKind) -> PreferWorkerKind {
-        const PARALLELISM_THRESHOLD: u64 = 128 * 128;
-        match worker_preference {
-            PreferWorkerKind::Immediate => PreferWorkerKind::Immediate,
-            PreferWorkerKind::Multithreaded => {
-                let width: u64 = frame.output_size.width.into();
-                let height: u64 = frame.output_size.width.into();
-                if width * height > PARALLELISM_THRESHOLD {
-                    PreferWorkerKind::Multithreaded
-                } else {
-                    PreferWorkerKind::Immediate
-                }
-            }
-        }
-    }
     pub fn read_info(&mut self) -> Result<()> {
-        WorkerScope::with(|worker| self.decode_internal(true, worker)).map(|_| ())
+        self.decode_internal(true).map(|_| ())
     }
     pub fn scale(&mut self, requested_width: u16, requested_height: u16) -> Result<(u16, u16)> {
         self.read_info()?;
@@ -131,13 +114,9 @@ impl<R: Read> Decoder<R> {
         Ok((frame.output_size.width, frame.output_size.height))
     }
     pub fn decode(&mut self) -> Result<Vec<u8>> {
-        WorkerScope::with(|worker| self.decode_internal(false, worker))
+        self.decode_internal(false)
     }
-    fn decode_internal(
-        &mut self,
-        stop_after_metadata: bool,
-        worker_scope: &WorkerScope,
-    ) -> Result<Vec<u8>> {
+    fn decode_internal(&mut self, stop_after_metadata: bool) -> Result<Vec<u8>> {
         if stop_after_metadata && self.frame.is_some() {
             return Ok(Vec::new());
         } else if self.frame.is_none()
@@ -256,24 +235,7 @@ impl<R: Read> Decoder<R> {
                                 }
                             }
                         }
-                        let preference =
-                            Self::select_worker(&frame, PreferWorkerKind::Multithreaded);
-                        let (marker, data) = worker_scope
-                            .get_or_init_worker(preference, |worker| {
-                                self.decode_scan(&frame, &scan, worker, &finished)
-                            })?;
-                        if let Some(data) = data {
-                            for (i, plane) in data
-                                .into_iter()
-                                .enumerate()
-                                .filter(|(_, plane)| !plane.is_empty())
-                            {
-                                if self.coefficients_finished[i] == !0 {
-                                    planes[i] = plane;
-                                }
-                            }
-                        }
-                        pending_marker = marker;
+                        pending_marker = self.decode_scan(&frame, &scan, &finished, &mut planes)?;
                     }
                     scans_processed += 1;
                 }
@@ -285,7 +247,7 @@ impl<R: Read> Decoder<R> {
                             for j in 0..64 {
                                 unzigzagged_table[UNZIGZAG[j] as usize] = table[j];
                             }
-                            self.quantization_tables[i] = Some(Arc::new(unzigzagged_table));
+                            self.quantization_tables[i] = Some(unzigzagged_table);
                         }
                     }
                 }
@@ -355,29 +317,10 @@ impl<R: Read> Decoder<R> {
             }
             previous_marker = marker;
         }
-        if self.frame.is_none() {
-            return Err(Error::Format(
-                "end of image encountered before frame".to_owned(),
-            ));
-        }
-        let frame = self.frame.as_ref().unwrap();
-        let preference = Self::select_worker(frame, PreferWorkerKind::Multithreaded);
-        worker_scope.get_or_init_worker(preference, |worker| {
-            self.decode_planes(worker, planes, planes_u16)
-        })
-    }
-    fn decode_planes(
-        &mut self,
-        worker: &mut dyn Worker,
-        mut planes: Vec<Vec<u8>>,
-        planes_u16: Vec<Vec<u16>>,
-    ) -> Result<Vec<u8>> {
-        if self.frame.is_none() {
-            return Err(Error::Format(
-                "end of image encountered before frame".to_owned(),
-            ));
-        }
-        let frame = self.frame.as_ref().unwrap();
+        let frame = self
+            .frame
+            .as_ref()
+            .ok_or_else(|| Error::Format("end of image encountered before frame".to_owned()))?;
         if frame
             .components
             .len()
@@ -396,28 +339,9 @@ impl<R: Read> Decoder<R> {
                 if self.coefficients_finished[i] == !0 {
                     continue;
                 }
-                let quantization_table =
-                    match self.quantization_tables[component.quantization_table_index].clone() {
-                        Some(quantization_table) => quantization_table,
-                        None => continue,
-                    };
-                let row_data = RowData {
-                    index: i,
-                    component: component.clone(),
-                    quantization_table,
-                };
-                worker.start(row_data)?;
-                let coefficients_per_mcu_row = usize::from(component.block_size.width)
-                    * usize::from(component.vertical_sampling_factor)
-                    * 64;
-                let mut tasks = (0..frame.mcu_size.height).map(|mcu_y| {
-                    let offset = usize::from(mcu_y) * coefficients_per_mcu_row;
-                    let row_coefficients =
-                        self.coefficients[i][offset..offset + coefficients_per_mcu_row].to_vec();
-                    (i, row_coefficients)
-                });
-                worker.append_rows(&mut tasks)?;
-                planes[i] = worker.get_result(i)?;
+                if let Some(table) = &self.quantization_tables[component.quantization_table_index] {
+                    planes[i] = decode_plane(component, table, &self.coefficients[i]);
+                }
             }
         }
         if frame.coding_process == CodingProcess::Lossless {
@@ -503,19 +427,13 @@ impl<R: Read> Decoder<R> {
         &mut self,
         frame: &FrameInfo,
         scan: &ScanInfo,
-        worker: &mut dyn Worker,
         finished: &[bool; MAX_COMPONENTS],
-    ) -> Result<(Option<Marker>, Option<Vec<Vec<u8>>>)> {
+        planes: &mut [Vec<u8>],
+    ) -> Result<Option<Marker>> {
         assert!(scan.component_indices.len() <= MAX_COMPONENTS);
-        let components: Vec<Component> = scan
-            .component_indices
-            .iter()
-            .map(|&i| frame.components[i].clone())
-            .collect();
-        if components
-            .iter()
-            .any(|component| self.quantization_tables[component.quantization_table_index].is_none())
-        {
+        if scan.component_indices.iter().any(|&index| {
+            self.quantization_tables[frame.components[index].quantization_table_index].is_none()
+        }) {
             return Err(Error::Format("use of unset quantization table".to_owned()));
         }
         if self.is_mjpeg {
@@ -545,62 +463,30 @@ impl<R: Read> Decoder<R> {
                 "scan makes use of unset ac huffman table".to_owned(),
             ));
         }
-        for (i, component) in components.iter().enumerate() {
-            if finished[i] {
-                let row_data = RowData {
-                    index: i,
-                    component: component.clone(),
-                    quantization_table: self.quantization_tables
-                        [component.quantization_table_index]
-                        .clone()
-                        .unwrap(),
-                };
-                worker.start(row_data)?;
+        let is_progressive = frame.coding_process == CodingProcess::DctProgressive;
+        let is_interleaved = scan.component_indices.len() > 1;
+        if !is_progressive {
+            for (i, &index) in scan.component_indices.iter().enumerate() {
+                if finished[i] {
+                    planes[index] = new_plane(&frame.components[index]);
+                }
             }
         }
-        let is_progressive = frame.coding_process == CodingProcess::DctProgressive;
-        let is_interleaved = components.len() > 1;
-        let mut dummy_block = [0i16; 64];
         let mut huffman = HuffmanDecoder::new();
         let mut dc_predictors = [0i16; MAX_COMPONENTS];
         let mut mcus_left_until_restart = self.restart_interval;
         let mut expected_rst_num = 0;
         let mut eob_run = 0;
-        let mut mcu_row_coefficients = vec![vec![]; components.len()];
-        if !is_progressive {
-            for (i, component) in components.iter().enumerate().filter(|&(i, _)| finished[i]) {
-                let coefficients_per_mcu_row = component.block_size.width as usize
-                    * component.vertical_sampling_factor as usize
-                    * 64;
-                mcu_row_coefficients[i] = vec![0i16; coefficients_per_mcu_row];
-            }
-        }
-        let (mcu_horizontal_samples, mcu_vertical_samples) = if is_interleaved {
-            let horizontal = components
-                .iter()
-                .map(|component| component.horizontal_sampling_factor as u16)
-                .collect::<Vec<_>>();
-            let vertical = components
-                .iter()
-                .map(|component| component.vertical_sampling_factor as u16)
-                .collect::<Vec<_>>();
-            (horizontal, vertical)
+        let mcu_size = if is_interleaved {
+            frame.mcu_size
         } else {
-            (vec![1], vec![1])
+            frame.components[scan.component_indices[0]].block_size
         };
-        let (max_mcu_x, max_mcu_y) = if is_interleaved {
-            (frame.mcu_size.width, frame.mcu_size.height)
-        } else {
-            (
-                components[0].block_size.width,
-                components[0].block_size.height,
-            )
-        };
-        for mcu_y in 0..max_mcu_y {
+        for mcu_y in 0..mcu_size.height {
             if mcu_y * 8 >= frame.image_size.height {
                 break;
             }
-            for mcu_x in 0..max_mcu_x {
+            for mcu_x in 0..mcu_size.width {
                 if mcu_x * 8 >= frame.image_size.width {
                     break;
                 }
@@ -636,33 +522,29 @@ impl<R: Read> Decoder<R> {
                     }
                     mcus_left_until_restart -= 1;
                 }
-                for (i, component) in components.iter().enumerate() {
-                    for v_pos in 0..mcu_vertical_samples[i] {
-                        for h_pos in 0..mcu_horizontal_samples[i] {
+                for (i, &index) in scan.component_indices.iter().enumerate() {
+                    let component = &frame.components[index];
+                    let (horizontal, vertical) = if is_interleaved {
+                        (
+                            u16::from(component.horizontal_sampling_factor),
+                            u16::from(component.vertical_sampling_factor),
+                        )
+                    } else {
+                        (1, 1)
+                    };
+                    for v_pos in 0..vertical {
+                        for h_pos in 0..horizontal {
+                            let y = usize::from(mcu_y * vertical + v_pos);
+                            let x = usize::from(mcu_x * horizontal + h_pos);
+                            let mut block = [0i16; 64];
                             let coefficients = if is_progressive {
-                                let block_y = (mcu_y * mcu_vertical_samples[i] + v_pos) as usize;
-                                let block_x = (mcu_x * mcu_horizontal_samples[i] + h_pos) as usize;
-                                let block_offset =
-                                    (block_y * component.block_size.width as usize + block_x) * 64;
-                                &mut self.coefficients[scan.component_indices[i]]
-                                    [block_offset..block_offset + 64]
-                            } else if finished[i] {
-                                let mcu_batch_current_row = if is_interleaved {
-                                    0
-                                } else {
-                                    mcu_y % component.vertical_sampling_factor as u16
-                                };
-                                let block_y = (mcu_batch_current_row * mcu_vertical_samples[i]
-                                    + v_pos) as usize;
-                                let block_x = (mcu_x * mcu_horizontal_samples[i] + h_pos) as usize;
-                                let block_offset =
-                                    (block_y * component.block_size.width as usize + block_x) * 64;
-                                &mut mcu_row_coefficients[i][block_offset..block_offset + 64]
+                                let start = (y * usize::from(component.block_size.width) + x) * 64;
+                                (&mut self.coefficients[index][start..start + 64])
+                                    .try_into()
+                                    .unwrap()
                             } else {
-                                &mut dummy_block[..64]
-                            }
-                            .try_into()
-                            .unwrap();
+                                &mut block
+                            };
                             if scan.successive_approximation_high == 0 {
                                 decode_block(
                                     &mut self.reader,
@@ -686,38 +568,20 @@ impl<R: Read> Decoder<R> {
                                     &mut eob_run,
                                 )?;
                             }
+                            if !is_progressive && finished[i] {
+                                write_block(
+                                    component,
+                                    self.quantization_tables[component.quantization_table_index]
+                                        .as_ref()
+                                        .unwrap(),
+                                    coefficients,
+                                    x,
+                                    y,
+                                    &mut planes[index],
+                                );
+                            }
                         }
                     }
-                }
-            }
-            for (i, component) in components.iter().enumerate() {
-                if finished[i] {
-                    if !is_interleaved
-                        && (mcu_y + 1) * 8 < frame.image_size.height
-                        && (mcu_y + 1) % component.vertical_sampling_factor as u16 > 0
-                    {
-                        continue;
-                    }
-                    let coefficients_per_mcu_row = component.block_size.width as usize
-                        * component.vertical_sampling_factor as usize
-                        * 64;
-                    let row_coefficients = if is_progressive {
-                        let worker_mcu_y = if is_interleaved {
-                            mcu_y
-                        } else {
-                            mcu_y / component.vertical_sampling_factor as u16
-                        };
-                        let offset = worker_mcu_y as usize * coefficients_per_mcu_row;
-                        self.coefficients[scan.component_indices[i]]
-                            [offset..offset + coefficients_per_mcu_row]
-                            .to_vec()
-                    } else {
-                        mem::replace(
-                            &mut mcu_row_coefficients[i],
-                            vec![0i16; coefficients_per_mcu_row],
-                        )
-                    };
-                    worker.append_row((i, row_coefficients))?;
                 }
             }
         }
@@ -725,19 +589,57 @@ impl<R: Read> Decoder<R> {
         while let Some(Marker::RST(_)) = marker {
             marker = self.read_marker().ok();
         }
-        if finished.iter().any(|&c| c) {
-            let mut data = vec![Vec::new(); frame.components.len()];
-            for (i, &component_index) in scan.component_indices.iter().enumerate() {
+        if is_progressive {
+            for (i, &index) in scan.component_indices.iter().enumerate() {
                 if finished[i] {
-                    data[component_index] = worker.get_result(i)?;
+                    let component = &frame.components[index];
+                    let table = self.quantization_tables[component.quantization_table_index]
+                        .as_ref()
+                        .unwrap();
+                    planes[index] = decode_plane(component, table, &self.coefficients[index]);
                 }
             }
-            Ok((marker, Some(data)))
-        } else {
-            Ok((marker, None))
         }
+        Ok(marker)
     }
 }
+
+fn new_plane(component: &Component) -> Vec<u8> {
+    let blocks = usize::from(component.block_size.width) * usize::from(component.block_size.height);
+    vec![0; blocks * component.dct_scale * component.dct_scale]
+}
+
+fn write_block(
+    component: &Component,
+    table: &[u16; 64],
+    coefficients: &[i16; 64],
+    x: usize,
+    y: usize,
+    plane: &mut [u8],
+) {
+    let scale = component.dct_scale;
+    let stride = usize::from(component.block_size.width) * scale;
+    let start = (y * stride + x) * scale;
+    crate::jpeg::idct::dequantize_and_idct_block(
+        scale,
+        coefficients,
+        table,
+        stride,
+        &mut plane[start..],
+    );
+}
+
+fn decode_plane(component: &Component, table: &[u16; 64], coefficients: &[i16]) -> Vec<u8> {
+    let mut plane = new_plane(component);
+    let width = usize::from(component.block_size.width);
+    for (y, row) in coefficients.chunks_exact(width * 64).enumerate() {
+        for (x, block) in row.as_chunks::<64>().0.iter().enumerate() {
+            write_block(component, table, block, x, y, &mut plane);
+        }
+    }
+    plane
+}
+
 fn decode_block<R: Read>(
     reader: &mut R,
     coefficients: &mut [i16; 64],
@@ -926,10 +828,15 @@ fn compute_image(
         decoded.resize(size, 0);
         Ok(decoded)
     } else {
-        compute_image_parallel(components, data, output_size, color_transform)
+        let convert = choose_color_convert_func(components.len(), color_transform)?;
+        let width = usize::from(output_size.width);
+        let upsampler = Upsampler::new(components, output_size.width, output_size.height)?;
+        let mut image = vec![0; width * usize::from(output_size.height) * components.len()];
+        upsampler.upsample_and_interleave(&data, width, &mut image, convert);
+        Ok(image)
     }
 }
-pub(crate) fn choose_color_convert_func(
+fn choose_color_convert_func(
     component_count: usize,
     color_transform: ColorTransform,
 ) -> Result<fn(&[Vec<u8>], &mut [u8])> {

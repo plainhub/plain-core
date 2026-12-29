@@ -421,3 +421,97 @@ fn hevc_4k_thumbnail_post_decode_benchmark() {
         baseline[3], optimized[3]
     );
 }
+
+#[tokio::test]
+#[ignore]
+async fn thumbnail_stage_benchmark() {
+    use crate::media::thumbnails as thumb;
+    use std::time::Instant;
+    let dir = crate::temporary::tempdir().unwrap();
+    let photo = dir.path().join("large.jpg");
+    let small = dir.path().join("medium.jpg");
+    let png = dir.path().join("screen.png");
+    let pattern = |x: u32, y: u32| {
+        crate::image::Rgb([
+            (x / 5 + y / 7) as u8,
+            (y / 3 + x / 8) as u8,
+            ((x ^ y) / 4) as u8,
+        ])
+    };
+    crate::image::RgbImage::from_fn(4000, 3000, pattern)
+        .save(&photo)
+        .unwrap();
+    let image = crate::image::RgbImage::from_fn(1920, 1080, pattern);
+    image.save(&small).unwrap();
+    image.save(&png).unwrap();
+    for path in [
+        photo,
+        small,
+        png,
+        testdata("v-synthetic-prog.jpg").into(),
+        testdata("video-h264-high.mp4").into(),
+        testdata("video-h265.mp4").into(),
+    ] {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let file = path.to_str().unwrap();
+        let video = name.ends_with(".mp4");
+        for edge in [128, 256] {
+            let bound = 2 * edge;
+            let render = || thumb::render(file, bound, bound, false, Some(edge));
+            let expected = render().await.unwrap();
+            let mut samples = [[0.; 11]; 5];
+            let mut dims = (0, 0);
+            for i in 0..11 {
+                let start = Instant::now();
+                let (prepared, decoded, bitmap, alpha) = if video {
+                    let plan = plan_keyframe(file).unwrap();
+                    let prepared = Instant::now();
+                    let frame = decode_frame(plan).unwrap();
+                    let decoded = Instant::now();
+                    dims = frame.dimensions();
+                    let bitmap = render_frame(&frame, (bound, bound), false, Some(edge)).unwrap();
+                    (prepared, decoded, bitmap, false)
+                } else {
+                    let (input, source) = thumb::inspect_image(file).await.unwrap();
+                    let s = source.unwrap();
+                    dims = (s.width, s.height);
+                    let (w, h) = thumb::target_size(s.width, s.height, (bound, bound), Some(edge));
+                    let prepared = Instant::now();
+                    let bitmap = thumb::decode_to_target(file, input, s, w, h, None).unwrap();
+                    let decoded = Instant::now();
+                    (
+                        prepared,
+                        decoded,
+                        scale::resize_to(bitmap, w, h),
+                        s.preserve_alpha,
+                    )
+                };
+                let resized = Instant::now();
+                let output = thumb::encode_bitmap(bitmap, 85, alpha).unwrap();
+                let encoded = Instant::now();
+                assert_eq!(output.as_slice(), expected.as_ref());
+                let full = Instant::now();
+                let result = render().await.unwrap();
+                let elapsed = full.elapsed();
+                assert_eq!(result, expected);
+                for (stage, time) in samples.iter_mut().zip([
+                    prepared - start,
+                    decoded - prepared,
+                    resized - decoded,
+                    encoded - resized,
+                    elapsed,
+                ]) {
+                    stage[i] = time.as_secs_f64() * 1000.;
+                }
+            }
+            let medians = samples.map(|mut times| {
+                times.sort_by(f64::total_cmp);
+                times[5]
+            });
+            println!(
+                "{name} {dims:?} edge={edge} prep/decode/resize/encode/full_ms={medians:.4?} bytes={}",
+                expected.len()
+            );
+        }
+    }
+}

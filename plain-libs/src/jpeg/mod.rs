@@ -10,7 +10,6 @@ mod idct;
 mod marker;
 mod parser;
 mod upsampler;
-mod worker;
 fn read_u8<R: io::Read>(reader: &mut R) -> io::Result<u8> {
     let mut buf = [0];
     reader.read_exact(&mut buf)?;

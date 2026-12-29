@@ -20,6 +20,8 @@ pub(crate) fn dequantize_and_idct_block(
     output_linestride: usize,
     output: &mut [u8],
 ) {
+    #[cfg(test)]
+    tests::BLOCKS.set(tests::BLOCKS.get() + 1);
     match scale {
         8 => dequantize_and_idct_block_8x8(
             coefficients,
@@ -303,3 +305,7 @@ fn stbi_f2f(x: f32) -> Wrapping<i32> {
 fn stbi_fsh(x: Wrapping<i32>) -> Wrapping<i32> {
     x << 12
 }
+
+#[cfg(test)]
+#[path = "../../../tests/plain-libs/unit/jpeg/idct.rs"]
+mod tests;
