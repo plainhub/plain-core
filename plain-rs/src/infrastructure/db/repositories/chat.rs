@@ -153,7 +153,7 @@ impl Db {
     pub fn get_chats_by_peer(&self, peer_id: &str) -> Vec<DChat> {
         let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
-            "SELECT {CHAT_COLS} FROM chats WHERE channel_id IS NULL AND (to_id=? OR from_id=?) ORDER BY created_at ASC"
+            "SELECT {CHAT_COLS} FROM chats WHERE channel_id IS NULL AND (to_id=? OR from_id=?) ORDER BY created_at ASC,rowid ASC"
         )) {
             Ok(s) => s,
             Err(_) => return vec![],
@@ -167,7 +167,7 @@ impl Db {
     pub fn get_chats_by_channel(&self, channel_id: &str) -> Vec<DChat> {
         let conn = self.connection();
         let mut stmt = match conn.prepare(&format!(
-            "SELECT {CHAT_COLS} FROM chats WHERE channel_id=? ORDER BY created_at ASC"
+            "SELECT {CHAT_COLS} FROM chats WHERE channel_id=? ORDER BY created_at ASC,rowid ASC"
         )) {
             Ok(s) => s,
             Err(_) => return vec![],

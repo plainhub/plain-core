@@ -1,6 +1,6 @@
 use crate::graphql::types::parse_instant;
 use plain_graphql::{ComplexObject, Context, Object, SimpleObject};
-use plain_rs::features::chat::attachments::app_file_store::{display_name, file_name_map};
+use plain_rs::features::chat::attachments::app_file_store::display_name;
 use plain_rs::infrastructure::db::{DAppFile, Db};
 use plain_rs::infrastructure::types::{Instant, Long};
 use std::sync::Arc;
@@ -70,7 +70,7 @@ impl AppFileQuery {
         crate::graphql::resolvers::common::validate_pagination(offset, limit)?;
         let db = ctx.data::<Arc<Db>>()?;
         let files = db.app_file_items(offset, limit, &query)?;
-        let names = file_name_map(&db.get_all_chats());
+        let names = db.attachment_names(&files)?;
         Ok(files
             .into_iter()
             .map(|file| {

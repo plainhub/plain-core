@@ -341,14 +341,12 @@ fn app_file_entries(
     db: &crate::infrastructure::db::Db, directory: &Path,
     query: &str,
 ) -> plain_libs::anyhow::Result<Vec<(PathBuf, String)>> {
-    let names = crate::features::chat::attachments::app_file_store::file_name_map(
-        &db.get_all_chats(),
-    );
     let files = match query.strip_prefix("ids:") {
         Some(ids) => db.app_files_by_ids(&ids.split(',').filter(|id|!id.is_empty())
             .map(|id|id.split('.').next().unwrap_or_default()).collect::<Vec<_>>())?,
         None => db.app_file_items(0, i32::MAX, query)?,
     };
+    let names = db.attachment_names(&files)?;
     Ok(files
         .into_iter()
         .map(|file| {

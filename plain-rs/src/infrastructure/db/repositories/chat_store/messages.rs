@@ -177,6 +177,69 @@ pub fn list(
     })?)
 }
 
+pub enum Anchor {
+    Around(String),
+    Before(String),
+    After(String),
+}
+
+pub fn window(
+    db: &Db,
+    filter: &Filter,
+    anchor: Anchor,
+    limit: i64,
+    descending: bool,
+) -> Result<Vec<DChat>> {
+    let condition = filter.condition()?;
+    if limit < 0 || filter.target().is_none() {
+        bail!("Invalid chat window");
+    }
+    let id = match &anchor {
+        Anchor::Around(id) | Anchor::Before(id) | Anchor::After(id) => id,
+    };
+    let pattern = filter.pattern();
+    db.with_conn(|conn| -> Result<_> {
+        let Some(stamp) = conn.query_row(
+            &format!("SELECT julianday(created_at) FROM chats WHERE id=?4 AND {condition} AND {TEXT_CONDITION}"),
+            params![filter.text, pattern, filter.target(), id],
+            |row| row.get::<_, f64>(0),
+        ).optional()? else {
+            return Ok(Vec::new());
+        };
+        let read = |comparison: &str, order: &str, size: i64| -> Result<Vec<DChat>> {
+            // SQLite needs a separate range on the indexed expression to seek before comparing IDs.
+            let bound = if order == "ASC" { ">=" } else { "<=" };
+            let mut statement = conn.prepare(&format!(
+                "SELECT {CHAT_COLS} FROM chats WHERE {TEXT_CONDITION} AND {condition}
+                 AND julianday(created_at) {bound} ?4
+                 AND (julianday(created_at),id) {comparison} (?4,?5)
+                 ORDER BY julianday(created_at) {order},id {order} LIMIT ?6"
+            ))?;
+            Ok(statement.query_map(
+                params![filter.text, pattern, filter.target(), stamp, id, size], row_to_chat,
+            )?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()?)
+        };
+        let mut rows = match anchor {
+            Anchor::Before(_) => read("<", "DESC", limit)?,
+            Anchor::After(_) => {
+                let mut rows = read(">", "ASC", limit)?;
+                rows.reverse();
+                rows
+            }
+            Anchor::Around(_) => {
+                let mut rows = read(">", "ASC", limit / 2)?;
+                rows.reverse();
+                rows.extend(read("<=", "DESC", limit - rows.len() as i64)?);
+                rows
+            }
+        };
+        if !descending {
+            rows.reverse();
+        }
+        Ok(rows)
+    })
+}
+
 pub fn count(db: &Db, filter: &Filter) -> Result<i64> {
     let condition = filter.condition()?;
     let pattern = filter.pattern();
@@ -192,11 +255,17 @@ pub fn count(db: &Db, filter: &Filter) -> Result<i64> {
 pub fn latest_conversation_candidates(db: &Db) -> Result<Vec<DChat>> {
     Ok(db.with_conn(|c| {
         let mut statement = c.prepare(&format!(
-            "SELECT {CHAT_COLS} FROM chats c WHERE julianday(c.created_at)=(
-                SELECT max(julianday(other.created_at)) FROM chats other
-                WHERE (c.channel_id IS NOT NULL AND other.channel_id=c.channel_id)
-                   OR (c.channel_id IS NULL AND other.channel_id IS NULL AND other.from_id=c.from_id AND other.to_id=c.to_id)
-            ) ORDER BY julianday(created_at) DESC, id DESC"
+            "WITH ranked AS (
+                SELECT rowid AS rid, julianday(created_at) AS stamp,
+                       max(julianday(created_at)) OVER (
+                           PARTITION BY channel_id,
+                               CASE WHEN channel_id IS NULL THEN from_id END,
+                               CASE WHEN channel_id IS NULL THEN to_id END
+                       ) AS latest
+                FROM chats
+            )
+            SELECT {CHAT_COLS} FROM ranked JOIN chats ON chats.rowid=ranked.rid
+            WHERE stamp=latest ORDER BY julianday(created_at) DESC, id DESC"
         ))?;
         statement.query_map([], row_to_chat)?.collect::<plain_libs::rusqlite::Result<Vec<_>>>()
     })?)

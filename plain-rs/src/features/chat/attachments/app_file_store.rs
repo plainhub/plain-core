@@ -418,44 +418,6 @@ pub async fn copy_to_async(
 
 use std::collections::HashMap;
 
-/// Map content-hash prefix → original upload file name by scanning chat
-/// contents (newest chat wins). The `fid:` URI prefix and any extension
-/// are stripped so the key matches `DAppFile.id` (the bare hash).
-pub fn file_name_map(chats: &[DChat]) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    let mut sorted: Vec<&DChat> = chats.iter().collect();
-    sorted.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    for chat in sorted {
-        let Ok(v) = plain_libs::serde_json::from_str::<plain_libs::serde_json::Value>(&chat.content) else {
-            continue;
-        };
-        let Some(items) = v
-            .get("value")
-            .and_then(|vv| vv.get("items"))
-            .and_then(|i| i.as_array())
-        else {
-            continue;
-        };
-        for entry in items {
-            let item = &entry["attachment"];
-            let (Some(uri), Some(name)) = (
-                item.get("uri").and_then(|u| u.as_str()),
-                item.get("fileName").and_then(|n| n.as_str()),
-            ) else {
-                continue;
-            };
-            if !uri.starts_with("fid:") || name.is_empty() {
-                continue;
-            }
-            let hash = uri.strip_prefix("fid:").unwrap_or(uri);
-            let key = hash.split('.').next().unwrap_or(hash);
-            map.entry(key.to_string())
-                .or_insert_with(|| name.to_string());
-        }
-    }
-    map
-}
-
 /// Display name for an app-file record: the original upload name when a
 /// chat references it, else a generic `file.{ext}` from the MIME table.
 pub fn display_name(file: &DAppFile, name_map: &HashMap<String, String>) -> String {

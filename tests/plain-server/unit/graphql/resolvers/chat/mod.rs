@@ -896,3 +896,50 @@ async fn chat_items_sort_before_paging_and_never_reverse_the_page() {
         assert!(response["errors"].is_array(), "{document}: {response}");
     }
 }
+
+#[tokio::test]
+async fn chat_cost_history_anchor_is_scoped_and_pages_across_timestamp_ties() {
+    let (_dir, schema) = fixture();
+    let db = database(&schema);
+    for id in ["a", "b", "c", "d", "e", "f"] {
+        seed(db, id, "me", "local", "", "fixture", T1);
+    }
+    seed(db, "g", "me", "", "group", "fixture", T1);
+    for (filter, expected) in [
+        ("peer:local around:c", vec!["e", "d", "c", "b"]),
+        ("peer:local before:c", vec!["b", "a"]),
+        ("peer:local after:b", vec!["f", "e", "d", "c"]),
+        ("peer:local around:g", vec![]),
+        ("peer:local around:missing", vec![]),
+        ("channel:group around:g", vec!["g"]),
+    ] {
+        let response = query(
+            &schema,
+            &format!(
+                r#"{{ chatItems(query:"{filter}",offset:0,limit:4,sortBy:NEWEST_FIRST){{id}} }}"#
+            ),
+        )
+        .await;
+        let expected: Vec<_> = expected.iter().map(|id| json!({"id":id})).collect();
+        assert_eq!(
+            response["data"]["chatItems"],
+            json!(expected),
+            "{filter}: {response}"
+        );
+    }
+    for filter in [
+        "around:c",
+        "peer:local around:",
+        "peer:local before:b after:d",
+        "peer:local channel:group around:c",
+    ] {
+        let response = query(
+            &schema,
+            &format!(
+                r#"{{ chatItems(query:"{filter}",offset:0,limit:4,sortBy:NEWEST_FIRST){{id}} }}"#
+            ),
+        )
+        .await;
+        assert!(response["errors"].is_array(), "{filter}: {response}");
+    }
+}

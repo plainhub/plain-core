@@ -261,9 +261,30 @@ fn file_name_map_prefers_newest_chat_and_strips_fid_ext() {
     let db = Db::open(&dir.join("plain.db")).unwrap();
     seed_named_chat(&db, "2026-01-01T00:00:01.000Z", "fid:aa11.jpg", "old.jpg");
     seed_named_chat(&db, "2026-01-02T00:00:01.000Z", "fid:aa11.jpg", "new.jpg");
-    // key is the bare hash — extension stripped.
-    let map = file_name_map(&db.get_all_chats());
-    assert_eq!(map.get("aa11").map(String::as_str), Some("new.jpg"));
+    let file = DAppFile {
+        id: "aa11".into(),
+        size_bytes: 1,
+        mime_type: "image/jpeg".into(),
+        real_path: "files/aa11.jpg".into(),
+        ref_count: 2,
+        weak_hash: String::new(),
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+    let name = || {
+        db.attachment_names(std::slice::from_ref(&file))
+            .unwrap()
+            .remove("aa11")
+    };
+    assert_eq!(name().as_deref(), Some("new.jpg"));
+    let newer = "c-2026-01-02T00:00:01.000Z";
+    let items = r#"{"value":{"items":[{"attachment":{"uri":"fid:aa11","fileName":"first"}},{"attachment":{"uri":"fid:aa11.jpg","fileName":"second"}}]}}"#;
+    assert!(db.update_chat_content(newer, items));
+    assert_eq!(name().as_deref(), Some("first"));
+    assert!(db.delete_chat(newer));
+    assert_eq!(name().as_deref(), Some("old.jpg"));
+    assert!(db.update_chat_content("c-2026-01-01T00:00:01.000Z", "{}"));
+    assert_eq!(name(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

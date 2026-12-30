@@ -1,0 +1,1 @@
+import{Fu as e,Iu as t,Zc as n,qc as r,wl as i}from"./chunk-full-app-BAp-bzun.js";function a(a,o,s=e()){return s?r(n(i()),o,``,{mode:`c`,id:t()}):r(a,o)}export{a as t};
