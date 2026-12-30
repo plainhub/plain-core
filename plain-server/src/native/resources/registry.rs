@@ -97,20 +97,6 @@ impl NativeResourceRegistry {
             .map_err(|_| "resource registry closed".into())
     }
 
-    pub(super) async fn open_staged(
-        &self,
-        scope: &NativeRequestScope,
-        file: plain_libs::temporary::NamedTempFile,
-        name: String,
-        mime: String,
-        stop: Option<tokio::sync::watch::Receiver<bool>>,
-    ) -> Result<ResourceInfo, String> {
-        self.open_with(scope, |store| async move {
-            store.open_staged(file, name, mime, stop).await
-        })
-        .await
-    }
-
     pub(super) async fn open_peer(
         &self,
         scope: &NativeRequestScope,

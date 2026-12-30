@@ -200,35 +200,36 @@ fn a_scope_closed_during_file_open_cannot_register_a_late_handle() {
 async fn generated_thumbnail_handles_preserve_bytes_ranges_and_owner_cleanup() {
     let registry = NativeResourceRegistry::default();
     let scope = NativeRequestScope::default();
-    use std::io::Write;
-    let directory = plain_libs::temporary::tempdir().unwrap();
-    let mut temporary = plain_libs::temporary::NamedTempFile::new_in(directory.path()).unwrap();
     let bytes = b"\x89PNGfixture-thumbnail";
-    temporary.write_all(bytes).unwrap();
-    let path = temporary.path().to_path_buf();
-    let info = registry
-        .open_staged(
-            &scope,
-            temporary,
-            "original.bmp".into(),
-            "image/png".into(),
-            None,
-        )
-        .await
-        .unwrap();
-    assert!(path.exists());
-    assert_eq!(info.mime, "image/png");
-    assert_eq!(info.name, "original.bmp");
-    assert_eq!(info.size, bytes.len() as u64);
-    let resource = registry.get(&scope, &info.id).unwrap();
-    assert!(matches!(
-        resource.store.state.lock().unwrap().resources[&info.id].source,
-        super::super::Source::Prepared(_)
-    ));
-    assert_eq!(resource.read_range(4, 7).await.unwrap(), &bytes[4..11]);
-    registry.close_owner(scope.id());
-    assert!(!path.exists());
-    assert!(resource.read_range(4, 7).await.is_err());
+    for close_owner in [false, true] {
+        let data = Arc::<[u8]>::from(bytes.as_slice());
+        let backing = Arc::downgrade(&data);
+        let thumbnail = plain_rs::features::services::files::content::Content::Thumbnail {
+            bytes: Ok(Some(plain_libs::utils::http::TaggedBytes::new(
+                plain_libs::axum::body::Bytes::from_owner(data),
+            ))),
+            name: "original.bmp".into(),
+        };
+        let info = registry
+            .open_content(&scope, thumbnail, None)
+            .await
+            .unwrap();
+        assert_eq!(info.mime, "image/png");
+        assert_eq!(info.name, "original.bmp");
+        assert_eq!(info.size, bytes.len() as u64);
+        let resource = registry.get(&scope, &info.id).unwrap();
+        assert_eq!(backing.strong_count(), 1);
+        assert_eq!(resource.read_range(4, 7).await.unwrap(), &bytes[4..11]);
+        assert!(resource.read_range(info.size, 0).await.unwrap().is_empty());
+        assert!(resource.read_range(info.size, 1).await.is_err());
+        if close_owner {
+            registry.close_owner(scope.id());
+        } else {
+            assert!(registry.close(&scope, &info.id));
+        }
+        assert_eq!(backing.strong_count(), 0);
+        assert!(resource.read_range(4, 7).await.is_err());
+    }
 }
 
 #[tokio::test]

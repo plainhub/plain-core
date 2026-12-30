@@ -1,4 +1,5 @@
 use crate::server::ServerState;
+use plain_libs::axum::body::Bytes;
 use plain_rs::features::services::files::{
     content::{self, Content, Options, Size},
     links,
@@ -45,15 +46,7 @@ impl NativeResources {
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     starts_view: false,
                 }).await.map_err(|error| error.to_string())?;
-                if let Content::Thumbnail { bytes, name } = content {
-                    let bytes = bytes.map_err(|error| error.to_string())?.ok_or("resource unavailable")?.into_bytes();
-                    if bytes.len() as u64 > MAX_RESOURCE_RESPONSE_BYTES { return Err("resource response exceeds limit".into()); }
-                    let mime = content::thumbnail_mime(&bytes).to_owned();
-                    let file = self.state.remote_cache.reserve().await?.stage_stream_in(&self.state.cache.root().join("native_resources"), bytes.len() as u64, futures_util::stream::once(async move { Ok(bytes) }), |_, _| {}).await?;
-                    registry.open_staged(scope, file, name, mime, Some(self.state.stop.clone())).await
-                } else {
-                    registry.open_content(scope, content, Some(self.state.stop.clone())).await
-                }
+                registry.open_content(scope, content, Some(self.state.stop.clone())).await
             } => result,
         }
     }
@@ -124,29 +117,29 @@ struct Resource {
 
 enum Source {
     File { file: tokio::sync::Mutex<File> },
-    Prepared(ResourceTemporary),
+    Prepared(PreparedContent),
     Peer(crate::managed_peers::resource::PeerResource),
 }
 
-enum ResourceTemporary {
-    Preview {
-        _file: Temporary,
-    },
-    Staged {
-        _file: plain_libs::temporary::TempPath,
-    },
+enum PreparedContent {
+    Preview(Temporary),
+    Staged(Bytes),
 }
 
-impl ResourceTemporary {
-    fn path(&self) -> &Path {
-        match self {
-            Self::Preview { _file } => &_file.0,
-            Self::Staged { _file } => _file.as_ref(),
+async fn read_prepared(
+    content: &PreparedContent,
+    offset: u64,
+    length: u64,
+) -> Result<Vec<u8>, String> {
+    let path = match content {
+        PreparedContent::Preview(file) => &file.0,
+        PreparedContent::Staged(bytes) => {
+            return bytes
+                .get(offset as usize..(offset + length) as usize)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| "resource range exceeds size".into());
         }
-    }
-}
-
-async fn read_prepared(path: &Path, offset: u64, length: u64) -> Result<Vec<u8>, String> {
+    };
     let mut file = File::open(path).await.map_err(|error| error.to_string())?;
     file.seek(std::io::SeekFrom::Start(offset))
         .await
@@ -196,7 +189,7 @@ impl NativeFileResources {
         path: &Path,
         name: Option<String>,
         mime: Option<String>,
-        temporary: Option<ResourceTemporary>,
+        temporary: Option<Temporary>,
         stop: Option<watch::Receiver<bool>>,
     ) -> Result<ResourceInfo, String> {
         if self.state.lock().unwrap().closed {
@@ -221,7 +214,7 @@ impl NativeFileResources {
             match temporary {
                 Some(temporary) => {
                     drop(file);
-                    Source::Prepared(temporary)
+                    Source::Prepared(PreparedContent::Preview(temporary))
                 }
                 None => Source::File {
                     file: tokio::sync::Mutex::new(file),
@@ -245,37 +238,28 @@ impl NativeFileResources {
             }
             Content::Temporary { file, mime, name } => {
                 let path = file.0.clone();
-                self.open_file(
-                    &path,
+                self.open_file(&path, name, Some(mime.into()), Some(file), stop)
+                    .await
+            }
+            Content::Thumbnail { bytes, name } => {
+                let bytes = bytes
+                    .map_err(|error| error.to_string())?
+                    .ok_or("resource unavailable")?
+                    .into_bytes();
+                let size = bytes.len() as u64;
+                if size > MAX_RESOURCE_RESPONSE_BYTES {
+                    return Err("resource response exceeds limit".into());
+                }
+                self.insert(
                     name,
-                    Some(mime.into()),
-                    Some(ResourceTemporary::Preview { _file: file }),
+                    content::thumbnail_mime(&bytes).into(),
+                    size,
+                    Source::Prepared(PreparedContent::Staged(bytes)),
                     stop,
                 )
-                .await
             }
             _ => Err("resource unavailable".into()),
         }
-    }
-
-    async fn open_staged(
-        &self,
-        file: plain_libs::temporary::NamedTempFile,
-        name: String,
-        mime: String,
-        stop: Option<watch::Receiver<bool>>,
-    ) -> Result<ResourceInfo, String> {
-        let path = file.path().to_path_buf();
-        self.open_file(
-            &path,
-            Some(name),
-            Some(mime),
-            Some(ResourceTemporary::Staged {
-                _file: file.into_temp_path(),
-            }),
-            stop,
-        )
-        .await
     }
 
     fn insert(
@@ -337,7 +321,7 @@ impl NativeFileResources {
         };
         let read = async {
             match &resource.source {
-                Source::Prepared(file) => read_prepared(file.path(), offset, length as u64).await,
+                Source::Prepared(content) => read_prepared(content, offset, length as u64).await,
                 Source::Peer(peer) => peer.read_range(offset, length as u64).await,
                 Source::File { file, .. } => {
                     let mut file = file.lock().await;
@@ -386,7 +370,7 @@ impl NativeFileResources {
         let read = async {
             match &resource.source {
                 Source::Peer(peer) => return peer.read_range(offset, length).await,
-                Source::Prepared(file) => return read_prepared(file.path(), offset, length).await,
+                Source::Prepared(content) => return read_prepared(content, offset, length).await,
                 _ => {}
             }
             let mut bytes = Vec::with_capacity(length as usize);

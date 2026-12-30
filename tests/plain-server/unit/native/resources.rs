@@ -47,7 +47,8 @@ async fn native_references_share_http_path_authorization_without_a_listener() {
 #[tokio::test]
 async fn thumbnails_use_shared_content_output_and_not_original_file_bytes() {
     let root = plain_libs::temporary::tempdir().unwrap();
-    let core = ContentServer::open(root.path()).unwrap();
+    let cache = plain_libs::temporary::tempdir().unwrap();
+    let core = ContentServer::open_with_cache(root.path(), cache.path()).unwrap();
     let registry = NativeResourceRegistry::default();
     let scope = NativeRequestScope::default();
     let files = plain_libs::temporary::tempdir().unwrap();
@@ -80,10 +81,8 @@ async fn thumbnails_use_shared_content_output_and_not_original_file_bytes() {
     assert_eq!(thumbnail.mime, content::thumbnail_mime(&bytes));
     let image = plain_libs::image::load_from_memory(&bytes).unwrap();
     assert_eq!((image.width(), image.height()), (341, 256));
-    let prepared = core.runtime_state().cache.root().join("native_resources");
-    assert_eq!(std::fs::read_dir(&prepared).unwrap().count(), 1);
+    assert!(!cache.path().join("native_resources").exists());
     registry.close_owner(scope.id());
-    assert_eq!(std::fs::read_dir(&prepared).unwrap().count(), 0);
     scope.close();
     assert!(registry.get(&scope, &thumbnail.id).is_err());
     core.stop_core().await;
