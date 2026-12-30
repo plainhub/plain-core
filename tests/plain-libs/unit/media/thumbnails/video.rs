@@ -239,7 +239,7 @@ fn h264_baseline_and_high_preserve_all_decoded_planes() {
         assert_eq!(track.sample_count, 72);
         for id in 1..=track.sample_count {
             let bytes = track
-                .read_sample(&mut file, id, MAX_SAMPLE_BYTES as usize)
+                .read_sample(&mut file, id, MAX_SAMPLE_BYTES)
                 .unwrap()
                 .unwrap();
             let sample = Sample::new(bytes, track.nal_length_size).unwrap();
@@ -287,13 +287,81 @@ fn end_to_end_h264_mp4_frame() {
 }
 
 #[test]
+fn h264_stops_before_an_invalid_unneeded_sample() {
+    use std::io::{Cursor, Seek};
+    let mut file = Cursor::new(std::fs::read(testdata("video-h264-baseline.mp4")).unwrap());
+    let track = VideoTrack::read_avc(&mut file).unwrap();
+    let second = track
+        .read_sample(&mut file, 2, usize::MAX)
+        .unwrap()
+        .unwrap();
+    let offset = file.stream_position().unwrap() as usize - second.len();
+    file.get_mut()[offset..offset + track.nal_length_size].fill(0xff);
+    let tmp = crate::temporary::tempdir().unwrap();
+    let path = tmp.path().join("video.mp4");
+    std::fs::write(&path, file.into_inner()).unwrap();
+    let expected =
+        generate_video_thumbnail(&testdata("video-h264-baseline.mp4"), 256, 256, 75).unwrap();
+    assert_eq!(
+        generate_video_thumbnail(path.to_str().unwrap(), 256, 256, 75).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn h264_follows_incomplete_samples_only_up_to_the_limit() {
+    use std::io::{Cursor, Seek};
+    let path = testdata("video-h264-65s.mp4");
+    let expected = generate_video_thumbnail(&path, 256, 256, 75).unwrap();
+    let mut file = Cursor::new(std::fs::read(path).unwrap());
+    let track = VideoTrack::read_avc(&mut file).unwrap();
+    let key = track.keyframe_at(u64::from(track.timescale) * 65 / 10);
+    // Replace the preceding pictures with filler NALs and move the sync marker back.
+    for id in key - 17..key {
+        let bytes = track
+            .read_sample(&mut file, id, usize::MAX)
+            .unwrap()
+            .unwrap();
+        let start = file.stream_position().unwrap() as usize - bytes.len();
+        let sample = Sample::new(bytes, track.nal_length_size).unwrap();
+        for unit in sample.units {
+            file.get_mut()[start + unit.start] = 12;
+        }
+    }
+    let mut bytes = file.into_inner();
+    let sync = bytes.windows(4).position(|tag| tag == b"stss").unwrap() + 16;
+    assert_eq!(&bytes[sync..sync + 4], &key.to_be_bytes());
+    let tmp = crate::temporary::tempdir().unwrap();
+    let path = tmp.path().join("recovery.mp4");
+    let mut render = |distance: u32| {
+        bytes[sync..sync + 4].copy_from_slice(&(key - distance).to_be_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        generate_video_thumbnail(path.to_str().unwrap(), 256, 256, 75)
+    };
+    assert_eq!(render(16).unwrap(), expected);
+    assert!(render(17).is_err());
+}
+
+#[test]
 fn long_video_targets_ten_percent_timepoint() {
     // 65 s video → timepoint 6.5 s, well past the first GOP: the plan
     // must start at a mid-stream keyframe, not sample 1.
     let plan = plan_keyframe(&testdata("video-h264-65s.mp4")).unwrap();
     assert!(plan.first_sample_id > 1, "expected a mid-stream keyframe");
     assert!(plan.estimated_bytes() > 0);
+    use std::io::Seek;
+    let (track, file) = plan.follow.as_ref().unwrap();
+    let mut cursor = file.try_clone().unwrap();
+    let mut reference = std::fs::File::open(testdata("video-h264-65s.mp4")).unwrap();
+    track
+        .read_sample(&mut reference, plan.first_sample_id, MAX_SAMPLE_BYTES)
+        .unwrap()
+        .unwrap();
     let jpg = decode_plan_to_jpeg(plan, 256, 256, 75).unwrap();
+    assert_eq!(
+        cursor.stream_position().unwrap(),
+        reference.stream_position().unwrap()
+    );
     assert!(crate::image::load_from_memory(&jpg).is_ok());
 }
 
@@ -303,23 +371,9 @@ fn fragmented_mp4_preserves_the_existing_frame_access_units_and_decoded_pixels()
     let fragmented = plan_keyframe(&testdata("video/video-h264-fragmented.mp4")).unwrap();
     assert_eq!(fragmented.first_sample_id, classic.first_sample_id);
     assert_eq!(fragmented.estimated_bytes(), classic.estimated_bytes());
-    let (
-        EncodedFrame::Avc {
-            samples: fragmented_units,
-            ..
-        },
-        EncodedFrame::Avc {
-            samples: classic_units,
-            ..
-        },
-    ) = (&fragmented.frame, &classic.frame)
-    else {
-        panic!("expected AVC frame plans");
-    };
-    assert_eq!(fragmented_units, classic_units);
-    assert!(fragmented_units.len() <= MAX_FOLLOW_SAMPLES as usize + 1);
-    let classic = full_rgb(&decode_frame(&classic.frame).unwrap());
-    let fragmented = full_rgb(&decode_frame(&fragmented.frame).unwrap());
+    assert_eq!(fragmented.frame, classic.frame);
+    let classic = full_rgb(&decode_frame(classic).unwrap());
+    let fragmented = full_rgb(&decode_frame(fragmented).unwrap());
     assert_eq!(fragmented.raw(), classic.raw());
 }
 
@@ -349,7 +403,7 @@ fn streamed_video_thumbnail_pixels_match_full_rgb_for_fit_and_crop() {
         "video-h264-high.mp4",
     ] {
         let plan = plan_keyframe(&testdata(file)).unwrap();
-        let frame = decode_frame(&plan.frame).unwrap();
+        let frame = decode_frame(plan).unwrap();
         let (source_w, source_h) = frame.dimensions();
         for (w, h) in [(256, 256), (73, 97), (31, 29), (640, 480)] {
             let (fit_w, fit_h) = super::super::compute_target_size(source_w, source_h, w, h);
@@ -372,10 +426,10 @@ fn streamed_video_thumbnail_pixels_match_full_rgb_for_fit_and_crop() {
 #[test]
 fn hevc_color_conversion_reuses_one_rgb_row_across_the_crop() {
     let plan = plan_keyframe(&testdata("video-h265.mp4")).unwrap();
-    let decoded = decode_frame(&plan.frame).unwrap();
+    let decoded = decode_frame(plan).unwrap();
     let full_rgb = full_rgb(&decoded);
     let (pixels, _, _) = full_rgb.raw();
-    let DecodedFrame::Hevc(frame) = decoded else {
+    let DecodedFrame::Hevc(frame) = decoded.as_ref() else {
         panic!("expected HEVC frame");
     };
     let columns = 3..20;
@@ -383,7 +437,7 @@ fn hevc_color_conversion_reuses_one_rgb_row_across_the_crop() {
     let mut addresses = std::collections::HashSet::new();
     let mut y = rows.start;
     heic_rs::color::rgb8_rows(
-        &frame,
+        frame,
         columns.clone(),
         rows.clone(),
         MAX_SOURCE_PIXELS,
@@ -543,7 +597,7 @@ async fn thumbnail_stage_benchmark() {
                 let (prepared, decoded, bitmap, alpha) = if video {
                     let plan = plan_keyframe(file).unwrap();
                     let prepared = Instant::now();
-                    let frame = decode_frame(&plan.frame).unwrap();
+                    let frame = decode_frame(plan).unwrap();
                     let decoded = Instant::now();
                     dims = frame.dimensions();
                     let bitmap = render_frame(&frame, (bound, bound), false, Some(edge)).unwrap();

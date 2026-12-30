@@ -1,8 +1,9 @@
 //! Extract an AVC or HEVC random-access frame from an MP4-family video.
 
-use crate::anyhow::{Result, bail, ensure};
+use crate::anyhow::{Result, anyhow, ensure};
 use std::num::Wrapping;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::h264::common::YuvFrame;
 use crate::h264::decoder::Decoder;
@@ -20,7 +21,7 @@ use crate::media::thumbnails::still::rows::Rows;
 const MAX_FOLLOW_SAMPLES: u32 = 16;
 
 /// Cap on total sample bytes read for one thumbnail.
-const MAX_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_SAMPLE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 struct Sample {
@@ -36,7 +37,7 @@ impl Sample {
         while offset < bytes.len() {
             let prefix = bytes
                 .get(offset..offset + length_size)
-                .ok_or_else(|| crate::anyhow::anyhow!("trailing bytes after last NAL"))?;
+                .ok_or_else(|| anyhow!("trailing bytes after last NAL"))?;
             let len = prefix
                 .iter()
                 .fold(0usize, |size, &byte| (size << 8) | usize::from(byte));
@@ -61,7 +62,7 @@ impl Sample {
 enum EncodedFrame {
     Avc {
         parameter_sets: Vec<Vec<u8>>,
-        samples: Vec<Sample>,
+        sample: Sample,
     },
     Hevc {
         parameter_sets: Vec<Vec<u8>>,
@@ -84,13 +85,22 @@ fn hevc_nal_type(nal: &[u8]) -> u8 {
     (nal[0] >> 1) & 63
 }
 
-#[derive(Debug)]
 pub struct FramePlan {
     frame: EncodedFrame,
     orientation: Orientation,
     estimated_bytes: u64,
-    #[cfg(test)]
     first_sample_id: u32,
+    follow: Option<(VideoTrack, std::fs::File)>,
+}
+
+impl std::fmt::Debug for FramePlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FramePlan")
+            .field("first_sample_id", &self.first_sample_id)
+            .field("orientation", &self.orientation)
+            .field("estimated_bytes", &self.estimated_bytes)
+            .finish_non_exhaustive()
+    }
 }
 
 impl FramePlan {
@@ -113,7 +123,7 @@ pub fn generate_video_thumbnail(path: &str, w: u32, h: u32, quality: u8) -> Resu
 pub fn plan_keyframe(path: &str) -> Result<FramePlan> {
     let file = std::fs::File::open(path)?;
     let mut reader = std::io::BufReader::new(file);
-    let track = VideoTrack::read_thumbnail(&mut reader)?;
+    let mut track = VideoTrack::read_thumbnail(&mut reader)?;
     let orientation = match track.rotation {
         90 => Orientation(6),
         180 => Orientation(3),
@@ -121,38 +131,38 @@ pub fn plan_keyframe(path: &str) -> Result<FramePlan> {
         _ => Orientation::NORMAL,
     };
 
-    let frame_w = track.width;
-    let frame_h = track.height;
+    let (frame_w, frame_h) = (track.width, track.height);
     let pixels = u64::from(frame_w) * u64::from(frame_h);
     ensure!(
         pixels <= MAX_SOURCE_PIXELS,
         "video frame {frame_w}x{frame_h} exceeds pixel guard"
     );
 
-    // Real duration straight from the track (mdhd) — the old CLI-based
-    // call site passed a hard-coded 0, so every video thumb was frame 0.
     let duration_secs = (track.duration_ticks / u64::from(track.timescale)) as u32;
     let timepoint = compute_video_timepoint(duration_secs);
-    let timescale = u64::from(track.timescale);
-    let target_tick = (timepoint * timescale as f64) as u64;
+    let target_tick = (timepoint * f64::from(track.timescale)) as u64;
 
-    let sample_count = track.sample_count;
-    if sample_count == 0 {
-        bail!("video track has no samples");
-    }
-
-    let start_id = track.keyframe_at(target_tick);
-    if matches!(&track.sample_entry, b"hvc1" | b"hev1") {
-        let bytes = track
-            .read_sample(&mut reader, start_id, MAX_SAMPLE_BYTES as usize)?
-            .filter(|sample| !sample.is_empty())
-            .ok_or_else(|| crate::anyhow::anyhow!("no readable HEVC keyframe"))?;
-        let sample = Sample::new(bytes, track.nal_length_size)?;
+    ensure!(track.sample_count != 0, "video track has no samples");
+    let first_sample_id = track.keyframe_at(target_tick);
+    let hevc = matches!(&track.sample_entry, b"hvc1" | b"hev1");
+    let mut file = reader.into_inner();
+    let bytes = track
+        .read_sample(&mut file, first_sample_id, MAX_SAMPLE_BYTES)?
+        .filter(|bytes| !hevc || !bytes.is_empty())
+        .ok_or_else(|| {
+            if hevc {
+                anyhow!("no readable HEVC keyframe")
+            } else {
+                anyhow!("no readable samples at id {first_sample_id}")
+            }
+        })?;
+    let sample = Sample::new(bytes, track.nal_length_size)?;
+    let parameter_sets = std::mem::take(&mut track.parameter_sets);
+    if hevc {
         ensure!(
             sample.nals().all(|nal| nal.len() >= 2),
             "short HEVC NAL header"
         );
-        let parameter_sets = track.parameter_sets;
         let coded_pixels =
             heic_rs::hevc::coded_pixels(&hevc_parameter_sets(&parameter_sets, &sample))?;
         ensure!(
@@ -166,37 +176,20 @@ pub fn plan_keyframe(path: &str) -> Result<FramePlan> {
             },
             orientation,
             estimated_bytes: coded_pixels.max(pixels) * 16,
-            #[cfg(test)]
-            first_sample_id: start_id,
+            first_sample_id,
+            follow: None,
         });
     }
 
-    let mut samples = Vec::new();
-    let mut total = 0u64;
-    let last_id = start_id
-        .saturating_add(MAX_FOLLOW_SAMPLES)
-        .min(sample_count);
-    for id in start_id..=last_id {
-        let Some(sample) =
-            track.read_sample(&mut reader, id, (MAX_SAMPLE_BYTES - total) as usize)?
-        else {
-            break;
-        };
-        total += sample.len() as u64;
-        samples.push(Sample::new(sample, track.nal_length_size)?);
-    }
-    if samples.is_empty() {
-        bail!("no readable samples at id {start_id}");
-    }
     Ok(FramePlan {
         frame: EncodedFrame::Avc {
-            parameter_sets: track.parameter_sets,
-            samples,
+            parameter_sets,
+            sample,
         },
         orientation,
         estimated_bytes: pixels * 5,
-        #[cfg(test)]
-        first_sample_id: start_id,
+        first_sample_id,
+        follow: Some((track, file)),
     })
 }
 
@@ -216,12 +209,26 @@ impl DecodedFrame {
 
 static FRAMES: super::workers::Decodes<EncodedFrame, DecodedFrame> = super::workers::Decodes::new();
 
-fn decode_frame(frame: &EncodedFrame) -> Result<DecodedFrame> {
-    let (parameter_sets, samples) = match frame {
+fn decode_frame(plan: FramePlan) -> Result<Arc<DecodedFrame>> {
+    let mut decoder = Decoder::new();
+    let mut remaining = MAX_SAMPLE_BYTES;
+    // Only a frame completed by the first sample can be shared by that sample alone.
+    let first = FRAMES.run(plan.frame, |frame| match frame {
         EncodedFrame::Avc {
             parameter_sets,
-            samples,
-        } => (parameter_sets, samples),
+            sample,
+        } => {
+            remaining -= sample.bytes.len();
+            let nals = parameter_sets
+                .iter()
+                .map(Vec::as_slice)
+                .chain(sample.nals());
+            decoder
+                .decode_nals(nals, false)
+                .map_err(|e| anyhow!("H.264 decode failed: {e}"))?
+                .map(DecodedFrame::Avc)
+                .ok_or_else(|| anyhow!("H.264 stream yielded no frame"))
+        }
         EncodedFrame::Hevc {
             parameter_sets,
             sample,
@@ -231,32 +238,34 @@ fn decode_frame(frame: &EncodedFrame) -> Result<DecodedFrame> {
                 .nals()
                 .filter(|nal| hevc_nal_type(nal) <= 31)
                 .collect();
-            return Ok(DecodedFrame::Hevc(heic_rs::hevc::decode_still_limited(
+            Ok(DecodedFrame::Hevc(heic_rs::hevc::decode_still_limited(
                 &parameter_sets,
                 &slices,
                 MAX_SOURCE_PIXELS,
-            )?));
+            )?))
         }
+    });
+    let (mut error, track, mut file) = match (first, plan.follow) {
+        (Err(error), Some((track, file))) => (error, track, file),
+        (result, _) => return result,
     };
-    let mut decoder = Decoder::new();
-    let mut last_error = None;
-    for (index, sample) in samples.iter().enumerate() {
-        let sets = if index == 0 {
-            parameter_sets.as_slice()
-        } else {
-            &[]
+    let last = plan
+        .first_sample_id
+        .saturating_add(MAX_FOLLOW_SAMPLES)
+        .min(track.sample_count);
+    for id in plan.first_sample_id..last {
+        let Some(bytes) = track.read_sample(&mut file, id + 1, remaining)? else {
+            break;
         };
-        let nals = sets.iter().map(Vec::as_slice).chain(sample.nals());
-        match decoder.decode_nals(nals, false) {
-            Ok(Some(frame)) => return Ok(DecodedFrame::Avc(frame)),
+        remaining -= bytes.len();
+        let sample = Sample::new(bytes, track.nal_length_size)?;
+        match decoder.decode_nals(sample.nals(), false) {
+            Ok(Some(frame)) => return Ok(Arc::new(DecodedFrame::Avc(frame))),
             Ok(None) => {}
-            Err(error) => last_error = Some(error),
+            Err(e) => error = anyhow!("H.264 decode failed: {e}"),
         }
     }
-    match last_error {
-        Some(error) => bail!("H.264 decode failed: {error}"),
-        None => bail!("H.264 stream yielded no frame"),
-    }
+    Err(error)
 }
 
 pub fn decode_plan_to_jpeg(
@@ -279,9 +288,8 @@ pub(super) fn thumbnail_bitmap(
     if orientation.swaps_axes() && (center_crop || short_edge.is_none()) {
         bounds = (bounds.1, bounds.0);
     }
-    let frame = FRAMES.run(plan.frame, decode_frame)?;
-    Ok(render_frame(&frame, bounds, center_crop, short_edge)?
-        .apply_orientation(orientation))
+    let frame = decode_frame(plan)?;
+    Ok(render_frame(&frame, bounds, center_crop, short_edge)?.apply_orientation(orientation))
 }
 
 fn render_frame(
