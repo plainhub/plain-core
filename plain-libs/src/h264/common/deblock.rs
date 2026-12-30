@@ -1,160 +1,66 @@
 # [rustfmt :: skip] const ALPHA : [i32 ; 52] = [0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 4 , 4 , 5 , 6 , 7 , 8 , 9 , 10 , 12 , 13 , 15 , 17 , 20 , 22 , 25 , 28 , 32 , 36 , 40 , 45 , 50 , 56 , 63 , 71 , 80 , 90 , 101 , 113 , 127 , 144 , 162 , 182 , 203 , 226 , 255 , 255 ,] ;
 # [rustfmt :: skip] const BETA : [i32 ; 52] = [0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 2 , 2 , 2 , 3 , 3 , 3 , 3 , 4 , 4 , 4 , 6 , 6 , 7 , 7 , 8 , 8 , 9 , 9 , 10 , 10 , 11 , 11 , 12 , 12 , 13 , 13 , 14 , 14 , 15 , 15 , 16 , 16 , 17 , 17 , 18 , 18 ,] ;
 # [rustfmt :: skip] const TC0 : [[i32 ; 3] ; 52] = [[0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 0] , [0 , 0 , 1] , [0 , 0 , 1] , [0 , 0 , 1] , [0 , 0 , 1] , [0 , 1 , 1] , [0 , 1 , 1] , [1 , 1 , 1] , [1 , 1 , 1] , [1 , 1 , 1] , [1 , 1 , 1] , [1 , 1 , 2] , [1 , 1 , 2] , [1 , 1 , 2] , [1 , 1 , 2] , [1 , 2 , 3] , [1 , 2 , 3] , [2 , 2 , 3] , [2 , 2 , 4] , [2 , 3 , 4] , [2 , 3 , 4] , [3 , 3 , 5] , [3 , 4 , 6] , [3 , 4 , 6] , [4 , 5 , 7] , [4 , 5 , 8] , [4 , 6 , 9] , [5 , 7 , 10] , [6 , 8 , 11] , [6 , 8 , 13] , [7 , 10 , 14] , [8 , 11 , 16] , [9 , 12 , 18] , [10 , 13 , 20] , [11 , 15 , 23] , [13 , 17 , 25] ,] ;
-#[inline]
-fn clip1(v: i32) -> u8 {
-    v.clamp(0, 255) as u8
-}
-#[inline]
-fn clip3(lo: i32, hi: i32, v: i32) -> i32 {
-    v.clamp(lo, hi)
-}
-struct Line {
-    base: usize,
-    step: isize,
-}
-fn filter_luma_line(plane: &mut [u8], line: &Line, bs: i32, alpha: i32, beta: i32, tc0: i32) {
-    let at = |i: isize| -> i32 { plane[(line.base as isize + i * line.step) as usize] as i32 };
-    let (p0, p1, p2, p3) = (at(-1), at(-2), at(-3), at(-4));
-    let (q0, q1, q2, q3) = (at(0), at(1), at(2), at(3));
-    if (p0 - q0).abs() >= alpha || (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
-        return;
-    }
-    let set = |plane: &mut [u8], i: isize, v: u8| {
-        plane[(line.base as isize + i * line.step) as usize] = v;
-    };
-    let ap = (p2 - p0).abs();
-    let aq = (q2 - q0).abs();
-    if bs < 4 {
-        let tc = tc0 + (ap < beta) as i32 + (aq < beta) as i32;
-        let delta = clip3(-tc, tc, (((q0 - p0) << 2) + (p1 - q1) + 4) >> 3);
-        set(plane, -1, clip1(p0 + delta));
-        set(plane, 0, clip1(q0 - delta));
-        if ap < beta {
-            let d = clip3(-tc0, tc0, (p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1);
-            set(plane, -2, clip1(p1 + d));
-        }
-        if aq < beta {
-            let d = clip3(-tc0, tc0, (q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1);
-            set(plane, 1, clip1(q1 + d));
-        }
-    } else {
-        let strong = (p0 - q0).abs() < (alpha >> 2) + 2;
-        if strong && ap < beta {
-            set(
-                plane,
-                -1,
-                clip1((p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3),
-            );
-            set(plane, -2, clip1((p2 + p1 + p0 + q0 + 2) >> 2));
-            set(plane, -3, clip1((2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3));
-        } else {
-            set(plane, -1, clip1((2 * p1 + p0 + q1 + 2) >> 2));
-        }
-        if strong && aq < beta {
-            set(
-                plane,
-                0,
-                clip1((q2 + 2 * q1 + 2 * q0 + 2 * p0 + p1 + 4) >> 3),
-            );
-            set(plane, 1, clip1((q2 + q1 + q0 + p0 + 2) >> 2));
-            set(plane, 2, clip1((2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3));
-        } else {
-            set(plane, 0, clip1((2 * q1 + q0 + p1 + 2) >> 2));
-        }
-    }
-}
-fn filter_luma_line_contig(
+#[inline(always)]
+fn filter_line<const LUMA: bool>(
     plane: &mut [u8],
     base: usize,
-    bs: i32,
+    step: usize,
+    bs: u8,
     alpha: i32,
     beta: i32,
     tc0: i32,
 ) {
-    let w = &mut plane[base - 4..][..8];
-    let (p0, p1, p2, p3) = (w[3] as i32, w[2] as i32, w[1] as i32, w[0] as i32);
-    let (q0, q1, q2, q3) = (w[4] as i32, w[5] as i32, w[6] as i32, w[7] as i32);
-    if (p0 - q0).abs() >= alpha || (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
+    // The edge lies between p0 and q0 in the sequence p3..p0, q0..q3.
+    let w = &mut plane[base - 4 * step..][..7 * step + 1];
+    let p1 = i32::from(w[2 * step]);
+    let p0 = i32::from(w[3 * step]);
+    let q0 = i32::from(w[4 * step]);
+    let q1 = i32::from(w[5 * step]);
+    let diff = (p0 - q0).abs();
+    if (diff >= alpha) | ((p1 - p0).abs() >= beta) | ((q1 - q0).abs() >= beta) {
         return;
     }
-    let ap = (p2 - p0).abs();
-    let aq = (q2 - q0).abs();
+    let p2 = i32::from(w[step]);
+    let q2 = i32::from(w[6 * step]);
+    let ap = LUMA && (p2 - p0).abs() < beta;
+    let aq = LUMA && (q2 - q0).abs() < beta;
     if bs < 4 {
-        let tc = tc0 + (ap < beta) as i32 + (aq < beta) as i32;
-        let delta = clip3(-tc, tc, (((q0 - p0) << 2) + (p1 - q1) + 4) >> 3);
-        w[3] = clip1(p0 + delta);
-        w[4] = clip1(q0 - delta);
-        if ap < beta {
-            let d = clip3(-tc0, tc0, (p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1);
-            w[2] = clip1(p1 + d);
+        let tc = tc0
+            + if LUMA {
+                i32::from(ap) + i32::from(aq)
+            } else {
+                1
+            };
+        let delta = ((4 * (q0 - p0) + p1 - q1 + 4) >> 3).clamp(-tc, tc);
+        w[3 * step] = (p0 + delta).clamp(0, 255) as u8;
+        w[4 * step] = (q0 - delta).clamp(0, 255) as u8;
+        let avg = (p0 + q0 + 1) >> 1;
+        if ap {
+            w[2 * step] = ((p2 + avg) >> 1).clamp(p1 - tc0, p1 + tc0) as u8;
         }
-        if aq < beta {
-            let d = clip3(-tc0, tc0, (q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1);
-            w[5] = clip1(q1 + d);
+        if aq {
+            w[5 * step] = ((q2 + avg) >> 1).clamp(q1 - tc0, q1 + tc0) as u8;
         }
     } else {
-        let strong = (p0 - q0).abs() < (alpha >> 2) + 2;
-        if strong && ap < beta {
-            w[3] = clip1((p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3);
-            w[2] = clip1((p2 + p1 + p0 + q0 + 2) >> 2);
-            w[1] = clip1((2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3);
+        let strong = diff < (alpha >> 2) + 2;
+        if strong && ap {
+            w[3 * step] = ((p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3) as u8;
+            w[2 * step] = ((p2 + p1 + p0 + q0 + 2) >> 2) as u8;
+            w[step] = ((2 * i32::from(w[0]) + 3 * p2 + p1 + p0 + q0 + 4) >> 3) as u8;
         } else {
-            w[3] = clip1((2 * p1 + p0 + q1 + 2) >> 2);
+            w[3 * step] = ((2 * p1 + p0 + q1 + 2) >> 2) as u8;
         }
-        if strong && aq < beta {
-            w[4] = clip1((q2 + 2 * q1 + 2 * q0 + 2 * p0 + p1 + 4) >> 3);
-            w[5] = clip1((q2 + q1 + q0 + p0 + 2) >> 2);
-            w[6] = clip1((2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3);
+        if strong && aq {
+            w[4 * step] = ((q2 + 2 * q1 + 2 * q0 + 2 * p0 + p1 + 4) >> 3) as u8;
+            w[5 * step] = ((q2 + q1 + q0 + p0 + 2) >> 2) as u8;
+            w[6 * step] = ((2 * i32::from(w[7 * step]) + 3 * q2 + q1 + q0 + p0 + 4) >> 3) as u8;
         } else {
-            w[4] = clip1((2 * q1 + q0 + p1 + 2) >> 2);
+            w[4 * step] = ((2 * q1 + q0 + p1 + 2) >> 2) as u8;
         }
     }
 }
-fn filter_chroma_line_contig(
-    plane: &mut [u8],
-    base: usize,
-    bs: i32,
-    alpha: i32,
-    beta: i32,
-    tc0: i32,
-) {
-    let w = &mut plane[base - 2..][..4];
-    let (p0, p1) = (w[1] as i32, w[0] as i32);
-    let (q0, q1) = (w[2] as i32, w[3] as i32);
-    if (p0 - q0).abs() >= alpha || (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
-        return;
-    }
-    if bs < 4 {
-        let tc = tc0 + 1;
-        let delta = clip3(-tc, tc, (((q0 - p0) << 2) + (p1 - q1) + 4) >> 3);
-        w[1] = clip1(p0 + delta);
-        w[2] = clip1(q0 - delta);
-    } else {
-        w[1] = clip1((2 * p1 + p0 + q1 + 2) >> 2);
-        w[2] = clip1((2 * q1 + q0 + p1 + 2) >> 2);
-    }
-}
-fn filter_chroma_line(plane: &mut [u8], line: &Line, bs: i32, alpha: i32, beta: i32, tc0: i32) {
-    let at = |i: isize| -> i32 { plane[(line.base as isize + i * line.step) as usize] as i32 };
-    let (p0, p1) = (at(-1), at(-2));
-    let (q0, q1) = (at(0), at(1));
-    if (p0 - q0).abs() >= alpha || (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
-        return;
-    }
-    let set = |plane: &mut [u8], i: isize, v: u8| {
-        plane[(line.base as isize + i * line.step) as usize] = v;
-    };
-    if bs < 4 {
-        let tc = tc0 + 1;
-        let delta = clip3(-tc, tc, (((q0 - p0) << 2) + (p1 - q1) + 4) >> 3);
-        set(plane, -1, clip1(p0 + delta));
-        set(plane, 0, clip1(q0 - delta));
-    } else {
-        set(plane, -1, clip1((2 * p1 + p0 + q1 + 2) >> 2));
-        set(plane, 0, clip1((2 * q1 + q0 + p1 + 2) >> 2));
-    }
-}
+
 pub struct BlockInfo<'a> {
     pub inter: &'a [bool],
     pub nnz: &'a [u8],
@@ -429,18 +335,69 @@ pub fn derive_mb_records(
     }
     bs
 }
+type Thresholds = (i32, i32, [i32; 3]);
+
 #[inline]
-fn thresholds(qpav: i32, offset_a: i32, offset_b: i32) -> (i32, i32, [i32; 3]) {
+fn thresholds(qpav: i32, offset_a: i32, offset_b: i32) -> Thresholds {
     let ia = (qpav + offset_a).clamp(0, 51) as usize;
     let ib = (qpav + offset_b).clamp(0, 51) as usize;
     (ALPHA[ia], BETA[ib], TC0[ia])
 }
 
-fn tc0_of(values: [i32; 3], strength: i32) -> i32 {
-    if (1..4).contains(&strength) {
-        values[strength as usize - 1]
-    } else {
-        0
+#[inline(always)]
+fn filter_edge<const LUMA: bool>(
+    plane: &mut [u8],
+    base: usize,
+    along: usize,
+    across: usize,
+    strength: [u8; 4],
+    (alpha, beta, limits): Thresholds,
+) {
+    let count = if LUMA { 4 } else { 2 };
+    for (segment, bs) in strength.into_iter().enumerate() {
+        if bs == 0 {
+            continue;
+        }
+        let limit = if bs == 4 {
+            0
+        } else {
+            limits[usize::from(bs) - 1]
+        };
+        for i in segment * count..(segment + 1) * count {
+            filter_line::<LUMA>(plane, base + i * along, across, bs, alpha, beta, limit);
+        }
+    }
+}
+
+#[inline]
+fn filter_plane<const LUMA: bool>(
+    plane: &mut [u8],
+    base: usize,
+    stride: usize,
+    bs: &MbBs,
+    t8: bool,
+    [inside, left, top]: [Thresholds; 3],
+) {
+    let step = if LUMA && !t8 { 1 } else { 2 };
+    let size = if LUMA { 4 } else { 2 };
+    for (edges, along, across, outer) in [(&bs.v, stride, 1, left), (&bs.h, 1, stride, top)] {
+        if outer.0 != 0 && outer.1 != 0 {
+            filter_edge::<LUMA>(plane, base, along, across, edges[0], outer);
+        }
+        if inside.0 == 0 || inside.1 == 0 {
+            continue;
+        }
+
+        for edge in (step..4).step_by(step) {
+            filter_edge::<LUMA>(
+                plane,
+                base + edge * size * across,
+                along,
+                across,
+                edges[edge],
+                inside,
+            );
+        }
     }
 }
 
@@ -459,173 +416,51 @@ pub fn filter_frame_rows(
 ) {
     let cw = mb_w * 16;
     let ccw = mb_w * 8;
-    let qpc = |qpy_val: i32| {
-        crate::h264::common::predict::chroma_qp((qpy_val + chroma_qp_offset).clamp(0, 51) as u8)
-            as i32
+    let chroma = |qp: i32| {
+        i32::from(crate::h264::common::predict::chroma_qp(
+            (qp + chroma_qp_offset).clamp(0, 51) as u8,
+        ))
     };
+    let limits = |qp| thresholds(qp, offset_a, offset_b);
     for mb_y in rows {
-        let row0 = mb_y * mb_w;
-        let qp_row = &mb_qp[row0..][..mb_w];
-        let qp_up_row = if mb_y > 0 {
-            Some(&mb_qp[row0 - mb_w..][..mb_w])
-        } else {
-            None
-        };
         for mb_x in 0..mb_w {
-            let m = &strengths[row0 + mb_x];
+            let index = mb_y * mb_w + mb_x;
+            let m = &strengths[index];
             if m.v == [[0; 4]; 4] && m.h == [[0; 4]; 4] {
                 continue;
             }
-            let mb_t8 = transforms[row0 + mb_x];
-            let qp_cur = qp_row[mb_x] as i32;
-            let mut int_y: Option<(i32, i32, [i32; 3])> = None;
-            for be in 0..4usize {
-                if be == 0 && mb_x == 0 {
-                    continue;
-                }
-                if mb_t8 && (be == 1 || be == 3) {
-                    continue;
-                }
-                let mb_edge = be == 0;
-                if m.v[be] == [0; 4] {
-                    continue;
-                }
-                let bs4 = m.v[be].map(i32::from);
-                let (alpha_y, beta_y, tc0a) = if mb_edge {
-                    let ql = i32::from(qp_row[mb_x - 1]);
-                    let qpav = (ql + qp_cur + 1) >> 1;
-                    thresholds(qpav, offset_a, offset_b)
-                } else {
-                    *int_y.get_or_insert_with(|| thresholds(qp_cur, offset_a, offset_b))
-                };
-                if alpha_y == 0 || beta_y == 0 {
-                    continue;
-                }
-                let x = mb_x * 16 + be * 4;
-                for (seg, &bs) in bs4.iter().enumerate() {
-                    if bs == 0 {
-                        continue;
-                    }
-                    let tc0 = tc0_of(tc0a, bs);
-                    for row in 0..4 {
-                        let yy = mb_y * 16 + seg * 4 + row;
-                        filter_luma_line_contig(y, yy * cw + x, bs, alpha_y, beta_y, tc0);
-                    }
-                }
-            }
-            for be in 0..4usize {
-                if be == 0 && mb_y == 0 {
-                    continue;
-                }
-                if mb_t8 && (be == 1 || be == 3) {
-                    continue;
-                }
-                let mb_edge = be == 0;
-                if m.h[be] == [0; 4] {
-                    continue;
-                }
-                let bs4 = m.h[be].map(i32::from);
-                let (alpha_y, beta_y, tc0a) = if mb_edge {
-                    let qu = qp_up_row.map_or(qp_cur, |r| i32::from(r[mb_x]));
-                    let qpav = (qu + qp_cur + 1) >> 1;
-                    thresholds(qpav, offset_a, offset_b)
-                } else {
-                    *int_y.get_or_insert_with(|| thresholds(qp_cur, offset_a, offset_b))
-                };
-                if alpha_y == 0 || beta_y == 0 {
-                    continue;
-                }
-                let yy = mb_y * 16 + be * 4;
-                for (seg, &bs) in bs4.iter().enumerate() {
-                    if bs == 0 {
-                        continue;
-                    }
-                    let tc0 = tc0_of(tc0a, bs);
-                    for col in 0..4 {
-                        let x = mb_x * 16 + seg * 4 + col;
-                        let line = Line {
-                            base: yy * cw + x,
-                            step: cw as isize,
-                        };
-                        filter_luma_line(y, &line, bs, alpha_y, beta_y, tc0);
-                    }
-                }
-            }
-            {
-                let cur_qpc = qpc(qp_cur);
-                let (alpha_cv, beta_cv, tc0cv) = if mb_x > 0 {
-                    let ql = qp_row[mb_x - 1] as i32;
-                    thresholds((qpc(ql) + cur_qpc + 1) >> 1, offset_a, offset_b)
-                } else {
-                    (0, 0, [0; 3])
-                };
-                let (alpha_ch, beta_ch, tc0ch) = if mb_y > 0 {
-                    let qu = qp_up_row.map_or(qp_cur, |r| r[mb_x] as i32);
-                    thresholds((qpc(qu) + cur_qpc + 1) >> 1, offset_a, offset_b)
-                } else {
-                    (0, 0, [0; 3])
-                };
-                let (alpha_ci, beta_ci, tc0ci) = thresholds(cur_qpc, offset_a, offset_b);
-                for plane in [&mut *u, &mut *v] {
-                    for cxe in [0usize, 4] {
-                        if cxe == 0 && mb_x == 0 {
-                            continue;
-                        }
-                        let mb_edge = cxe == 0;
-                        let (alpha_c, beta_c, tc0c) = if mb_edge {
-                            (alpha_cv, beta_cv, tc0cv)
-                        } else {
-                            (alpha_ci, beta_ci, tc0ci)
-                        };
-                        if alpha_c == 0 || beta_c == 0 {
-                            continue;
-                        }
-                        let bs4 = m.v[cxe / 2].map(i32::from);
-                        let x = mb_x * 8 + cxe;
-                        for row in 0..8 {
-                            let bs = bs4[(row * 2) / 4];
-                            if bs == 0 {
-                                continue;
-                            }
-                            let yy = mb_y * 8 + row;
-                            filter_chroma_line_contig(
-                                plane,
-                                yy * ccw + x,
-                                bs,
-                                alpha_c,
-                                beta_c,
-                                tc0_of(tc0c, bs),
-                            );
-                        }
-                    }
-                    for cye in [0usize, 4] {
-                        if cye == 0 && mb_y == 0 {
-                            continue;
-                        }
-                        let mb_edge = cye == 0;
-                        let (alpha_c, beta_c, tc0c) = if mb_edge {
-                            (alpha_ch, beta_ch, tc0ch)
-                        } else {
-                            (alpha_ci, beta_ci, tc0ci)
-                        };
-                        if alpha_c == 0 || beta_c == 0 {
-                            continue;
-                        }
-                        let bs4 = m.h[cye / 2].map(i32::from);
-                        let yy = mb_y * 8 + cye;
-                        for col in 0..8 {
-                            let bs = bs4[(col * 2) / 4];
-                            if bs == 0 {
-                                continue;
-                            }
-                            let line = Line {
-                                base: yy * ccw + (mb_x * 8 + col),
-                                step: ccw as isize,
-                            };
-                            filter_chroma_line(plane, &line, bs, alpha_c, beta_c, tc0_of(tc0c, bs));
-                        }
-                    }
-                }
+            let qp = i32::from(mb_qp[index]);
+            let qpc = chroma(qp);
+            let boundary = |delta| {
+                let other = i32::from(mb_qp[index - delta]);
+                (
+                    limits((qp + other + 1) >> 1),
+                    limits((qpc + chroma(other) + 1) >> 1),
+                )
+            };
+            let (y_left, c_left) = if mb_x > 0 {
+                boundary(1)
+            } else {
+                Default::default()
+            };
+            let (y_top, c_top) = if mb_y > 0 {
+                boundary(mb_w)
+            } else {
+                Default::default()
+            };
+            let y_base = (mb_y * cw + mb_x) * 16;
+            let c_base = (mb_y * ccw + mb_x) * 8;
+            filter_plane::<true>(
+                y,
+                y_base,
+                cw,
+                m,
+                transforms[index],
+                [limits(qp), y_left, y_top],
+            );
+            let chroma_limits = [limits(qpc), c_left, c_top];
+            for plane in [&mut *u, &mut *v] {
+                filter_plane::<false>(plane, c_base, ccw, m, false, chroma_limits);
             }
         }
     }
