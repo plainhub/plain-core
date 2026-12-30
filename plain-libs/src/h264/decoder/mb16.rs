@@ -6947,19 +6947,16 @@ impl FrameDecoder {
         let mut nnz_raster = [0u8; 16];
         let mut q_blocks = [[0i32; 16]; 16];
         for &(bx, by) in &LUMA_4X4_SCAN_XY {
+            let index = (by & 3) * 4 + (bx & 3);
             let total = if cbp_luma_15 {
                 let nc = self.nc_pred(bx, by);
-                let mut ac = [0i32; 16];
-                let t = decode_residual_block_into::<15, 16>(r, nc, &mut ac)?;
-                if t != 0 {
-                    q_blocks[(by & 3) * 4 + (bx & 3)] = ac;
-                }
-                t
+                let slot = &mut q_blocks[index];
+                decode_residual_block_into::<15, 16>(r, nc, slot)?
             } else {
                 0
             };
             self.nnz_cache_set(bx, by, total);
-            nnz_raster[(by & 3) * 4 + (bx & 3)] = total;
+            nnz_raster[index] = total;
         }
         let coded16 = nnz_raster
             .iter()
@@ -7023,18 +7020,14 @@ impl FrameDecoder {
             for c in 0..2 {
                 for &(bx, by) in &CHROMA_4X4_SCAN_XY {
                     let nc = self.chroma_nc_pred(c, bx, by);
-                    let mut ac = [0i32; 16];
-                    let total = decode_residual_block_into::<15, 16>(r, nc, &mut ac)?;
+                    let index = (by * 2 + bx) & 3;
+                    let slot = &mut c_q_blocks[c][index];
+                    let total = decode_residual_block_into::<15, 16>(r, nc, slot)?;
                     self.chroma_nnz_cache_set(c, bx, by, total);
-                    if let Some(n) =
-                        self.nnz_c[c & 1].get_mut((mb_y * 2 + by) * w2 + (mb_x * 2 + bx))
-                    {
+                    if let Some(n) = self.nnz_c[c].get_mut((mb_y * 2 + by) * w2 + (mb_x * 2 + bx)) {
                         *n = total;
                     }
-                    if total != 0 {
-                        ccoded[c & 1] |= 1u8 << ((by * 2 + bx) & 3);
-                        c_q_blocks[c & 1][(by * 2 + bx) & 3] = ac;
-                    }
+                    ccoded[c] |= u8::from(total != 0) << index;
                 }
             }
         }

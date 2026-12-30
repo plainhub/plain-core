@@ -59,3 +59,37 @@ fn cropped_planes_reuse_the_decoded_buffers() {
         }
     }
 }
+
+#[test]
+fn cavlc_i16_places_sparse_ac_in_the_correct_luma_and_chroma_blocks() {
+    let mut decoder = FrameDecoder::with_pool(
+        1,
+        1,
+        26,
+        0,
+        Vec::new(),
+        1,
+        false,
+        false,
+        false,
+        GridPool::default(),
+    );
+    // DC prediction, zero DC coefficients, opposite AC signs in two luma blocks and across U and V.
+    let mut r = BitReader::new(&[0xfa, 0xff, 0xef, 0xad, 0x7d, 0xe0]);
+    decoder.decode_i16(&mut r, 0, 0, 22).unwrap();
+    assert_eq!(r.bit_pos(), 43);
+    let positive = [132, 130, 126, 124];
+    let negative = [124, 126, 130, 132];
+    let mut y = [128; 256];
+    let mut u = [128; 64];
+    let mut v = [128; 64];
+    for row in 0..4 {
+        y[(row + 4) * 16..][..4].copy_from_slice(&positive);
+        y[(row + 8) * 16 + 12..][..4].copy_from_slice(&negative);
+        u[row * 8 + 4..][..4].copy_from_slice(&positive);
+        v[(row + 4) * 8..][..4].copy_from_slice(&negative);
+    }
+    assert_eq!(decoder.rec_y, y);
+    assert_eq!(decoder.rec_u, u);
+    assert_eq!(decoder.rec_v, v);
+}
