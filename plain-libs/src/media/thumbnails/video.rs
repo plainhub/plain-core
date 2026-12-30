@@ -57,7 +57,7 @@ impl Sample {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum EncodedFrame {
     Avc {
         parameter_sets: Vec<Vec<u8>>,
@@ -214,8 +214,10 @@ impl DecodedFrame {
     }
 }
 
-fn decode_frame(plan: FramePlan) -> Result<DecodedFrame> {
-    let (parameter_sets, samples) = match plan.frame {
+static FRAMES: super::workers::Decodes<EncodedFrame, DecodedFrame> = super::workers::Decodes::new();
+
+fn decode_frame(frame: &EncodedFrame) -> Result<DecodedFrame> {
+    let (parameter_sets, samples) = match frame {
         EncodedFrame::Avc {
             parameter_sets,
             samples,
@@ -224,7 +226,7 @@ fn decode_frame(plan: FramePlan) -> Result<DecodedFrame> {
             parameter_sets,
             sample,
         } => {
-            let parameter_sets = hevc_parameter_sets(&parameter_sets, &sample);
+            let parameter_sets = hevc_parameter_sets(parameter_sets, sample);
             let slices: Vec<_> = sample
                 .nals()
                 .filter(|nal| hevc_nal_type(nal) <= 31)
@@ -277,7 +279,8 @@ pub(super) fn thumbnail_bitmap(
     if orientation.swaps_axes() && (center_crop || short_edge.is_none()) {
         bounds = (bounds.1, bounds.0);
     }
-    Ok(render_frame(&decode_frame(plan)?, bounds, center_crop, short_edge)?
+    let frame = FRAMES.run(plan.frame, decode_frame)?;
+    Ok(render_frame(&frame, bounds, center_crop, short_edge)?
         .apply_orientation(orientation))
 }
 

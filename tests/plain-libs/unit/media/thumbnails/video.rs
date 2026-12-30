@@ -10,6 +10,20 @@ fn testdata(name: &str) -> String {
     )
 }
 
+#[tokio::test]
+async fn thumbnail_and_thumb_hash_share_the_frame_before_cropping() {
+    let file = testdata("video-h264-high.mp4");
+    let size = std::fs::metadata(&file).unwrap().len();
+    let thumbnail = || super::super::render(&file, 512, 512, false, Some(256));
+    let hash = || super::super::render_thumb_hash(&file, true, size);
+    let expected = (thumbnail().await.unwrap(), hash().await.unwrap().unwrap());
+    let current = FRAMES.hold(plan_keyframe(&file).unwrap().frame);
+    assert_eq!(thumbnail().await.unwrap(), expected.0);
+    let frame = current().unwrap();
+    assert_eq!(hash().await.unwrap().unwrap(), expected.1);
+    assert!(std::sync::Arc::ptr_eq(&frame, &current().unwrap()));
+}
+
 #[test]
 fn compute_video_timepoint_matrix() {
     assert_eq!(compute_video_timepoint(2), 0.0);
@@ -304,8 +318,8 @@ fn fragmented_mp4_preserves_the_existing_frame_access_units_and_decoded_pixels()
     };
     assert_eq!(fragmented_units, classic_units);
     assert!(fragmented_units.len() <= MAX_FOLLOW_SAMPLES as usize + 1);
-    let classic = full_rgb(&decode_frame(classic).unwrap());
-    let fragmented = full_rgb(&decode_frame(fragmented).unwrap());
+    let classic = full_rgb(&decode_frame(&classic.frame).unwrap());
+    let fragmented = full_rgb(&decode_frame(&fragmented.frame).unwrap());
     assert_eq!(fragmented.raw(), classic.raw());
 }
 
@@ -335,7 +349,7 @@ fn streamed_video_thumbnail_pixels_match_full_rgb_for_fit_and_crop() {
         "video-h264-high.mp4",
     ] {
         let plan = plan_keyframe(&testdata(file)).unwrap();
-        let frame = decode_frame(plan).unwrap();
+        let frame = decode_frame(&plan.frame).unwrap();
         let (source_w, source_h) = frame.dimensions();
         for (w, h) in [(256, 256), (73, 97), (31, 29), (640, 480)] {
             let (fit_w, fit_h) = super::super::compute_target_size(source_w, source_h, w, h);
@@ -358,7 +372,7 @@ fn streamed_video_thumbnail_pixels_match_full_rgb_for_fit_and_crop() {
 #[test]
 fn hevc_color_conversion_reuses_one_rgb_row_across_the_crop() {
     let plan = plan_keyframe(&testdata("video-h265.mp4")).unwrap();
-    let decoded = decode_frame(plan).unwrap();
+    let decoded = decode_frame(&plan.frame).unwrap();
     let full_rgb = full_rgb(&decoded);
     let (pixels, _, _) = full_rgb.raw();
     let DecodedFrame::Hevc(frame) = decoded else {
@@ -529,7 +543,7 @@ async fn thumbnail_stage_benchmark() {
                 let (prepared, decoded, bitmap, alpha) = if video {
                     let plan = plan_keyframe(file).unwrap();
                     let prepared = Instant::now();
-                    let frame = decode_frame(plan).unwrap();
+                    let frame = decode_frame(&plan.frame).unwrap();
                     let decoded = Instant::now();
                     dims = frame.dimensions();
                     let bitmap = render_frame(&frame, (bound, bound), false, Some(edge)).unwrap();

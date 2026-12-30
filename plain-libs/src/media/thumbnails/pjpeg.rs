@@ -3,6 +3,7 @@
 mod ac;
 mod color;
 mod huffman;
+use std::sync::Arc;
 use ac::AcTable;
 use huffman::Codebook;
 
@@ -30,8 +31,19 @@ pub fn decode_dc_only_bytes(data: &[u8]) -> Result<Bitmap> {
     Decoder::new(data)?.decode(false, None)
 }
 
-pub(super) fn decode_prefix(head: &[u8]) -> Result<Bitmap> {
-    Decoder::new(head)?.decode(true, None)
+static DC: super::workers::Decodes<(bool, Arc<Vec<u8>>), Bitmap> = super::workers::Decodes::new();
+
+pub(super) fn decode_dc(bytes: &mut Vec<u8>, prefix: bool) -> Option<Bitmap> {
+    let data = Arc::new(std::mem::take(bytes));
+    match DC.run((prefix, data.clone()), |(prefix, bytes)| {
+        Decoder::new(bytes)?.decode(*prefix, None)
+    }) {
+        Ok(bitmap) => Some(Arc::unwrap_or_clone(bitmap)),
+        Err(_) => {
+            *bytes = Arc::unwrap_or_clone(data);
+            None
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

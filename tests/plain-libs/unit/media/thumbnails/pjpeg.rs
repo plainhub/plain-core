@@ -46,6 +46,36 @@ fn assert_same(a: &Bitmap, b: &Bitmap, ctx: &str) {
     );
 }
 
+#[tokio::test]
+async fn thumb_hash_and_thumbnail_share_dc_pixels_before_resizing() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plain-rs/testdata/v-synthetic-prog.jpg"
+    );
+    let data = fixture("v-synthetic-prog.jpg");
+    let size = data.len() as u64;
+    let hash = || super::super::render_thumb_hash(file, false, size);
+    let thumbnail = || super::super::generate_still(file, 128, 128, None);
+    let expected = (
+        hash().await.unwrap().unwrap(),
+        thumbnail().await.unwrap().unwrap(),
+    );
+    assert!(Decoder::new(&data).unwrap().decode(true, None).is_err());
+    let current = DC.hold((false, Arc::new(data)));
+    assert_eq!(hash().await.unwrap().unwrap(), expected.0);
+    let pixels = current().unwrap();
+    assert_eq!(thumbnail().await.unwrap().unwrap(), expected.1);
+    assert!(Arc::ptr_eq(&pixels, &current().unwrap()));
+}
+
+#[test]
+fn failed_dc_prefix_preserves_input_for_full_decode() {
+    let mut bytes = vec![0xff, 0xd8, 0xff, 0xc0];
+    let original = bytes.clone();
+    assert!(decode_dc(&mut bytes, true).is_none());
+    assert_eq!(bytes, original);
+}
+
 #[test]
 fn parity_420_fixture() {
     let data = fixture("v-prog420.jpg");

@@ -232,7 +232,7 @@ fn decode_to_target(
     use std::io::Read;
     let dc = dc_fast_eligible(s, rw, rh);
     let scaled = jpeg_use_scaled(s.width, s.height, rw, rh);
-    if dc && s.progressive && let Ok(bitmap) = pjpeg::decode_prefix(&input.head) {
+    if dc && s.progressive && let Some(bitmap) = pjpeg::decode_dc(&mut input.head, true) {
         return Ok(bitmap);
     }
     if let Some(mut file) = input.jpeg_tail {
@@ -247,7 +247,7 @@ fn decode_to_target(
             return Err(error.into());
         }
     }
-    if dc && let Ok(bitmap) = pjpeg::decode_dc_only_bytes(&input.head) {
+    if dc && let Some(bitmap) = pjpeg::decode_dc(&mut input.head, false) {
         return Ok(bitmap);
     }
     if scaled && let Ok(bitmap) = decode::jpeg_scaled_bytes(&input.head, rw, rh) {
