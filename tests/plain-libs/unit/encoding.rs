@@ -250,3 +250,21 @@ fn single_byte_table_edges_and_unmapped_bytes_keep_their_meaning() {
     assert!(errors);
     assert_eq!(text, "A€\u{fffd}Z");
 }
+
+#[test]
+fn scalar_utf8_preserves_mixed_width_prefixes_at_every_truncation() {
+    let sample = "aλ字🦀b长文本é🦀".repeat(3);
+    for end in 0..64 {
+        let mut bytes = sample.as_bytes()[..end].to_vec();
+        for index in 0..=end {
+            if index < end {
+                bytes[index] = 0xff;
+            }
+            let expected = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);
+            assert_eq!(utf8_valid_up_to(&bytes), expected);
+            if index < end {
+                bytes[index] = sample.as_bytes()[index];
+            }
+        }
+    }
+}

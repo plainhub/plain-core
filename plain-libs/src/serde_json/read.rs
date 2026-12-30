@@ -1,4 +1,4 @@
-mod scan;
+pub(super) mod scan;
 use crate::serde_json::error::{Error, ErrorCode, Result};
 use crate::serde_json::io;
 use crate::serde_json::iter::LineColIterator;

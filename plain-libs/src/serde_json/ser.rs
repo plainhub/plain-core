@@ -4,9 +4,7 @@ use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt::{self, Display};
-use core::hint;
 use core::num::FpCategory;
-use core::str;
 use serde::ser::{self, Impossible, Serialize};
 pub struct Serializer<W, F = CompactFormatter> {
     writer: W,
@@ -1180,6 +1178,7 @@ impl<'a, W: io::Write, F: Formatter> ser::Serializer for RawValueStrEmitter<'a, 
         self.serialize_str(&value.to_string())
     }
 }
+#[derive(Clone, Copy)]
 pub enum CharEscape {
     Quote,
     ReverseSolidus,
@@ -1345,7 +1344,18 @@ pub trait Formatter {
     where
         W: ?Sized + io::Write,
     {
-        writer.write_all(fragment.as_bytes())
+        // Fixed-size writes avoid a memcpy call for small runs between escapes.
+        match *fragment.as_bytes() {
+            [a] => writer.write_all(&[a]),
+            [a, b] => writer.write_all(&[a, b]),
+            [a, b, c] => writer.write_all(&[a, b, c]),
+            [a, b, c, d] => writer.write_all(&[a, b, c, d]),
+            [a, b, c, d, e] => writer.write_all(&[a, b, c, d, e]),
+            [a, b, c, d, e, f] => writer.write_all(&[a, b, c, d, e, f]),
+            [a, b, c, d, e, f, g] => writer.write_all(&[a, b, c, d, e, f, g]),
+            [a, b, c, d, e, f, g, h] => writer.write_all(&[a, b, c, d, e, f, g, h]),
+            ref bytes => writer.write_all(bytes),
+        }
     }
     #[inline]
     fn write_char_escape<W>(&mut self, writer: &mut W, char_escape: CharEscape) -> io::Result<()>
@@ -1607,63 +1617,56 @@ where
     W: ?Sized + io::Write,
     F: ?Sized + Formatter,
 {
-    let mut bytes = value.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let (string_run, rest) = bytes.split_at(i);
-        let (&byte, rest) = rest.split_first().unwrap();
-        let escape = ESCAPE[byte as usize];
-        i += 1;
-        if escape == 0 {
-            continue;
-        }
-        bytes = rest;
-        i = 0;
-        let string_run = unsafe { str::from_utf8_unchecked(string_run) };
-        if !string_run.is_empty() {
-            tri!(formatter.write_string_fragment(writer, string_run));
-        }
-        let char_escape = match escape {
-            self::BB => CharEscape::Backspace,
-            self::TT => CharEscape::Tab,
-            self::NN => CharEscape::LineFeed,
-            self::FF => CharEscape::FormFeed,
-            self::RR => CharEscape::CarriageReturn,
-            self::QU => CharEscape::Quote,
-            self::BS => CharEscape::ReverseSolidus,
-            self::UU => CharEscape::AsciiControl(byte),
-            _ => unsafe { hint::unreachable_unchecked() },
-        };
-        tri!(formatter.write_char_escape(writer, char_escape));
-    }
-    let string_run = unsafe { str::from_utf8_unchecked(bytes) };
-    if string_run.is_empty() {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
         return Ok(());
     }
-    formatter.write_string_fragment(writer, string_run)
+    let mut i = super::read::scan::find_escape(bytes).unwrap_or_else(|| {
+        bytes
+            .iter()
+            .position(|&b| ESCAPE[b as usize].is_some())
+            .unwrap_or(bytes.len())
+    });
+    if i == bytes.len() {
+        return formatter.write_string_fragment(writer, value);
+    }
+    let mut start = 0;
+    while let Some(&byte) = bytes.get(i) {
+        if let Some(escape) = ESCAPE[byte as usize] {
+            let len = i - start;
+            if len > 0 {
+                tri!(formatter.write_string_fragment(writer, &value[start..i]));
+            }
+            tri!(formatter.write_char_escape(writer, escape));
+            start = i + 1;
+            if len >= 16 {
+                i += super::read::scan::find_escape(&bytes[start..]).unwrap_or(0);
+            }
+        }
+        i += 1;
+    }
+    if start < bytes.len() {
+        tri!(formatter.write_string_fragment(writer, &value[start..]));
+    }
+    Ok(())
 }
-const BB: u8 = b'b';
-const TT: u8 = b't';
-const NN: u8 = b'n';
-const FF: u8 = b'f';
-const RR: u8 = b'r';
-const QU: u8 = b'"';
-const BS: u8 = b'\\';
-const UU: u8 = b'u';
-const __: u8 = 0;
-static ESCAPE: [u8; 256] = [
-    UU, UU, UU, UU, UU, UU, UU, UU, BB, TT, NN, UU, FF, RR, UU, UU, UU, UU, UU, UU, UU, UU, UU, UU,
-    UU, UU, UU, UU, UU, UU, UU, UU, __, __, QU, __, __, __, __, __, __, __, __, __, __, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, BS, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __,
-    __, __, __, __, __, __, __, __, __, __, __, __, __, __, __, __,
-];
+static ESCAPE: [Option<CharEscape>; 256] = {
+    use CharEscape::*;
+    let mut table = [None; 256];
+    let mut byte = 0;
+    while byte < 32 {
+        table[byte] = Some(AsciiControl(byte as u8));
+        byte += 1;
+    }
+    table[8] = Some(Backspace);
+    table[9] = Some(Tab);
+    table[10] = Some(LineFeed);
+    table[12] = Some(FormFeed);
+    table[13] = Some(CarriageReturn);
+    table[b'"' as usize] = Some(Quote);
+    table[b'\\' as usize] = Some(ReverseSolidus);
+    table
+};
 #[inline]
 pub fn to_writer<W, T>(writer: W, value: &T) -> Result<()>
 where

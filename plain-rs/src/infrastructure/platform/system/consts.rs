@@ -9,19 +9,6 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    #[doc(hidden)]
-    pub fn pin_test_data_dir() -> PathBuf {
-        static PINNED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-        PINNED
-            .get_or_init(|| {
-                let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-data-dir");
-                std::fs::create_dir_all(&dir).expect("mkdir target/test-data-dir");
-                unsafe { std::env::set_var("PLAINAPP_DATA_DIR", &dir) };
-                dir
-            })
-            .clone()
-    }
-
     pub fn detect() -> Result<Self, String> {
         Self::detect_with_data_directory(None)
     }

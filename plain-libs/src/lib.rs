@@ -212,9 +212,6 @@ pub mod tokio_tungstenite;
 pub mod tower;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-runtime"))]
-mod try_lock;
-
-#[cfg(all(not(target_arch = "wasm32"), feature = "http-runtime"))]
 pub mod tungstenite;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "http-runtime"))]

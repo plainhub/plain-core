@@ -759,14 +759,12 @@ pub fn count_dir_entries_fast(path: &Path, threshold: i32) -> std::io::Result<i3
 
 #[cfg(target_os = "linux")]
 fn open_dir(path: &Path) -> std::io::Result<std::os::fd::OwnedFd> {
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY;
-    let cstr = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
-    let fd = unsafe { libc::open(cstr.as_ptr(), flags) };
-    if fd < 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
-    }
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(path)
+        .map(Into::into)
 }
 
 #[cfg(target_os = "linux")]

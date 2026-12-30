@@ -30,6 +30,26 @@ struct LoopInfo {
     init: [u64; 2],
 }
 
+impl LoopInfo {
+    const fn new(flags: u32) -> Self {
+        Self {
+            device: 0,
+            inode: 0,
+            rdevice: 0,
+            offset: 0,
+            size_limit: 0,
+            number: 0,
+            encrypt_type: 0,
+            encrypt_key_size: 0,
+            flags,
+            file_name: [0; 64],
+            crypt_name: [0; 64],
+            encrypt_key: [0; 32],
+            init: [0; 2],
+        }
+    }
+}
+
 #[repr(C)]
 struct LoopConfig {
     fd: u32,
@@ -131,11 +151,12 @@ impl FormattingDevice {
         let index = io_status(unsafe { libc::ioctl(control.as_raw_fd(), LOOP_CTL_GET_FREE) })?;
         let name = format!("loop{index}");
         let file = open_block(&Path::new("/dev").join(&name), 0)?;
-        // The Linux loop UAPI structures contain only integers and byte arrays.
-        let mut config: LoopConfig = unsafe { std::mem::zeroed() };
-        config.fd = disk.file.as_raw_fd().try_into()?;
-        config.block_size = block_size.try_into()?;
-        config.info.flags = LO_FLAGS_AUTOCLEAR;
+        let config = LoopConfig {
+            fd: disk.file.as_raw_fd().try_into()?,
+            block_size: block_size.try_into()?,
+            info: LoopInfo::new(LO_FLAGS_AUTOCLEAR),
+            reserved: [0; 8],
+        };
         // LOOP_CONFIGURE takes a reference to the backing file descriptor, never its path.
         io_status(unsafe { libc::ioctl(file.as_raw_fd(), LOOP_CONFIGURE, &config) })
             .context("Cannot bind the private formatting device to the selected disk")?;
@@ -144,7 +165,7 @@ impl FormattingDevice {
 
     pub(super) fn first_partition(&self) -> Result<File> {
         // LOOP_GET_STATUS64 initializes the same integer-only structure.
-        let mut info: LoopInfo = unsafe { std::mem::zeroed() };
+        let mut info = LoopInfo::new(0);
         io_status(unsafe { libc::ioctl(self.file.as_raw_fd(), LOOP_GET_STATUS64, &mut info) })?;
         info.flags |= LO_FLAGS_PARTSCAN;
         // Enable partition scanning after the new table is written.
@@ -168,3 +189,7 @@ impl FormattingDevice {
         Ok(partition)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../../../tests/plain-rs/unit/infrastructure/platform/linux/disks/format/device.rs"]
+mod tests;

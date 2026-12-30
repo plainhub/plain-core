@@ -67,32 +67,24 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
     if let Some(up_to) = fast_utf8_valid_up_to(src) {
         return up_to;
     }
-    let mut read = 0;
+    let mut remaining = src;
     'outer: loop {
-        let mut byte = {
-            let src_remaining = &src[read..];
-            match validate_ascii(src_remaining) {
-                None => {
-                    return src.len();
-                }
-                Some((non_ascii, consumed)) => {
-                    read += consumed;
-                    non_ascii
-                }
-            }
+        let Some((mut byte, consumed)) = validate_ascii(remaining) else {
+            return src.len();
         };
-        if read + 4 <= src.len() {
+        remaining = &remaining[consumed..];
+        if remaining.len() >= 4 {
             'inner: loop {
                 if in_inclusive_range8(byte, 0xC2, 0xDF) {
-                    let second = unsafe { *(src.get_unchecked(read + 1)) };
+                    let second = remaining[1];
                     if !in_inclusive_range8(second, 0x80, 0xBF) {
                         break 'outer;
                     }
-                    read += 2;
-                    if read + 4 <= src.len() {
-                        byte = unsafe { *(src.get_unchecked(read)) };
+                    remaining = &remaining[2..];
+                    if remaining.len() >= 4 {
+                        byte = remaining[0];
                         if byte < 0x80 {
-                            read += 1;
+                            remaining = &remaining[1..];
                             continue 'outer;
                         }
                         continue 'inner;
@@ -101,8 +93,8 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                 }
                 if byte < 0xF0 {
                     'three: loop {
-                        let second = unsafe { *(src.get_unchecked(read + 1)) };
-                        let third = unsafe { *(src.get_unchecked(read + 2)) };
+                        let second = remaining[1];
+                        let third = remaining[2];
                         if ((UTF8_DATA.table[usize::from(second)]
                             & UTF8_DATA.table[byte as usize + 0x80])
                             | (third >> 6))
@@ -110,14 +102,14 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                         {
                             break 'outer;
                         }
-                        read += 3;
-                        if read + 4 <= src.len() {
-                            byte = unsafe { *(src.get_unchecked(read)) };
+                        remaining = &remaining[3..];
+                        if remaining.len() >= 4 {
+                            byte = remaining[0];
                             if in_inclusive_range8(byte, 0xE0, 0xEF) {
                                 continue 'three;
                             }
                             if byte < 0x80 {
-                                read += 1;
+                                remaining = &remaining[1..];
                                 continue 'outer;
                             }
                             continue 'inner;
@@ -125,9 +117,9 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                         break 'inner;
                     }
                 }
-                let second = unsafe { *(src.get_unchecked(read + 1)) };
-                let third = unsafe { *(src.get_unchecked(read + 2)) };
-                let fourth = unsafe { *(src.get_unchecked(read + 3)) };
+                let second = remaining[1];
+                let third = remaining[2];
+                let fourth = remaining[3];
                 if (u16::from(
                     UTF8_DATA.table[usize::from(second)] & UTF8_DATA.table[byte as usize + 0x80],
                 ) | u16::from(third >> 6)
@@ -136,11 +128,11 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                 {
                     break 'outer;
                 }
-                read += 4;
-                if read + 4 <= src.len() {
-                    byte = unsafe { *(src.get_unchecked(read)) };
+                remaining = &remaining[4..];
+                if remaining.len() >= 4 {
+                    byte = remaining[0];
                     if byte < 0x80 {
-                        read += 1;
+                        remaining = &remaining[1..];
                         continue 'outer;
                     }
                     continue 'inner;
@@ -148,47 +140,25 @@ pub fn utf8_valid_up_to(src: &[u8]) -> usize {
                 break 'inner;
             }
         }
-        'tail: loop {
-            if read >= src.len() {
-                break 'outer;
-            }
-            byte = src[read];
-            if byte < 0x80 {
-                read += 1;
-                continue 'tail;
-            }
-            if in_inclusive_range8(byte, 0xC2, 0xDF) {
-                let new_read = read + 2;
-                if new_read > src.len() {
-                    break 'outer;
-                }
-                let second = src[read + 1];
-                if !in_inclusive_range8(second, 0x80, 0xBF) {
-                    break 'outer;
-                }
-                read += 2;
-                continue 'tail;
-            }
-            if byte < 0xF0 {
-                let new_read = read + 3;
-                if new_read > src.len() {
-                    break 'outer;
-                }
-                let second = src[read + 1];
-                let third = src[read + 2];
-                if ((UTF8_DATA.table[usize::from(second)] & UTF8_DATA.table[byte as usize + 0x80])
-                    | (third >> 6))
-                    != 2
+        while let [first, tail @ ..] = remaining {
+            match first {
+                0..=0x7f => remaining = tail,
+                0xc2..=0xdf if matches!(tail, [0x80..=0xbf, ..]) => remaining = &tail[1..],
+                0xe0..=0xef
+                    if tail.len() == 2
+                        && (UTF8_DATA.table[tail[0] as usize]
+                            & UTF8_DATA.table[*first as usize + 0x80]
+                            | tail[1] >> 6)
+                            == 2 =>
                 {
-                    break 'outer;
+                    return src.len();
                 }
-                read += 3;
-                break 'outer;
+                _ => break 'outer,
             }
-            break 'outer;
         }
+        return src.len();
     }
-    read
+    src.len() - remaining.len()
 }
 
 pub struct Utf8Decoder {

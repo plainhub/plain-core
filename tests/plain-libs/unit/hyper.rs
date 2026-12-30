@@ -92,3 +92,19 @@ fn read_cursor_preserves_initialized_bytes_and_zeroes_only_new_space() {
     cursor.put_slice(b"done");
     assert_eq!(buf.filled(), b"XYdone");
 }
+
+#[test]
+fn upgrade_downcast_preserves_io_and_buffer_after_a_type_mismatch() {
+    use crate::hyper_util::rt::TokioIo;
+    let (io, _peer) = tokio::io::duplex(64);
+    let buffered = bytes::Bytes::from_static(b"pre-read");
+    let upgraded = super::upgrade::Upgraded::new(TokioIo::new(io), buffered.clone());
+    let original = upgraded
+        .downcast::<TokioIo<tokio::io::SimplexStream>>()
+        .unwrap_err();
+    let parts = original
+        .downcast::<TokioIo<tokio::io::DuplexStream>>()
+        .unwrap();
+    assert_eq!(parts.read_buf, buffered);
+    assert_eq!(parts.read_buf.as_ptr(), buffered.as_ptr());
+}

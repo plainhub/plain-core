@@ -1,5 +1,6 @@
 use super::{DecoderError, NeedMore};
 use crate::h2::ext::Protocol;
+use crate::http::byte_str::ByteStr;
 use crate::http::header::{HeaderName, HeaderValue};
 use crate::http::{Method, StatusCode};
 use bytes::Bytes;
@@ -25,7 +26,7 @@ pub enum Name<'a> {
     Status,
 }
 #[derive(Clone, Eq, PartialEq, Default)]
-pub struct BytesStr(Bytes);
+pub struct BytesStr(ByteStr);
 pub fn len(name: &HeaderName, value: &HeaderValue) -> usize {
     let n: &str = name.as_ref();
     32 + n.len() + value.len()
@@ -232,20 +233,19 @@ impl<'a> Name<'a> {
 }
 impl BytesStr {
     pub(crate) const fn from_static(value: &'static str) -> Self {
-        BytesStr(Bytes::from_static(value.as_bytes()))
+        Self(ByteStr::from_static(value))
     }
     pub(crate) fn from(value: &str) -> Self {
-        BytesStr(Bytes::copy_from_slice(value.as_bytes()))
+        Self(value.into())
     }
     pub fn try_from(bytes: Bytes) -> Result<Self, std::str::Utf8Error> {
-        std::str::from_utf8(bytes.as_ref())?;
-        Ok(BytesStr(bytes))
+        ByteStr::from_utf8(bytes).map(Self)
     }
     pub(crate) fn as_str(&self) -> &str {
-        unsafe { std::str::from_utf8_unchecked(self.0.as_ref()) }
+        &self.0
     }
     pub(crate) fn into_inner(self) -> Bytes {
-        self.0
+        self.0.into()
     }
 }
 impl std::ops::Deref for BytesStr {
@@ -256,11 +256,11 @@ impl std::ops::Deref for BytesStr {
 }
 impl AsRef<[u8]> for BytesStr {
     fn as_ref(&self) -> &[u8] {
-        self.0.as_ref()
+        self.0.as_bytes()
     }
 }
 impl fmt::Debug for BytesStr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        self.0.bytes_ref().fmt(f)
     }
 }

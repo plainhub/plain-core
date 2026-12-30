@@ -249,3 +249,33 @@ fn string_scanning_keeps_escape_and_control_offsets_inside_arrays() {
         assert_eq!(error.column(), invalid.find('\x01').unwrap() + 1);
     }
 }
+
+#[test]
+fn escaped_strings_preserve_fragment_boundaries_and_stop_on_write_failure() {
+    #[derive(Default)]
+    struct Fragments(Vec<Vec<u8>>);
+    impl std::io::Write for Fragments {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            if bytes == b"\\t" {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut output = Fragments::default();
+    let error = to_writer(&mut output, "字\n\tend").unwrap_err();
+    assert!(error.is_io());
+    assert_eq!(
+        output.0,
+        [b"\"".as_slice(), "字".as_bytes(), b"\\n", b"\\t"]
+    );
+    for b in 0..=31u8 {
+        let input = char::from(b).to_string();
+        let encoded = to_string(&input).unwrap();
+        assert_eq!(from_str::<String>(&encoded).unwrap(), input);
+    }
+}
