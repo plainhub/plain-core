@@ -62,6 +62,8 @@ impl<T> Array<T> {
     }
 
     fn offset(&self, mut flat: usize) -> usize {
+        #[cfg(test)]
+        tests::OFFSETS.set(tests::OFFSETS.get() + 1);
         let mut offset = 0;
         for (&width, &stride) in self.shape.iter().zip(&self.strides).rev() {
             offset += flat % width * stride;
@@ -90,7 +92,7 @@ impl<T> Array<T> {
         let stride = *self.strides.last().unwrap();
         let width = *self.shape.last().unwrap();
         let offset = self.offset(start);
-        &self.data[offset..offset + if stride == 0 { 1 } else { width }]
+        &self.data[offset..=offset + (width - 1) * stride]
     }
 
     pub fn mapv<U>(&self, mut f: impl FnMut(T) -> U) -> Array<U>
@@ -114,21 +116,21 @@ impl<T> Array<T> {
             .map_err(|e| e.to_string())?;
         if let (Some(a), Some(b)) = (self.as_slice(), other.as_slice()) {
             data.extend(a.iter().zip(b).map(|(x, y)| f(x, y)));
-        } else if self.len != 0
-            && matches!(self.strides.last(), Some(0 | 1))
-            && matches!(other.strides.last(), Some(0 | 1))
-        {
+        } else if self.len != 0 {
             let width = *self.shape.last().unwrap();
+            let left_stride = *self.strides.last().unwrap();
+            let right_stride = *other.strides.last().unwrap();
             for start in (0..self.len).step_by(width) {
-                match (self.row(start), other.row(start)) {
-                    ([x], [y]) => data.extend((0..width).map(|_| f(x, y))),
-                    ([x], row) => data.extend(row.iter().map(|y| f(x, y))),
-                    (row, [y]) => data.extend(row.iter().map(|x| f(x, y))),
-                    (a, b) => data.extend(a.iter().zip(b).map(|(x, y)| f(x, y))),
+                let a = self.row(start);
+                let b = other.row(start);
+                match (left_stride, right_stride) {
+                    (1, 1) => data.extend(a.iter().zip(b).map(|(x, y)| f(x, y))),
+                    (0, 1) => data.extend(b.iter().map(|y| f(&a[0], y))),
+                    (1, 0) => data.extend(a.iter().map(|x| f(x, &b[0]))),
+                    _ => data
+                        .extend((0..width).map(|i| f(&a[i * left_stride], &b[i * right_stride]))),
                 }
             }
-        } else {
-            data.extend(self.iter().zip(other.iter()).map(|(x, y)| f(x, y)));
         }
         Ok(Array::dense(&self.shape, data))
     }

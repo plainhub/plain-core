@@ -93,3 +93,23 @@ fn zip_repeats_both_broadcast_rows_and_accepts_empty_tensors() {
         assert_eq!(sum.into_vec(), vec![14; shape.iter().product()]);
     }
 }
+
+thread_local! {
+    pub(super) static OFFSETS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn zip_resolves_strided_inputs_once_per_row() {
+    let a = array(&[5, 3], (0..15).collect()).unwrap().permute(&[1, 0]);
+    let b = array(&[3, 1], vec![10, 20, 30])
+        .unwrap()
+        .broadcast(&[3, 5])
+        .unwrap();
+    for (left, right) in [(&a, &b), (&b, &a), (&a, &a)] {
+        OFFSETS.set(0);
+        let result = left.zip(right, |x, y| x - y).unwrap();
+        assert_eq!(OFFSETS.get(), 2 * 3);
+        let expected: Vec<_> = left.iter().zip(right.iter()).map(|(x, y)| x - y).collect();
+        assert_eq!(result.into_vec(), expected);
+    }
+}

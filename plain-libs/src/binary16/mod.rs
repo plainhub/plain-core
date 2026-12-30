@@ -20,19 +20,16 @@ pub(crate) fn from_f32(value: f32) -> u16 {
     let bits = value.to_bits();
     let sign = (bits >> 16) as u16 & 0x8000;
     let magnitude = bits & 0x7fff_ffff;
-    // Discard 13 bits for normals, up to 25 for subnormals and values that round to zero.
-    let shift = 126u32.saturating_sub(magnitude >> 23).clamp(13, 25);
-    let mantissa = if magnitude < 0x3880_0000 {
-        (magnitude & 0x007f_ffff) | 0x0080_0000
+    let half = if magnitude < 0x3880_0000 {
+        // At 0.5 an FP32 step is 2^-24, exactly the spacing of FP16 subnormals.
+        (value.abs() + 0.5).to_bits() & 0x007f_ffff
+    } else if magnitude < 0x4780_0000 {
+        // Keep the low bit when rounding a midpoint to even.
+        (magnitude - 0x3800_0000 + 0xfff + ((magnitude >> 13) & 1)) >> 13
+    } else if magnitude <= 0x7f80_0000 {
+        0x7c00
     } else {
-        magnitude - 0x3800_0000
-    };
-    // Round ties to even by including the low bit of the retained mantissa.
-    let rounded = (mantissa + (1 << (shift - 1)) - 1 + ((mantissa >> shift) & 1)) >> shift;
-    let half = if magnitude > 0x7f80_0000 {
         0x7e00 | ((magnitude >> 13) & 0x03ff)
-    } else {
-        rounded.min(0x7c00)
     };
     sign | half as u16
 }

@@ -53,3 +53,19 @@ fn widens_every_half_encoding_to_the_exact_single_precision_bits() {
         assert_eq!(to_f32(bits).to_bits(), sign | magnitude, "{bits:04x}");
     }
 }
+
+#[test]
+fn rounds_both_sides_of_every_finite_half_midpoint() {
+    for lower in 0..0x7bff {
+        let midpoint = (to_f32(lower) + to_f32(lower + 1)) * 0.5;
+        let even = lower + (lower & 1);
+        for (value, expected) in [
+            (midpoint.next_down(), lower),
+            (midpoint, even),
+            (midpoint.next_up(), lower + 1),
+        ] {
+            assert_eq!(from_f32(value), expected);
+            assert_eq!(from_f32(-value), expected | 0x8000);
+        }
+    }
+}

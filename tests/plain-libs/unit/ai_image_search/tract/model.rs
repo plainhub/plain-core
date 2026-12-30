@@ -354,3 +354,18 @@ fn projections_convert_weights_only_at_compile_time_and_preserve_dynamic_product
         );
     }
 }
+
+#[test]
+fn projections_share_available_workers_with_the_batch() {
+    for (images, available, expected) in [
+        (1, 16, 8),
+        (2, 8, 4),
+        (3, 8, 2),
+        (4, 10, 2),
+        (4, 4, 1),
+        (6, 10, 1),
+        (8, 2, 1),
+    ] {
+        assert_eq!(super::projection_workers(images, available), expected);
+    }
+}

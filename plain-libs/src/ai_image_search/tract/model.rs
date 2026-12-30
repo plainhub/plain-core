@@ -84,6 +84,11 @@ impl Model {
     }
 }
 
+// Split the projection worker budget across active images.
+fn projection_workers(images: usize, available: usize) -> usize {
+    (available.min(8) / images.max(1)).max(1)
+}
+
 impl Graph {
     pub(super) fn body(graph: GraphProto, context: &onnx::ParsingContext) -> Result<Self, String> {
         let inputs = graph.input.iter().map(|i| i.name.clone()).collect();
@@ -269,8 +274,7 @@ impl Graph {
 
     fn eval_many(&self, mut feeds: Vec<Vec<Option<Tensor>>>) -> Result<Vec<Vec<Tensor>>, String> {
         let workers = std::thread::available_parallelism().map_or(1, usize::from);
-        // Parallelize across images or projection rows, never both.
-        let projection_workers = if feeds.len() == 1 { workers.min(8) } else { 1 };
+        let projection_workers = projection_workers(feeds.len(), workers);
         let size = feeds.len().div_ceil(workers).max(1);
         let mut results = vec![Vec::new(); feeds.len()];
         let chunks = feeds.chunks_mut(size).zip(results.chunks_mut(size));
