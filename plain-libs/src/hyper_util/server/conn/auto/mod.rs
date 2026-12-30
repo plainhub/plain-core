@@ -5,14 +5,13 @@ use crate::hyper::server::conn::http1;
 use crate::hyper::service::HttpService;
 use crate::hyper::{
     body::Incoming,
-    rt::{Read, ReadBuf, Timer, Write},
+    rt::{Read, ReadBufCursor, Timer, Write},
     service::Service,
 };
 use crate::hyper::{rt::bounds::Http2ServerConnExec, server::conn::http2};
 use crate::hyper_util::common::rewind::Rewind;
 use bytes::Bytes;
 use std::marker::PhantomPinned;
-use std::mem::MaybeUninit;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 use std::{error::Error as StdError, io, time::Duration};
@@ -124,7 +123,7 @@ where
 {
     ReadVersion {
         io: Some(io),
-        buf: [MaybeUninit::uninit(); 24],
+        buf: [0; 24],
         filled: 0,
         version: Version::H2,
         canceled: false,
@@ -134,7 +133,7 @@ where
 pin_project! {
     struct ReadVersion<I> {
         io: Option<I>,
-        buf: [MaybeUninit<u8>; 24],
+        buf: [u8; 24],
         filled: usize,
         version: Version,
         canceled: bool,
@@ -157,13 +156,11 @@ where
         if *this.canceled {
             return Poll::Ready(Err(io::Error::new(io::ErrorKind::Interrupted, "Canceled")));
         }
-        let mut buf = ReadBuf::uninit(&mut *this.buf);
-        unsafe {
-            buf.unfilled().advance(*this.filled);
-        };
+        let mut buf = tokio::io::ReadBuf::new(&mut *this.buf);
+        buf.set_filled(*this.filled);
         while buf.filled().len() < H2_PREFACE.len() {
             let len = buf.filled().len();
-            ready!(Pin::new(this.io.as_mut().unwrap()).poll_read(cx, buf.unfilled()))?;
+            ready!(Pin::new(this.io.as_mut().unwrap()).poll_read(cx, ReadBufCursor(&mut buf)))?;
             *this.filled = buf.filled().len();
             if buf.filled().len() == len
                 || buf.filled()[len..] != H2_PREFACE[len..buf.filled().len()]

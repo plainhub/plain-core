@@ -34,3 +34,14 @@ fn byte_hash_is_independent_of_alignment_at_word_and_chunk_boundaries() {
         }
     }
 }
+
+#[test]
+fn concurrent_builders_reuse_the_same_seed() {
+    let state = fast::RandomState::default();
+    std::thread::scope(|scope| {
+        let threads =
+            std::array::from_fn::<_, 4, _>(|_| scope.spawn(|| state.clone().hash_one([37u8; 257])));
+        let results = threads.map(|t| t.join().unwrap());
+        assert_eq!(results, [results[0]; 4]);
+    });
+}

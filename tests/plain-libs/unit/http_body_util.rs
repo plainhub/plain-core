@@ -22,3 +22,48 @@ async fn collecting_one_chunk_keeps_its_storage_and_enforces_limits() {
         4096
     );
 }
+
+#[tokio::test]
+async fn pinned_request_and_response_preserve_both_body_variants() {
+    use crate::http::{Request, Response};
+    use crate::http_body::Body;
+    use std::marker::PhantomPinned;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct Pinned(PhantomPinned);
+    impl Body for Pinned {
+        type Data = Bytes;
+        type Error = std::io::Error;
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<crate::http_body::Frame<Bytes>, Self::Error>>> {
+            Poll::Ready(Some(Err(std::io::Error::other("stream failure"))))
+        }
+    }
+    type Mixed = Either<Full<Bytes>, Pinned>;
+    let data = Bytes::from_static(b"body");
+    let request = Request::new(Mixed::Left(Full::new(data.clone())));
+    assert_eq!(request.size_hint().exact(), Some(4));
+    assert_eq!(
+        request.collect().await.unwrap().to_bytes().as_ptr(),
+        data.as_ptr()
+    );
+    let response = Response::new(Mixed::Right(Pinned(PhantomPinned)));
+    assert_eq!(
+        response.collect().await.unwrap_err().to_string(),
+        "stream failure"
+    );
+}
+
+#[tokio::test]
+async fn either_keeps_copy_and_polls_only_the_selected_future() {
+    let value: Either<u8, u8> = Either::Left(7);
+    let copy = value;
+    assert_eq!(copy.into_inner(), value.into_inner());
+    let left = Either::<_, std::future::Pending<i32>>::Left(async { 1 });
+    let right = Either::<std::future::Pending<i32>, _>::Right(async { 2 });
+    assert_eq!(left.await, 1);
+    assert_eq!(right.await, 2);
+}

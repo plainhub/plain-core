@@ -41,7 +41,7 @@ impl Tensor {
             .map(|&n| usize::try_from(n).map_err(|_| format!("Invalid ONNX tensor dimension {n}")))
             .collect::<Result<Vec<_>, _>>()?;
         let elements = checked_volume(&shape).ok_or("ONNX tensor shape exceeds address space")?;
-        let dtype = DataType::try_from(tensor.data_type).map_err(|e| e.to_string())?;
+        let dtype = DataType::try_from(tensor.data_type)?;
         if tensor.segment.is_some() {
             return Err("Segmented ONNX tensor data is unsupported".into());
         }

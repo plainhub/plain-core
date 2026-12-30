@@ -181,7 +181,7 @@ impl Read for H2Upgraded {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        mut read_buf: ReadBufCursor<'_>,
+        mut read_buf: ReadBufCursor<'_, '_>,
     ) -> Poll<Result<(), std::io::Error>> {
         if self.buf.is_empty() {
             self.buf = loop {

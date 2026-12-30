@@ -58,26 +58,26 @@ macro_rules! pin_project {
         };
     };
     (@enum [$proj:ident $(#[$attr:meta])* $vis:vis $name:ident] [$($arg:tt)*] [$($bounds:tt)*] {
-        $($variant:ident $({ $($(#[$pin:ident])? $field:ident: $ty:ty),+ $(,)? })?),+ $(,)?
+        $($variant:ident $({ $($(#[$pin:ident])? $field:ident: $ty:ty),+ $(,)? })? $((#[pin] $binding:ident : $inner:ty))?),+ $(,)?
     }) => {
         $(#[$attr])*
         $vis enum $name<$($arg)*> where $($bounds)* {
-            $($variant $({ $($field: $ty),+ })?),+
+            $($variant $({ $($field: $ty),+ })? $(($inner))?),+
         }
         $vis enum $proj<'__pin, $($arg)*> where $name<$($arg)*>: '__pin, $($bounds)* {
-            $($variant $({ $($field: pin_project!(@type $($pin)? $ty)),+ })?),+
+            $($variant $({ $($field: pin_project!(@type $($pin)? $ty)),+ })? $((pin_project!(@type pin $inner)))?),+
         }
         const _: () = {
             pin_project!(@guard $vis $name [$($arg)*] [$($bounds)*]
-                ($($($(pin_project!(@bound $($pin)? $ty),)+)?)+));
+                ($($($(pin_project!(@bound $($pin)? $ty),)+)? $($inner,)?)+));
         };
         impl<$($arg)*> $name<$($arg)*> where $($bounds)* {
             fn project(self: ::core::pin::Pin<&mut Self>) -> $proj<'_, $($arg)*> {
                 // The exclusive borrow prevents switching variants while a projection lives.
                 unsafe {
                     match self.get_unchecked_mut() {
-                        $(Self::$variant $({ $($field),+ })? =>
-                            $proj::$variant $({ $($field: pin_project!(@field $($pin)? $field)),+ })?),+
+                        $(Self::$variant $({ $($field),+ })? $(($binding))? =>
+                            $proj::$variant $({ $($field: pin_project!(@field $($pin)? $field)),+ })? $((pin_project!(@field pin $binding)))?),+
                     }
                 }
             }

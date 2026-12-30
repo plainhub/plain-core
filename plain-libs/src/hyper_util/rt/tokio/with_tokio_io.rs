@@ -111,7 +111,7 @@ where
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: crate::hyper::rt::ReadBufCursor<'_>,
+        buf: crate::hyper::rt::ReadBufCursor<'_, '_>,
     ) -> Poll<Result<(), std::io::Error>> {
         self.project().inner.poll_read(cx, buf)
     }

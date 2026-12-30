@@ -22,3 +22,50 @@ async fn read_adapters_preserve_filled_bytes_through_pending_data_and_eof() {
     assert!(matches!(read(&mut buf), Poll::Ready(Ok(()))));
     assert_eq!(buf.filled(), b"xyabc");
 }
+
+#[tokio::test]
+async fn reset_reuses_the_timer_and_changes_its_deadline() {
+    use crate::hyper::rt::Timer;
+    use std::time::{Duration, Instant};
+    let timer = super::TokioTimer;
+    let mut sleep = timer.sleep(Duration::from_secs(60));
+    let ptr = std::ptr::from_ref(&*sleep);
+    timer.reset(&mut sleep, Instant::now());
+    assert!(std::ptr::addr_eq(ptr, &*sleep));
+    tokio::time::timeout(Duration::from_secs(1), sleep)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn read_adapter_keeps_initialized_tail_and_does_not_publish_data_on_error() {
+    use std::mem::MaybeUninit;
+    let mut raw = [MaybeUninit::uninit(); 12];
+    let mut buf = ReadBuf::uninit(&mut raw);
+    buf.initialize_unfilled_to(6).copy_from_slice(b"abcdef");
+    buf.set_filled(2);
+    let mut reader = WithTokioIo::new(WithHyperIo::new(&b"XY"[..]));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(matches!(
+        Pin::new(&mut reader).poll_read(&mut cx, &mut buf),
+        Poll::Ready(Ok(()))
+    ));
+    assert_eq!(buf.filled(), b"abXY");
+    assert_eq!(buf.initialized(), b"abXYef");
+
+    struct Failed;
+    impl AsyncRead for Failed {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Err(std::io::ErrorKind::ConnectionReset.into()))
+        }
+    }
+    let mut reader = WithTokioIo::new(WithHyperIo::new(Failed));
+    assert!(
+        matches!(Pin::new(&mut reader).poll_read(&mut cx,&mut buf),Poll::Ready(Err(e)) if e.kind()==std::io::ErrorKind::ConnectionReset)
+    );
+    assert_eq!(buf.filled(), b"abXY");
+}

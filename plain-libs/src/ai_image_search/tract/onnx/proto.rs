@@ -1,32 +1,43 @@
-#[derive(Clone, prost::Message)]
-pub struct AttributeProto {
-    #[prost(string, tag = "1")]
-    pub name: String,
-    #[prost(string, tag = "21")]
-    pub ref_attr_name: String,
-    #[prost(enumeration = "attribute_proto::AttributeType", tag = "20")]
-    pub r#type: i32,
-    #[prost(float, tag = "2")]
-    pub f: f32,
-    #[prost(int64, tag = "3")]
-    pub i: i64,
-    #[prost(bytes = "vec", tag = "4")]
-    pub s: Vec<u8>,
-    #[prost(message, optional, tag = "5")]
-    pub t: Option<TensorProto>,
-    #[prost(message, optional, tag = "6")]
-    pub g: Option<GraphProto>,
-    #[prost(message, optional, tag = "22")]
-    pub sparse_tensor: Option<SparseTensorProto>,
-    #[prost(float, repeated, tag = "7")]
-    pub floats: Vec<f32>,
-    #[prost(int64, repeated, tag = "8")]
-    pub ints: Vec<i64>,
-    #[prost(bytes = "vec", repeated, tag = "9")]
-    pub strings: Vec<Vec<u8>>,
+use super::wire::{Field, Input, Message};
+use bytes::Bytes;
+
+macro_rules! message {
+    ($name:ident { $($tag:literal => $field:ident: $ty:ty,)* }) => {
+        #[derive(Clone, Debug, Default)]
+        pub struct $name { $(pub $field: $ty,)* }
+
+        impl Message for $name {
+            fn merge(&mut self, input: &mut Input<'_>) -> Result<(), String> {
+                while let Some((tag, wire)) = input.key()? {
+                    match tag {
+                        $($tag => self.$field.read(input, wire).map_err(|e| {
+                            format!("{}.{}: {e}", stringify!($name), stringify!($field))
+                        })?,)*
+                        _ => input.skip(tag, wire)?,
+                    }
+                }
+                Ok(())
+            }
+        }
+    };
 }
+
+message! { AttributeProto {
+    1 => name: String,
+    21 => ref_attr_name: String,
+    20 => r#type: i32,
+    2 => f: f32,
+    3 => i: i64,
+    4 => s: Vec<u8>,
+    5 => t: Option<TensorProto>,
+    6 => g: Option<GraphProto>,
+    22 => sparse_tensor: Option<SparseTensorProto>,
+    7 => floats: Vec<f32>,
+    8 => ints: Vec<i64>,
+    9 => strings: Vec<Vec<u8>>,
+}}
 pub mod attribute_proto {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     #[repr(i32)]
     pub enum AttributeType {
         Undefined = 0,
@@ -46,85 +57,66 @@ pub mod attribute_proto {
         TypeProtos = 14,
     }
 }
-#[derive(Clone, prost::Message)]
-pub struct ValueInfoProto {
-    #[prost(string, tag = "1")]
-    pub name: String,
-    #[prost(message, optional, tag = "2")]
-    pub r#type: Option<TypeProto>,
-}
-#[derive(Clone, prost::Message)]
-pub struct NodeProto {
-    #[prost(string, repeated, tag = "1")]
-    pub input: Vec<String>,
-    #[prost(string, repeated, tag = "2")]
-    pub output: Vec<String>,
-    #[prost(string, tag = "4")]
-    pub op_type: String,
-    #[prost(string, tag = "8")]
-    pub overload: String,
-    #[prost(string, tag = "7")]
-    pub domain: String,
-    #[prost(message, repeated, tag = "5")]
-    pub attribute: Vec<AttributeProto>,
-}
-#[derive(prost::Message)]
-pub struct ModelProto {
-    #[prost(int64, optional, tag = "1")]
-    pub ir_version: Option<i64>,
-    #[prost(message, repeated, tag = "8")]
-    pub opset_import: Vec<OperatorSetIdProto>,
-    #[prost(message, optional, tag = "7")]
-    pub graph: Option<GraphProto>,
-    #[prost(message, repeated, tag = "25")]
-    pub functions: Vec<FunctionProto>,
-}
-#[derive(Clone, prost::Message)]
-pub struct GraphProto {
-    #[prost(message, repeated, tag = "1")]
-    pub node: Vec<NodeProto>,
-    #[prost(message, repeated, tag = "5")]
-    pub initializer: Vec<TensorProto>,
-    #[prost(message, repeated, tag = "15")]
-    pub sparse_initializer: Vec<SparseTensorProto>,
-    #[prost(message, repeated, tag = "11")]
-    pub input: Vec<ValueInfoProto>,
-    #[prost(message, repeated, tag = "12")]
-    pub output: Vec<ValueInfoProto>,
-    #[prost(message, repeated, tag = "13")]
-    pub value_info: Vec<ValueInfoProto>,
-}
-#[derive(Clone, prost::Message)]
-pub struct TensorProto {
-    #[prost(int64, repeated, tag = "1")]
-    pub dims: Vec<i64>,
-    #[prost(enumeration = "tensor_proto::DataType", tag = "2")]
-    pub data_type: i32,
-    #[prost(message, optional, tag = "3")]
-    pub segment: Option<tensor_proto::Segment>,
-    #[prost(float, repeated, tag = "4")]
-    pub float_data: Vec<f32>,
-    #[prost(int32, repeated, tag = "5")]
-    pub int32_data: Vec<i32>,
-    #[prost(bytes = "vec", repeated, tag = "6")]
-    pub string_data: Vec<Vec<u8>>,
-    #[prost(int64, repeated, tag = "7")]
-    pub int64_data: Vec<i64>,
-    #[prost(string, tag = "8")]
-    pub name: String,
-    #[prost(bytes = "bytes", tag = "9")]
-    pub raw_data: prost::bytes::Bytes,
-    #[prost(double, repeated, tag = "10")]
-    pub double_data: Vec<f64>,
-    #[prost(uint64, repeated, tag = "11")]
-    pub uint64_data: Vec<u64>,
-}
+message! { ValueInfoProto {
+    1 => name: String,
+    2 => r#type: Option<TypeProto>,
+}}
+message! { NodeProto {
+    1 => input: Vec<String>,
+    2 => output: Vec<String>,
+    4 => op_type: String,
+    8 => overload: String,
+    7 => domain: String,
+    5 => attribute: Vec<AttributeProto>,
+}}
+message! { ModelProto {
+    1 => ir_version: Option<i64>,
+    8 => opset_import: Vec<OperatorSetIdProto>,
+    7 => graph: Option<GraphProto>,
+    25 => functions: Vec<FunctionProto>,
+}}
+message! { GraphProto {
+    1 => node: Vec<NodeProto>,
+    5 => initializer: Vec<TensorProto>,
+    15 => sparse_initializer: Vec<SparseTensorProto>,
+    11 => input: Vec<ValueInfoProto>,
+    12 => output: Vec<ValueInfoProto>,
+    13 => value_info: Vec<ValueInfoProto>,
+}}
+message! { TensorProto {
+    1 => dims: Vec<i64>,
+    2 => data_type: i32,
+    3 => segment: Option<tensor_proto::Segment>,
+    4 => float_data: Vec<f32>,
+    5 => int32_data: Vec<i32>,
+    6 => string_data: Vec<Vec<u8>>,
+    7 => int64_data: Vec<i64>,
+    8 => name: String,
+    9 => raw_data: Bytes,
+    10 => double_data: Vec<f64>,
+    11 => uint64_data: Vec<u64>,
+}}
 pub mod tensor_proto {
-    #[derive(Clone, prost::Message)]
-    pub struct Segment {}
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
-    #[repr(i32)]
-    pub enum DataType {
+    use super::{Input, Message};
+    message! { Segment {} }
+    macro_rules! data_types {
+        ($($name:ident = $value:literal,)*) => {
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            #[repr(i32)]
+            pub enum DataType { $($name = $value,)* }
+
+            impl TryFrom<i32> for DataType {
+                type Error = String;
+                fn try_from(n: i32) -> Result<Self, String> {
+                    match n {
+                        $($value => Ok(Self::$name),)*
+                        _ => Err(format!("unknown enumeration value {n}")),
+                    }
+                }
+            }
+        };
+    }
+    data_types! {
         Undefined = 0,
         Float = 1,
         Uint8 = 2,
@@ -151,75 +143,72 @@ pub mod tensor_proto {
         Float4e2m1 = 23,
     }
 }
-#[derive(Clone, prost::Message)]
-pub struct SparseTensorProto {
-    #[prost(message, optional, tag = "1")]
-    pub values: Option<TensorProto>,
-    #[prost(message, optional, tag = "2")]
-    pub indices: Option<TensorProto>,
-    #[prost(int64, repeated, tag = "3")]
-    pub dims: Vec<i64>,
-}
-#[derive(Clone, prost::Message)]
-pub struct TensorShapeProto {
-    #[prost(message, repeated, tag = "1")]
-    pub dim: Vec<tensor_shape_proto::Dimension>,
-}
+message! { SparseTensorProto {
+    1 => values: Option<TensorProto>,
+    2 => indices: Option<TensorProto>,
+    3 => dims: Vec<i64>,
+}}
+message! { TensorShapeProto {
+    1 => dim: Vec<tensor_shape_proto::Dimension>,
+}}
 pub mod tensor_shape_proto {
-    #[derive(Clone, prost::Message)]
+    use super::{Field, Input, Message};
+    use dimension::Value;
+
+    #[derive(Clone, Debug, Default)]
     pub struct Dimension {
-        #[prost(oneof = "dimension::Value", tags = "1, 2")]
-        pub value: Option<dimension::Value>,
+        pub value: Option<Value>,
     }
     pub mod dimension {
-        #[derive(Clone, prost::Oneof)]
+        #[derive(Clone, Debug)]
         pub enum Value {
-            #[prost(int64, tag = "1")]
             DimValue(i64),
-            #[prost(string, tag = "2")]
             DimParam(String),
         }
     }
+    impl Message for Dimension {
+        fn merge(&mut self, input: &mut Input<'_>) -> Result<(), String> {
+            while let Some((tag, wire)) = input.key()? {
+                match tag {
+                    1 => {
+                        let mut n = 0;
+                        n.read(input, wire)
+                            .map_err(|e| format!("Dimension.value: {e}"))?;
+                        self.value = Some(Value::DimValue(n));
+                    }
+                    2 => {
+                        let mut s = String::new();
+                        s.read(input, wire)
+                            .map_err(|e| format!("Dimension.value: {e}"))?;
+                        self.value = Some(Value::DimParam(s));
+                    }
+                    _ => input.skip(tag, wire)?,
+                }
+            }
+            Ok(())
+        }
+    }
 }
-#[derive(Clone, prost::Message)]
-pub struct TypeProto {
-    #[prost(message, optional, tag = "1")]
-    pub value: Option<TensorTypeProto>,
-}
-#[derive(Clone, prost::Message)]
-pub struct TensorTypeProto {
-    #[prost(enumeration = "tensor_proto::DataType", tag = "1")]
-    pub elem_type: i32,
-    #[prost(message, optional, tag = "2")]
-    pub shape: Option<TensorShapeProto>,
-}
-#[derive(prost::Message)]
-pub struct OperatorSetIdProto {
-    #[prost(string, tag = "1")]
-    pub domain: String,
-    #[prost(int64, tag = "2")]
-    pub version: i64,
-}
-#[derive(prost::Message)]
-pub struct FunctionProto {
-    #[prost(string, optional, tag = "1")]
-    pub name: Option<String>,
-    #[prost(string, repeated, tag = "4")]
-    pub input: Vec<String>,
-    #[prost(string, repeated, tag = "5")]
-    pub output: Vec<String>,
-    #[prost(string, repeated, tag = "6")]
-    pub attribute: Vec<String>,
-    #[prost(message, repeated, tag = "7")]
-    pub node: Vec<NodeProto>,
-    #[prost(message, repeated, tag = "9")]
-    pub opset_import: Vec<OperatorSetIdProto>,
-    #[prost(string, optional, tag = "10")]
-    pub domain: Option<String>,
-    #[prost(message, repeated, tag = "11")]
-    pub attribute_proto: Vec<AttributeProto>,
-    #[prost(message, repeated, tag = "12")]
-    pub value_info: Vec<ValueInfoProto>,
-    #[prost(string, tag = "13")]
-    pub overload: String,
-}
+message! { TypeProto {
+    1 => value: Option<TensorTypeProto>,
+}}
+message! { TensorTypeProto {
+    1 => elem_type: i32,
+    2 => shape: Option<TensorShapeProto>,
+}}
+message! { OperatorSetIdProto {
+    1 => domain: String,
+    2 => version: i64,
+}}
+message! { FunctionProto {
+    1 => name: Option<String>,
+    4 => input: Vec<String>,
+    5 => output: Vec<String>,
+    6 => attribute: Vec<String>,
+    7 => node: Vec<NodeProto>,
+    9 => opset_import: Vec<OperatorSetIdProto>,
+    10 => domain: Option<String>,
+    11 => attribute_proto: Vec<AttributeProto>,
+    12 => value_info: Vec<ValueInfoProto>,
+    13 => overload: String,
+}}

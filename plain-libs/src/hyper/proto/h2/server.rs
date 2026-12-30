@@ -5,7 +5,6 @@ use crate::http::{Method, Request};
 use crate::hyper::Response;
 use crate::hyper::body::{Body, Incoming as IncomingBody};
 use crate::hyper::common::date;
-use crate::hyper::common::io::Compat;
 use crate::hyper::common::time::Time;
 use crate::hyper::ext::Protocol;
 use crate::hyper::headers;
@@ -15,6 +14,7 @@ use crate::hyper::rt::bounds::{Http2ServerConnExec, Http2UpgradedExec};
 use crate::hyper::rt::{Read, Write};
 use crate::hyper::service::HttpService;
 use crate::hyper::upgrade::{OnUpgrade, Pending, Upgraded};
+use crate::hyper_util::rt::TokioIo;
 use bytes::Bytes;
 use futures_core::ready;
 use std::error::Error as StdError;
@@ -80,7 +80,7 @@ where
 {
     Handshaking {
         ping_config: ping::Config,
-        hs: Handshake<Compat<T>, SendBuf<B::Data>>,
+        hs: Handshake<TokioIo<T>, SendBuf<B::Data>>,
     },
     Serving(Serving<T, B>),
 }
@@ -89,7 +89,7 @@ where
     B: Body,
 {
     ping: Option<(ping::Recorder, ping::Ponger)>,
-    conn: Connection<Compat<T>, SendBuf<B::Data>>,
+    conn: Connection<TokioIo<T>, SendBuf<B::Data>>,
     closing: Option<crate::hyper::Error>,
     date_header: bool,
 }
@@ -128,7 +128,7 @@ where
         if config.enable_connect_protocol {
             builder.enable_connect_protocol();
         }
-        let handshake = builder.handshake(Compat::new(io));
+        let handshake = builder.handshake(TokioIo::new(io));
         let bdp = if config.adaptive_window {
             Some(config.initial_stream_window_size)
         } else {

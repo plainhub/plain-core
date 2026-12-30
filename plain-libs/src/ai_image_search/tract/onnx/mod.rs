@@ -1,16 +1,18 @@
 mod function;
+mod wire;
 pub(super) use function::ParsingContext;
 pub(super) mod proto;
 
 use crate::ai_image_search::{Input, Values};
-use prost::{Message, bytes::Bytes};
+use bytes::Bytes;
 use proto::{GraphProto, ModelProto, tensor_proto::DataType, tensor_shape_proto::dimension};
 use std::{collections::HashMap, path::Path};
 
 pub(super) fn read(path: &Path) -> Result<ModelProto, String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    let model = ModelProto::decode(Bytes::from(bytes))
-        .map_err(|error| format!("Invalid ONNX graph: {error}"))?;
+    let model: ModelProto = wire::decode(&Bytes::from(bytes)).map_err(|error| {
+        format!("Invalid ONNX graph: failed to decode Protobuf message: {error}")
+    })?;
     if model.opset_import.is_empty() {
         return Err("Missing opset in the model. All ModelProtos MUST have at least one entry that specifies which version of the ONNX OperatorSet is being imported.".into());
     }

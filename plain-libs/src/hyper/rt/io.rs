@@ -1,4 +1,3 @@
-use std::fmt;
 use std::mem::MaybeUninit;
 use std::ops::DerefMut;
 use std::pin::Pin;
@@ -7,7 +6,7 @@ pub trait Read {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: ReadBufCursor<'_>,
+        buf: ReadBufCursor<'_, '_>,
     ) -> Poll<Result<(), std::io::Error>>;
 }
 pub trait Write {
@@ -36,119 +35,43 @@ pub trait Write {
         self.poll_write(cx, buf)
     }
 }
-pub struct ReadBuf<'a> {
-    raw: &'a mut [MaybeUninit<u8>],
-    filled: usize,
-    init: usize,
-}
 #[derive(Debug)]
-pub struct ReadBufCursor<'a> {
-    buf: &'a mut ReadBuf<'a>,
-}
+pub struct ReadBuf<'data>(tokio::io::ReadBuf<'data>);
+
+#[derive(Debug)]
+pub struct ReadBufCursor<'cursor, 'data>(pub(crate) &'cursor mut tokio::io::ReadBuf<'data>);
+
 impl<'data> ReadBuf<'data> {
     #[inline]
     pub fn new(raw: &'data mut [u8]) -> Self {
-        let len = raw.len();
-        Self {
-            raw: unsafe { &mut *(raw as *mut [u8] as *mut [MaybeUninit<u8>]) },
-            filled: 0,
-            init: len,
-        }
+        Self(tokio::io::ReadBuf::new(raw))
     }
     #[inline]
     pub fn uninit(raw: &'data mut [MaybeUninit<u8>]) -> Self {
-        Self {
-            raw,
-            filled: 0,
-            init: 0,
-        }
+        Self(tokio::io::ReadBuf::uninit(raw))
     }
     #[inline]
     pub fn filled(&self) -> &[u8] {
-        unsafe { self.raw[..self.filled].assume_init_ref() }
+        self.0.filled()
     }
     #[inline]
-    pub fn unfilled<'cursor>(&'cursor mut self) -> ReadBufCursor<'cursor> {
-        ReadBufCursor {
-            buf: unsafe {
-                std::mem::transmute::<&'cursor mut ReadBuf<'data>, &'cursor mut ReadBuf<'cursor>>(
-                    self,
-                )
-            },
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_init(&mut self, n: usize) {
-        self.init = self.init.max(n);
-    }
-    #[inline]
-    pub(crate) unsafe fn set_filled(&mut self, n: usize) {
-        self.filled = self.filled.max(n);
-    }
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.filled
-    }
-    #[inline]
-    pub(crate) fn init_len(&self) -> usize {
-        self.init
-    }
-    #[inline]
-    fn remaining(&self) -> usize {
-        self.capacity() - self.filled
-    }
-    #[inline]
-    fn capacity(&self) -> usize {
-        self.raw.len()
+    pub fn unfilled(&mut self) -> ReadBufCursor<'_, 'data> {
+        ReadBufCursor(&mut self.0)
     }
 }
-impl fmt::Debug for ReadBuf<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ReadBuf")
-            .field("filled", &self.filled)
-            .field("init", &self.init)
-            .field("capacity", &self.capacity())
-            .finish()
-    }
-}
-impl ReadBufCursor<'_> {
-    #[inline]
-    pub unsafe fn as_mut(&mut self) -> &mut [MaybeUninit<u8>] {
-        &mut self.buf.raw[self.buf.filled..]
-    }
-    #[inline]
-    pub unsafe fn advance(&mut self, n: usize) {
-        self.buf.filled = self.buf.filled.checked_add(n).expect("overflow");
-        self.buf.init = self.buf.filled.max(self.buf.init);
-    }
+
+impl ReadBufCursor<'_, '_> {
     #[inline]
     pub fn remaining(&self) -> usize {
-        self.buf.remaining()
+        self.0.remaining()
     }
     #[inline]
     pub fn put_slice(&mut self, src: &[u8]) {
-        assert!(
-            self.buf.remaining() >= src.len(),
-            "src.len() must fit in remaining()"
-        );
-        let amt = src.len();
-        let end = self.buf.filled + amt;
-        self.buf.raw[self.buf.filled..end].write_copy_of_slice(src);
-        if self.buf.init < end {
-            self.buf.init = end;
-        }
-        self.buf.filled = end;
+        self.0.put_slice(src)
     }
-
     #[inline]
     pub fn initialize_unfilled_to(&mut self, n: usize) -> &mut [u8] {
-        assert!(self.remaining() >= n, "n overflows remaining");
-        let end = self.buf.filled + n;
-        if self.buf.init < end {
-            self.buf.raw[self.buf.init..end].fill(MaybeUninit::new(0));
-            self.buf.init = end;
-        }
-        unsafe { self.buf.raw[self.buf.filled..end].assume_init_mut() }
+        self.0.initialize_unfilled_to(n)
     }
 }
 macro_rules! deref_async_read {
@@ -156,7 +79,7 @@ macro_rules! deref_async_read {
         fn poll_read(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
-            buf: ReadBufCursor<'_>,
+            buf: ReadBufCursor<'_, '_>,
         ) -> Poll<std::io::Result<()>> {
             Pin::new(&mut **self).poll_read(cx, buf)
         }
@@ -176,7 +99,7 @@ where
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: ReadBufCursor<'_>,
+        buf: ReadBufCursor<'_, '_>,
     ) -> Poll<std::io::Result<()>> {
         self.as_deref_mut().poll_read(cx, buf)
     }

@@ -382,3 +382,33 @@ fn benchmark_siglip2_single_image_latency_and_batch_throughput() {
         );
     }
 }
+
+#[test]
+fn package_scan_skips_embedded_weights_without_skipping_external_references() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("weights.onnx");
+    // Graph.initializer.raw_data spans two buffers and contains apparent external fields.
+    let mut model = vec![58, 0x88, 0x80, 1, 42, 0x84, 0x80, 1, 74, 0x80, 0x80, 1];
+    model.extend([106; 16384]);
+    std::fs::write(&path, &model).unwrap();
+    onnx_package::validate(&path).unwrap();
+    model[1] += 2;
+    model[5] += 2;
+    model.extend([112, 1]);
+    std::fs::write(&path, &model).unwrap();
+    assert!(
+        onnx_package::validate(&path)
+            .unwrap_err()
+            .contains("External")
+    );
+    for bad in [
+        vec![0xff; 10],
+        vec![0],
+        vec![58, 1, 0x80, 0],
+        vec![58, 2, 42, 1],
+        vec![58, 1, 0x0f],
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        assert!(onnx_package::validate(&path).is_err());
+    }
+}

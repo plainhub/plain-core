@@ -279,3 +279,41 @@ fn escaped_strings_preserve_fragment_boundaries_and_stop_on_write_failure() {
         assert_eq!(from_str::<String>(&encoded).unwrap(), input);
     }
 }
+
+#[test]
+fn escaped_codepoints_keep_utf8_widths_and_byte_only_surrogates() {
+    let mixed = r#""a\t\n\u00e9\\\"z""#;
+    assert_eq!(from_str::<String>(mixed).unwrap(), "a\t\né\\\"z");
+    for invalid in [r#""\n\q""#, r#""\t\u12"#, r#""\n\"#] {
+        assert!(from_str::<String>(invalid).is_err());
+    }
+    let value: String =
+        from_str(r#""\u007f\u0080\u07ff\u0800\uffff\ud800\udc00\udbff\udfff""#).unwrap();
+    assert_eq!(
+        value,
+        "\u{7f}\u{80}\u{7ff}\u{800}\u{ffff}\u{10000}\u{10ffff}"
+    );
+    for (input, bytes) in [
+        (r#""\ud800""#, [0xed, 0xa0, 0x80]),
+        (r#""\udfff""#, [0xed, 0xbf, 0xbf]),
+    ] {
+        assert!(from_str::<String>(input).is_err());
+        struct RawBytes;
+        impl serde::de::Visitor<'_> for RawBytes {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("bytes")
+            }
+            fn visit_bytes<E: serde::de::Error>(
+                self,
+                bytes: &[u8],
+            ) -> std::result::Result<Vec<u8>, E> {
+                Ok(bytes.to_vec())
+            }
+        }
+        let raw =
+            serde::Deserializer::deserialize_bytes(&mut Deserializer::from_str(input), RawBytes)
+                .unwrap();
+        assert_eq!(raw, bytes);
+    }
+}

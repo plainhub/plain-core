@@ -15,7 +15,12 @@ unsafe { let prev1 = input . prev1 (self . prev) ; let sc = Self :: check_specia
 } #[cfg_attr(not(target_arch="aarch64"), target_feature(enable = $feat))] # [inline] unsafe fn check_utf8 (& mut self , input : SimdInput) {
 unsafe { if input . is_ascii () { self . check_incomplete_pending () ; } else { self . check_block (input) ; } }
 } #[cfg_attr(not(target_arch="aarch64"), target_feature(enable = $feat))] # [inline] unsafe fn check_block (& mut self , input : SimdInput) {
-unsafe { if input . vals . len () == 2 { self . check_bytes (* input . vals . get_unchecked (0)) ; self . check_bytes (* input . vals . get_unchecked (1)) ; self . incomplete = Self :: is_incomplete (* input . vals . get_unchecked (1)) ; } else if input . vals . len () == 4 { self . check_bytes (* input . vals . get_unchecked (0)) ; self . check_bytes (* input . vals . get_unchecked (1)) ; self . check_bytes (* input . vals . get_unchecked (2)) ; self . check_bytes (* input . vals . get_unchecked (3)) ; self . incomplete = Self :: is_incomplete (* input . vals . get_unchecked (3)) ; } else { panic ! ("Unsupported number of chunks") ; } }
+unsafe {
+    for chunk in input.vals {
+        self.check_bytes(chunk);
+    }
+    self.incomplete = Self::is_incomplete(self.prev);
+}
 } }  #[cfg_attr(not(target_arch="aarch64"), target_feature(enable = $feat))] # [inline] pub unsafe fn validate_utf8_compat (input : & [u8] ,) -> core :: result :: Result < () , compat :: Utf8Error > {
 unsafe { validate_utf8_compat_simd0 (input) . map_err (| idx | crate::encoding::utf8_simd:: implementation :: helpers :: get_compat_error (input , idx)) }
 } #[cfg_attr(not(target_arch="aarch64"), target_feature(enable = $feat))] # [inline] unsafe fn validate_utf8_compat_simd0 (input : & [u8]) -> core :: result :: Result < () , usize > {
