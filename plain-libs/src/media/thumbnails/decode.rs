@@ -1,11 +1,3 @@
-//! Decoding: dual JPEG decoder strategy + `image`-crate fallback formats.
-//!
-//! - Big-to-small JPEG (ratio ≥ 2): `jpeg-decoder` with IDCT-scaled decode
-//!   (1/8, 1/4, 1/2) — the full-resolution bitmap never materializes, which
-//!   is both the dominant latency win and the dominant memory win.
-//! - Everything else (near-full-size JPEG, PNG, WebP, GIF, embedded covers):
-//!   the `image` crate (zune-jpeg / image-webp / png backends).
-
 use crate::media::thumbnails::scale::Bitmap;
 use crate::anyhow::{Result, bail};
 use std::io::{self, BufRead, BufReader, Read};
@@ -139,6 +131,51 @@ pub(super) fn jpeg_full(bytes: Vec<u8>) -> Result<Bitmap> {
     use crate::image::codecs::jpeg::JpegDecoder;
     let decoder = JpegDecoder::<std::io::Cursor<Vec<u8>>>::from_vec(bytes)?;
     Ok(Bitmap::from_dynamic(crate::image::DynamicImage::from_decoder(decoder)?))
+}
+
+pub(super) fn png_thumbnail(spec: &super::ThumbSpec, source: super::Sniffed) -> Result<Bitmap> {
+    use super::{exif::Orientation, scale};
+    use crate::image::{ColorType, DynamicImage, ImageDecoder, codecs::png::PngDecoder};
+
+    let mut decoder = PngDecoder::new(BufReader::new(std::fs::File::open(&spec.path)?))?;
+    let orientation = Orientation(decoder.orientation()?.to_exif());
+    let (w, h) = decoder.dimensions();
+    crate::anyhow::ensure!(
+        (w, h) == (source.width, source.height),
+        "PNG dimensions changed"
+    );
+    let (tw, th) = super::stored_target_size(spec, source, orientation);
+    let color = decoder.color_type();
+    let bitmap = if w / tw >= 2
+        && h / th >= 2
+        && matches!(color, ColorType::Rgb8 | ColorType::Rgba8)
+        && let Some(reader) = decoder.scanlines()
+    {
+        let mid = if color == ColorType::Rgb8 {
+            png_rows::<3>(reader, tw, th)?
+        } else {
+            png_rows::<4>(reader, tw, th)?
+        };
+        scale::fir_resize(mid, tw, th)
+    } else {
+        let image = DynamicImage::from_decoder(decoder)?;
+        scale::resize_to(Bitmap::from_dynamic(image), tw, th)
+    };
+    Ok(bitmap.apply_orientation(orientation))
+}
+
+fn png_rows<const C: usize>(
+    reader: &mut crate::image_codecs::png::Reader<impl BufRead + io::Seek>,
+    tw: u32,
+    th: u32,
+) -> Result<Bitmap> {
+    let (w, h) = reader.info().size();
+    let mut rows = super::still::rows::Rows::<C>::new(w, h, tw, th);
+    let mut row = vec![0; w as usize * C];
+    while reader.read_row(&mut row)?.is_some() {
+        rows.push(&row);
+    }
+    Ok(rows.finish())
 }
 
 /// Full decode through the `image` crate (JPEG near-full-size, PNG, WebP,

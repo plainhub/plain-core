@@ -639,8 +639,13 @@ async fn thumbnail_stage_benchmark() {
                 times.sort_by(f64::total_cmp);
                 times[5]
             });
+            let stages = if name.ends_with(".png") {
+                "reference_decode/reference_resize"
+            } else {
+                "decode/resize"
+            };
             println!(
-                "{name} {dims:?} edge={edge} prep/decode/resize/encode/full_ms={medians:.4?} bytes={}",
+                "{name} {dims:?} edge={edge} prep/{stages}/encode/full_ms={medians:.4?} bytes={}",
                 expected.len()
             );
         }

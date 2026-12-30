@@ -193,7 +193,7 @@ impl Bitmap {
     }
 }
 
-fn rebuild_kind(ch: usize, data: Vec<u8>, w: u32, h: u32) -> Bitmap {
+pub(super) fn rebuild_kind(ch: usize, data: Vec<u8>, w: u32, h: u32) -> Bitmap {
     if ch == 4 {
         Bitmap::new_rgba(data, w, h)
     } else {

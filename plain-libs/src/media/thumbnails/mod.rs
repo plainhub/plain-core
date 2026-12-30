@@ -193,7 +193,10 @@ async fn process_image<T: Send + 'static>(
     admission::global()
         .run(est, move || {
             let preview = preview.as_ref().map(|(bytes, _)| bytes.as_slice());
-            let (bm, orientation, (rw, rh)) = if matches!(s.kind, ImageKind::Png | ImageKind::WebP) {
+            if s.kind == ImageKind::Png {
+                return finish(decode::png_thumbnail(&spec, s)?);
+            }
+            let (bm, orientation, (rw, rh)) = if s.kind == ImageKind::WebP {
                 let (bm, orientation) = decode::image_full_with_orientation(std::path::Path::new(&spec.path))?;
                 (bm, orientation, stored_target_size(&spec, s, orientation))
             } else {

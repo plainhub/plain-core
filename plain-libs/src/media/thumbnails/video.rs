@@ -339,12 +339,7 @@ fn render_frame(
             )?;
         }
     }
-    let (rgb, width, height) = rows.finish();
-    Ok(scale::fir_resize(
-        Bitmap::new_rgb(rgb, width, height),
-        target_w,
-        target_h,
-    ))
+    Ok(scale::fir_resize(rows.finish(), target_w, target_h))
 }
 
 /// Frame timepoint heuristic (unchanged from the original pipeline).
