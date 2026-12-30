@@ -48,7 +48,7 @@ impl Model {
     pub(super) fn run(&self, inputs: &mut [Input<'_>]) -> Result<Tensor, String> {
         let feeds = self.feeds(inputs)?;
         self.graph
-            .eval(feeds)?
+            .eval(feeds, 1)?
             .pop()
             .ok_or_else(|| "Missing encoder output".into())
     }
@@ -216,7 +216,11 @@ impl Graph {
         self.outputs.get(index).map(|&slot| &self.facts[slot])
     }
 
-    pub(super) fn eval(&self, inputs: Vec<Option<Tensor>>) -> Result<Vec<Tensor>, String> {
+    pub(super) fn eval(
+        &self,
+        inputs: Vec<Option<Tensor>>,
+        projection_workers: usize,
+    ) -> Result<Vec<Tensor>, String> {
         if inputs.len() != self.inputs.len() {
             return Err("Unexpected ONNX graph input count".into());
         }
@@ -237,7 +241,7 @@ impl Graph {
                     .iter()
                     .map(|slot| slot.and_then(|i| values[i].as_ref()))
                     .collect::<smallvec::SmallVec<[_; 4]>>();
-                step.op.eval(&inputs)
+                step.op.eval(&inputs, projection_workers)
             }
             .map_err(|e| format!("ONNX node {index}: {e}"))?;
             if outputs.len() != step.outputs.len() {
@@ -264,37 +268,19 @@ impl Graph {
     }
 
     fn eval_many(&self, mut feeds: Vec<Vec<Option<Tensor>>>) -> Result<Vec<Vec<Tensor>>, String> {
-        let run = |chunk: &mut [Vec<Option<Tensor>>]| {
-            chunk
-                .iter_mut()
-                .map(|feed| self.eval(std::mem::take(feed)))
-                .collect::<Result<Vec<_>, _>>()
-        };
-        if feeds.len() <= 1 {
-            return run(&mut feeds);
-        }
         let workers = std::thread::available_parallelism().map_or(1, usize::from);
-        let size = feeds.len().div_ceil(workers);
-        let (first, rest) = feeds.split_at_mut(size);
-        std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for chunk in rest.chunks_mut(size) {
-                handles.push(
-                    std::thread::Builder::new()
-                        .spawn_scoped(scope, || run(chunk))
-                        .map_err(|e| e.to_string())?,
-                );
+        // Parallelize across images or projection rows, never both.
+        let projection_workers = if feeds.len() == 1 { workers.min(8) } else { 1 };
+        let size = feeds.len().div_ceil(workers).max(1);
+        let mut results = vec![Vec::new(); feeds.len()];
+        let chunks = feeds.chunks_mut(size).zip(results.chunks_mut(size));
+        super::run_chunks(chunks, |(feeds, outputs)| {
+            for (feed, output) in feeds.iter_mut().zip(outputs) {
+                *output = self.eval(std::mem::take(feed), projection_workers)?;
             }
-            let mut results = run(first)?;
-            for handle in handles {
-                results.extend(
-                    handle
-                        .join()
-                        .map_err(|_| "Image inference worker panicked")??,
-                );
-            }
-            Ok(results)
-        })
+            Ok(())
+        })?;
+        Ok(results)
     }
 }
 

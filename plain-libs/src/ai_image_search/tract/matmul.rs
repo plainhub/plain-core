@@ -62,7 +62,7 @@ impl Projection {
         Ok(Arc::new(Self { k, n, blocks }))
     }
 
-    pub(super) fn apply(&self, a: &Array<u16>) -> Result<Tensor, String> {
+    pub(super) fn apply(&self, a: &Array<u16>, workers: usize) -> Result<Tensor, String> {
         #[cfg(test)]
         HALF_PRODUCTS.set(HALF_PRODUCTS.get() + 1);
         let (k, n) = (self.k, self.n);
@@ -84,19 +84,27 @@ impl Projection {
         output.try_reserve_exact(count).map_err(|e| e.to_string())?;
         output.resize(count, 0.);
         let a = a.to_f32().into_vec();
-        let mut left = vec![[0.; ROWS]; k.min(DEPTH)];
-        for (i, right) in self.blocks.chunks(DEPTH * n.div_ceil(COLS)).enumerate() {
-            panel(
-                &a,
-                right,
-                &mut output,
-                [m, k, n],
-                1.,
-                false,
-                i * DEPTH,
-                &mut left,
-            );
-        }
+        // Smaller jobs cost more to dispatch than to multiply.
+        const MIN_PRODUCTS: usize = 4 * 1024 * 1024;
+        let workers = (count.saturating_mul(k) / MIN_PRODUCTS).clamp(1, workers);
+        let rows = m.div_ceil(workers).max(1).next_multiple_of(ROWS);
+        let chunks = a.chunks(rows * k).zip(output.chunks_mut(rows * n));
+        super::run_chunks(chunks, |(input, out)| {
+            let mut left = vec![[0.; ROWS]; k.min(DEPTH)];
+            for (i, right) in self.blocks.chunks(DEPTH * n.div_ceil(COLS)).enumerate() {
+                panel(
+                    input,
+                    right,
+                    out,
+                    [out.len() / n, k, n],
+                    1.,
+                    false,
+                    i * DEPTH,
+                    &mut left,
+                );
+            }
+            Ok(())
+        })?;
         Ok(Tensor::F16(array(&shape, output)?.to_f16()))
     }
 }

@@ -44,6 +44,36 @@ impl Session {
     }
 }
 
+fn run_chunks<T: Send>(
+    mut chunks: impl ExactSizeIterator<Item = T>,
+    run: impl Fn(T) -> Result<(), String> + Sync,
+) -> Result<(), String> {
+    let Some(first) = chunks.next() else {
+        return Ok(());
+    };
+    if chunks.len() == 0 {
+        return run(first);
+    }
+    std::thread::scope(|scope| {
+        let run = &run;
+        let mut handles = Vec::with_capacity(chunks.len());
+        for chunk in chunks {
+            handles.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || run(chunk))
+                    .map_err(|e| e.to_string())?,
+            );
+        }
+        run(first)?;
+        for handle in handles {
+            handle
+                .join()
+                .map_err(|_| "Image inference worker panicked")??;
+        }
+        Ok(())
+    })
+}
+
 fn embedding(output: tensor::Tensor, dimensions: usize) -> Result<Vec<f32>, String> {
     let tensor::Tensor::F32(output) = output else {
         return Err("Invalid ONNX embedding output type/shape".into());

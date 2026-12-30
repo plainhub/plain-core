@@ -61,7 +61,7 @@ fn onnx_matmul_broadcasts_and_gemm_transposes_before_adding_bias() {
 
     let a = half(&[2, 1, 1, 2], &[1, 2, 3, 4]);
     let b = half(&[1, 3, 2, 1], &[1, 0, 0, 1, -2, 3]);
-    let outputs = Op::MatMul.eval(&[Some(&a), Some(&b)]).unwrap();
+    let outputs = Op::MatMul.eval(&[Some(&a), Some(&b)], 1).unwrap();
     let [Tensor::F16(result)] = outputs.as_slice() else {
         panic!("expected one half tensor")
     };
@@ -79,7 +79,7 @@ fn onnx_matmul_broadcasts_and_gemm_transposes_before_adding_bias() {
         alpha: 0.5,
         beta: 2.0,
     };
-    let outputs = gemm.eval(&[Some(&a), Some(&b), Some(&bias)]).unwrap();
+    let outputs = gemm.eval(&[Some(&a), Some(&b), Some(&bias)], 1).unwrap();
     let [Tensor::F16(result)] = outputs.as_slice() else {
         panic!("expected one half tensor")
     };
@@ -117,7 +117,7 @@ fn packed_projection_and_dynamic_tails_match_independent_dot_products() {
         let b = values(&[k, n], 31);
         let projection = Projection::new(&b).unwrap();
         TILES.set(0);
-        let Tensor::F16(cached) = projection.apply(&a).unwrap() else {
+        let Tensor::F16(cached) = projection.apply(&a, 1).unwrap() else {
             panic!()
         };
         assert_eq!(cached.shape(), [3, 3, n]);
@@ -148,7 +148,7 @@ fn packed_projection_and_dynamic_tails_match_independent_dot_products() {
                 assert_eq!(cached.as_slice().unwrap()[i * n + j], from_f32(expected));
             }
         }
-        assert!(projection.apply(&values(&[k + 1], 0)).is_err());
+        assert!(projection.apply(&values(&[k + 1], 0), 1).is_err());
     }
 }
 
@@ -188,7 +188,7 @@ fn projection_reads_non_contiguous_rows_in_logical_order() {
     let a = values(&[17, 9], 13).permute(&[1, 0]);
     let b = values(&[17, 12], 29);
     let expected = product(&a.mapv(to_f32), &b.mapv(to_f32), false, false, 1.).unwrap();
-    let Tensor::F16(actual) = Projection::new(&b).unwrap().apply(&a).unwrap() else {
+    let Tensor::F16(actual) = Projection::new(&b).unwrap().apply(&a, 1).unwrap() else {
         panic!("expected half precision")
     };
     assert_eq!(actual, expected.mapv(from_f32));
@@ -213,5 +213,27 @@ fn projection_packs_full_panels_and_pads_only_the_tail() {
             };
             assert_eq!(value.to_bits(), expected.to_bits());
         }
+    }
+}
+
+#[test]
+fn parallel_projection_preserves_partial_tiles_and_depth_rounding() {
+    let (k, n) = (257, 259);
+    let projection = Projection::new(&values(&[k, n], 13)).unwrap();
+    for (m, caller_rows) in [(0, 0usize), (64, 64), (129, 72)] {
+        let input = values(&[m, k], 31);
+        TILES.set(0);
+        let Tensor::F16(serial) = projection.apply(&input, 1).unwrap() else {
+            panic!()
+        };
+        let tiles_per_strip = n.div_ceil(COLS) * k.div_ceil(DEPTH);
+        assert_eq!(TILES.get(), m.div_ceil(ROWS) * tiles_per_strip);
+        TILES.set(0);
+        let Tensor::F16(parallel) = projection.apply(&input, 8).unwrap() else {
+            panic!()
+        };
+        // The thread-local counter sees only the caller's share of the rows.
+        assert_eq!(TILES.get(), caller_rows.div_ceil(ROWS) * tiles_per_strip);
+        assert_eq!(parallel, serial);
     }
 }

@@ -109,7 +109,7 @@ fn half_tanh_reuses_exact_results_for_every_bit_pattern() {
     let op = Op::Unary(super::Unary::Tanh);
     for _ in 0..2 {
         TANH_CALLS.set(0);
-        let output = op.eval(&[Some(&input)]).unwrap();
+        let output = op.eval(&[Some(&input)], 1).unwrap();
         let [Tensor::F16(values)] = output.as_slice() else {
             panic!("expected a half tensor")
         };

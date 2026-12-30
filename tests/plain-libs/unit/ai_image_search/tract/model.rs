@@ -299,7 +299,7 @@ fn projections_convert_weights_only_at_compile_time_and_preserve_dynamic_product
     });
     let exposed = Graph::body(exposed, &context).unwrap();
     let image = Tensor::F16(array(&[2, 2], [1., 0., 0., 1.].map(from_f32).into()).unwrap());
-    let output = exposed.eval(vec![Some(image.clone())]).unwrap();
+    let output = exposed.eval(vec![Some(image.clone())], 1).unwrap();
     let Tensor::F16(original) = &output[1] else {
         panic!()
     };
@@ -323,7 +323,7 @@ fn projections_convert_weights_only_at_compile_time_and_preserve_dynamic_product
             .collect();
         RHS_CONVERSIONS.set(0);
         for image in &feeds {
-            graph.eval(image.clone()).unwrap();
+            graph.eval(image.clone(), 1).unwrap();
         }
         assert_eq!(RHS_CONVERSIONS.get(), size, "serial size {size}");
         RHS_CONVERSIONS.set(0);

@@ -303,11 +303,18 @@ impl Op {
         })
     }
 
-    pub(super) fn eval(&self, inputs: &[Option<&Tensor>]) -> Result<Vec<Tensor>, String> {
+    pub(super) fn eval(
+        &self,
+        inputs: &[Option<&Tensor>],
+        projection_workers: usize,
+    ) -> Result<Vec<Tensor>, String> {
         let result = match (self, inputs) {
             (Self::EinSum(op), _) => op.eval(inputs)?,
             (Self::Function(graph), _) => {
-                return graph.eval(inputs.iter().map(|v| v.cloned()).collect());
+                return graph.eval(
+                    inputs.iter().map(|v| v.cloned()).collect(),
+                    projection_workers,
+                );
             }
             (Self::Const(value), []) => value.clone(),
             (Self::LayerNorm(norm), [Some(input)]) => norm.eval(input)?,
@@ -332,7 +339,7 @@ impl Op {
                 )?
             }
 
-            (Self::HalfProjection(b), [Some(Tensor::F16(a))]) => b.apply(a)?,
+            (Self::HalfProjection(b), [Some(Tensor::F16(a))]) => b.apply(a, projection_workers)?,
             (Self::HalfProjection(_), [Some(_)]) => return Err("Incompatible MatMul types".into()),
             (Self::MatMul, [Some(a), Some(b)]) => super::matmul::matmul(a, b, false, false, 1.)?,
             (
