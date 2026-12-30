@@ -43,9 +43,6 @@ impl<T> Array<T> {
     pub fn shape(&self) -> &[usize] {
         &self.shape
     }
-    pub fn strides(&self) -> &[usize] {
-        &self.strides
-    }
     pub fn len(&self) -> usize {
         self.len
     }
@@ -64,7 +61,7 @@ impl<T> Array<T> {
         Some(&self.data[..self.len])
     }
 
-    pub fn offset(&self, mut flat: usize) -> usize {
+    fn offset(&self, mut flat: usize) -> usize {
         let mut offset = 0;
         for (&width, &stride) in self.shape.iter().zip(&self.strides).rev() {
             offset += flat % width * stride;
@@ -89,7 +86,7 @@ impl<T> Array<T> {
             .sum::<usize>()]
     }
 
-    pub fn row(&self, start: usize) -> &[T] {
+    fn row(&self, start: usize) -> &[T] {
         let stride = *self.strides.last().unwrap();
         let width = *self.shape.last().unwrap();
         let offset = self.offset(start);
@@ -107,38 +104,44 @@ impl<T> Array<T> {
         Array::dense(&self.shape, data)
     }
 
-    pub fn zip<U, V>(&self, other: &Array<U>, mut f: impl FnMut(&T, &U) -> V) -> Array<V> {
-        let data = self
-            .iter()
-            .zip(other.iter())
-            .map(|(a, b)| f(a, b))
-            .collect();
-        Array::dense(&self.shape, data)
+    pub fn zip<U, V>(
+        &self,
+        other: &Array<U>,
+        mut f: impl FnMut(&T, &U) -> V,
+    ) -> Result<Array<V>, String> {
+        let mut data = Vec::new();
+        data.try_reserve_exact(self.len)
+            .map_err(|e| e.to_string())?;
+        if let (Some(a), Some(b)) = (self.as_slice(), other.as_slice()) {
+            data.extend(a.iter().zip(b).map(|(x, y)| f(x, y)));
+        } else if self.len != 0
+            && matches!(self.strides.last(), Some(0 | 1))
+            && matches!(other.strides.last(), Some(0 | 1))
+        {
+            let width = *self.shape.last().unwrap();
+            for start in (0..self.len).step_by(width) {
+                match (self.row(start), other.row(start)) {
+                    ([x], [y]) => data.extend((0..width).map(|_| f(x, y))),
+                    ([x], row) => data.extend(row.iter().map(|y| f(x, y))),
+                    (row, [y]) => data.extend(row.iter().map(|x| f(x, y))),
+                    (a, b) => data.extend(a.iter().zip(b).map(|(x, y)| f(x, y))),
+                }
+            }
+        } else {
+            data.extend(self.iter().zip(other.iter()).map(|(x, y)| f(x, y)));
+        }
+        Ok(Array::dense(&self.shape, data))
     }
 }
 
 impl Array<u16> {
     pub fn to_f32(&self) -> Array<f32> {
-        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-        if let Some(src) = self.as_slice()
-            && super::standard_half_mode()
-        {
-            use super::half_neon::{convert, widen};
-            return Array::dense(&self.shape, convert(src, widen, crate::binary16::to_f32));
-        }
         self.mapv(crate::binary16::to_f32)
     }
 }
 
 impl Array<f32> {
     pub fn to_f16(&self) -> Array<u16> {
-        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-        if let Some(src) = self.as_slice()
-            && super::standard_half_mode()
-        {
-            use super::half_neon::{convert, narrow};
-            return Array::dense(&self.shape, convert(src, narrow, crate::binary16::from_f32));
-        }
         self.mapv(crate::binary16::from_f32)
     }
 }

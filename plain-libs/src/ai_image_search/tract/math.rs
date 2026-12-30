@@ -4,9 +4,6 @@ use crate::binary16::{from_f32, to_f32};
 use super::tensor::Array;
 use num_traits::Float;
 
-#[path = "half_binary.rs"]
-mod half_binary;
-
 pub(super) fn multi_broadcast(shapes: &[&[usize]]) -> Result<Vec<usize>, String> {
     let rank = shapes.iter().map(|s| s.len()).max().unwrap_or(0);
     let mut shape = Vec::with_capacity(rank);
@@ -55,7 +52,7 @@ impl Binary {
             ($a:expr, $b:expr, $ty:ident, $func:expr) => {{
                 let a = $a.broadcast(&dims)?;
                 let b = $b.broadcast(&dims)?;
-                Ok(Tensor::$ty(a.zip(&b, $func)))
+                a.zip(&b, $func).map(Tensor::$ty)
             }};
         }
         macro_rules! int {
@@ -75,11 +72,18 @@ impl Binary {
             }};
         }
         match (a, b) {
-            (Tensor::F16(a), Tensor::F16(b)) => Ok(Tensor::F16(half_binary::eval(
-                self,
-                a.broadcast(&dims)?,
-                b.broadcast(&dims)?,
-            )?)),
+            (Tensor::F16(a), Tensor::F16(b)) => {
+                let a = a.broadcast(&dims)?;
+                let b = b.broadcast(&dims)?;
+                // Dispatch before traversing the array so the compiler can vectorize the hot operators.
+                let result = match self {
+                    Self::Add => a.zip(&b, |&x, &y| from_f32(to_f32(x) + to_f32(y))),
+                    Self::Sub => a.zip(&b, |&x, &y| from_f32(to_f32(x) - to_f32(y))),
+                    Self::Mul => a.zip(&b, |&x, &y| from_f32(to_f32(x) * to_f32(y))),
+                    _ => a.zip(&b, |&x, &y| from_f32(self.float(to_f32(x), to_f32(y)))),
+                };
+                result.map(Tensor::F16)
+            }
             (Tensor::F32(a), Tensor::F32(b)) => binary!(a, b, F32, |&x, &y| self.float(x, y)),
             (Tensor::F64(a), Tensor::F64(b)) => binary!(a, b, F64, |&x, &y| self.float(x, y)),
             (Tensor::I8(a), Tensor::I8(b)) => int!(a, b, I8, i8),

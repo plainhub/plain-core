@@ -2,8 +2,7 @@ use super::*;
 use crate::binary16::from_f32;
 
 thread_local! {
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-    pub(super) static NEON_TILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static TILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::ai_image_search::tract) static HALF_PRODUCTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::ai_image_search::tract) static RHS_CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -117,14 +116,12 @@ fn packed_projection_and_dynamic_tails_match_independent_dot_products() {
         let a = values(&[3, 3, k], 17);
         let b = values(&[k, n], 31);
         let projection = Projection::new(&b).unwrap();
-        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-        NEON_TILES.set(0);
+        TILES.set(0);
         let Tensor::F16(cached) = projection.apply(&a).unwrap() else {
             panic!()
         };
         assert_eq!(cached.shape(), [3, 3, n]);
-        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-        assert_eq!(NEON_TILES.get(), 2 * 3 * k.div_ceil(256));
+        assert_eq!(TILES.get(), 2 * 2 * k.div_ceil(256));
         let dynamic = product(&a.mapv(to_f32), &b.mapv(to_f32), false, false, 1.).unwrap();
         let left = a.as_slice().unwrap();
         let right = b.as_slice().unwrap();
@@ -197,25 +194,24 @@ fn projection_reads_non_contiguous_rows_in_logical_order() {
     assert_eq!(actual, expected.mapv(from_f32));
 }
 
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[test]
-fn neon_projection_preserves_each_accumulator_before_rounding() {
-    let rows = |seed| {
-        values(&[256, 8], seed)
-            .into_vec()
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|row| row.map(to_f32))
-            .collect::<Vec<_>>()
-    };
-    let (a, b) = (rows(11), rows(31));
-    for k in [1, 7, 255, 256] {
-        let expected = tile(&a[..k], &b[..k]);
-        let actual = projection_tile(&a[..k], &b[..k]);
-        assert_eq!(
-            actual.map(|r| r.map(f32::to_bits)),
-            expected.map(|r| r.map(f32::to_bits))
-        );
+fn projection_packs_full_panels_and_pads_only_the_tail() {
+    let weights = values(&[257, 17], 31);
+    let packed = Projection::new(&weights).unwrap();
+    assert_eq!(packed.blocks.len(), 257 * 2);
+    for (index, row) in packed.blocks.iter().enumerate() {
+        let (k, start) = match index {
+            0..256 => (index, 0),
+            256..512 => (index - 256, 12),
+            _ => (256, (index - 512) * 12),
+        };
+        for (j, value) in row.iter().enumerate() {
+            let expected = if start + j < 17 {
+                to_f32(*weights.at(&[k, start + j]))
+            } else {
+                0.0
+            };
+            assert_eq!(value.to_bits(), expected.to_bits());
+        }
     }
 }

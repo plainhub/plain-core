@@ -29,7 +29,7 @@ impl Comparison {
             let a = a.broadcast(&shape)?;
             let b = b.broadcast(&shape)?;
             return Ok(Tensor::Bool(
-                a.zip(&b, |&x, &y| self.test(&to_f32(x), &to_f32(y))),
+                a.zip(&b, |&x, &y| self.test(&to_f32(x), &to_f32(y)))?,
             ));
         }
         if !matches!(self, Self::Equal) && matches!(left, Tensor::Bool(_) | Tensor::String(_)) {
@@ -41,7 +41,7 @@ impl Comparison {
             };
             let a = a.broadcast(&shape)?;
             let b = b.broadcast(&shape)?;
-            Ok(Tensor::Bool(a.zip(&b, |x, y| self.test(x, y))))
+            Ok(Tensor::Bool(a.zip(&b, |x, y| self.test(x, y))?))
         })
     }
 }
@@ -64,7 +64,7 @@ impl Logic {
             Self::And => x && y,
             Self::Or => x || y,
             Self::Xor => x ^ y,
-        })))
+        })?))
     }
 }
 

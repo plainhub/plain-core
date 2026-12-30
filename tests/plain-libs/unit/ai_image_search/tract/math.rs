@@ -1,4 +1,8 @@
-use super::super::{model::Model, tensor::Tensor};
+use super::super::{
+    model::Model,
+    tensor::{Array, Tensor, array},
+};
+use super::Binary;
 use crate::ai_image_search::{Input, Values};
 
 #[test]
@@ -113,4 +117,93 @@ fn half_tanh_reuses_exact_results_for_every_bit_pattern() {
         assert_eq!(values.as_slice().unwrap(), expected);
     }
     assert_eq!(TANH_CALLS.get(), 0);
+}
+
+fn check_half_binary(op: Binary, lhs: &Array<u16>, rhs: &Array<u16>) {
+    use crate::binary16::{from_f64, to_f32};
+    let Tensor::F16(actual) = op
+        .eval(&Tensor::F16(lhs.clone()), &Tensor::F16(rhs.clone()))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let shape = super::multi_broadcast(&[lhs.shape(), rhs.shape()]).unwrap();
+    assert_eq!(actual.shape(), shape);
+    let a = lhs.broadcast(&shape).unwrap();
+    let b = rhs.broadcast(&shape).unwrap();
+    let expected = a
+        .iter()
+        .zip(b.iter())
+        .map(|(&x, &y)| from_f64(f64::from(op.float(to_f32(x), to_f32(y)))))
+        .collect::<Vec<_>>();
+    assert_eq!(actual.into_vec(), expected);
+}
+
+#[test]
+fn binary_reads_strided_and_broadcast_views_in_logical_order() {
+    let a = array(&[12, 3], (0..36).map(|i| 0x3400 + i * 17).collect())
+        .unwrap()
+        .permute(&[1, 0]);
+    let b = array(&[3, 1], vec![0x3c00, 0x8400, 0x7e01]).unwrap();
+    for op in [Binary::Add, Binary::Sub, Binary::Mul] {
+        check_half_binary(op, &a, &b);
+    }
+}
+
+#[test]
+fn binary_preserves_half_rounding_and_special_values_across_vector_boundaries() {
+    let edges = [
+        0x0000, 0x8000, 0x0001, 0x83ff, 0x0400, 0x3c00, 0x1000, 0x7bff, 0xfbff, 0x0001, 0x0400,
+        0x3555, 0x3c00, 0x7bff, 0x7c00, 0x7e11, 0xfc00, 0xfd01,
+    ];
+    for op in [
+        Binary::Add,
+        Binary::Sub,
+        Binary::Mul,
+        Binary::Div,
+        Binary::Pow,
+        Binary::Min,
+        Binary::Max,
+    ] {
+        for rhs in edges {
+            let a = array(&[edges.len()], edges.to_vec()).unwrap();
+            let b = array(&[1], vec![rhs]).unwrap();
+            check_half_binary(op, &a, &b);
+        }
+    }
+}
+
+#[test]
+fn binary_preserves_half_outputs_with_broadcast_and_tails() {
+    let a = array(
+        &[2, 4099],
+        (0u32..8198).map(|i| i.wrapping_mul(39157) as u16).collect(),
+    )
+    .unwrap();
+    let b = array(
+        &[2, 4099],
+        (0u32..8198)
+            .map(|i| i.wrapping_mul(18719).wrapping_add(13577) as u16)
+            .collect(),
+    )
+    .unwrap();
+    let bias = array(&[2, 1], vec![0x3555, 0x8001]).unwrap();
+    for op in [Binary::Add, Binary::Sub, Binary::Mul] {
+        for rhs in [&b, &bias] {
+            check_half_binary(op, &a, rhs);
+            check_half_binary(op, rhs, &a);
+        }
+    }
+}
+
+#[test]
+fn softmax_preserves_half_rounding_for_partial_rows() {
+    let input = Tensor::F16(array(&[3, 9], vec![0x3c00; 27]).unwrap());
+    let Tensor::F16(output) = super::softmax(&input, 1, false).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        output.as_slice().unwrap(),
+        &[crate::binary16::from_f64(1.0 / 9.0); 27]
+    );
 }

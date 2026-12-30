@@ -6,31 +6,26 @@ use crate::binary16::to_f32;
 
 use std::sync::Arc;
 
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-mod neon;
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-use neon::projection_tile;
-#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
-use tile as projection_tile;
-
 // Keep 256-term partial sums to preserve embedding bits.
+const ROWS: usize = 8;
+const COLS: usize = 12;
 const DEPTH: usize = 256;
 
-fn pack<T: Copy, U: Copy + num_traits::Zero>(
+fn pack<T, U: Copy + num_traits::Zero>(
     b: &[U],
     n: usize,
-    dst: &mut [[T; 8]],
-    convert: impl Fn(&[U; 8], &mut [T; 8]),
+    dst: &mut [[T; COLS]],
+    convert: impl Fn(&[U; COLS]) -> [T; COLS],
 ) {
     let depth = b.len() / n;
-    for (j, block) in (0..n).step_by(8).zip(dst.chunks_exact_mut(depth)) {
+    for (j, block) in (0..n).step_by(COLS).zip(dst.chunks_exact_mut(depth)) {
         for (y, d) in b.chunks_exact(n).zip(block) {
-            if let Some(row) = y[j..].first_chunk::<8>() {
-                convert(row, d);
+            if let Some(row) = y[j..].first_chunk::<COLS>() {
+                *d = convert(row);
             } else {
-                let mut row = [U::zero(); 8];
+                let mut row = [U::zero(); COLS];
                 row[..n - j].copy_from_slice(&y[j..]);
-                convert(&row, d);
+                *d = convert(&row);
             }
         }
     }
@@ -40,7 +35,7 @@ fn pack<T: Copy, U: Copy + num_traits::Zero>(
 pub(super) struct Projection {
     k: usize,
     n: usize,
-    blocks: Vec<[f32; 8]>,
+    blocks: Vec<[f32; COLS]>,
 }
 
 impl Projection {
@@ -50,26 +45,18 @@ impl Projection {
         let (k, n) = (b.shape()[0], b.shape()[1]);
         let mut blocks = Vec::new();
         let count = k
-            .checked_mul(n.div_ceil(8))
+            .checked_mul(n.div_ceil(COLS))
             .ok_or("MatMul shape overflow")?;
         blocks.try_reserve_exact(count).map_err(|e| e.to_string())?;
-        blocks.resize(count, [0.; 8]);
+        blocks.resize(count, [0.; COLS]);
         let src = b.contiguous();
-        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-        let simd = super::standard_half_mode();
         for p in (0..k).step_by(DEPTH) {
             let end = (p + DEPTH).min(k);
             pack(
                 &src[p * n..end * n],
                 n,
-                &mut blocks[p * n.div_ceil(8)..end * n.div_ceil(8)],
-                |row, dst| {
-                    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-                    if simd {
-                        return super::half_neon::widen(row, dst);
-                    }
-                    *dst = row.map(to_f32);
-                },
+                &mut blocks[p * n.div_ceil(COLS)..end * n.div_ceil(COLS)],
+                |row| row.map(to_f32),
             );
         }
         Ok(Arc::new(Self { k, n, blocks }))
@@ -97,8 +84,8 @@ impl Projection {
         output.try_reserve_exact(count).map_err(|e| e.to_string())?;
         output.resize(count, 0.);
         let a = a.to_f32().into_vec();
-        let mut left = vec![[0.; 8]; k.min(DEPTH)];
-        for (i, right) in self.blocks.chunks(DEPTH * n.div_ceil(8)).enumerate() {
+        let mut left = vec![[0.; ROWS]; k.min(DEPTH)];
+        for (i, right) in self.blocks.chunks(DEPTH * n.div_ceil(COLS)).enumerate() {
             panel(
                 &a,
                 right,
@@ -108,7 +95,6 @@ impl Projection {
                 false,
                 i * DEPTH,
                 &mut left,
-                projection_tile,
             );
         }
         Ok(Tensor::F16(array(&shape, output)?.to_f16()))
@@ -127,13 +113,13 @@ pub(super) fn multiply<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T
     if k == 0 {
         return;
     }
-    let mut left = vec![[T::zero(); 8]; DEPTH.min(k)];
-    let mut right = vec![[T::zero(); 8]; DEPTH.min(k) * n.div_ceil(8)];
+    let mut left = vec![[T::zero(); ROWS]; DEPTH.min(k)];
+    let mut right = vec![[T::zero(); COLS]; DEPTH.min(k) * n.div_ceil(COLS)];
     for p in (0..k).step_by(DEPTH) {
         let q = (p + DEPTH).min(k);
         let depth = q - p;
         if tb {
-            for (j, block) in (0..n).step_by(8).zip(right.chunks_exact_mut(depth)) {
+            for (j, block) in (0..n).step_by(COLS).zip(right.chunks_exact_mut(depth)) {
                 for (row, d) in (p..q).zip(block) {
                     for (l, v) in d.iter_mut().take(n - j).enumerate() {
                         *v = b[(j + l) * k + row];
@@ -141,27 +127,26 @@ pub(super) fn multiply<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T
                 }
             }
         } else {
-            pack(&b[p * n..q * n], n, &mut right, |v, d| *d = *v);
+            pack(&b[p * n..q * n], n, &mut right, |v| *v);
         }
-        panel(a, &right, c, [m, k, n], alpha, ta, p, &mut left, tile);
+        panel(a, &right, c, [m, k, n], alpha, ta, p, &mut left);
     }
 }
 
-fn panel<T: num_traits::Num + Copy>(
+fn panel<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
     a: &[T],
-    right: &[[T; 8]],
+    right: &[[T; COLS]],
     c: &mut [T],
     [m, k, n]: [usize; 3],
     alpha: T,
     ta: bool,
     p: usize,
-    left: &mut [[T; 8]],
-    kernel: impl Fn(&[[T; 8]], &[[T; 8]]) -> [[T; 8]; 8],
+    left: &mut [[T; ROWS]],
 ) {
     let q = (p + DEPTH).min(k);
     let depth = q - p;
-    for i in (0..m).step_by(8) {
-        let h = 8.min(m - i);
+    for i in (0..m).step_by(ROWS) {
+        let h = ROWS.min(m - i);
         for (r, d) in (p..q).zip(left.iter_mut()) {
             for (l, w) in d.iter_mut().take(h).enumerate() {
                 *w = if ta {
@@ -171,9 +156,11 @@ fn panel<T: num_traits::Num + Copy>(
                 };
             }
         }
-        for (j, block) in (0..n).step_by(8).zip(right.chunks_exact(depth)) {
-            let width = 8.min(n - j);
-            let tile = kernel(left, block);
+        for (j, block) in (0..n).step_by(COLS).zip(right.chunks_exact(depth)) {
+            let width = COLS.min(n - j);
+            #[cfg(test)]
+            tests::TILES.set(tests::TILES.get() + 1);
+            let tile = tile(left, block);
             for l in 0..h {
                 let start = (i + l) * n + j;
                 let dst = &mut c[start..start + width];
@@ -186,10 +173,10 @@ fn panel<T: num_traits::Num + Copy>(
 }
 
 fn tile<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
-    left: &[[T; 8]],
-    block: &[[T; 8]],
-) -> [[T; 8]; 8] {
-    let mut tile = [[T::zero(); 8]; 8];
+    left: &[[T; ROWS]],
+    block: &[[T; COLS]],
+) -> [[T; COLS]; ROWS] {
+    let mut tile = [[T::zero(); COLS]; ROWS];
     for (x, &col) in left.iter().zip(block) {
         for (row, &v) in tile.iter_mut().zip(x) {
             for (w, s) in row.iter_mut().zip(col) {

@@ -10,7 +10,7 @@ fn views_share_storage_until_an_out_of_order_reshape_or_write() {
     for view in [&reshaped, &transposed, &expanded] {
         assert!(Arc::ptr_eq(&base.data, &view.data));
     }
-    assert_eq!(expanded.strides(), [0, 1, 3]);
+    assert_eq!(expanded.strides.as_slice(), [0, 1, 3]);
     assert_eq!(
         expanded.reshape(&[12]).unwrap().into_vec(),
         [0, 3, 1, 4, 2, 5, 0, 3, 1, 4, 2, 5]
@@ -55,7 +55,7 @@ fn shape_validation_distinguishes_empty_scalar_and_overflow() {
 
 #[test]
 fn dense_conversions_preserve_half_bits_and_rounding_boundaries() {
-    use crate::binary16::{from_f32, to_f32};
+    use crate::binary16::{from_f64, to_f32};
     let mut bits: Vec<_> = (0..=u16::MAX).collect();
     bits.extend([1, 0x8000, 0x7c01]);
     let values = array(&[bits.len()], bits.clone())
@@ -79,6 +79,17 @@ fn dense_conversions_preserve_half_bits_and_rounding_boundaries() {
         .into_vec();
     assert_eq!(result.len(), inputs.len());
     for (&v, &x) in result.iter().zip(&inputs) {
-        assert_eq!(v, from_f32(x), "{x:?}");
+        assert_eq!(v, from_f64(f64::from(x)), "{x:?}");
+    }
+}
+
+#[test]
+fn zip_repeats_both_broadcast_rows_and_accepts_empty_tensors() {
+    let scalar = array(&[], vec![7]).unwrap();
+    for shape in [&[][..], &[2, 0], &[3, 13]] {
+        let a = scalar.broadcast(shape).unwrap();
+        let sum = a.zip(&a, |x, y| x + y).unwrap();
+        assert_eq!(sum.shape(), shape);
+        assert_eq!(sum.into_vec(), vec![14; shape.iter().product()]);
     }
 }

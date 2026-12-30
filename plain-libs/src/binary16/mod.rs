@@ -1,3 +1,4 @@
+#[inline]
 pub(crate) fn to_f32(value: u16) -> f32 {
     let sign = u32::from(value & 0x8000) << 16;
     let magnitude = value & 0x7fff;
@@ -14,47 +15,26 @@ pub(crate) fn to_f32(value: u16) -> f32 {
 }
 
 #[cfg(feature = "image-search-inference")]
-pub(crate) const fn from_f32(value: f32) -> u16 {
-    let x: u32 = value.to_bits();
-
-    let sign = x & 0x8000_0000u32;
-    let exp = x & 0x7F80_0000u32;
-    let man = x & 0x007F_FFFFu32;
-
-    if exp == 0x7F80_0000u32 {
-        let nan_bit = if man == 0 { 0 } else { 0x0200u32 };
-        return ((sign >> 16) | 0x7C00u32 | nan_bit | (man >> 13)) as u16;
-    }
-
-    let half_sign = sign >> 16;
-    let unbiased_exp = ((exp >> 23) as i32) - 127;
-    let half_exp = unbiased_exp + 15;
-
-    if half_exp >= 0x1F {
-        return (half_sign | 0x7C00u32) as u16;
-    }
-
-    if half_exp <= 0 {
-        if 14 - half_exp > 24 {
-            return half_sign as u16;
-        }
-        let man = man | 0x0080_0000u32;
-        let mut half_man = man >> (14 - half_exp);
-        let round_bit = 1 << (13 - half_exp);
-        if (man & round_bit) != 0 && (man & (3 * round_bit - 1)) != 0 {
-            half_man += 1;
-        }
-        return (half_sign | half_man) as u16;
-    }
-
-    let half_exp = (half_exp as u32) << 10;
-    let half_man = man >> 13;
-    let round_bit = 0x0000_1000u32;
-    if (man & round_bit) != 0 && (man & (3 * round_bit - 1)) != 0 {
-        ((half_sign | half_exp | half_man) + 1) as u16
+#[inline]
+pub(crate) fn from_f32(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = (bits >> 16) as u16 & 0x8000;
+    let magnitude = bits & 0x7fff_ffff;
+    // Discard 13 bits for normals, up to 25 for subnormals and values that round to zero.
+    let shift = 126u32.saturating_sub(magnitude >> 23).clamp(13, 25);
+    let mantissa = if magnitude < 0x3880_0000 {
+        (magnitude & 0x007f_ffff) | 0x0080_0000
     } else {
-        (half_sign | half_exp | half_man) as u16
-    }
+        magnitude - 0x3800_0000
+    };
+    // Round ties to even by including the low bit of the retained mantissa.
+    let rounded = (mantissa + (1 << (shift - 1)) - 1 + ((mantissa >> shift) & 1)) >> shift;
+    let half = if magnitude > 0x7f80_0000 {
+        0x7e00 | ((magnitude >> 13) & 0x03ff)
+    } else {
+        rounded.min(0x7c00)
+    };
+    sign | half as u16
 }
 
 #[cfg(feature = "image-search-inference")]

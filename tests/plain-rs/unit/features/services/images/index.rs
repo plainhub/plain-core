@@ -1,5 +1,7 @@
 use super::*;
+use crate::infrastructure::db::MediaFileMetadata;
 use plain_libs::serde_json::json;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 async fn wait(service: &ImageIndex) {
     tokio::time::timeout(std::time::Duration::from_secs(5), service.wait_until_idle())
@@ -278,11 +280,43 @@ async fn generation_failure_finishes_the_worker_and_idle_is_immediately_ready() 
     assert!(service.wait_until_idle().now_or_never().is_some());
 }
 
+fn native_catalog(dir: &Path) -> (Arc<Db>, Arc<ImageIndex>) {
+    let db = Arc::new(Db::open(&dir.join("catalog.db")).unwrap());
+    let host = Arc::new(Host::default());
+    let service = Arc::new(ImageIndex::new(
+        db.clone(),
+        host.clone(),
+        tokio::sync::broadcast::channel(16).0,
+        Arc::new(crate::infrastructure::host::resources::NativeResources::new(host)),
+        dir.join("cache"),
+    ));
+    service.use_native_catalog_for_test();
+    (db, service)
+}
+
+fn image_metadata(path: &Path, width: u32, height: u32) -> MediaFileMetadata {
+    MediaFileMetadata {
+        data_type: crate::features::enums::DataType::Image,
+        path: path.to_str().unwrap().into(),
+        title: path.file_stem().unwrap().to_str().unwrap().into(),
+        artist: String::new(),
+        album: String::new(),
+        album_artist: String::new(),
+        bucket_id: String::new(),
+        size_bytes: std::fs::metadata(path).unwrap().len() as i64,
+        duration_ms: 0,
+        width: width as i32,
+        height: height as i32,
+        rotation: 0,
+        taken_at: None,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires the original SigLIP2 files in PLAIN_TEST_SIGLIP2_PACKAGE"]
 async fn image_index_batches_preserve_embedding_bytes_scores_and_ranking() {
-    use crate::features::enums::DataType;
-    use crate::infrastructure::db::MediaFileMetadata;
     use plain_libs::ai_image_search::{
         embedding::{Engine, ImageEncoder},
         models::manifest::Manifest,
@@ -297,7 +331,7 @@ async fn image_index_batches_preserve_embedding_bytes_scores_and_ranking() {
         .unwrap(),
     );
     let directory = plain_libs::temporary::tempdir().unwrap();
-    let db = Arc::new(Db::open(&directory.path().join("catalog.db")).unwrap());
+    let (db, service) = native_catalog(directory.path());
     let reference = Db::open(std::path::Path::new(":memory:")).unwrap();
     let mut expected = Vec::new();
     for index in 0..8u32 {
@@ -317,23 +351,7 @@ async fn image_index_batches_preserve_embedding_bytes_scores_and_ranking() {
         }
         let name = path.to_str().unwrap();
         let rows = db
-            .record_media_files(&[MediaFileMetadata {
-                data_type: DataType::Image,
-                path: name.into(),
-                title: format!("fixture-{index}"),
-                artist: String::new(),
-                album: String::new(),
-                album_artist: String::new(),
-                bucket_id: String::new(),
-                size_bytes: std::fs::metadata(&path).unwrap().len() as i64,
-                duration_ms: 0,
-                width: 96,
-                height: 64,
-                rotation: 0,
-                taken_at: None,
-                created_at: "2026-01-01T00:00:00Z".into(),
-                updated_at: "2026-01-01T00:00:00Z".into(),
-            }])
+            .record_media_files(&[image_metadata(&path, 96, 64)])
             .unwrap();
         if let Some(embedding) = engine.image(&path).unwrap() {
             assert_eq!(embedding.len(), 768);
@@ -353,15 +371,6 @@ async fn image_index_batches_preserve_embedding_bytes_scores_and_ranking() {
             .flat_map(f32::to_be_bytes)
             .collect::<Vec<_>>(),
     );
-    let host = Arc::new(Host::default());
-    let service = Arc::new(ImageIndex::new(
-        db.clone(),
-        host.clone(),
-        tokio::sync::broadcast::channel(16).0,
-        Arc::new(crate::infrastructure::host::resources::NativeResources::new(host)),
-        directory.path().join("cache"),
-    ));
-    service.use_native_catalog_for_test();
     service.set_encoder(Some(engine));
     service.start(false).unwrap();
     tokio::time::timeout(
