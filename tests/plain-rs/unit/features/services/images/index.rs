@@ -8,17 +8,42 @@ async fn wait(service: &ImageIndex) {
         .await
         .unwrap();
 }
+
+#[derive(Default)]
+struct ScanEncoder {
+    releases: AtomicUsize,
+    groups: Mutex<Vec<usize>>,
+}
+
+impl plain_libs::ai_image_search::embedding::ImageEncoder for ScanEncoder {
+    fn release(&self) {
+        self.releases.fetch_add(1, Ordering::SeqCst);
+    }
+    fn encode_images(&self, inputs: Vec<Vec<f32>>) -> Result<Vec<Vec<f32>>, String> {
+        self.groups.lock().unwrap().push(inputs.len());
+        Ok(inputs)
+    }
+    fn image_reader(
+        &self,
+        _: &mut dyn plain_libs::ai_image_search::embedding::ImageSource,
+    ) -> Result<Option<Vec<f32>>, String> {
+        panic!("Synthetic local images must use the direct file path")
+    }
+    fn image(&self, _: &std::path::Path) -> Result<Option<Vec<f32>>, String> {
+        Ok(Some(vec![1.0]))
+    }
+}
+
 fn setup(
     fail_page: bool,
 ) -> (
     Arc<ImageIndex>,
     tokio::task::JoinHandle<()>,
-    Arc<AtomicUsize>,
+    Arc<ScanEncoder>,
 ) {
     let db = Arc::new(Db::open(std::path::Path::new(":memory:")).unwrap());
     let host = Arc::new(Host::default());
     let (generation, mut requests) = host.connect();
-    let ended = Arc::new(AtomicUsize::new(0));
     let peer = host.clone();
     let task = tokio::spawn(async move {
         while let Some(request) = requests.recv().await {
@@ -61,46 +86,40 @@ fn setup(
         std::env::temp_dir(),
     ));
     service.use_system_catalog_for_test();
-    struct Encoder(Arc<AtomicUsize>);
-    impl plain_libs::ai_image_search::embedding::ImageEncoder for Encoder {
-        fn release(&self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
-        }
-        fn encode_images(&self, inputs: Vec<Vec<f32>>) -> Result<Vec<Vec<f32>>, String> {
-            assert_eq!(inputs.len(), 4);
-            Ok(inputs)
-        }
-        fn image_reader(
-            &self,
-            _: &mut dyn plain_libs::ai_image_search::embedding::ImageSource,
-        ) -> Result<Option<Vec<f32>>, String> {
-            panic!("Synthetic local images must use the direct file path")
-        }
-        fn image(&self, _: &std::path::Path) -> Result<Option<Vec<f32>>, String> {
-            Ok(Some(vec![1.0]))
-        }
-    }
-    service.set_encoder(Some(Arc::new(Encoder(ended.clone()))));
-    (service, task, ended)
+    let encoder = Arc::new(ScanEncoder::default());
+    service.set_encoder(Some(encoder.clone()));
+    (service, task, encoder)
 }
 #[tokio::test]
 async fn host_job_runs_bounded_scan_and_releases_engine_before_completion() {
-    let (service, task, ended) = setup(false);
+    let (service, task, encoder) = setup(false);
     service.start(false).unwrap();
     wait(&service).await;
     assert_eq!(service.status().indexed_images, 300);
     assert!(service.status().error_message.is_empty());
     assert_eq!(image_embeddings::count(&service.db).unwrap(), 300);
-    assert_eq!(ended.load(Ordering::SeqCst), 1);
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let (full, tail): (&[usize], &[usize]) =
+        match plain_libs::media::thumbnail_limits::workers(cpus) {
+            ..=4 => (&[4; 5], &[4, 4]),
+            5..=6 => (&[5; 4], &[4, 4]),
+            7 => (&[7, 7, 6], &[4, 4]),
+            _ => (&[7, 7, 6], &[8]),
+        };
+    let page = [full.repeat(6), tail.to_vec()].concat();
+    let expected = [page.repeat(2), full.repeat(2), vec![4]].concat();
+    assert_eq!(*encoder.groups.lock().unwrap(), expected);
+    assert_eq!(encoder.releases.load(Ordering::SeqCst), 1);
     task.abort();
 }
 #[tokio::test]
 async fn host_errors_are_visible_and_release_the_engine() {
-    let (service, task, ended) = setup(true);
+    let (service, task, encoder) = setup(true);
     service.start(false).unwrap();
     wait(&service).await;
     assert!(service.status().error_message.contains("permission denied"));
-    assert_eq!(ended.load(Ordering::SeqCst), 1);
+    assert!(encoder.groups.lock().unwrap().is_empty());
+    assert_eq!(encoder.releases.load(Ordering::SeqCst), 1);
     task.abort();
 }
 #[tokio::test]

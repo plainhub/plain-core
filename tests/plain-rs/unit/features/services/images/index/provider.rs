@@ -122,3 +122,17 @@ async fn codec_fallback_uses_generic_primitive_and_rust_releases_all_staged_file
         resource_image(true, fail, available).await;
     }
 }
+
+#[test]
+fn inference_groups_balance_the_last_batch_and_bound_parallel_images() {
+    for (images, cpus, width) in [
+        (0, 10, 1),
+        (1, 10, 1),
+        (12, 4, 4),
+        (12, 10, 6),
+        (20, 10, 7),
+        (16, 64, 8),
+    ] {
+        assert_eq!(inference_group_size(images, cpus), width);
+    }
+}

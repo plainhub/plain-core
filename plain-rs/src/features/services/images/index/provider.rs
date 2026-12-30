@@ -137,6 +137,14 @@ impl ImageProvider {
             .map_err(DomainError::Other)
     }
 }
+
+fn inference_group_size(images: usize, cpus: usize) -> usize {
+    let limit = plain_libs::media::thumbnail_limits::workers(cpus).clamp(4, 8);
+    // Balance the groups so a short final group does not leave most workers idle.
+    let images = images.max(1);
+    images.div_ceil(images.div_ceil(limit))
+}
+
 impl Provider for ImageProvider {
     fn resolve(&mut self, revision: &str, ids: &[String]) -> DomainResult<Vec<Image>> {
         if let Some(db) = &self.catalog {
@@ -172,7 +180,8 @@ impl Provider for ImageProvider {
             items: Vec::new(),
             skipped_ids: Vec::new(),
         };
-        for group in items.chunks(4) {
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        for group in items.chunks(inference_group_size(items.len(), cpus)) {
             let mut images = Vec::with_capacity(group.len());
             let mut pixels = Vec::with_capacity(group.len());
             for item in group {
