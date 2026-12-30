@@ -19,6 +19,16 @@ mod window;
 use super::Input;
 use std::path::Path;
 
+#[cfg(target_arch = "aarch64")]
+fn standard_half_mode() -> bool {
+    let fpcr: u64;
+    // SAFETY: Reading the current thread's FP mode does not modify machine state.
+    unsafe {
+        std::arch::asm!("mrs {0}, fpcr", out(reg) fpcr, options(nomem, nostack, preserves_flags))
+    };
+    fpcr & ((0x1f << 22) | (1 << 19) | 3) == 0
+}
+
 pub(super) struct Session(model::Model);
 impl Session {
     pub(super) fn new(path: &Path, inputs: &[Input<'_>], output: &str) -> Result<Self, String> {

@@ -1,6 +1,8 @@
 use super::*;
 
 thread_local! {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    pub(super) static NEON_TILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::ai_image_search::tract) static HALF_PRODUCTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::ai_image_search::tract) static RHS_CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -110,14 +112,18 @@ fn half_products_reject_invalid_shapes() {
 #[test]
 fn packed_projection_and_dynamic_tails_match_independent_dot_products() {
     for k in [1, 255, 256, 259, 768] {
-        let (m, n) = (9, 13);
+        let (m, n) = (9, 17);
         let a = values(&[3, 3, k], 17);
         let b = values(&[k, n], 31);
         let projection = Projection::new(&b).unwrap();
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        NEON_TILES.set(0);
         let Tensor::F16(cached) = projection.apply(&a).unwrap() else {
             panic!()
         };
         assert_eq!(cached.shape(), [3, 3, n]);
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        assert_eq!(NEON_TILES.get(), 2 * 3 * k.div_ceil(256));
         let dynamic = product(&a.mapv(to_f32), &b.mapv(to_f32), false, false, 1.).unwrap();
         let left = a.as_slice().unwrap();
         let right = b.as_slice().unwrap();
@@ -177,4 +183,61 @@ fn vector_and_transposed_products_validate_shapes_across_types() {
     check!(U64, u64);
     check!(F32, f32);
     check!(F64, f64);
+}
+
+#[test]
+fn projection_conversions_preserve_half_bits_and_rounding_boundaries() {
+    let mut bits: Vec<_> = (0..=u16::MAX).collect();
+    bits.extend([1, 0x8000, 0x7c01]);
+    let values = widen(&array(&[bits.len()], bits.clone()).unwrap());
+    for (&v, &x) in values.iter().zip(&bits) {
+        assert_eq!(v.to_bits(), to_f32(x).to_bits());
+    }
+    let mut inputs = values;
+    for x in 0..0x7bff {
+        let tie = (to_f32(x) + to_f32(x + 1)) * 0.5;
+        for v in [tie.next_down(), tie, tie.next_up()] {
+            inputs.extend([v, -v]);
+        }
+    }
+    inputs.extend([65519., 65520., -65520., f32::from_bits(0x7f800001)]);
+    let result = narrow(&inputs);
+    assert_eq!(result.len(), inputs.len());
+    for (&v, &x) in result.iter().zip(&inputs) {
+        assert_eq!(v, from_f32(x), "{x:?}");
+    }
+}
+
+#[test]
+fn projection_reads_non_contiguous_rows_in_logical_order() {
+    let a = values(&[17, 9], 13).permute(&[1, 0]);
+    let b = values(&[17, 12], 29);
+    let expected = product(&a.mapv(to_f32), &b.mapv(to_f32), false, false, 1.).unwrap();
+    let Tensor::F16(actual) = Projection::new(&b).unwrap().apply(&a).unwrap() else {
+        panic!("expected half precision")
+    };
+    assert_eq!(actual, expected.mapv(from_f32));
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[test]
+fn neon_projection_preserves_each_accumulator_before_rounding() {
+    let rows = |seed| {
+        values(&[256, 8], seed)
+            .into_vec()
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|row| row.map(to_f32))
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (rows(11), rows(31));
+    for k in [1, 7, 255, 256] {
+        let expected = tile(&a[..k], &b[..k]);
+        let actual = projection_tile(&a[..k], &b[..k]);
+        assert_eq!(
+            actual.map(|r| r.map(f32::to_bits)),
+            expected.map(|r| r.map(f32::to_bits))
+        );
+    }
 }

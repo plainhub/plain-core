@@ -6,6 +6,14 @@ use crate::binary16::{from_f32, to_f32};
 
 use std::sync::Arc;
 
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+mod neon;
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use neon::projection_tile;
+#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+use tile as projection_tile;
+
+// Keep 256-term partial sums to preserve embedding bits.
 const DEPTH: usize = 256;
 
 fn pack<T: Copy, U: Copy>(b: &[U], n: usize, dst: &mut [[T; 8]], convert: impl Fn(U) -> T) {
@@ -75,11 +83,11 @@ impl Projection {
         let mut output = Vec::new();
         output.try_reserve_exact(count).map_err(|e| e.to_string())?;
         output.resize(count, 0.);
-        let a = a.mapv(to_f32);
+        let a = widen(a);
         let mut left = vec![[0.; 8]; k.min(DEPTH)];
         for (i, right) in self.blocks.chunks(DEPTH * n.div_ceil(8)).enumerate() {
             panel(
-                a.as_slice().unwrap(),
+                &a,
                 right,
                 &mut output,
                 [m, k, n],
@@ -87,10 +95,29 @@ impl Projection {
                 false,
                 i * DEPTH,
                 &mut left,
+                projection_tile,
             );
         }
-        Ok(Tensor::F16(array(&shape, output)?.mapv(from_f32)))
+        Ok(Tensor::F16(array(&shape, narrow(&output))?))
     }
+}
+
+fn widen(a: &Array<u16>) -> Vec<f32> {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if let Some(src) = a.as_slice()
+        && super::standard_half_mode()
+    {
+        return neon::convert(src, neon::widen, to_f32);
+    }
+    a.mapv(to_f32).into_vec()
+}
+
+fn narrow(src: &[f32]) -> Vec<u16> {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if super::standard_half_mode() {
+        return neon::convert(src, neon::narrow, from_f32);
+    }
+    src.iter().copied().map(from_f32).collect()
 }
 
 pub(super) fn multiply<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
@@ -121,12 +148,11 @@ pub(super) fn multiply<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T
         } else {
             pack(&b[p * n..q * n], n, &mut right, |v| v);
         }
-        panel(a, &right, c, [m, k, n], alpha, ta, p, &mut left);
+        panel(a, &right, c, [m, k, n], alpha, ta, p, &mut left, tile);
     }
 }
 
-// Keep the previous 256-term partial sums and pack eight lanes for vectorization.
-fn panel<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
+fn panel<T: num_traits::Num + Copy>(
     a: &[T],
     right: &[[T; 8]],
     c: &mut [T],
@@ -135,6 +161,7 @@ fn panel<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
     ta: bool,
     p: usize,
     left: &mut [[T; 8]],
+    kernel: impl Fn(&[[T; 8]], &[[T; 8]]) -> [[T; 8]; 8],
 ) {
     let q = (p + DEPTH).min(k);
     let depth = q - p;
@@ -151,18 +178,7 @@ fn panel<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
         }
         for (j, block) in (0..n).step_by(8).zip(right.chunks_exact(depth)) {
             let width = 8.min(n - j);
-            let mut tile = [[T::zero(); 8]; 8];
-            for (x, &col) in left.iter().zip(block) {
-                for (row, &v) in tile.iter_mut().zip(x) {
-                    for (w, s) in row.iter_mut().zip(col) {
-                        *w = if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
-                            v.mul_add(s, *w)
-                        } else {
-                            v * s + *w
-                        };
-                    }
-                }
-            }
+            let tile = kernel(left, block);
             for l in 0..h {
                 let start = (i + l) * n + j;
                 let dst = &mut c[start..start + width];
@@ -172,6 +188,25 @@ fn panel<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
             }
         }
     }
+}
+
+fn tile<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
+    left: &[[T; 8]],
+    block: &[[T; 8]],
+) -> [[T; 8]; 8] {
+    let mut tile = [[T::zero(); 8]; 8];
+    for (x, &col) in left.iter().zip(block) {
+        for (row, &v) in tile.iter_mut().zip(x) {
+            for (w, s) in row.iter_mut().zip(col) {
+                *w = if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+                    v.mul_add(s, *w)
+                } else {
+                    v * s + *w
+                };
+            }
+        }
+    }
+    tile
 }
 
 fn batch_index(mut index: usize, shape: &[usize], batch: &[usize]) -> usize {

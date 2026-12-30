@@ -36,15 +36,8 @@ mod neon {
             || !supported(b.strides()[last])
             || !matches!(op, Binary::Add | Binary::Sub | Binary::Mul)
             || !std::arch::is_aarch64_feature_detected!("fp16")
+            || !crate::ai_image_search::tract::standard_half_mode()
         {
-            return None;
-        }
-        let fpcr: u64;
-        // SAFETY: Reading the current thread's FP mode does not modify machine state.
-        unsafe {
-            std::arch::asm!("mrs {0}, fpcr", out(reg) fpcr, options(nomem, nostack, preserves_flags))
-        };
-        if fpcr & ((0x1f << 22) | (1 << 19) | 3) != 0 {
             return None;
         }
         let mut data = Vec::new();
