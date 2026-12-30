@@ -164,8 +164,10 @@ impl Graph {
             facts[slot].unify(InferenceFact::from_tensor(&tensor))?;
             if projection_only[slot]
                 && let Tensor::F16(b) = &tensor
+                && b.ndim() == 2
+                && b.len() != 0
             {
-                weights[slot] = Some(super::matmul::widen_rhs(b).into_shared());
+                weights[slot] = Some(super::matmul::Projection::new(b)?);
             } else {
                 constants.push((slot, tensor));
             }

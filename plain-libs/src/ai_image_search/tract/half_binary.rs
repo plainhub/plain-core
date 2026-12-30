@@ -1,43 +1,37 @@
+use super::super::tensor::Array;
 use super::Binary;
 use crate::binary16::{from_f32, to_f32};
-use ndarray::{ArrayD, ArrayViewD, IxDyn, Zip};
 
-pub(super) fn eval(
-    op: Binary,
-    a: ArrayViewD<'_, u16>,
-    b: ArrayViewD<'_, u16>,
-) -> Result<ArrayD<u16>, String> {
+pub(super) fn eval(op: Binary, a: Array<u16>, b: Array<u16>) -> Result<Array<u16>, String> {
     #[cfg(target_arch = "aarch64")]
-    if let Some(result) = neon::eval(op, a.view(), b.view()) {
+    if let Some(result) = neon::eval(op, &a, &b) {
         return result;
     }
     Ok(portable(op, a, b))
 }
 
-fn portable(op: Binary, a: ArrayViewD<'_, u16>, b: ArrayViewD<'_, u16>) -> ArrayD<u16> {
-    Zip::from(a)
-        .and(b)
-        .map_collect(|&a, &b| from_f32(op.float(to_f32(a), to_f32(b))))
+fn portable(op: Binary, a: Array<u16>, b: Array<u16>) -> Array<u16> {
+    a.zip(&b, |&a, &b| from_f32(op.float(to_f32(a), to_f32(b))))
 }
 
 #[cfg(target_arch = "aarch64")]
 mod neon {
     use super::*;
-    use ndarray::{ArrayView1, Axis};
+
     use std::arch::aarch64::{
         uint16x8_t, vandq_u16, vdupq_n_u16, vld1q_u16, vmaxvq_u16, vst1q_u16,
     };
 
     pub(super) fn eval(
         op: Binary,
-        a: ArrayViewD<'_, u16>,
-        b: ArrayViewD<'_, u16>,
-    ) -> Option<Result<ArrayD<u16>, String>> {
+        a: &Array<u16>,
+        b: &Array<u16>,
+    ) -> Option<Result<Array<u16>, String>> {
         let last = a.ndim().checked_sub(1)?;
         let width = a.shape()[last];
         let supported = |stride| stride == 0 || stride == 1;
         if width < 8
-            || a.is_empty()
+            || a.len() == 0
             || !supported(a.strides()[last])
             || !supported(b.strides()[last])
             || !matches!(op, Binary::Add | Binary::Sub | Binary::Mul)
@@ -61,33 +55,24 @@ mod neon {
         // SAFETY: FP16 and the compatible FP mode were checked above.
         unsafe {
             match op {
-                Binary::Add => run::<0>(a.view(), b, &mut data, last),
-                Binary::Sub => run::<1>(a.view(), b, &mut data, last),
-                Binary::Mul => run::<2>(a.view(), b, &mut data, last),
+                Binary::Add => run::<0>(a, b, &mut data, last),
+                Binary::Sub => run::<1>(a, b, &mut data, last),
+                Binary::Mul => run::<2>(a, b, &mut data, last),
                 _ => unreachable!(),
             }
         }
-        Some(ArrayD::from_shape_vec(IxDyn(a.shape()), data).map_err(|error| error.to_string()))
+        Some(super::super::super::tensor::array(a.shape(), data))
     }
 
     #[target_feature(enable = "fp16")]
-    unsafe fn run<const OP: u8>(
-        a: ArrayViewD<'_, u16>,
-        b: ArrayViewD<'_, u16>,
-        output: &mut [u16],
-        axis: usize,
-    ) {
+    fn run<const OP: u8>(a: &Array<u16>, b: &Array<u16>, output: &mut [u16], axis: usize) {
         let mask = vdupq_n_u16(0x7c00);
         let width = a.shape()[axis];
-        for ((a, b), out) in a
-            .lanes(Axis(axis))
-            .into_iter()
-            .zip(b.lanes(Axis(axis)))
-            .zip(output.chunks_exact_mut(width))
-        {
+        for (idx, out) in output.chunks_exact_mut(width).enumerate() {
+            let (a, b) = (a.row(idx * width), b.row(idx * width));
             let scalar = |i: usize| {
-                let x = to_f32(a[i]);
-                let y = to_f32(b[i]);
+                let x = to_f32(a[if a.len() == 1 { 0 } else { i }]);
+                let y = to_f32(b[if b.len() == 1 { 0 } else { i }]);
                 from_f32(match OP {
                     0 => x + y,
                     1 => x - y,
@@ -97,7 +82,7 @@ mod neon {
             let mut blocks = out.chunks_exact_mut(8);
             for (block, out) in blocks.by_ref().enumerate() {
                 let offset = block * 8;
-                let (x, y) = unsafe { (load(&a, offset), load(&b, offset)) };
+                let (x, y) = (load(a, offset), load(b, offset));
                 if vmaxvq_u16(vandq_u16(x, mask)) == 0x7c00
                     || vmaxvq_u16(vandq_u16(y, mask)) == 0x7c00
                 {
@@ -142,12 +127,12 @@ mod neon {
     }
 
     #[target_feature(enable = "neon")]
-    unsafe fn load(lane: &ArrayView1<'_, u16>, offset: usize) -> uint16x8_t {
-        if lane.strides()[0] == 0 {
+    fn load(lane: &[u16], offset: usize) -> uint16x8_t {
+        if lane.len() == 1 {
             vdupq_n_u16(lane[0])
         } else {
-            // SAFETY: The dispatcher requires unit stride and the caller only loads full blocks.
-            unsafe { vld1q_u16(lane.as_ptr().add(offset)) }
+            let block = lane[offset..].first_chunk::<8>().unwrap();
+            unsafe { vld1q_u16(block.as_ptr()) }
         }
     }
 }

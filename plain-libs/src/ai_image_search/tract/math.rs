@@ -1,6 +1,7 @@
 use super::tensor::Tensor;
 use crate::binary16::{from_f32, to_f32};
-use ndarray::{ArrayD, IxDyn, Zip};
+
+use super::tensor::Array;
 use num_traits::Float;
 
 #[path = "half_binary.rs"]
@@ -52,13 +53,9 @@ impl Binary {
         let dims = multi_broadcast(&[a.shape(), b.shape()])?;
         macro_rules! binary {
             ($a:expr, $b:expr, $ty:ident, $func:expr) => {{
-                let a = $a.broadcast(IxDyn(&dims)).ok_or("Invalid left broadcast")?;
-                let b = $b
-                    .broadcast(IxDyn(&dims))
-                    .ok_or("Invalid right broadcast")?;
-                Ok(Tensor::$ty(
-                    Zip::from(a).and(b).map_collect($func).into_shared(),
-                ))
+                let a = $a.broadcast(&dims)?;
+                let b = $b.broadcast(&dims)?;
+                Ok(Tensor::$ty(a.zip(&b, $func)))
             }};
         }
         macro_rules! int {
@@ -78,14 +75,11 @@ impl Binary {
             }};
         }
         match (a, b) {
-            (Tensor::F16(a), Tensor::F16(b)) => Ok(Tensor::F16(
-                half_binary::eval(
-                    self,
-                    a.broadcast(IxDyn(&dims)).ok_or("Invalid left broadcast")?,
-                    b.broadcast(IxDyn(&dims)).ok_or("Invalid right broadcast")?,
-                )?
-                .into_shared(),
-            )),
+            (Tensor::F16(a), Tensor::F16(b)) => Ok(Tensor::F16(half_binary::eval(
+                self,
+                a.broadcast(&dims)?,
+                b.broadcast(&dims)?,
+            )?)),
             (Tensor::F32(a), Tensor::F32(b)) => binary!(a, b, F32, |&x, &y| self.float(x, y)),
             (Tensor::F64(a), Tensor::F64(b)) => binary!(a, b, F64, |&x, &y| self.float(x, y)),
             (Tensor::I8(a), Tensor::I8(b)) => int!(a, b, I8, i8),
@@ -242,11 +236,9 @@ impl Unary {
 
     pub(super) fn eval(self, input: &Tensor) -> Result<Tensor, String> {
         Ok(match input {
-            Tensor::F16(a) => {
-                Tensor::F16(a.mapv(|x| from_f32(self.float(to_f32(x)))).into_shared())
-            }
-            Tensor::F32(a) => Tensor::F32(a.mapv(|x| self.float(x)).into_shared()),
-            Tensor::F64(a) => Tensor::F64(a.mapv(|x| self.float(x)).into_shared()),
+            Tensor::F16(a) => Tensor::F16(a.mapv(|x| from_f32(self.float(to_f32(x))))),
+            Tensor::F32(a) => Tensor::F32(a.mapv(|x| self.float(x))),
+            Tensor::F64(a) => Tensor::F64(a.mapv(|x| self.float(x))),
             _ => return Err("Expected floating-point ONNX operand".into()),
         })
     }
@@ -270,16 +262,16 @@ fn erf<T: Float>(x: T) -> T {
 pub(super) fn softmax(input: &Tensor, axis: i64, log: bool) -> Result<Tensor, String> {
     let rank = input.shape().len();
     let at = super::array_ops::axis(axis, rank, false)?;
-    fn run<T: Float>(mut result: ArrayD<T>, at: usize, log: bool) -> ArrayD<T> {
+    fn run<T: Float>(mut result: Array<T>, at: usize, log: bool) -> Array<T> {
         let exp = |x: T| {
             #[cfg(test)]
             tests::EXPONENTIALS.set(tests::EXPONENTIALS.get() + 1);
             x.exp()
         };
-        for mut lane in result.lanes_mut(ndarray::Axis(at)) {
+        result.lanes_mut(at, |lane| {
             let max = lane.iter().copied().fold(T::neg_infinity(), T::max);
             let mut sum = T::zero();
-            for x in &mut lane {
+            for x in lane.iter_mut() {
                 let shifted = *x - max;
                 let value = exp(shifted);
                 sum = sum + value;
@@ -287,17 +279,17 @@ pub(super) fn softmax(input: &Tensor, axis: i64, log: bool) -> Result<Tensor, St
             }
             if log {
                 let log_sum = sum.ln();
-                lane.mapv_inplace(|x| x - log_sum);
+                lane.iter_mut().for_each(|x| *x = *x - log_sum);
             } else {
-                lane.mapv_inplace(|x| x / sum);
+                lane.iter_mut().for_each(|x| *x = *x / sum);
             }
-        }
+        });
         result
     }
     Ok(match input {
-        Tensor::F16(a) => Tensor::F16(run(a.mapv(to_f32), at, log).mapv(from_f32).into_shared()),
-        Tensor::F32(a) => Tensor::F32(run(a.to_owned(), at, log).into_shared()),
-        Tensor::F64(a) => Tensor::F64(run(a.to_owned(), at, log).into_shared()),
+        Tensor::F16(a) => Tensor::F16(run(a.mapv(to_f32), at, log).mapv(from_f32)),
+        Tensor::F32(a) => Tensor::F32(run(a.to_owned(), at, log)),
+        Tensor::F64(a) => Tensor::F64(run(a.to_owned(), at, log)),
         _ => return Err("Softmax requires float data".into()),
     })
 }

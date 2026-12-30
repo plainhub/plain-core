@@ -1,8 +1,6 @@
+pub(super) use super::array::{Array, array};
 use super::onnx::proto::{SparseTensorProto, TensorProto, tensor_proto::DataType};
-use ndarray::{ArcArray, ArrayD, IxDyn};
 use std::sync::Arc;
-
-pub(super) type Array<T> = ArcArray<T, IxDyn>;
 
 #[derive(Clone)]
 pub(super) enum Tensor {
@@ -22,15 +20,14 @@ pub(super) enum Tensor {
 }
 
 pub(super) fn checked_volume(shape: &[usize]) -> Option<usize> {
-    shape
-        .iter()
-        .try_fold(1usize, |size, &dim| size.checked_mul(dim))
-}
-
-pub(super) fn array<T: Clone>(shape: &[usize], data: Vec<T>) -> Result<Array<T>, String> {
-    ArrayD::from_shape_vec(IxDyn(shape), data)
-        .map(|array| array.into_shared())
-        .map_err(|e| e.to_string())
+    let mut count = 1usize;
+    for &n in shape {
+        count = count.checked_mul(n.max(1))?;
+    }
+    if count > isize::MAX as usize {
+        return None;
+    }
+    Some(if shape.contains(&0) { 0 } else { count })
 }
 
 impl Tensor {
@@ -153,14 +150,15 @@ impl Tensor {
         let mut offsets = Vec::with_capacity(count);
         match indices.shape() {
             [n] if *n == count => {
-                for &i in &indices {
+                for &i in indices.iter() {
                     offsets.push(usize::try_from(i).map_err(|_| "Invalid sparse tensor offset")?);
                 }
             }
             [n, rank] if *n == count && *rank == dims.len() => {
-                for row in indices.outer_iter() {
+                for row in 0..count {
                     let mut offset = 0usize;
-                    for (&index, &width) in row.iter().zip(&dims) {
+                    for (column, &width) in dims.iter().enumerate() {
+                        let index = *indices.at(&[row, column]);
                         let i = usize::try_from(index)
                             .ok()
                             .filter(|&i| i < width)
@@ -227,10 +225,6 @@ impl Tensor {
     }
 
     pub(super) fn reshape(&self, dims: &[usize]) -> Result<Self, String> {
-        dispatch!(self, |a, Kind| {
-            a.to_shape(IxDyn(dims))
-                .map(|v| Kind(v.into_shared()))
-                .map_err(|e| e.to_string())
-        })
+        dispatch!(self, |a, Kind| a.reshape(dims).map(Kind))
     }
 }

@@ -5,7 +5,6 @@ use std::convert::TryFrom;
 use std::error::Error;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::mem::MaybeUninit;
 use std::str::FromStr;
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct HeaderName {
@@ -34,27 +33,34 @@ macro_rules! standard_headers { ($($(#[$docs : meta]) * ($konst : ident , $upcas
 standard_headers! { (Accept , ACCEPT , b"accept") ; (AcceptCharset , ACCEPT_CHARSET , b"accept-charset") ; (AcceptEncoding , ACCEPT_ENCODING , b"accept-encoding") ; (AcceptLanguage , ACCEPT_LANGUAGE , b"accept-language") ; (AcceptRanges , ACCEPT_RANGES , b"accept-ranges") ; (AccessControlAllowCredentials , ACCESS_CONTROL_ALLOW_CREDENTIALS , b"access-control-allow-credentials") ; (AccessControlAllowHeaders , ACCESS_CONTROL_ALLOW_HEADERS , b"access-control-allow-headers") ; (AccessControlAllowMethods , ACCESS_CONTROL_ALLOW_METHODS , b"access-control-allow-methods") ; (AccessControlAllowOrigin , ACCESS_CONTROL_ALLOW_ORIGIN , b"access-control-allow-origin") ; (AccessControlExposeHeaders , ACCESS_CONTROL_EXPOSE_HEADERS , b"access-control-expose-headers") ; (AccessControlMaxAge , ACCESS_CONTROL_MAX_AGE , b"access-control-max-age") ; (AccessControlRequestHeaders , ACCESS_CONTROL_REQUEST_HEADERS , b"access-control-request-headers") ; (AccessControlRequestMethod , ACCESS_CONTROL_REQUEST_METHOD , b"access-control-request-method") ; (Age , AGE , b"age") ; (Allow , ALLOW , b"allow") ; (AltSvc , ALT_SVC , b"alt-svc") ; (Authorization , AUTHORIZATION , b"authorization") ; (CacheControl , CACHE_CONTROL , b"cache-control") ; (CacheStatus , CACHE_STATUS , b"cache-status") ; (CdnCacheControl , CDN_CACHE_CONTROL , b"cdn-cache-control") ; (Connection , CONNECTION , b"connection") ; (ContentDisposition , CONTENT_DISPOSITION , b"content-disposition") ; (ContentEncoding , CONTENT_ENCODING , b"content-encoding") ; (ContentLanguage , CONTENT_LANGUAGE , b"content-language") ; (ContentLength , CONTENT_LENGTH , b"content-length") ; (ContentLocation , CONTENT_LOCATION , b"content-location") ; (ContentRange , CONTENT_RANGE , b"content-range") ; (ContentSecurityPolicy , CONTENT_SECURITY_POLICY , b"content-security-policy") ; (ContentSecurityPolicyReportOnly , CONTENT_SECURITY_POLICY_REPORT_ONLY , b"content-security-policy-report-only") ; (ContentType , CONTENT_TYPE , b"content-type") ; (Cookie , COOKIE , b"cookie") ; (Dnt , DNT , b"dnt") ; (Date , DATE , b"date") ; (Etag , ETAG , b"etag") ; (Expect , EXPECT , b"expect") ; (Expires , EXPIRES , b"expires") ; (Forwarded , FORWARDED , b"forwarded") ; (From , FROM , b"from") ; (Host , HOST , b"host") ; (IfMatch , IF_MATCH , b"if-match") ; (IfModifiedSince , IF_MODIFIED_SINCE , b"if-modified-since") ; (IfNoneMatch , IF_NONE_MATCH , b"if-none-match") ; (IfRange , IF_RANGE , b"if-range") ; (IfUnmodifiedSince , IF_UNMODIFIED_SINCE , b"if-unmodified-since") ; (LastModified , LAST_MODIFIED , b"last-modified") ; (Link , LINK , b"link") ; (Location , LOCATION , b"location") ; (MaxForwards , MAX_FORWARDS , b"max-forwards") ; (Origin , ORIGIN , b"origin") ; (Pragma , PRAGMA , b"pragma") ; (ProxyAuthenticate , PROXY_AUTHENTICATE , b"proxy-authenticate") ; (ProxyAuthorization , PROXY_AUTHORIZATION , b"proxy-authorization") ; (PublicKeyPins , PUBLIC_KEY_PINS , b"public-key-pins") ; (PublicKeyPinsReportOnly , PUBLIC_KEY_PINS_REPORT_ONLY , b"public-key-pins-report-only") ; (Range , RANGE , b"range") ; (Referer , REFERER , b"referer") ; (ReferrerPolicy , REFERRER_POLICY , b"referrer-policy") ; (Refresh , REFRESH , b"refresh") ; (RetryAfter , RETRY_AFTER , b"retry-after") ; (SecWebSocketAccept , SEC_WEBSOCKET_ACCEPT , b"sec-websocket-accept") ; (SecWebSocketExtensions , SEC_WEBSOCKET_EXTENSIONS , b"sec-websocket-extensions") ; (SecWebSocketKey , SEC_WEBSOCKET_KEY , b"sec-websocket-key") ; (SecWebSocketProtocol , SEC_WEBSOCKET_PROTOCOL , b"sec-websocket-protocol") ; (SecWebSocketVersion , SEC_WEBSOCKET_VERSION , b"sec-websocket-version") ; (Server , SERVER , b"server") ; (SetCookie , SET_COOKIE , b"set-cookie") ; (StrictTransportSecurity , STRICT_TRANSPORT_SECURITY , b"strict-transport-security") ; (Te , TE , b"te") ; (Trailer , TRAILER , b"trailer") ; (TransferEncoding , TRANSFER_ENCODING , b"transfer-encoding") ; (UserAgent , USER_AGENT , b"user-agent") ; (Upgrade , UPGRADE , b"upgrade") ; (UpgradeInsecureRequests , UPGRADE_INSECURE_REQUESTS , b"upgrade-insecure-requests") ; (Vary , VARY , b"vary") ; (Via , VIA , b"via") ; (Warning , WARNING , b"warning") ; (WwwAuthenticate , WWW_AUTHENTICATE , b"www-authenticate") ; (XContentTypeOptions , X_CONTENT_TYPE_OPTIONS , b"x-content-type-options") ; (XDnsPrefetchControl , X_DNS_PREFETCH_CONTROL , b"x-dns-prefetch-control") ; (XFrameOptions , X_FRAME_OPTIONS , b"x-frame-options") ; (XXssProtection , X_XSS_PROTECTION , b"x-xss-protection") ; }
 #[rustfmt::skip] const HEADER_CHARS : [u8 ; 256] = [0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , b'!' , 0 , b'#' , b'$' , b'%' , b'&' , b'\'' , 0 , 0 , b'*' , b'+' , 0 , b'-' , b'.' , 0 , b'0' , b'1' , b'2' , b'3' , b'4' , b'5' , b'6' , b'7' , b'8' , b'9' , 0 , 0 , 0 , 0 , 0 , 0 , 0 , b'a' , b'b' , b'c' , b'd' , b'e' , b'f' , b'g' , b'h' , b'i' , b'j' , b'k' , b'l' , b'm' , b'n' , b'o' , b'p' , b'q' , b'r' , b's' , b't' , b'u' , b'v' , b'w' , b'x' , b'y' , b'z' , 0 , 0 , 0 , b'^' , b'_' , b'`' , b'a' , b'b' , b'c' , b'd' , b'e' , b'f' , b'g' , b'h' , b'i' , b'j' , b'k' , b'l' , b'm' , b'n' , b'o' , b'p' , b'q' , b'r' , b's' , b't' , b'u' , b'v' , b'w' , b'x' , b'y' , b'z' , 0 , b'|' , 0 , b'~' , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] ;
 #[rustfmt::skip] const HEADER_CHARS_H2 : [u8 ; 256] = [0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , b'!' , b'"' , b'#' , b'$' , b'%' , b'&' , b'\'' , 0 , 0 , b'*' , b'+' , 0 , b'-' , b'.' , 0 , b'0' , b'1' , b'2' , b'3' , b'4' , b'5' , b'6' , b'7' , b'8' , b'9' , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , b'^' , b'_' , b'`' , b'a' , b'b' , b'c' , b'd' , b'e' , b'f' , b'g' , b'h' , b'i' , b'j' , b'k' , b'l' , b'm' , b'n' , b'o' , b'p' , b'q' , b'r' , b's' , b't' , b'u' , b'v' , b'w' , b'x' , b'y' , b'z' , 0 , b'|' , 0 , b'~' , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 0] ;
+#[inline(always)]
 fn parse_hdr<'a>(
     data: &'a [u8],
-    b: &'a mut [MaybeUninit<u8>; SCRATCH_BUF_SIZE],
+    b: &'a mut [u8; SCRATCH_BUF_SIZE],
     table: &[u8; 256],
 ) -> Result<HdrName<'a>, InvalidHeaderName> {
     match data.len() {
         0 => Err(InvalidHeaderName::new()),
         len @ 1..=SCRATCH_BUF_SIZE => {
-            data.iter()
-                .zip(b.iter_mut())
-                .for_each(|(index, out)| *out = MaybeUninit::new(table[*index as usize]));
-            let name: &'a [u8] = unsafe { b[..len].assume_init_ref() };
+            let name = &mut b[..len];
+            let lower = |c: u8| table[c as usize];
+            let (blocks, tail) = data.as_chunks::<4>();
+            let (out, rest) = name.as_chunks_mut::<4>();
+            for (dst, src) in out.iter_mut().zip(blocks) {
+                *dst = src.map(lower);
+                if dst.contains(&0) {
+                    return Err(InvalidHeaderName::new());
+                }
+            }
+            for (dst, &c) in rest.iter_mut().zip(tail) {
+                *dst = lower(c);
+                if *dst == 0 {
+                    return Err(InvalidHeaderName::new());
+                }
+            }
             match StandardHeader::from_bytes(name) {
                 Some(sh) => Ok(sh.into()),
-                None => {
-                    if name.contains(&0) {
-                        Err(InvalidHeaderName::new())
-                    } else {
-                        Ok(HdrName::custom(name, true))
-                    }
-                }
+                None => Ok(HdrName::custom(name, true)),
             }
         }
         SCRATCH_BUF_OVERFLOW..=super::MAX_HEADER_NAME_LEN => Ok(HdrName::custom(data, false)),
@@ -70,47 +76,21 @@ impl<'a> From<StandardHeader> for HdrName<'a> {
 }
 impl HeaderName {
     pub fn from_bytes(src: &[u8]) -> Result<HeaderName, InvalidHeaderName> {
-        let mut buf = [MaybeUninit::uninit(); SCRATCH_BUF_SIZE];
-        match parse_hdr(src, &mut buf, &HEADER_CHARS)?.inner {
-            Repr::Standard(std) => Ok(std.into()),
-            Repr::Custom(MaybeLower { buf, lower: true }) => {
-                let buf = Bytes::copy_from_slice(buf);
-                let val = unsafe { ByteStr::from_utf8_unchecked(buf) };
-                Ok(Custom(val).into())
-            }
-            Repr::Custom(MaybeLower { buf, lower: false }) => {
-                use bytes::BufMut;
-                let mut dst = BytesMut::with_capacity(buf.len());
-                for b in buf.iter() {
-                    let b = HEADER_CHARS[*b as usize];
-                    if b == 0 {
-                        return Err(InvalidHeaderName::new());
-                    }
-                    dst.put_u8(b);
-                }
-                let val = unsafe { ByteStr::from_utf8_unchecked(dst.freeze()) };
-                Ok(Custom(val).into())
-            }
-        }
+        Self::parse(src, &HEADER_CHARS)
     }
     pub fn from_lowercase(src: &[u8]) -> Result<HeaderName, InvalidHeaderName> {
-        let mut buf = [MaybeUninit::uninit(); SCRATCH_BUF_SIZE];
-        match parse_hdr(src, &mut buf, &HEADER_CHARS_H2)?.inner {
-            Repr::Standard(std) => Ok(std.into()),
-            Repr::Custom(MaybeLower { buf, lower: true }) => {
-                let buf = Bytes::copy_from_slice(buf);
-                let val = unsafe { ByteStr::from_utf8_unchecked(buf) };
-                Ok(Custom(val).into())
-            }
-            Repr::Custom(MaybeLower { buf, lower: false }) => {
-                for &b in buf.iter() {
-                    if HEADER_CHARS_H2[b as usize] == 0 {
-                        return Err(InvalidHeaderName::new());
-                    }
+        Self::parse(src, &HEADER_CHARS_H2)
+    }
+    #[inline(always)]
+    fn parse(src: &[u8], table: &[u8; 256]) -> Result<HeaderName, InvalidHeaderName> {
+        let mut buf = [0; SCRATCH_BUF_SIZE];
+        match parse_hdr(src, &mut buf, table)?.inner {
+            Repr::Standard(s) => Ok(s.into()),
+            Repr::Custom(name) => {
+                if !name.lower && name.buf.iter().any(|&b| table[b as usize] == 0) {
+                    return Err(InvalidHeaderName::new());
                 }
-                let buf = Bytes::copy_from_slice(buf);
-                let val = unsafe { ByteStr::from_utf8_unchecked(buf) };
-                Ok(Custom(val).into())
+                Ok(name.into())
             }
         }
     }
@@ -313,7 +293,7 @@ impl<'a> HdrName<'a> {
     where
         F: FnOnce(HdrName<'_>) -> U,
     {
-        let mut buf = [MaybeUninit::uninit(); SCRATCH_BUF_SIZE];
+        let mut buf = [0; SCRATCH_BUF_SIZE];
         let hdr = parse_hdr(hdr, &mut buf, &HEADER_CHARS)?;
         Ok(f(hdr))
     }
@@ -321,38 +301,37 @@ impl<'a> HdrName<'a> {
     where
         F: FnOnce(HdrName<'_>) -> U,
     {
-        let mut buf = [MaybeUninit::uninit(); SCRATCH_BUF_SIZE];
+        let mut buf = [0; SCRATCH_BUF_SIZE];
         let hdr =
             parse_hdr(hdr.as_bytes(), &mut buf, &HEADER_CHARS).expect("static str is invalid name");
         f(hdr)
     }
 }
 impl<'a> From<HdrName<'a>> for HeaderName {
+    #[inline]
     fn from(src: HdrName<'a>) -> HeaderName {
         match src.inner {
             Repr::Standard(s) => HeaderName {
                 inner: Repr::Standard(s),
             },
-            Repr::Custom(maybe_lower) => {
-                if maybe_lower.lower {
-                    let buf = Bytes::copy_from_slice(maybe_lower.buf);
-                    let byte_str = unsafe { ByteStr::from_utf8_unchecked(buf) };
-                    HeaderName {
-                        inner: Repr::Custom(Custom(byte_str)),
-                    }
-                } else {
-                    use bytes::BufMut;
-                    let mut dst = BytesMut::with_capacity(maybe_lower.buf.len());
-                    for b in maybe_lower.buf.iter() {
-                        dst.put_u8(HEADER_CHARS[*b as usize]);
-                    }
-                    let buf = unsafe { ByteStr::from_utf8_unchecked(dst.freeze()) };
-                    HeaderName {
-                        inner: Repr::Custom(Custom(buf)),
-                    }
-                }
-            }
+            Repr::Custom(name) => name.into(),
         }
+    }
+}
+impl From<MaybeLower<'_>> for HeaderName {
+    #[inline]
+    fn from(MaybeLower { buf, lower }: MaybeLower<'_>) -> Self {
+        let bytes = if lower {
+            Bytes::copy_from_slice(buf)
+        } else {
+            let mut bytes = BytesMut::from(buf);
+            for b in &mut bytes[..] {
+                *b = HEADER_CHARS[*b as usize];
+            }
+            bytes.freeze()
+        };
+        // The header table contains only ASCII.
+        Custom(unsafe { ByteStr::from_utf8_unchecked(bytes) }).into()
     }
 }
 impl<'a> PartialEq<HdrName<'a>> for HeaderName {
@@ -406,3 +385,7 @@ fn eq_ignore_ascii_case(lower: &[u8], s: &[u8]) -> bool {
 }
 const SCRATCH_BUF_SIZE: usize = 64;
 const SCRATCH_BUF_OVERFLOW: usize = SCRATCH_BUF_SIZE + 1;
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/http/header/name.rs"]
+mod tests;

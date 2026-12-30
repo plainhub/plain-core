@@ -1,6 +1,6 @@
 use super::onnx::proto::{NodeProto, attribute_proto::AttributeType, tensor_proto::DataType};
 use super::tensor::{Array, Tensor, array};
-use ndarray::{Dimension, IxDyn, indices};
+use super::window::fill_coordinates;
 use std::collections::{BTreeMap, BTreeSet};
 
 const ELLIPSIS: usize = usize::MAX;
@@ -215,39 +215,27 @@ impl Plan {
         add: impl Fn(T, T) -> T,
         mul: impl Fn(T, T) -> T,
     ) -> Result<Array<T>, String> {
-        let volume = |dims: &[usize]| {
-            dims.iter()
-                .filter(|&&d| d != 0)
-                .try_fold(1isize, |n, &d| n.checked_mul(isize::try_from(d).ok()?))
-                .ok_or("Einsum shape exceeds address space")
-        };
-        let size = volume(&self.output)?;
-        volume(&self.reduction)?;
+        let size = super::window::volume(&self.output)?;
+        let terms = super::window::volume(&self.reduction)?;
         let mut result = Vec::new();
-        if !self.output.contains(&0) {
-            result
-                .try_reserve_exact(size as usize)
-                .map_err(|e| e.to_string())?;
-        }
+        result.try_reserve_exact(size).map_err(|e| e.to_string())?;
         let mut coords = vec![0; self.output.len() + self.reduction.len()];
-        let mut operand_coords: Vec<_> = arrays.iter().map(|a| IxDyn::zeros(a.ndim())).collect();
-        for output in indices(IxDyn(&self.output)) {
-            coords[..self.output.len()].copy_from_slice(output.slice());
+        let mut operand_coords: Vec<_> = arrays.iter().map(|a| vec![0; a.ndim()]).collect();
+        for output in 0..size {
+            fill_coordinates(output, &self.output, &mut coords);
             let mut sum = T::zero();
-            for reduction in indices(IxDyn(&self.reduction)) {
-                coords[self.output.len()..].copy_from_slice(reduction.slice());
+            for term in 0..terms {
+                fill_coordinates(term, &self.reduction, &mut coords[self.output.len()..]);
                 let mut product = T::one();
                 for ((array, axes), index) in arrays
                     .iter()
                     .zip(&self.operand_axes)
                     .zip(&mut operand_coords)
                 {
-                    for ((coord, &axis), &size) in
-                        index.slice_mut().iter_mut().zip(axes).zip(array.shape())
-                    {
+                    for ((coord, &axis), &size) in index.iter_mut().zip(axes).zip(array.shape()) {
                         *coord = if size == 1 { 0 } else { coords[axis] };
                     }
-                    product = mul(product, array[&*index]);
+                    product = mul(product, *array.at(index));
                 }
                 sum = add(sum, product);
             }

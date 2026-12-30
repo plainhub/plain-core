@@ -33,20 +33,8 @@ fn mul_shift_32(m: u32, factor: u64, shift: i32) -> u32 {
     shifted_sum as u32
 }
 pub fn mul_pow5_inv_div_pow2(m: u32, q: u32, j: i32) -> u32 {
-    {
-        debug_assert!(q < d2s::DOUBLE_POW5_INV_SPLIT.len() as u32);
-        unsafe {
-            mul_shift_32(
-                m,
-                d2s::DOUBLE_POW5_INV_SPLIT.get_unchecked(q as usize).1 + 1,
-                j,
-            )
-        }
-    }
+    mul_shift_32(m, d2s::DOUBLE_POW5_INV_SPLIT[q as usize].1 + 1, j)
 }
 pub fn mul_pow5_div_pow2(m: u32, i: u32, j: i32) -> u32 {
-    {
-        debug_assert!(i < d2s::DOUBLE_POW5_SPLIT.len() as u32);
-        unsafe { mul_shift_32(m, d2s::DOUBLE_POW5_SPLIT.get_unchecked(i as usize).1, j) }
-    }
+    mul_shift_32(m, d2s::DOUBLE_POW5_SPLIT[i as usize].1, j)
 }

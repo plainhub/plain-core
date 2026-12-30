@@ -57,19 +57,19 @@ impl Tensor {
             DataType::Float => cast!(f32, F32),
             DataType::Double => cast!(f64, F64),
             DataType::Float16 => match self {
-                Self::F64(a) => Self::F16(a.mapv(crate::binary16::from_f64).into_shared()),
+                Self::F64(a) => Self::F16(a.mapv(crate::binary16::from_f64)),
                 _ => {
                     let Self::F32(a) = self.cast(DataType::Float)? else {
                         unreachable!()
                     };
-                    Self::F16(a.mapv(from_f32).into_shared())
+                    Self::F16(a.mapv(from_f32))
                 }
             },
             DataType::Bool => {
                 let Self::F64(a) = self.cast(DataType::Double)? else {
                     unreachable!()
                 };
-                Self::Bool(a.mapv(|v| v != 0.0).into_shared())
+                Self::Bool(a.mapv(|v| v != 0.0))
             }
             DataType::String => {
                 macro_rules! strings {

@@ -1,8 +1,8 @@
-use crate::fnv::FnvHasher;
 pub use self::as_header_name::AsHeaderName;
 pub use self::into_header_name::IntoHeaderName;
 use super::HeaderValue;
 use super::name::{HdrName, HeaderName, InvalidHeaderName};
+use crate::fnv::FnvHasher;
 use crate::http::Error;
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
@@ -54,12 +54,9 @@ pub struct ValuesMut<'a, T> {
 }
 #[derive(Debug)]
 pub struct Drain<'a, T> {
-    idx: usize,
-    len: usize,
-    entries: *mut [Bucket<T>],
-    next: Option<usize>,
-    extra_values: *mut Vec<ExtraValue<T>>,
-    lt: PhantomData<&'a mut HeaderMap<T>>,
+    entries: vec::Drain<'a, Bucket<T>>,
+    extra_values: vec::Drain<'a, ExtraValue<T>>,
+    more: bool,
 }
 #[derive(Debug)]
 pub struct GetAll<'a, T> {
@@ -136,8 +133,6 @@ struct Links {
     next: usize,
     tail: usize,
 }
-#[derive(Debug)]
-struct RawLinks<T>(*mut [Bucket<T>]);
 #[derive(Debug, Clone)]
 struct ExtraValue<T> {
     value: T,
@@ -328,19 +323,46 @@ impl<T> HeaderMap<T> {
         for i in self.indices.iter_mut() {
             *i = Pos::none();
         }
-        let entries = &mut self.entries[..] as *mut _;
-        let extra_values = &mut self.extra_values as *mut _;
-        let len = self.entries.len();
-        unsafe {
-            self.entries.set_len(0);
-        }
+        self.order_extra_values();
         Drain {
-            idx: 0,
-            len,
-            entries,
-            extra_values,
-            next: None,
-            lt: PhantomData,
+            entries: self.entries.drain(..),
+            extra_values: self.extra_values.drain(..),
+            more: false,
+        }
+    }
+    // Put duplicate values in iteration order so both vectors can drain in place.
+    fn order_extra_values(&mut self) {
+        let values = &mut self.extra_values;
+        if values.len() < 2 {
+            return;
+        }
+        let mut dest = 0;
+        for i in 0..self.entries.len() {
+            let Some(links) = self.entries[i].links else {
+                continue;
+            };
+            let mut src = links.next;
+            loop {
+                if src != dest {
+                    // Only the displaced value still needs its incoming link.
+                    match values[dest].prev {
+                        Link::Entry(index) => {
+                            self.entries[index].links.as_mut().unwrap().next = src
+                        }
+                        Link::Extra(index) => values[index].next = Link::Extra(src),
+                    }
+                    if let Link::Extra(index) = values[dest].next {
+                        values[index].prev = Link::Extra(src);
+                    }
+                    values.swap(src, dest);
+                }
+                let next = values[dest].next;
+                dest += 1;
+                let Link::Extra(index) = next else {
+                    break;
+                };
+                src = index;
+            }
         }
     }
     fn value_iter(&self, idx: Option<usize>) -> ValueIter<'_, T> {
@@ -619,8 +641,7 @@ impl<T> HeaderMap<T> {
     }
     #[inline]
     fn remove_extra_value(&mut self, idx: usize) -> ExtraValue<T> {
-        let raw_links = self.raw_links();
-        remove_extra_value(raw_links, &mut self.extra_values, idx)
+        remove_extra_value(&mut self.entries, &mut self.extra_values, idx)
     }
     fn remove_all_extra_values(&mut self, mut head: usize) {
         loop {
@@ -738,14 +759,10 @@ impl<T> HeaderMap<T> {
         self.entries.reserve_exact(more);
         Ok(())
     }
-    #[inline]
-    fn raw_links(&mut self) -> RawLinks<T> {
-        RawLinks(&mut self.entries[..] as *mut _)
-    }
 }
 #[inline]
 fn remove_extra_value<T>(
-    mut raw_links: RawLinks<T>,
+    entries: &mut [Bucket<T>],
     extra_values: &mut Vec<ExtraValue<T>>,
     idx: usize,
 ) -> ExtraValue<T> {
@@ -760,17 +777,17 @@ fn remove_extra_value<T>(
     match (prev, next) {
         (Link::Entry(prev), Link::Entry(next)) => {
             debug_assert_eq!(prev, next);
-            raw_links[prev] = None;
+            entries[prev].links = None;
         }
         (Link::Entry(prev), Link::Extra(next)) => {
-            debug_assert!(raw_links[prev].is_some());
-            raw_links[prev].as_mut().unwrap().next = next;
+            debug_assert!(entries[prev].links.is_some());
+            entries[prev].links.as_mut().unwrap().next = next;
             debug_assert!(extra_values.len() > next);
             extra_values[next].prev = Link::Entry(prev);
         }
         (Link::Extra(prev), Link::Entry(next)) => {
-            debug_assert!(raw_links[next].is_some());
-            raw_links[next].as_mut().unwrap().tail = prev;
+            debug_assert!(entries[next].links.is_some());
+            entries[next].links.as_mut().unwrap().tail = prev;
             debug_assert!(extra_values.len() > prev);
             extra_values[prev].next = Link::Entry(next);
         }
@@ -800,8 +817,8 @@ fn remove_extra_value<T>(
         }
         match prev {
             Link::Entry(entry_idx) => {
-                debug_assert!(raw_links[entry_idx].is_some());
-                let links = raw_links[entry_idx].as_mut().unwrap();
+                debug_assert!(entries[entry_idx].links.is_some());
+                let links = entries[entry_idx].links.as_mut().unwrap();
                 links.next = idx;
             }
             Link::Extra(extra_idx) => {
@@ -811,8 +828,8 @@ fn remove_extra_value<T>(
         }
         match next {
             Link::Entry(entry_idx) => {
-                debug_assert!(raw_links[entry_idx].is_some());
-                let links = raw_links[entry_idx].as_mut().unwrap();
+                debug_assert!(entries[entry_idx].links.is_some());
+                let links = entries[entry_idx].links.as_mut().unwrap();
                 links.tail = idx;
             }
             Link::Extra(extra_idx) => {
@@ -1144,45 +1161,25 @@ impl<'a, T> Iterator for ValuesMut<'a, T> {
     }
 }
 impl<'a, T> FusedIterator for ValuesMut<'a, T> {}
-impl<'a, T> Iterator for Drain<'a, T> {
+impl<T> Iterator for Drain<'_, T> {
     type Item = (Option<HeaderName>, T);
     fn next(&mut self) -> Option<Self::Item> {
-        if let Some(next) = self.next {
-            let raw_links = RawLinks(self.entries);
-            let extra = unsafe { remove_extra_value(raw_links, &mut *self.extra_values, next) };
-            match extra.next {
-                Link::Extra(idx) => self.next = Some(idx),
-                Link::Entry(_) => self.next = None,
-            }
-            return Some((None, extra.value));
-        }
-        let idx = self.idx;
-        if idx == self.len {
-            return None;
-        }
-        self.idx += 1;
-        unsafe {
-            let entry = &(*self.entries)[idx];
-            let key = ptr::read(&entry.key as *const _);
-            let value = ptr::read(&entry.value as *const _);
-            self.next = entry.links.map(|l| l.next);
-            Some((Some(key), value))
+        if self.more {
+            let extra = self.extra_values.next()?;
+            self.more = matches!(extra.next, Link::Extra(_));
+            Some((None, extra.value))
+        } else {
+            let entry = self.entries.next()?;
+            self.more = entry.links.is_some();
+            Some((Some(entry.key), entry.value))
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let lower = self.len - self.idx;
-        let upper = unsafe { (*self.extra_values).len() } + lower;
-        (lower, Some(upper))
+        let lower = self.entries.len();
+        (lower, Some(lower + self.extra_values.len()))
     }
 }
-impl<'a, T> FusedIterator for Drain<'a, T> {}
-impl<'a, T> Drop for Drain<'a, T> {
-    fn drop(&mut self) {
-        for _ in self {}
-    }
-}
-unsafe impl<'a, T: Sync> Sync for Drain<'a, T> {}
-unsafe impl<'a, T: Send> Send for Drain<'a, T> {}
+impl<T> FusedIterator for Drain<'_, T> {}
 impl<'a, T> Entry<'a, T> {
     pub fn or_insert(self, default: T) -> &'a mut T {
         self.or_try_insert(default)
@@ -1541,23 +1538,6 @@ impl<'a, T> FusedIterator for ValueDrain<'a, T> {}
 impl<'a, T> Drop for ValueDrain<'a, T> {
     fn drop(&mut self) {
         for _ in self.by_ref() {}
-    }
-}
-impl<T> Clone for RawLinks<T> {
-    fn clone(&self) -> RawLinks<T> {
-        *self
-    }
-}
-impl<T> Copy for RawLinks<T> {}
-impl<T> ops::Index<usize> for RawLinks<T> {
-    type Output = Option<Links>;
-    fn index(&self, idx: usize) -> &Self::Output {
-        unsafe { &(*self.0)[idx].links }
-    }
-}
-impl<T> ops::IndexMut<usize> for RawLinks<T> {
-    fn index_mut(&mut self, idx: usize) -> &mut Self::Output {
-        unsafe { &mut (*self.0)[idx].links }
     }
 }
 impl Pos {

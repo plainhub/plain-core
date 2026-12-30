@@ -4,13 +4,13 @@ use core::arch::aarch64::*;
 const SCALE_BITS: i32 = 512 + 65536 + (128 << 17);
 #[inline]
 #[target_feature(enable = "neon")]
-unsafe fn pack_16(a: int32x4x2_t) -> int16x8_t {
+fn pack_16(a: int32x4x2_t) -> int16x8_t {
     vcombine_s16(vqmovn_s32(a.0), vqmovn_s32(a.1))
 }
 #[inline]
 #[target_feature(enable = "neon")]
-unsafe fn condense_bottom_16(a: int32x4x2_t, b: int32x4x2_t) -> int16x8x2_t {
-    unsafe { int16x8x2_t(pack_16(a), pack_16(b)) }
+fn condense_bottom_16(a: int32x4x2_t, b: int32x4x2_t) -> int16x8x2_t {
+    int16x8x2_t(pack_16(a), pack_16(b))
 }
 #[target_feature(enable = "neon")]
 pub unsafe fn idct_neon(in_vector: &mut [i32; 64], out_vector: &mut [i16], stride: usize) {
@@ -132,7 +132,7 @@ pub unsafe fn idct_neon(in_vector: &mut [i32; 64], out_vector: &mut [i16], strid
 }
 #[inline]
 #[target_feature(enable = "neon")]
-unsafe fn clamp_neon(reg: int16x8_t) -> int16x8_t {
+fn clamp_neon(reg: int16x8_t) -> int16x8_t {
     let min_s = vdupq_n_s16(0);
     let max_s = vdupq_n_s16(255);
     let max_v = vmaxq_s16(reg, min_s);
@@ -140,6 +140,6 @@ unsafe fn clamp_neon(reg: int16x8_t) -> int16x8_t {
 }
 #[inline]
 #[target_feature(enable = "neon")]
-unsafe fn clamp256_neon(reg: int16x8x2_t) -> int16x8x2_t {
-    unsafe { int16x8x2_t(clamp_neon(reg.0), clamp_neon(reg.1)) }
+fn clamp256_neon(reg: int16x8x2_t) -> int16x8x2_t {
+    int16x8x2_t(clamp_neon(reg.0), clamp_neon(reg.1))
 }

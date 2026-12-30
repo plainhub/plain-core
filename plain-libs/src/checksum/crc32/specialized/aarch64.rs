@@ -23,7 +23,7 @@ impl State {
 }
 const MIN_TRIPLE_QUADS: usize = 192;
 #[target_feature(enable = "crc")]
-pub unsafe fn calculate(crc: u32, data: &[u8]) -> u32 {
+pub fn calculate(crc: u32, data: &[u8]) -> u32 {
     unsafe {
         let (pre_quad, quads, post_quad) = data.align_to::<u64>();
         let mut r = crc;
@@ -67,7 +67,7 @@ pub unsafe fn calculate(crc: u32, data: &[u8]) -> u32 {
     }
 }
 #[target_feature(enable = "crc")]
-unsafe fn crc_quads(crc: u32, quads: &[u64]) -> u32 {
+fn crc_quads(crc: u32, quads: &[u64]) -> u32 {
     {
         let mut c = !crc;
         let mut quad_iter = quads.chunks_exact(8);
@@ -89,7 +89,7 @@ unsafe fn crc_quads(crc: u32, quads: &[u64]) -> u32 {
     }
 }
 #[target_feature(enable = "crc")]
-unsafe fn crc_bytes(crc: u32, bytes: &[u8]) -> u32 {
+fn crc_bytes(crc: u32, bytes: &[u8]) -> u32 {
     {
         let c = bytes.iter().fold(!crc, |acc, &b| arch::__crc32b(acc, b));
         !c
