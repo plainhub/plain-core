@@ -26,13 +26,17 @@ pub(super) fn volume(dims: &[usize]) -> Result<usize, String> {
     super::tensor::checked_volume(dims).ok_or_else(|| "ONNX tensor volume overflow".into())
 }
 
-pub(super) fn coordinates(mut index: usize, shape: &[usize]) -> Vec<usize> {
+pub(super) fn coordinates(index: usize, shape: &[usize]) -> Vec<usize> {
     let mut coords = vec![0; shape.len()];
+    fill_coordinates(index, shape, &mut coords);
+    coords
+}
+
+pub(super) fn fill_coordinates(mut index: usize, shape: &[usize], coords: &mut [usize]) {
     for (i, &width) in shape.iter().enumerate().rev() {
         coords[i] = index % width;
         index /= width;
     }
-    coords
 }
 
 impl Geometry {

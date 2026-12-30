@@ -14,7 +14,9 @@ pub struct Uuid([u8; 16]);
 impl Uuid {
     pub fn new_v4() -> Self {
         let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes)
+        use rand::TryRng;
+        rand::rngs::SysRng
+            .try_fill_bytes(&mut bytes)
             .unwrap_or_else(|error| panic!("could not retrieve random bytes for uuid: {error}"));
         Self::from_random_bytes(bytes)
     }

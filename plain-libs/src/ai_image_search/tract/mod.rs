@@ -1,3 +1,4 @@
+mod array;
 mod array_ops;
 mod cast;
 mod conv;
@@ -50,22 +51,7 @@ fn embedding(output: tensor::Tensor, dimensions: usize) -> Result<Vec<f32>, Stri
     if output.shape() != [1, dimensions] {
         return Err("Invalid ONNX embedding output type/shape".into());
     }
-    let mut values = if output.is_standard_layout() {
-        match output.try_into_owned_nocopy() {
-            Ok(owned) => {
-                let (mut data, offset) = owned.into_raw_vec_and_offset();
-                let start = offset.unwrap_or(0);
-                if start != 0 {
-                    data.copy_within(start..start + dimensions, 0);
-                }
-                data.truncate(dimensions);
-                data
-            }
-            Err(shared) => shared.iter().copied().collect(),
-        }
-    } else {
-        output.iter().copied().collect()
-    };
+    let mut values = output.into_vec();
     super::embedding::normalize(&mut values)?;
     Ok(values)
 }

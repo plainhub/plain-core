@@ -15,7 +15,7 @@ pub(super) enum Op {
     LayerNorm(super::layer_norm::LayerNorm),
     LayerNormalization(super::layer_norm::LayerNormalization),
     MatMul,
-    HalfProjection(super::tensor::Array<f32>),
+    HalfProjection(std::sync::Arc<super::matmul::Projection>),
     EinSum(super::einsum::EinSum),
     Conv(super::conv::Conv),
     Slice,
@@ -332,9 +332,7 @@ impl Op {
                 )?
             }
 
-            (Self::HalfProjection(b), [Some(Tensor::F16(a))]) => {
-                super::matmul::half_product(a, b.view(), false, false, 1.)?
-            }
+            (Self::HalfProjection(b), [Some(Tensor::F16(a))]) => b.apply(a)?,
             (Self::HalfProjection(_), [Some(_)]) => return Err("Incompatible MatMul types".into()),
             (Self::MatMul, [Some(a), Some(b)]) => super::matmul::matmul(a, b, false, false, 1.)?,
             (
@@ -375,7 +373,7 @@ impl Op {
             (Self::Compare(op), [Some(a), Some(b)]) => op.eval(a, b)?,
             (Self::Logic(op), [Some(a), Some(b)]) => op.eval(a, b)?,
             (Self::Where, [Some(cond), Some(a), Some(b)]) => super::logic::select(cond, a, b)?,
-            (Self::Not, [Some(Tensor::Bool(a))]) => Tensor::Bool(a.mapv(|x| !x).into_shared()),
+            (Self::Not, [Some(Tensor::Bool(a))]) => Tensor::Bool(a.mapv(|x| !x)),
             (Self::CastLike, [Some(a), Some(b)]) => a.cast(b.dtype())?,
             (Self::Size, [Some(data)]) => Tensor::I64(super::tensor::array(
                 &[],

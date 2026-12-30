@@ -77,8 +77,7 @@ pub fn d2d(ieee_mantissa: u64, ieee_exponent: u32) -> FloatingDecimal64 {
         e10 = q as i32;
         let k = DOUBLE_POW5_INV_BITCOUNT + pow5bits(q as i32) - 1;
         let i = -e2 + q as i32 + k;
-        debug_assert!(q < DOUBLE_POW5_INV_SPLIT.len() as u32);
-        let mul = unsafe { DOUBLE_POW5_INV_SPLIT.get_unchecked(q as usize) };
+        let mul = &DOUBLE_POW5_INV_SPLIT[q as usize];
         (vp, vm, vr) = mul_shift_all_64(m2, mul, i as u32, mm_shift);
         if q <= 21 {
             let mv_mod5 = (mv as u32).wrapping_sub(5u32.wrapping_mul(div5(mv) as u32));
@@ -96,8 +95,7 @@ pub fn d2d(ieee_mantissa: u64, ieee_exponent: u32) -> FloatingDecimal64 {
         let i = -e2 - q as i32;
         let k = pow5bits(i) - DOUBLE_POW5_BITCOUNT;
         let j = q as i32 - k;
-        debug_assert!(i < DOUBLE_POW5_SPLIT.len() as i32);
-        let mul = unsafe { DOUBLE_POW5_SPLIT.get_unchecked(i as usize) };
+        let mul = &DOUBLE_POW5_SPLIT[i as usize];
         (vp, vm, vr) = mul_shift_all_64(m2, mul, j as u32, mm_shift);
         if q <= 1 {
             vr_is_trailing_zeros = true;

@@ -1,5 +1,5 @@
+use super::tensor::{Array, array};
 use super::tensor::{Tensor, checked_volume, dispatch};
-use ndarray::{Axis, IxDyn};
 
 pub(super) fn axis(index: i64, rank: usize, end: bool) -> Result<usize, String> {
     let n = if index < 0 {
@@ -47,11 +47,39 @@ pub(super) fn gather(data: &Tensor, indices: &Tensor, at: i64) -> Result<Tensor,
     shape.extend(indices.shape());
     shape.extend(&data.shape()[at + 1..]);
     dispatch!(data, |a, Kind| {
-        let a = a.select(Axis(at), &resolved);
-        a.into_shape_with_order(IxDyn(&shape))
-            .map(|v| Kind(v.into_shared()))
-            .map_err(|e| e.to_string())
+        a.select(at, &resolved, &shape).map(Kind)
     })
+}
+
+fn join<T: Clone>(at: usize, arrays: &[&Array<T>]) -> Result<Array<T>, String> {
+    let mut shape = arrays[0].shape().to_vec();
+    shape[at] = 0;
+    for a in arrays {
+        let dims = a.shape();
+        if dims.len() != shape.len()
+            || dims[..at] != shape[..at]
+            || dims[at + 1..] != shape[at + 1..]
+        {
+            return Err("Incompatible Concat shapes".into());
+        }
+        shape[at] = shape[at]
+            .checked_add(dims[at])
+            .ok_or("Concat shape overflow")?;
+    }
+    let count = super::window::volume(&shape)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(count).map_err(|e| e.to_string())?;
+    if count != 0 {
+        let outer = shape[..at].iter().product::<usize>();
+        let inputs = arrays.iter().map(|a| a.contiguous()).collect::<Vec<_>>();
+        for i in 0..outer {
+            for a in &inputs {
+                let n = a.len() / outer;
+                out.extend_from_slice(&a[i * n..(i + 1) * n]);
+            }
+        }
+    }
+    array(&shape, out)
 }
 
 pub(super) fn concat(inputs: &[&Tensor], at: i64) -> Result<Tensor, String> {
@@ -61,10 +89,10 @@ pub(super) fn concat(inputs: &[&Tensor], at: i64) -> Result<Tensor, String> {
         ($($ty:ident),+) => {match first {
             $(Tensor::$ty(_) => {
                 let arrays = inputs.iter().map(|input| match input {
-                    Tensor::$ty(a) => Ok(a.view()),
+                    Tensor::$ty(a) => Ok(a),
                     _ => Err("Concat requires matching input types")
                 }).collect::<Result<Vec<_>,_>>()?;
-                ndarray::concatenate(Axis(at), &arrays).map(|a| Tensor::$ty(a.into_shared())).map_err(|e| e.to_string())
+                join(at,&arrays).map(Tensor::$ty)
             }),+
         }};
     }
@@ -129,9 +157,7 @@ pub(super) fn transpose(data: &Tensor, perm: Option<&[i64]>) -> Result<Tensor, S
     } else {
         (0..rank).rev().collect()
     };
-    Ok(dispatch!(data, |a, Kind| Kind(
-        a.clone().permuted_axes(IxDyn(&axes))
-    )))
+    Ok(dispatch!(data, |a, Kind| Kind(a.permute(&axes))))
 }
 
 pub(super) fn squeeze(data: &Tensor, axes: Option<&[i64]>) -> Result<Tensor, String> {
@@ -179,7 +205,6 @@ pub(super) fn unsqueeze(data: &Tensor, axes: &[i64]) -> Result<Tensor, String> {
 }
 
 pub(super) fn tile(data: &Tensor, repeats: &Tensor) -> Result<Tensor, String> {
-    use ndarray::{ArrayD, Dimension};
     let repeats = integers(repeats)?;
     if repeats.len() != data.shape().len() {
         return Err("Tile rank mismatch".into());
@@ -195,18 +220,20 @@ pub(super) fn tile(data: &Tensor, repeats: &Tensor) -> Result<Tensor, String> {
                 .ok_or("Invalid tile extent")
         })
         .collect::<Result<_, _>>()?;
-    checked_volume(&shape).ok_or("Tile volume overflow")?;
-    Ok(dispatch!(data, |a, Kind| {
-        Kind(
-            ArrayD::from_shape_fn(IxDyn(&shape), |mut index| {
-                for (i, &n) in index.slice_mut().iter_mut().zip(a.shape()) {
-                    *i %= n;
-                }
-                a[index].clone()
-            })
-            .into_shared(),
-        )
-    }))
+    let count = super::window::volume(&shape)?;
+    dispatch!(data, |a, Kind| {
+        let mut values = Vec::new();
+        values.try_reserve_exact(count).map_err(|e| e.to_string())?;
+        let mut coords = vec![0; shape.len()];
+        for i in 0..count {
+            super::window::fill_coordinates(i, &shape, &mut coords);
+            for (v, n) in coords.iter_mut().zip(a.shape()) {
+                *v %= n;
+            }
+            values.push(a.at(&coords).clone());
+        }
+        array(&shape, values).map(Kind)
+    })
 }
 
 pub(super) fn slice(
@@ -257,9 +284,9 @@ pub(super) fn slice(
             };
             index = next;
         }
-        result = dispatch!(&result, |a, Kind| Kind(
-            a.select(Axis(at), &indices).into_shared()
-        ));
+        let mut shape = result.shape().to_vec();
+        shape[at] = indices.len();
+        result = dispatch!(&result, |a, Kind| Kind(a.select(at, &indices, &shape)?));
     }
     Ok(result)
 }
@@ -274,8 +301,5 @@ pub(super) fn expand(data: &Tensor, shape: &Tensor) -> Result<Tensor, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let dims = super::math::multi_broadcast(&[data.shape(), &requested])?;
     super::window::volume(&dims)?;
-    dispatch!(data, |a, Kind| {
-        let v = a.broadcast(IxDyn(&dims)).ok_or("Invalid expansion shape")?;
-        Ok(Kind(v.to_shared()))
-    })
+    dispatch!(data, |a, Kind| a.broadcast(&dims).map(Kind))
 }

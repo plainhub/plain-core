@@ -143,41 +143,36 @@ impl From<VecType> for YmmRegister {
     }
 }
 #[inline]
-unsafe fn transpose4(
-    v0: &mut int32x4_t,
-    v1: &mut int32x4_t,
-    v2: &mut int32x4_t,
-    v3: &mut int32x4_t,
-) {
-    unsafe {
-        let w0 = vtrnq_s32(
-            vreinterpretq_s32_s64(vtrn1q_s64(
-                vreinterpretq_s64_s32(*v0),
-                vreinterpretq_s64_s32(*v2),
-            )),
-            vreinterpretq_s32_s64(vtrn1q_s64(
-                vreinterpretq_s64_s32(*v1),
-                vreinterpretq_s64_s32(*v3),
-            )),
-        );
-        let w1 = vtrnq_s32(
-            vreinterpretq_s32_s64(vtrn2q_s64(
-                vreinterpretq_s64_s32(*v0),
-                vreinterpretq_s64_s32(*v2),
-            )),
-            vreinterpretq_s32_s64(vtrn2q_s64(
-                vreinterpretq_s64_s32(*v1),
-                vreinterpretq_s64_s32(*v3),
-            )),
-        );
-        *v0 = w0.0;
-        *v1 = w0.1;
-        *v2 = w1.0;
-        *v3 = w1.1;
-    }
+#[target_feature(enable = "neon")]
+fn transpose4(v0: &mut int32x4_t, v1: &mut int32x4_t, v2: &mut int32x4_t, v3: &mut int32x4_t) {
+    let w0 = vtrnq_s32(
+        vreinterpretq_s32_s64(vtrn1q_s64(
+            vreinterpretq_s64_s32(*v0),
+            vreinterpretq_s64_s32(*v2),
+        )),
+        vreinterpretq_s32_s64(vtrn1q_s64(
+            vreinterpretq_s64_s32(*v1),
+            vreinterpretq_s64_s32(*v3),
+        )),
+    );
+    let w1 = vtrnq_s32(
+        vreinterpretq_s32_s64(vtrn2q_s64(
+            vreinterpretq_s64_s32(*v0),
+            vreinterpretq_s64_s32(*v2),
+        )),
+        vreinterpretq_s32_s64(vtrn2q_s64(
+            vreinterpretq_s64_s32(*v1),
+            vreinterpretq_s64_s32(*v3),
+        )),
+    );
+    *v0 = w0.0;
+    *v1 = w0.1;
+    *v2 = w1.0;
+    *v3 = w1.1;
 }
 #[inline]
-pub unsafe fn transpose(
+#[target_feature(enable = "neon")]
+pub fn transpose(
     v0: &mut YmmRegister,
     v1: &mut YmmRegister,
     v2: &mut YmmRegister,
@@ -187,31 +182,29 @@ pub unsafe fn transpose(
     v6: &mut YmmRegister,
     v7: &mut YmmRegister,
 ) {
-    unsafe {
-        use core::mem::swap;
-        let ul0 = &mut v0.mm256.0;
-        let ul1 = &mut v1.mm256.0;
-        let ul2 = &mut v2.mm256.0;
-        let ul3 = &mut v3.mm256.0;
-        let ur0 = &mut v0.mm256.1;
-        let ur1 = &mut v1.mm256.1;
-        let ur2 = &mut v2.mm256.1;
-        let ur3 = &mut v3.mm256.1;
-        let ll0 = &mut v4.mm256.0;
-        let ll1 = &mut v5.mm256.0;
-        let ll2 = &mut v6.mm256.0;
-        let ll3 = &mut v7.mm256.0;
-        let lr0 = &mut v4.mm256.1;
-        let lr1 = &mut v5.mm256.1;
-        let lr2 = &mut v6.mm256.1;
-        let lr3 = &mut v7.mm256.1;
-        swap(ur0, ll0);
-        swap(ur1, ll1);
-        swap(ur2, ll2);
-        swap(ur3, ll3);
-        transpose4(ul0, ul1, ul2, ul3);
-        transpose4(ur0, ur1, ur2, ur3);
-        transpose4(ll0, ll1, ll2, ll3);
-        transpose4(lr0, lr1, lr2, lr3);
-    }
+    use core::mem::swap;
+    let ul0 = &mut v0.mm256.0;
+    let ul1 = &mut v1.mm256.0;
+    let ul2 = &mut v2.mm256.0;
+    let ul3 = &mut v3.mm256.0;
+    let ur0 = &mut v0.mm256.1;
+    let ur1 = &mut v1.mm256.1;
+    let ur2 = &mut v2.mm256.1;
+    let ur3 = &mut v3.mm256.1;
+    let ll0 = &mut v4.mm256.0;
+    let ll1 = &mut v5.mm256.0;
+    let ll2 = &mut v6.mm256.0;
+    let ll3 = &mut v7.mm256.0;
+    let lr0 = &mut v4.mm256.1;
+    let lr1 = &mut v5.mm256.1;
+    let lr2 = &mut v6.mm256.1;
+    let lr3 = &mut v7.mm256.1;
+    swap(ur0, ll0);
+    swap(ur1, ll1);
+    swap(ur2, ll2);
+    swap(ur3, ll3);
+    transpose4(ul0, ul1, ul2, ul3);
+    transpose4(ur0, ur1, ur2, ur3);
+    transpose4(ll0, ll1, ll2, ll3);
+    transpose4(lr0, lr1, lr2, lr3);
 }

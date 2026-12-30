@@ -10,23 +10,15 @@ fn values(shape: &[usize], seed: usize) -> Array<u16> {
     let data = (0..len)
         .map(|i| from_f32((((i * 71 + seed) % 193) as f32 - 96.0) / 73.0))
         .collect();
-    ArrayD::from_shape_vec(IxDyn(shape), data)
-        .unwrap()
-        .into_shared()
+    super::super::tensor::array(shape, data).unwrap()
 }
 
 fn compare(a: &[usize], b: &[usize], at: bool, bt: bool, shape: &[usize]) {
     let a = values(a, 7);
     let b = values(b, 61);
-    let expected = product(
-        a.mapv(to_f32).view(),
-        b.mapv(to_f32).view(),
-        at,
-        bt,
-        -0.6875,
-    )
-    .unwrap()
-    .mapv(from_f32);
+    let expected = product(&a.mapv(to_f32), &b.mapv(to_f32), at, bt, -0.6875)
+        .unwrap()
+        .mapv(from_f32);
     let Tensor::F16(actual) = matmul(&Tensor::F16(a), &Tensor::F16(b), at, bt, -0.6875).unwrap()
     else {
         panic!("expected half precision");
@@ -62,11 +54,7 @@ fn onnx_matmul_broadcasts_and_gemm_transposes_before_adding_bias() {
 
     fn half(shape: &[usize], data: &[i16]) -> Tensor {
         let data = data.iter().map(|&x| from_f32(f32::from(x))).collect();
-        Tensor::F16(
-            ArrayD::from_shape_vec(IxDyn(shape), data)
-                .unwrap()
-                .into_shared(),
-        )
+        Tensor::F16(super::super::tensor::array(shape, data).unwrap())
     }
 
     let a = half(&[2, 1, 1, 2], &[1, 2, 3, 4]);
@@ -117,4 +105,76 @@ fn half_products_reject_invalid_shapes() {
             .is_err()
         );
     }
+}
+
+#[test]
+fn packed_projection_and_dynamic_tails_match_independent_dot_products() {
+    for k in [1, 255, 256, 259, 768] {
+        let (m, n) = (9, 13);
+        let a = values(&[3, 3, k], 17);
+        let b = values(&[k, n], 31);
+        let projection = Projection::new(&b).unwrap();
+        let Tensor::F16(cached) = projection.apply(&a).unwrap() else {
+            panic!()
+        };
+        assert_eq!(cached.shape(), [3, 3, n]);
+        let dynamic = product(&a.mapv(to_f32), &b.mapv(to_f32), false, false, 1.).unwrap();
+        let left = a.as_slice().unwrap();
+        let right = b.as_slice().unwrap();
+        for i in 0..m {
+            for j in 0..n {
+                let mut expected = 0f32;
+                for start in (0..k).step_by(256) {
+                    let mut part = 0f32;
+                    for r in start..k.min(start + 256) {
+                        let x = to_f32(left[i * k + r]);
+                        let y = to_f32(right[r * n + j]);
+                        part = if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+                            x.mul_add(y, part)
+                        } else {
+                            x * y + part
+                        };
+                    }
+                    expected += part;
+                }
+                assert_eq!(
+                    dynamic.as_slice().unwrap()[i * n + j].to_bits(),
+                    expected.to_bits()
+                );
+                assert_eq!(cached.as_slice().unwrap()[i * n + j], from_f32(expected));
+            }
+        }
+        assert!(projection.apply(&values(&[k + 1], 0)).is_err());
+    }
+}
+
+#[test]
+fn vector_and_transposed_products_validate_shapes_across_types() {
+    macro_rules! check {
+        ($kind:ident,$ty:ty) => {{
+            let a = Tensor::$kind(
+                array(
+                    &[2, 3],
+                    vec![1, 2, 3, 4, 5, 6]
+                        .into_iter()
+                        .map(|n| n as $ty)
+                        .collect(),
+                )
+                .unwrap(),
+            );
+            let b = Tensor::$kind(array(&[2], vec![2 as $ty, 3 as $ty]).unwrap());
+            let Tensor::$kind(result) = matmul(&a, &b, true, false, 2.).unwrap() else {
+                panic!()
+            };
+            assert_eq!(result.shape(), [3]);
+            assert_eq!(result.into_vec(), [28 as $ty, 38 as $ty, 48 as $ty]);
+            assert!(matmul(&a, &b, false, false, 1.).is_err());
+        }};
+    }
+    check!(I32, i32);
+    check!(I64, i64);
+    check!(U32, u32);
+    check!(U64, u64);
+    check!(F32, f32);
+    check!(F64, f64);
 }

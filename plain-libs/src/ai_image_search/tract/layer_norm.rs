@@ -5,7 +5,7 @@ use super::ops::Op;
 use super::reduce::Reducer;
 use super::tensor::{Tensor, array};
 use crate::binary16::{from_f32, to_f32};
-use ndarray::{ArrayD, Axis};
+
 use std::collections::HashMap;
 
 pub(super) struct LayerNormalization {
@@ -85,26 +85,26 @@ pub(super) struct LayerNorm {
 impl LayerNorm {
     pub(super) fn eval(&self, input: &Tensor) -> Result<Tensor, String> {
         let at = axis(self.axis, input.shape().len(), false)?;
-        let mut x: ArrayD<f32> = match input {
+        let mut x = match input {
             Tensor::F16(a) => a.mapv(to_f32),
             Tensor::F32(a) => a.to_owned(),
             _ => return Err("Layer normalization requires float data".into()),
         };
         let width = x.shape()[at];
         if width != 0 {
-            for mut row in x.lanes_mut(Axis(at)) {
+            x.lanes_mut(at, |row| {
                 let mean = row.iter().copied().sum::<f32>() / width as f32;
-                row.mapv_inplace(|v| v - mean);
+                row.iter_mut().for_each(|v| *v -= mean);
                 let inv = (row.iter().map(|v| v * v).sum::<f32>() / width as f32 + self.eps)
                     .sqrt()
                     .recip();
-                row.mapv_inplace(|v| v * inv);
-            }
+                row.iter_mut().for_each(|v| *v *= inv);
+            });
         }
         Ok(if matches!(input, Tensor::F16(_)) {
-            Tensor::F16(x.mapv(from_f32).into_shared())
+            Tensor::F16(x.mapv(from_f32))
         } else {
-            Tensor::F32(x.into_shared())
+            Tensor::F32(x)
         })
     }
 }

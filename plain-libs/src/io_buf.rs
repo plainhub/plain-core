@@ -13,6 +13,13 @@ pub(crate) fn poll_read_buf<T: AsyncRead + ?Sized, B: BufMut>(
     cx: &mut Context<'_>,
     buf: &mut B,
 ) -> Poll<io::Result<usize>> {
+    poll_read_into(buf, |read| io.poll_read(cx, read))
+}
+
+pub(crate) fn poll_read_into<B: BufMut>(
+    buf: &mut B,
+    poll: impl FnOnce(&mut ReadBuf<'_>) -> Poll<io::Result<()>>,
+) -> Poll<io::Result<usize>> {
     if !buf.has_remaining_mut() {
         return Poll::Ready(Ok(0));
     }
@@ -22,7 +29,7 @@ pub(crate) fn poll_read_buf<T: AsyncRead + ?Sized, B: BufMut>(
         let dst = unsafe { dst.as_uninit_slice_mut() };
         let mut read = ReadBuf::uninit(dst);
         let ptr = read.filled().as_ptr();
-        ready!(io.poll_read(cx, &mut read)?);
+        ready!(poll(&mut read)?);
         assert_eq!(ptr, read.filled().as_ptr());
         read.filled().len()
     };

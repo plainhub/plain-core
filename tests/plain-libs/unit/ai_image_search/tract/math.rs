@@ -56,7 +56,7 @@ fn custom_graphs_execute_named_math_and_activation_outputs() {
         else {
             panic!("expected float output")
         };
-        let actual = out[[0]];
+        let actual = *out.at(&[0]);
         assert!(
             (actual - y).abs() < 2e-6,
             "{op}({x}) = {actual}, expected {y}"

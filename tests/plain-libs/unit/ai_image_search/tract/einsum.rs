@@ -15,7 +15,10 @@ fn evaluate(equation: &str, inputs: &[Tensor]) -> Result<Array<i32>, String> {
 #[test]
 fn sums_diagonals_and_permutes_implicit_axes() {
     let a = ints(&[2, 2], &[1, 2, 3, 4]);
-    assert_eq!(evaluate("ii->", std::slice::from_ref(&a)).unwrap()[[]], 5);
+    assert_eq!(
+        *evaluate("ii->", std::slice::from_ref(&a)).unwrap().at(&[]),
+        5
+    );
     assert_eq!(
         evaluate("ji", &[a]).unwrap(),
         array(&[2, 2], vec![1, 3, 2, 4]).unwrap()
@@ -42,7 +45,9 @@ fn broadcasts_ellipses_and_contracts_three_operands() {
 #[test]
 fn handles_scalar_and_empty_reductions() {
     assert_eq!(
-        evaluate(",->", &[ints(&[], &[2]), ints(&[], &[3])]).unwrap()[[]],
+        *evaluate(",->", &[ints(&[], &[2]), ints(&[], &[3])])
+            .unwrap()
+            .at(&[]),
         6
     );
     assert_eq!(
@@ -79,7 +84,9 @@ fn extracts_batch_diagonals_and_multiplies_matrices() {
         array(&[2, 2, 1], vec![8, 18, 50, 68]).unwrap()
     );
     assert_eq!(
-        evaluate("i,i", &[ints(&[2], &[2, 3]), ints(&[2], &[5, 7])]).unwrap()[[]],
+        *evaluate("i,i", &[ints(&[2], &[2, 3]), ints(&[2], &[5, 7])])
+            .unwrap()
+            .at(&[]),
         31
     );
 }

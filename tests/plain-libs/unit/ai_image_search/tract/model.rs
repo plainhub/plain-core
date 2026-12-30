@@ -20,7 +20,7 @@ fn constant_reuses_the_decoded_float_buffer() {
         panic!("expected a float constant")
     };
     assert_eq!(output.as_slice().unwrap(), [0.25, 0.5, 0.75]);
-    assert_eq!(output.as_ptr(), buffer);
+    assert_eq!(output.as_slice().unwrap().as_ptr(), buffer);
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn normalization_preserves_extra_broadcast_dimensions_in_a_custom_graph() {
         panic!("expected float output")
     };
     assert_eq!(result.shape(), [1, 3]);
-    assert!((result[[0, 2]] - (3_f32 / 5.).sqrt()).abs() < 1e-6);
+    assert!((*result.at(&[0, 2]) - (3_f32 / 5.).sqrt()).abs() < 1e-6);
 }
 
 #[test]

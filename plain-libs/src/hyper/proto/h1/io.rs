@@ -1,7 +1,7 @@
 use super::{Http1Transaction, ParseContext, ParsedMessage};
 use crate::hyper::common::buf::BufList;
-use crate::hyper::rt::{Read, ReadBuf, Write};
-use bytes::{Buf, BufMut, Bytes, BytesMut};
+use crate::hyper::rt::{Read, ReadBufCursor, Write};
+use bytes::{Buf, Bytes, BytesMut};
 use futures_core::ready;
 use std::cmp;
 use std::fmt;
@@ -169,14 +169,11 @@ where
         if self.read_buf_remaining_mut() < next {
             self.read_buf.reserve(next);
         }
-        let dst = unsafe { self.read_buf.chunk_mut().as_uninit_slice_mut() };
-        let mut buf = ReadBuf::uninit(dst);
-        match Pin::new(&mut self.io).poll_read(cx, buf.unfilled()) {
-            Poll::Ready(Ok(_)) => {
-                let n = buf.filled().len();
-                unsafe {
-                    self.read_buf.advance_mut(n);
-                }
+        let io = &mut self.io;
+        match crate::io_buf::poll_read_into(&mut self.read_buf, |buf| {
+            Pin::new(io).poll_read(cx, ReadBufCursor(buf))
+        }) {
+            Poll::Ready(Ok(n)) => {
                 self.read_buf_strategy.record(n);
                 Poll::Ready(Ok(n))
             }
@@ -481,3 +478,7 @@ enum WriteStrategy {
     Flatten,
     Queue,
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/plain-libs/unit/hyper/proto/h1/io.rs"]
+mod tests;

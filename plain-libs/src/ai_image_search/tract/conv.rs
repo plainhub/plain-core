@@ -3,7 +3,7 @@ use super::{
     tensor::{Array, Tensor},
 };
 use crate::binary16::{from_f32, to_f32};
-use ndarray::{Array2, ArrayView2, ArrayViewD, ArrayViewMut2, IxDyn, LinalgScalar};
+
 use num_traits::Float;
 
 use super::window::{Window, coordinates, volume};
@@ -23,11 +23,11 @@ impl Conv {
         })
     }
 
-    fn float<T: Float + LinalgScalar>(
+    fn float<T: Float + num_traits::MulAdd<Output = T>>(
         &self,
-        data: ArrayViewD<'_, T>,
-        weights: ArrayViewD<'_, T>,
-        bias: Option<ArrayViewD<'_, T>>,
+        data: &Array<T>,
+        weights: &Array<T>,
+        bias: Option<&Array<T>>,
     ) -> Result<Array<T>, String> {
         if data.ndim() < 3 || weights.ndim() != data.ndim() {
             return Err("Conv input and kernel ranks must match".into());
@@ -63,64 +63,52 @@ impl Conv {
         if count == 0 {
             return super::tensor::array(&shape, result);
         }
-        let pixels = data.as_standard_layout();
-        let pixels = pixels.as_slice().ok_or("Invalid Conv input layout")?;
-        let filters_data = weights.as_standard_layout();
-        let filters_data = filters_data
-            .as_slice()
-            .ok_or("Invalid Conv weight layout")?;
-        let bias = bias.map(|b| b.iter().copied().collect::<Vec<_>>());
+        let pixels = data.contiguous();
+        let filters_data = weights.contiguous();
+        let bias = bias.map(Array::contiguous);
         let kernel_coordinates = (0..kernel_size)
             .map(|k| coordinates(k, kernel))
             .collect::<Vec<_>>();
         for b in 0..batch {
             for g in 0..self.group {
                 let first = g * out_group;
-                let w = ArrayView2::from_shape(
-                    (out_group, inner),
-                    &filters_data[first * inner..(first + out_group) * inner],
-                )
-                .map_err(|e| e.to_string())?;
+                let w = &filters_data[first * inner..];
                 for offset in (0..output_size).step_by(128) {
                     let block = (output_size - offset).min(128);
-                    let mut columns = Array2::zeros((inner, block));
+                    let mut columns = vec![T::zero(); inner * block];
                     for col in 0..block {
                         let pos = coordinates(offset + col, output);
                         for (k, point) in kernel_coordinates.iter().enumerate() {
                             if let Some(index) = geometry.input_index(&pos, point, spatial) {
                                 for c in 0..in_group {
-                                    columns[[c * kernel_size + k, col]] = pixels
+                                    columns[(c * kernel_size + k) * block + col] = pixels
                                         [((b * channels + g * in_group + c) * input_size) + index];
                                 }
                             }
                         }
                     }
-                    let mut product = Array2::zeros((out_group, block));
-                    ndarray::linalg::general_mat_mul(
-                        T::one(),
-                        &w,
+                    let mut product = vec![T::zero(); out_group * block];
+                    super::matmul::multiply(
+                        w,
                         &columns,
-                        T::zero(),
                         &mut product,
+                        [out_group, inner, block],
+                        T::one(),
+                        false,
+                        false,
                     );
-                    let mut target = ArrayViewMut2::from_shape(
-                        (out_group, output_size),
-                        &mut result[(b * filters + first) * output_size
-                            ..(b * filters + first + out_group) * output_size],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    let target = &mut result[(b * filters + first) * output_size..];
                     for filter in 0..out_group {
                         let add = bias.as_ref().map_or(T::zero(), |v| v[first + filter]);
                         for col in 0..block {
-                            target[[filter, offset + col]] = product[[filter, col]] + add;
+                            target[filter * output_size + offset + col] =
+                                product[filter * block + col] + add;
                         }
                     }
                 }
             }
         }
-        Ok(ndarray::ArrayD::from_shape_vec(IxDyn(&shape), result)
-            .map_err(|e| e.to_string())?
-            .into_shared())
+        super::tensor::array(&shape, result)
     }
 
     pub(super) fn eval(
@@ -130,17 +118,13 @@ impl Conv {
         b: Option<&Tensor>,
     ) -> Result<Tensor, String> {
         Ok(match (x, w, b) {
-            (Tensor::F32(x), Tensor::F32(w), None) => {
-                Tensor::F32(self.float(x.view(), w.view(), None)?)
-            }
+            (Tensor::F32(x), Tensor::F32(w), None) => Tensor::F32(self.float(x, w, None)?),
             (Tensor::F32(x), Tensor::F32(w), Some(Tensor::F32(b))) => {
-                Tensor::F32(self.float(x.view(), w.view(), Some(b.view()))?)
+                Tensor::F32(self.float(x, w, Some(b))?)
             }
-            (Tensor::F64(x), Tensor::F64(w), None) => {
-                Tensor::F64(self.float(x.view(), w.view(), None)?)
-            }
+            (Tensor::F64(x), Tensor::F64(w), None) => Tensor::F64(self.float(x, w, None)?),
             (Tensor::F64(x), Tensor::F64(w), Some(Tensor::F64(b))) => {
-                Tensor::F64(self.float(x.view(), w.view(), Some(b.view()))?)
+                Tensor::F64(self.float(x, w, Some(b))?)
             }
             (Tensor::F16(x), Tensor::F16(w), bias) => {
                 let b = match bias {
@@ -149,16 +133,15 @@ impl Conv {
                     _ => return Err("Conv bias type mismatch".into()),
                 };
                 Tensor::F16(
-                    self.float(
-                        x.mapv(to_f32).view(),
-                        w.mapv(to_f32).view(),
-                        b.as_ref().map(|b| b.view()),
-                    )?
-                    .mapv(from_f32)
-                    .into_shared(),
+                    self.float(&x.mapv(to_f32), &w.mapv(to_f32), b.as_ref())?
+                        .mapv(from_f32),
                 )
             }
             _ => return Err("Inconsistent Conv input types".into()),
         })
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/ai_image_search/tract/conv.rs"]
+mod tests;

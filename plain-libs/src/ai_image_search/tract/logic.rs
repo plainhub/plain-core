@@ -3,7 +3,6 @@ use super::{
     tensor::{Tensor, dispatch},
 };
 use crate::binary16::to_f32;
-use ndarray::{IxDyn, Zip};
 
 #[derive(Clone, Copy)]
 pub(super) enum Comparison {
@@ -27,17 +26,10 @@ impl Comparison {
     pub fn eval(self, left: &Tensor, right: &Tensor) -> Result<Tensor, String> {
         let shape = multi_broadcast(&[left.shape(), right.shape()])?;
         if let (Tensor::F16(a), Tensor::F16(b)) = (left, right) {
-            let a = a
-                .broadcast(IxDyn(&shape))
-                .ok_or("Invalid comparison broadcast")?;
-            let b = b
-                .broadcast(IxDyn(&shape))
-                .ok_or("Invalid comparison broadcast")?;
+            let a = a.broadcast(&shape)?;
+            let b = b.broadcast(&shape)?;
             return Ok(Tensor::Bool(
-                Zip::from(a)
-                    .and(b)
-                    .map_collect(|&x, &y| self.test(&to_f32(x), &to_f32(y)))
-                    .into_shared(),
+                a.zip(&b, |&x, &y| self.test(&to_f32(x), &to_f32(y))),
             ));
         }
         if !matches!(self, Self::Equal) && matches!(left, Tensor::Bool(_) | Tensor::String(_)) {
@@ -47,18 +39,9 @@ impl Comparison {
             let Kind(b) = right else {
                 return Err("ONNX comparison input types must match".into());
             };
-            let a = a
-                .broadcast(IxDyn(&shape))
-                .ok_or("Invalid comparison broadcast")?;
-            let b = b
-                .broadcast(IxDyn(&shape))
-                .ok_or("Invalid comparison broadcast")?;
-            Ok(Tensor::Bool(
-                Zip::from(a)
-                    .and(b)
-                    .map_collect(|x, y| self.test(x, y))
-                    .into_shared(),
-            ))
+            let a = a.broadcast(&shape)?;
+            let b = b.broadcast(&shape)?;
+            Ok(Tensor::Bool(a.zip(&b, |x, y| self.test(x, y))))
         })
     }
 }
@@ -75,22 +58,13 @@ impl Logic {
             return Err("Expected boolean ONNX inputs".into());
         };
         let shape = multi_broadcast(&[a.shape(), b.shape()])?;
-        let left = a
-            .broadcast(IxDyn(&shape))
-            .ok_or("Invalid logical broadcast")?;
-        let right = b
-            .broadcast(IxDyn(&shape))
-            .ok_or("Invalid logical broadcast")?;
-        Ok(Tensor::Bool(
-            Zip::from(left)
-                .and(right)
-                .map_collect(|&x, &y| match self {
-                    Self::And => x && y,
-                    Self::Or => x || y,
-                    Self::Xor => x ^ y,
-                })
-                .into_shared(),
-        ))
+        let left = a.broadcast(&shape)?;
+        let right = b.broadcast(&shape)?;
+        Ok(Tensor::Bool(left.zip(&right, |&x, &y| match self {
+            Self::And => x && y,
+            Self::Or => x || y,
+            Self::Xor => x ^ y,
+        })))
     }
 }
 
@@ -99,25 +73,19 @@ pub(super) fn select(condition: &Tensor, yes: &Tensor, no: &Tensor) -> Result<Te
         return Err("Expected a boolean Where condition".into());
     };
     let shape = multi_broadcast(&[condition.shape(), yes.shape(), no.shape()])?;
-    let condition = condition
-        .broadcast(IxDyn(&shape))
-        .ok_or("Invalid Where condition broadcast")?;
+    let condition = condition.broadcast(&shape)?;
     dispatch!(yes, |a, Kind| {
         let Kind(b) = no else {
             return Err("Where value types must match".into());
         };
-        let a = a
-            .broadcast(IxDyn(&shape))
-            .ok_or("Invalid Where value broadcast")?;
-        let b = b
-            .broadcast(IxDyn(&shape))
-            .ok_or("Invalid Where value broadcast")?;
-        Ok(Kind(
-            Zip::from(condition)
-                .and(a)
-                .and(b)
-                .map_collect(|&keep, x, y| if keep { x.clone() } else { y.clone() })
-                .into_shared(),
-        ))
+        let a = a.broadcast(&shape)?;
+        let b = b.broadcast(&shape)?;
+        let data = condition
+            .iter()
+            .zip(a.iter())
+            .zip(b.iter())
+            .map(|((&keep, x), y)| if keep { x.clone() } else { y.clone() })
+            .collect();
+        super::tensor::array(&shape, data).map(Kind)
     })
 }
