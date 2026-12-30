@@ -219,7 +219,11 @@ impl Unary {
                 number(0.5) * x * (T::one() + y)
             }
             Self::Sqrt => x.sqrt(),
-            Self::Tanh => x.tanh(),
+            Self::Tanh => {
+                #[cfg(test)]
+                tests::TANH_CALLS.set(tests::TANH_CALLS.get() + 1);
+                x.tanh()
+            }
             Self::Abs => x.abs(),
             Self::Neg => -x,
             Self::Exp => x.exp(),
@@ -236,6 +240,15 @@ impl Unary {
 
     pub(super) fn eval(self, input: &Tensor) -> Result<Tensor, String> {
         Ok(match input {
+            Tensor::F16(a) if matches!(self, Self::Tanh) => {
+                static TANH: std::sync::LazyLock<Box<[u16]>> = std::sync::LazyLock::new(|| {
+                    (0..=u16::MAX)
+                        .map(|bits| from_f32(Unary::Tanh.float(to_f32(bits))))
+                        .collect()
+                });
+                let table = &*TANH;
+                Tensor::F16(a.mapv(|bits| table[usize::from(bits)]))
+            }
             Tensor::F16(a) => Tensor::F16(a.mapv(|x| from_f32(self.float(to_f32(x))))),
             Tensor::F32(a) => Tensor::F32(a.mapv(|x| self.float(x))),
             Tensor::F64(a) => Tensor::F64(a.mapv(|x| self.float(x))),

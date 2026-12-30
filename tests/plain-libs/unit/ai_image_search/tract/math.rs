@@ -68,6 +68,7 @@ fn custom_graphs_execute_named_math_and_activation_outputs() {
 }
 
 thread_local! {
+    pub(super) static TANH_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static EXPONENTIALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -90,4 +91,26 @@ fn softmax_evaluates_each_exponential_once_in_axis_order() {
         };
         assert_eq!(output.as_slice().unwrap(), expected);
     }
+}
+
+#[test]
+fn half_tanh_reuses_exact_results_for_every_bit_pattern() {
+    use super::super::{ops::Op, tensor::array};
+    use crate::binary16::{from_f32, to_f32};
+
+    let input = Tensor::F16(array(&[256, 256], (0..=u16::MAX).collect()).unwrap());
+    let expected: Vec<_> = (0..=u16::MAX)
+        .map(|bits| from_f32(to_f32(bits).tanh()))
+        .collect();
+    let op = Op::Unary(super::Unary::Tanh);
+    for _ in 0..2 {
+        TANH_CALLS.set(0);
+        let output = op.eval(&[Some(&input)]).unwrap();
+        let [Tensor::F16(values)] = output.as_slice() else {
+            panic!("expected a half tensor")
+        };
+        assert_eq!(values.shape(), [256, 256]);
+        assert_eq!(values.as_slice().unwrap(), expected);
+    }
+    assert_eq!(TANH_CALLS.get(), 0);
 }
