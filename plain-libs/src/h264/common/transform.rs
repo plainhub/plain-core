@@ -223,13 +223,14 @@ fn inv_1d_8x8(d: &[i32; 8]) -> [i32; 8] {
     ]
 }
 pub fn inverse_core_8x8(coeffs: &[i32; 64]) -> [i32; 64] {
-    let mut m = *coeffs;
-    for r in 0..8 {
-        let row: [i32; 8] = core::array::from_fn(|k| m[r * 8 + k]);
-        let o = inv_1d_8x8(&row);
-        for k in 0..8 {
-            m[r * 8 + k] = o[k];
-        }
+    let mut m = [0; 64];
+    for (row, dst) in coeffs
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(m.as_chunks_mut::<8>().0)
+    {
+        *dst = inv_1d_8x8(row);
     }
     for c in 0..8 {
         let col: [i32; 8] = core::array::from_fn(|k| m[k * 8 + c]);

@@ -2737,13 +2737,14 @@ impl FrameDecoder {
                         let coded = cbp_luma & (1 << b8) != 0;
                         let avail_top = b8y > 0 || top_ok;
                         let avail_left = b8x > 0 || left_ok;
+                        let raster = coded.then(|| un_scan_8x8(&luma8[b8]));
                         self.recon_i8_block(
                             bx,
                             by,
                             modes8[b8],
                             avail_top,
                             avail_left,
-                            coded.then_some(&luma8[b8]),
+                            raster.as_ref(),
                             qp,
                         );
                         for sy in 0..2 {
@@ -2855,10 +2856,10 @@ impl FrameDecoder {
                 } else {
                     let raster = un_scan_8x8(&l8[b8]);
                     let res8 = self.inv_quant8(&raster, qp, 1);
-                    let predb: [i32; 64] = core::array::from_fn(|i| {
-                        pred_y[(b8y * 8 + i / 8) * 16 + (b8x * 8 + i % 8)] as i32
+                    let predb = core::array::from_fn(|i| {
+                        pred_y[(b8y * 8 + i / 8) * 16 + (b8x * 8 + i % 8)]
                     });
-                    let recon = add_residual_8x8(&res8, &predb);
+                    let recon = add_residual_8x8(&res8, predb);
                     for dy in 0..8 {
                         let d = (py + dy) * self.cw + px;
                         self.rec_y[d..][..8].copy_from_slice(&recon[dy * 8..][..8]);
@@ -3038,26 +3039,15 @@ impl FrameDecoder {
     ) {
         let (px, py) = (bx * 4, by * 4);
         let (t, l, corner, avail_corner) = self.gather_i8(px, py, avail_top, avail_left, bx, by);
-        let pred = intra8x8_pred(mode, avail_top, avail_left, avail_corner, &t, &l, corner);
-        match coeffs {
-            None => {
-                let (cw, base) = (self.cw, py * self.cw + px);
-                let win = &mut self.rec_y[base..base + 7 * cw + 8];
-                for dy in 0..8 {
-                    win[dy * cw..dy * cw + 8].copy_from_slice(&pred[dy * 8..dy * 8 + 8]);
-                }
-            }
-            Some(scan8) => {
-                let raster = un_scan_8x8(scan8);
-                let res8 = self.inv_quant8(&raster, qp, 0);
-                let predb: [i32; 64] = core::array::from_fn(|i| pred[i] as i32);
-                let recon = add_residual_8x8(&res8, &predb);
-                let (cw, base) = (self.cw, py * self.cw + px);
-                let win = &mut self.rec_y[base..base + 7 * cw + 8];
-                for dy in 0..8 {
-                    win[dy * cw..dy * cw + 8].copy_from_slice(&recon[dy * 8..dy * 8 + 8]);
-                }
-            }
+        let mut pred = intra8x8_pred(mode, avail_top, avail_left, avail_corner, &t, &l, corner);
+        if let Some(raster) = coeffs {
+            let residual = self.inv_quant8(raster, qp, 0);
+            pred = add_residual_8x8(&residual, pred);
+        }
+        let (cw, base) = (self.cw, py * self.cw + px);
+        let win = &mut self.rec_y[base..base + 7 * cw + 8];
+        for dy in 0..8 {
+            win[dy * cw..dy * cw + 8].copy_from_slice(&pred[dy * 8..dy * 8 + 8]);
         }
     }
     fn recon_i16_luma(
@@ -6834,7 +6824,7 @@ impl FrameDecoder {
         for b8 in 0..4 {
             let (b8x, b8y) = (b8 % 2, b8 / 2);
             let (bx, by) = (mb_x * 4 + b8x * 2, mb_y * 4 + b8y * 2);
-            let mut scan8 = [0i32; 64];
+            let mut raster = [0i32; 64];
             let coded8 = cbp_luma & (1 << b8) != 0;
             if coded8 {
                 for sub in 0..4 {
@@ -6846,7 +6836,7 @@ impl FrameDecoder {
                     self.nnz_cache_set(cx, cy, total);
                     nnz_raster[(cy & 3) * 4 + (cx & 3)] = total;
                     for k in 0..16 {
-                        scan8[4 * k + sub] = blk[k];
+                        raster[super::ZIGZAG_8X8[4 * k + sub]] = blk[k];
                     }
                 }
             } else {
@@ -6863,7 +6853,7 @@ impl FrameDecoder {
                 modes8[b8],
                 avail_top,
                 avail_left,
-                coded8.then_some(&scan8),
+                coded8.then_some(&raster),
                 qp,
             );
             for sy in 0..2 {
@@ -7963,10 +7953,10 @@ impl PixelCtx {
                 } else {
                     let raster = un_scan_8x8(&l8[b8]);
                     let res8 = self.inv_quant8(&raster, qp, 1);
-                    let predb: [i32; 64] = core::array::from_fn(|i| {
-                        pred_y[(b8y * 8 + i / 8) * 16 + (b8x * 8 + i % 8)] as i32
+                    let predb = core::array::from_fn(|i| {
+                        pred_y[(b8y * 8 + i / 8) * 16 + (b8x * 8 + i % 8)]
                     });
-                    let recon = add_residual_8x8(&res8, &predb);
+                    let recon = add_residual_8x8(&res8, predb);
                     for dy in 0..8 {
                         let d = (py + dy) * self.cw + px;
                         self.rec_y[d..][..8].copy_from_slice(&recon[dy * 8..][..8]);
@@ -9425,14 +9415,9 @@ fn restride(
     }
 }
 fn un_scan_8x8(scan: &[i32; 64]) -> [i32; 64] {
-    const ZZ8: [usize; 64] = [
-        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27,
-        20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
-        58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
-    ];
     let mut out = [0i32; 64];
     for k in 0..64 {
-        out[ZZ8[k]] = scan[k];
+        out[super::ZIGZAG_8X8[k]] = scan[k];
     }
     out
 }

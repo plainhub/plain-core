@@ -17,18 +17,6 @@ pub const LUMA_4X4_SCAN_XY: [(usize, usize); 16] = [
     (3, 3),
 ];
 pub const CHROMA_4X4_SCAN_XY: [(usize, usize); 4] = [(0, 0), (1, 0), (0, 1), (1, 1)];
-#[inline]
-pub(crate) fn abl_intra() -> bool {
-    {
-        return false;
-    }
-}
-#[inline]
-pub(crate) fn abl_recon() -> bool {
-    {
-        return false;
-    }
-}
 pub fn chroma_qp(qp: u8) -> u8 {
     const QPC: [u8; 22] = [
         29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37, 37, 37, 38, 38, 38, 39, 39, 39, 39,
@@ -80,9 +68,6 @@ pub fn luma16x16_pred(
     left: &[u8; 16],
     corner: u8,
 ) -> [u8; 256] {
-    if abl_intra() {
-        return [128; 256];
-    }
     let mut out = [0u8; 256];
     match mode {
         I16Mode::Vertical => {
@@ -143,9 +128,6 @@ pub fn intra4x4_pred(
     left: &[u8; 4],
     corner: u8,
 ) -> [u8; 16] {
-    if abl_intra() {
-        return [128; 16];
-    }
     let mut e = [0i32; 13];
     for k in 0..4 {
         e[3 - k] = left[k] as i32;
@@ -154,14 +136,8 @@ pub fn intra4x4_pred(
     for k in 0..8 {
         e[5 + k] = top[k] as i32;
     }
-    let mut f2 = [0i32; 16];
-    let mut f3 = [0i32; 16];
-    for i in 0..12 {
-        f2[i] = (e[i] + e[i + 1] + 1) >> 1;
-    }
-    for i in 0..11 {
-        f3[i] = (e[i] + 2 * e[i + 1] + e[i + 2] + 2) >> 2;
-    }
+    let f2 = |i: usize| (e[i] + e[i + 1] + 1) >> 1;
+    let f3 = |i: usize| (e[i] + 2 * e[i + 1] + e[i + 2] + 2) >> 2;
     let mut out = [0u8; 16];
     match mode {
         0 => {
@@ -193,7 +169,7 @@ pub fn intra4x4_pred(
                     out[y * 4 + x] = if x == 3 && y == 3 {
                         ((e[11] + 3 * e[12] + 2) >> 2) as u8
                     } else {
-                        f3[(5 + x + y) & 15] as u8
+                        f3(5 + x + y) as u8
                     };
                 }
             }
@@ -201,7 +177,7 @@ pub fn intra4x4_pred(
         4 => {
             for y in 0..4 {
                 for x in 0..4 {
-                    out[y * 4 + x] = f3[(3 + x + 16 - y) & 15] as u8;
+                    out[y * 4 + x] = f3(3 + x - y) as u8;
                 }
             }
         }
@@ -211,13 +187,13 @@ pub fn intra4x4_pred(
                     let zvr = 2 * x - y;
                     let k = x - (y >> 1);
                     let v = if zvr >= 0 && zvr % 2 == 0 {
-                        f2[(4 + k) as usize & 15]
+                        f2((4 + k) as usize)
                     } else if zvr >= 0 {
-                        f3[(3 + k) as usize & 15]
+                        f3((3 + k) as usize)
                     } else if zvr == -1 {
-                        f3[3]
+                        f3(3)
                     } else {
-                        f3[(4 - y) as usize & 15]
+                        f3((4 - y) as usize)
                     };
                     out[(y * 4 + x) as usize] = v as u8;
                 }
@@ -229,13 +205,13 @@ pub fn intra4x4_pred(
                     let zhd = 2 * y - x;
                     let k = y - (x >> 1);
                     let v = if zhd >= 0 && zhd % 2 == 0 {
-                        f2[(3 - k) as usize & 15]
+                        f2((3 - k) as usize)
                     } else if zhd >= 0 {
-                        f3[(3 - k) as usize & 15]
+                        f3((3 - k) as usize)
                     } else if zhd == -1 {
-                        f3[3]
+                        f3(3)
                     } else {
-                        f3[(2 + x) as usize & 15]
+                        f3((2 + x) as usize)
                     };
                     out[(y * 4 + x) as usize] = v as u8;
                 }
@@ -245,11 +221,7 @@ pub fn intra4x4_pred(
             for y in 0..4 {
                 for x in 0..4 {
                     let k = x + (y >> 1);
-                    out[y * 4 + x] = if y % 2 == 0 {
-                        f2[(5 + k) & 15]
-                    } else {
-                        f3[(5 + k) & 15]
-                    } as u8;
+                    out[y * 4 + x] = if y % 2 == 0 { f2(5 + k) } else { f3(5 + k) } as u8;
                 }
             }
         }
@@ -259,9 +231,9 @@ pub fn intra4x4_pred(
                     let zhu = x + 2 * y;
                     let k = y + (x >> 1);
                     let v = if zhu <= 4 && zhu % 2 == 0 {
-                        f2[(2 + 16 - k) & 15]
+                        f2(2 - k)
                     } else if zhu < 5 {
-                        f3[(1 + 16 - k) & 15]
+                        f3(1 - k)
                     } else if zhu == 5 {
                         (e[1] + 3 * e[0] + 2) >> 2
                     } else {
@@ -325,9 +297,6 @@ pub fn chroma8x8_pred(
     left: &[u8; 8],
     corner: u8,
 ) -> [u8; 64] {
-    if abl_intra() {
-        return [128; 64];
-    }
     match mode {
         1 => {
             let mut out = [0u8; 64];
@@ -400,13 +369,6 @@ pub fn reconstruct_4x4_into(
     r_off: usize,
     r_stride: usize,
 ) {
-    if abl_recon() {
-        for r in 0..4 {
-            let src = &pred[p_off + r * p_stride..][..4];
-            rec[r_off + r * r_stride..][..4].copy_from_slice(src);
-        }
-        return;
-    }
     let res = crate::h264::common::transform::inverse_core(deq);
     for r in 0..4 {
         let src = &pred[p_off + r * p_stride..][..4];
@@ -429,13 +391,6 @@ pub fn reconstruct_4x4_scan_into<const AC: bool>(
     r_off: usize,
     r_stride: usize,
 ) {
-    if abl_recon() {
-        for r in 0..4 {
-            let src = &pred[p_off + r * p_stride..][..4];
-            rec[r_off + r * r_stride..][..4].copy_from_slice(src);
-        }
-        return;
-    }
     let raster = if AC {
         let mut d = [0i32; 16];
         crate::h264::common::cavlc::un_scan_4x4_ac_into(&scan[..15], &mut d);
@@ -459,13 +414,6 @@ pub fn reconstruct_4x4_dc_into(
     r_off: usize,
     r_stride: usize,
 ) {
-    if abl_recon() {
-        for r in 0..4 {
-            let src = &pred[p_off + r * p_stride..][..4];
-            rec[r_off + r * r_stride..][..4].copy_from_slice(src);
-        }
-        return;
-    }
     for r in 0..4 {
         let src = &pred[p_off + r * p_stride..][..4];
         let dst = &mut rec[r_off + r * r_stride..][..4];
@@ -648,12 +596,11 @@ pub fn intra8x8_pred(
     }
     out
 }
-pub fn add_residual_8x8(res: &[i32; 64], pred: &[i32; 64]) -> [u8; 64] {
-    let mut out = [0u8; 64];
-    for i in 0..64 {
-        out[i] = clip_u8(pred[i] + res[i]);
+pub fn add_residual_8x8(res: &[i32; 64], mut pred: [u8; 64]) -> [u8; 64] {
+    for (pixel, &delta) in pred.iter_mut().zip(res) {
+        *pixel = clip_u8(i32::from(*pixel) + delta);
     }
-    out
+    pred
 }
 #[inline]
 pub fn nnz_raster_from_z(n: &[u8; 24]) -> [u8; 24] {
@@ -662,3 +609,7 @@ pub fn nnz_raster_from_z(n: &[u8; 24]) -> [u8; 24] {
         n[14], n[15], n[16], n[17], n[20], n[21], n[18], n[19], n[22], n[23],
     ]
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/h264/common/predict.rs"]
+mod tests;

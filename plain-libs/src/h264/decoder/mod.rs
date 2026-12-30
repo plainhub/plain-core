@@ -762,7 +762,8 @@ impl Decoder {
             pic.mmco_ops.extend(mmco_ops);
         }
         let pic = self.cur.as_mut().expect("pending picture set above");
-        pic.fd.set_deblock_params(deblock, filter_offset_a, filter_offset_b, deblock_idc2);
+        pic.fd
+            .set_deblock_params(deblock, filter_offset_a, filter_offset_b, deblock_idc2);
         let first = first_mb_in_slice.min(pic.total_mb);
         let next = if cabac {
             r.align_to_byte().map_err(|_| DecodeError::Truncated)?;
@@ -1075,16 +1076,17 @@ fn parse_pred_weight_table(
     }
     Ok(wt)
 }
+const ZIGZAG_8X8: [usize; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
+    13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+    52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+];
+
 fn resolve_scaling(sps: &Sps, pps: &Pps) -> ([[i32; 16]; 6], [[i32; 64]; 2]) {
     use crate::h264::decoder::params::{
         DEFAULT_4X4_INTER, DEFAULT_4X4_INTRA, DEFAULT_8X8_INTER, DEFAULT_8X8_INTRA,
     };
     const ZZ4: [usize; 16] = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15];
-    const ZZ8: [usize; 64] = [
-        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27,
-        20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
-        58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
-    ];
     let mut z4 = [[16u8; 16]; 6];
     for i in 0..6 {
         z4[i] = if pps.pic_scaling_matrix_present {
@@ -1128,7 +1130,7 @@ fn resolve_scaling(sps: &Sps, pps: &Pps) -> ([[i32; 16]; 6], [[i32; 64]; 2]) {
     let mut out8 = [[16i32; 64]; 2];
     for (li, list) in out8.iter_mut().enumerate() {
         for k in 0..64 {
-            list[ZZ8[k]] = z8[li][k] as i32;
+            list[ZIGZAG_8X8[k]] = z8[li][k] as i32;
         }
     }
     (out4, out8)

@@ -60,9 +60,8 @@ fn cropped_planes_reuse_the_decoded_buffers() {
     }
 }
 
-#[test]
-fn cavlc_i16_places_sparse_ac_in_the_correct_luma_and_chroma_blocks() {
-    let mut decoder = FrameDecoder::with_pool(
+fn single_macroblock() -> FrameDecoder {
+    FrameDecoder::with_pool(
         1,
         1,
         26,
@@ -73,7 +72,12 @@ fn cavlc_i16_places_sparse_ac_in_the_correct_luma_and_chroma_blocks() {
         false,
         false,
         GridPool::default(),
-    );
+    )
+}
+
+#[test]
+fn cavlc_i16_places_sparse_ac_in_the_correct_luma_and_chroma_blocks() {
+    let mut decoder = single_macroblock();
     // DC prediction, zero DC coefficients, opposite AC signs in two luma blocks and across U and V.
     let mut r = BitReader::new(&[0xfa, 0xff, 0xef, 0xad, 0x7d, 0xe0]);
     decoder.decode_i16(&mut r, 0, 0, 22).unwrap();
@@ -92,4 +96,27 @@ fn cavlc_i16_places_sparse_ac_in_the_correct_luma_and_chroma_blocks() {
     assert_eq!(decoder.rec_y, y);
     assert_eq!(decoder.rec_u, u);
     assert_eq!(decoder.rec_v, v);
+}
+
+#[test]
+fn cavlc_i8_places_interleaved_coefficients_before_inverting_the_block() {
+    let mut decoder = single_macroblock();
+    // Four DC predictions, only the first 8x8 block coded, scan positions 4, 1, 2 and 3.
+    let mut r = BitReader::new(&[0xf8, 0x7a, 0x9b, 0xab, 0x80]);
+    decoder.decode_i8x8(&mut r, 0, 0).unwrap();
+    assert_eq!(r.bit_pos(), 33);
+    let block = [
+        [129, 129, 129, 128, 128, 128, 127, 127],
+        [129, 129, 129, 129, 129, 129, 128, 128],
+        [130, 130, 130, 130, 130, 130, 131, 131],
+        [129, 129, 130, 130, 131, 131, 132, 132],
+        [126, 127, 128, 129, 130, 131, 132, 133],
+        [124, 125, 126, 127, 129, 130, 131, 132],
+        [120, 121, 123, 124, 126, 128, 129, 130],
+        [118, 119, 121, 122, 125, 126, 128, 129],
+    ];
+    for (y, row) in decoder.rec_y.chunks_exact(16).enumerate() {
+        assert_eq!(&row[..8], block.get(y).unwrap_or(&[124; 8]));
+        assert_eq!(&row[8..], &[if y < 8 { 130 } else { 127 }; 8]);
+    }
 }
