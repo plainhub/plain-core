@@ -6,10 +6,9 @@ use crate::h2::SendStream;
 use crate::h2::client::ResponseFuture;
 use crate::h2::client::{Builder, Connection, SendRequest};
 use crate::http::{Method, StatusCode};
+use crate::http_body_util::Either;
 use crate::hyper::body::{Body, Incoming as IncomingBody};
 use crate::hyper::client::dispatch::{Callback, SendWhen, TrySendError};
-use crate::hyper::common::either::Either;
-use crate::hyper::common::io::Compat;
 use crate::hyper::common::time::Time;
 use crate::hyper::ext::Protocol;
 use crate::hyper::headers;
@@ -18,6 +17,7 @@ use crate::hyper::rt::bounds::{Http2ClientConnExec, Http2UpgradedExec};
 use crate::hyper::rt::{Read, Write};
 use crate::hyper::upgrade::Upgraded;
 use crate::hyper::{Request, Response};
+use crate::hyper_util::rt::TokioIo;
 use bytes::Bytes;
 use futures_core::{FusedFuture, FusedStream, Stream, ready};
 use std::{
@@ -135,7 +135,7 @@ where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     let (h2_tx, mut conn) = new_builder(config)
-        .handshake::<_, SendBuf<B::Data>>(Compat::new(io))
+        .handshake::<_, SendBuf<B::Data>>(TokioIo::new(io))
         .await
         .map_err(crate::hyper::Error::new_h2)?;
     let (conn_drop_ref, conn_drop_rx) = mpsc::channel(1);
@@ -145,9 +145,9 @@ where
         let pp = conn.ping_pong().expect("conn.ping_pong");
         let (recorder, ponger) = ping::channel(pp, ping_config, timer);
         let conn: Conn<_, B> = Conn::new(ponger, conn);
-        (Either::left(conn), recorder)
+        (Either::Left(conn), recorder)
     } else {
-        (Either::right(conn), ping::disabled())
+        (Either::Right(conn), ping::disabled())
     };
     let conn: ConnMapErr<T, B> = ConnMapErr {
         conn,
@@ -175,7 +175,7 @@ pin_project! {
         #[pin]
         ponger: Ponger,
         #[pin]
-        conn: Connection<Compat<T>, SendBuf<<B as Body>::Data>>,
+        conn: Connection<TokioIo<T>, SendBuf<<B as Body>::Data>>,
     }
 }
 impl<T, B> Conn<T, B>
@@ -183,7 +183,7 @@ where
     B: Body,
     T: Read + Write + Unpin,
 {
-    fn new(ponger: Ponger, conn: Connection<Compat<T>, SendBuf<<B as Body>::Data>>) -> Self {
+    fn new(ponger: Ponger, conn: Connection<TokioIo<T>, SendBuf<<B as Body>::Data>>) -> Self {
         Conn { ponger, conn }
     }
 }
@@ -217,7 +217,7 @@ pin_project! {
         T: Unpin,
     ] {
         #[pin]
-        conn: Either<Conn<T, B>, Connection<Compat<T>, SendBuf<<B as Body>::Data>>>,
+        conn: Either<Conn<T, B>, Connection<TokioIo<T>, SendBuf<<B as Body>::Data>>>,
         #[pin]
         is_terminated: bool,
     }

@@ -48,7 +48,7 @@ impl<T: rt::Read + rt::Write + Unpin> rt::Read for MaybeHttpsStream<T> {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: rt::ReadBufCursor<'_>,
+        buf: rt::ReadBufCursor<'_, '_>,
     ) -> Poll<Result<(), io::Error>> {
         match Pin::get_mut(self) {
             Self::Http(s) => Pin::new(s).poll_read(cx, buf),

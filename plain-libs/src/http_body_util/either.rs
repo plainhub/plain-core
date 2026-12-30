@@ -1,33 +1,37 @@
 use crate::http_body::{Body, Frame, SizeHint};
 use bytes::Buf;
-use proj::EitherProj;
 use std::error::Error;
-use std::fmt::Debug;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-#[derive(Debug, Clone, Copy)]
-pub enum Either<L, R> {
-    Left(L),
-    Right(R),
-}
-impl<L, R> Either<L, R> {
-    pub(crate) fn project(self: Pin<&mut Self>) -> EitherProj<'_, L, R> {
-        unsafe {
-            match self.get_unchecked_mut() {
-                Self::Left(left) => EitherProj::Left(Pin::new_unchecked(left)),
-                Self::Right(right) => EitherProj::Right(Pin::new_unchecked(right)),
-            }
-        }
+
+pin_project! {
+    #[project = EitherProj]
+    #[derive(Debug, Clone, Copy)]
+    pub enum Either<L, R> {
+        Left(#[pin] left: L),
+        Right(#[pin] right: R),
     }
 }
-impl<L> Either<L, L> {
-    pub fn into_inner(self) -> L {
+
+impl<T> Either<T, T> {
+    pub fn into_inner(self) -> T {
         match self {
-            Either::Left(left) => left,
-            Either::Right(right) => right,
+            Self::Left(value) | Self::Right(value) => value,
         }
     }
 }
+
+impl<L: Future, R: Future<Output = L::Output>> Future for Either<L, R> {
+    type Output = L::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        match self.project() {
+            EitherProj::Left(left) => left.poll(cx),
+            EitherProj::Right(right) => right.poll(cx),
+        }
+    }
+}
+
 impl<L, R, Data> Body for Either<L, R>
 where
     L: Body<Data = Data>,
@@ -63,27 +67,4 @@ where
             Either::Right(right) => right.size_hint(),
         }
     }
-}
-pub(crate) mod proj {
-    use super::Either;
-    use std::marker::PhantomData;
-    use std::pin::Pin;
-    pub(crate) enum EitherProj<'__pin, L, R>
-    where
-        Either<L, R>: '__pin,
-    {
-        Left(Pin<&'__pin mut L>),
-        Right(Pin<&'__pin mut R>),
-    }
-    const _: () = {
-        pub struct __Origin<'__pin, L, R> {
-            __dummy_lifetime: PhantomData<&'__pin ()>,
-            _Left: L,
-            _Right: R,
-        }
-        impl<'__pin, L, R> Unpin for Either<L, R> where __Origin<'__pin, L, R>: Unpin {}
-        trait MustNotImplDrop {}
-        impl<T: Drop> MustNotImplDrop for T {}
-        impl<L, R> MustNotImplDrop for Either<L, R> {}
-    };
 }

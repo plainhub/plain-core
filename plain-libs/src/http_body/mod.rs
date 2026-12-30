@@ -80,10 +80,7 @@ impl<B: Body> Body for crate::http::Request<B> {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
-        unsafe {
-            self.map_unchecked_mut(crate::http::Request::body_mut)
-                .poll_frame(cx)
-        }
+        self.body_pin_mut().poll_frame(cx)
     }
     fn is_end_stream(&self) -> bool {
         self.body().is_end_stream()
@@ -99,10 +96,7 @@ impl<B: Body> Body for crate::http::Response<B> {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
-        unsafe {
-            self.map_unchecked_mut(crate::http::Response::body_mut)
-                .poll_frame(cx)
-        }
+        self.body_pin_mut().poll_frame(cx)
     }
     fn is_end_stream(&self) -> bool {
         self.body().is_end_stream()

@@ -1,27 +1,10 @@
-use super::super::{
-    model::Model,
-    onnx::proto::{
-        GraphProto, ModelProto, NodeProto, OperatorSetIdProto, TensorTypeProto, TypeProto,
-        ValueInfoProto,
-    },
-    tensor::Tensor,
-};
+use super::super::{model::Model, tensor::Tensor};
 use crate::ai_image_search::{Input, Values};
-use prost::Message;
 
 #[test]
 fn custom_graphs_execute_named_math_and_activation_outputs() {
     let directory = crate::temporary::tempdir().unwrap();
     let path = directory.path().join("activation.onnx");
-    let input = ValueInfoProto {
-        name: "samples".into(),
-        r#type: Some(TypeProto {
-            value: Some(TensorTypeProto {
-                elem_type: 1,
-                shape: None,
-            }),
-        }),
-    };
     for (op, x, y) in [
         ("Acos", 0.5, 1.0471976),
         ("Asin", 0.5, 0.5235988),
@@ -50,30 +33,17 @@ fn custom_graphs_execute_named_math_and_activation_outputs() {
         ("Selu", -1., -1.1113307),
         ("Gelu", -1., -0.15865526),
     ] {
-        let graph = GraphProto {
-            node: vec![NodeProto {
-                op_type: op.to_owned(),
-                input: vec!["samples".into()],
-                output: vec!["encoded".into()],
-                ..Default::default()
-            }],
-            input: vec![input.clone()],
-            output: vec![ValueInfoProto {
-                name: "encoded".into(),
-                ..input.clone()
-            }],
-            ..Default::default()
-        };
-        let model = ModelProto {
-            ir_version: Some(10),
-            opset_import: vec![OperatorSetIdProto {
-                domain: String::new(),
-                version: 20,
-            }],
-            graph: Some(graph),
-            ..Default::default()
-        };
-        std::fs::write(&path, model.encode_to_vec()).unwrap();
+        // A single node with float input and output, IR 10 and opset 20.
+        let mut node = b"\x0a\x07samples\x12\x07encoded\x22".to_vec();
+        node.push(op.len() as u8);
+        node.extend_from_slice(op.as_bytes());
+        let mut graph = vec![0x0a, node.len() as u8];
+        graph.extend(node);
+        graph.extend_from_slice(b"\x5a\x0f\x0a\x07samples\x12\x04\x0a\x02\x08\x01");
+        graph.extend_from_slice(b"\x62\x0f\x0a\x07encoded\x12\x04\x0a\x02\x08\x01");
+        let mut model = vec![8, 10, 0x42, 2, 0x10, 20, 0x3a, graph.len() as u8];
+        model.extend(graph);
+        std::fs::write(&path, model).unwrap();
         let mut inputs = [Input {
             name: "samples",
             shape: &[1],

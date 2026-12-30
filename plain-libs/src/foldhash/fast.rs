@@ -1,4 +1,4 @@
-use crate::foldhash::seed::{GlobalSeed, SharedSeed, gen_per_hasher_seed};
+use crate::foldhash::seed::{GLOBAL_SEED, SharedSeed, gen_per_hasher_seed};
 use crate::foldhash::{folded_multiply, hash_bytes_long, hash_bytes_short, rotate_right};
 use core::hash::{BuildHasher, Hasher};
 #[derive(Clone)]
@@ -88,15 +88,15 @@ impl<'a> Hasher for FoldHasher<'a> {
 }
 #[derive(Clone, Debug)]
 pub struct RandomState {
+    shared: &'static SharedSeed,
     per_hasher_seed: u64,
-    global_seed: GlobalSeed,
 }
 impl Default for RandomState {
     #[inline(always)]
     fn default() -> Self {
         Self {
             per_hasher_seed: gen_per_hasher_seed(),
-            global_seed: GlobalSeed::new(),
+            shared: &GLOBAL_SEED,
         }
     }
 }
@@ -104,6 +104,6 @@ impl BuildHasher for RandomState {
     type Hasher = FoldHasher<'static>;
     #[inline(always)]
     fn build_hasher(&self) -> FoldHasher<'static> {
-        FoldHasher::with_seed(self.per_hasher_seed, self.global_seed.get())
+        FoldHasher::with_seed(self.per_hasher_seed, self.shared)
     }
 }

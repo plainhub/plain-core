@@ -5,10 +5,19 @@ use crate::http::{Extensions, Result};
 use std::any::Any;
 use std::convert::TryInto;
 use std::fmt;
-#[derive(Clone)]
-pub struct Response<T> {
-    head: Parts,
-    body: T,
+pin_project! {
+    #[derive(Clone)]
+    pub struct Response<T> {
+        head: Parts,
+        #[pin]
+        body: T,
+    }
+}
+
+impl<T> Response<T> {
+    pub(crate) fn body_pin_mut(self: std::pin::Pin<&mut Self>) -> std::pin::Pin<&mut T> {
+        self.project().body
+    }
 }
 #[derive(Clone)]
 pub struct Parts {

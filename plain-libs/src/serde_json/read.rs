@@ -366,8 +366,13 @@ impl<'a> SliceRead<'a> {
                 }
                 b'\\' => {
                     scratch.extend_from_slice(&self.slice[start..self.index]);
-                    self.index += 1;
-                    tri!(parse_escape(self, validate, scratch));
+                    loop {
+                        self.index += 1;
+                        tri!(parse_escape(self, validate, scratch));
+                        if self.slice.get(self.index) != Some(&b'\\') {
+                            break;
+                        }
+                    }
                     start = self.index;
                 }
                 _ => {
@@ -653,7 +658,6 @@ fn parse_escape<'de, R: Read<'de>>(
     }
     Ok(())
 }
-#[cold]
 fn parse_unicode_escape<'de, R: Read<'de>>(
     read: &mut R,
     validate: bool,
@@ -705,40 +709,22 @@ fn parse_unicode_escape<'de, R: Read<'de>>(
         return Ok(());
     }
 }
-#[inline]
+#[inline(always)]
 fn push_wtf8_codepoint(n: u32, scratch: &mut Vec<u8>) {
-    if n < 0x80 {
-        scratch.push(n as u8);
-        return;
-    }
-    scratch.reserve(4);
-    unsafe {
-        let ptr = scratch.as_mut_ptr().add(scratch.len());
-        let encoded_len = match n {
-            0..=0x7F => unreachable!(),
-            0x80..=0x7FF => {
-                ptr.write(((n >> 6) & 0b0001_1111) as u8 | 0b1100_0000);
-                2
-            }
-            0x800..=0xFFFF => {
-                ptr.write(((n >> 12) & 0b0000_1111) as u8 | 0b1110_0000);
-                ptr.add(1)
-                    .write(((n >> 6) & 0b0011_1111) as u8 | 0b1000_0000);
-                3
-            }
-            0x1_0000..=0x10_FFFF => {
-                ptr.write(((n >> 18) & 0b0000_0111) as u8 | 0b1111_0000);
-                ptr.add(1)
-                    .write(((n >> 12) & 0b0011_1111) as u8 | 0b1000_0000);
-                ptr.add(2)
-                    .write(((n >> 6) & 0b0011_1111) as u8 | 0b1000_0000);
-                4
-            }
-            0x11_0000.. => unreachable!(),
-        };
-        ptr.add(encoded_len - 1)
-            .write((n & 0b0011_1111) as u8 | 0b1000_0000);
-        scratch.set_len(scratch.len() + encoded_len);
+    let tail = |v: u32| (v as u8 & 63) | 128;
+    match n {
+        0..=0x7f => scratch.push(n as u8),
+        0x80..=0x7ff => scratch.extend_from_slice(&[0xc0 | (n >> 6) as u8, tail(n)]),
+        0x800..=0xffff => {
+            scratch.extend_from_slice(&[0xe0 | (n >> 12) as u8, tail(n >> 6), tail(n)])
+        }
+        0x10000..=0x10ffff => scratch.extend_from_slice(&[
+            0xf0 | (n >> 18) as u8,
+            tail(n >> 12),
+            tail(n >> 6),
+            tail(n),
+        ]),
+        _ => unreachable!(),
     }
 }
 fn ignore_escape<'de, R>(read: &mut R) -> Result<()>

@@ -248,7 +248,7 @@ impl Read for Socket {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: ReadBufCursor<'_>,
+        buf: ReadBufCursor<'_, '_>,
     ) -> Poll<io::Result<()>> {
         Pin::new(&mut *self.io).poll_read(cx, buf)
     }
@@ -288,7 +288,7 @@ impl Read for TunnelTls {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: ReadBufCursor<'_>,
+        buf: ReadBufCursor<'_, '_>,
     ) -> Poll<io::Result<()>> {
         Pin::new(&mut self.0).poll_read(cx, buf)
     }

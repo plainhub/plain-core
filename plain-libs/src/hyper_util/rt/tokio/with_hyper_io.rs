@@ -30,7 +30,7 @@ where
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: crate::hyper::rt::ReadBufCursor<'_>,
+        buf: crate::hyper::rt::ReadBufCursor<'_, '_>,
     ) -> Poll<Result<(), std::io::Error>> {
         let mut io = super::TokioIo::new(self.project().inner);
         crate::hyper::rt::Read::poll_read(Pin::new(&mut io), cx, buf)

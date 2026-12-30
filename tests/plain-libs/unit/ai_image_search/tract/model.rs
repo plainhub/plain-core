@@ -170,77 +170,8 @@ fn compare_embedding(output: &super::super::tensor::Array<f32>, golden: &[u8], n
 
 #[test]
 fn normalization_preserves_extra_broadcast_dimensions_in_a_custom_graph() {
-    use super::onnx::proto::{
-        AttributeProto, GraphProto, ModelProto, NodeProto, OperatorSetIdProto, TensorProto,
-        TensorShapeProto, TensorTypeProto, TypeProto, ValueInfoProto, tensor_shape_proto,
-    };
-    use prost::Message;
-    let value = |name: &str, dimensions: &[i64]| ValueInfoProto {
-        name: name.into(),
-        r#type: Some(TypeProto {
-            value: Some(TensorTypeProto {
-                elem_type: 1,
-                shape: Some(TensorShapeProto {
-                    dim: dimensions
-                        .iter()
-                        .map(|&n| tensor_shape_proto::Dimension {
-                            value: Some(tensor_shape_proto::dimension::Value::DimValue(n)),
-                            ..Default::default()
-                        })
-                        .collect(),
-                }),
-            }),
-        }),
-    };
-    let node = |op: &str, inputs: &[&str], out: &str| NodeProto {
-        op_type: op.into(),
-        input: inputs.iter().map(|v| v.to_string()).collect(),
-        output: vec![out.into()],
-        attribute: if op == "ReduceMean" {
-            vec![AttributeProto {
-                name: "axes".into(),
-                r#type: 7,
-                ints: vec![-1],
-                ..Default::default()
-            }]
-        } else {
-            vec![]
-        },
-        ..Default::default()
-    };
-    let graph = GraphProto {
-        input: vec![value("samples", &[3])],
-        output: vec![value("result", &[1, 3])],
-        initializer: vec![TensorProto {
-            name: "epsilon".into(),
-            data_type: 1,
-            float_data: vec![1.0],
-            dims: vec![1, 1],
-            ..Default::default()
-        }],
-        node: vec![
-            node("ReduceMean", &["samples"], "mean"),
-            node("Sub", &["samples", "mean"], "diff"),
-            node("Mul", &["diff", "diff"], "sq"),
-            node("ReduceMean", &["sq"], "var"),
-            node("Add", &["epsilon", "var"], "sum"),
-            node("Sqrt", &["sum"], "den"),
-            node("Div", &["diff", "den"], "result"),
-        ],
-        ..Default::default()
-    };
-    let model = ModelProto {
-        ir_version: Some(8),
-        opset_import: vec![OperatorSetIdProto {
-            domain: String::new(),
-            version: 16,
-        }],
-        graph: Some(graph),
-        ..Default::default()
-    };
-    let dir = crate::temporary::tempdir().unwrap();
-    let path = dir.path().join("encoder.onnx");
-    std::fs::write(&path, model.encode_to_vec()).unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../plain-rs/testdata/image_search/broadcast_norm.onnx");
     let mut inputs = [Input {
         name: "samples",
         shape: &[3],
@@ -259,9 +190,7 @@ fn normalization_preserves_extra_broadcast_dimensions_in_a_custom_graph() {
 
 #[test]
 fn importing_two_text_inputs_binds_ids_and_attention_by_name() {
-    use super::onnx::proto::{ModelProto, TensorProto};
     use crate::ai_image_search::{embedding::Engine, models::manifest::Manifest};
-    use prost::Message;
     use sha2::{Digest, Sha256};
     let dir = crate::temporary::tempdir().unwrap();
     macro_rules! fixture {
@@ -284,16 +213,10 @@ fn importing_two_text_inputs_binds_ids_and_attention_by_name() {
         fixture!("tokenizer.json"),
     )
     .unwrap();
-    let mut model = ModelProto::decode(&fixture!("named_text.onnx")[..]).unwrap();
-    let graph = model.graph.as_mut().unwrap();
-    graph.input.retain(|v| v.name != "segments");
-    graph.initializer.push(TensorProto {
-        name: "segments".into(),
-        dims: vec![1, 6],
-        data_type: 7,
-        int64_data: vec![0; 6],
-        ..Default::default()
-    });
+    let bytes = fixture!("two_inputs.onnx");
+    let path = dir.path().join(&manifest.text.file);
+    std::fs::write(&path, bytes).unwrap();
+    let graph = onnx::read(&path).unwrap().graph.unwrap();
     assert_eq!(
         graph
             .input
@@ -312,14 +235,12 @@ fn importing_two_text_inputs_binds_ids_and_attention_by_name() {
             .collect::<Vec<_>>(),
         ["tokens", "attention"]
     );
-    let bytes = model.encode_to_vec();
-    std::fs::write(dir.path().join(&manifest.text.file), &bytes).unwrap();
     let file = manifest
         .files
         .iter_mut()
         .find(|f| f.name == manifest.text.file)
         .unwrap();
-    file.sha256 = format!("{:x}", Sha256::digest(&bytes));
+    file.sha256 = format!("{:x}", Sha256::digest(bytes));
     file.size = bytes.len() as u64;
     let engine = Engine::open(dir.path().into(), manifest).unwrap();
     let vector = engine.text("cat").unwrap();
