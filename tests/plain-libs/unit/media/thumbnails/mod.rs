@@ -490,6 +490,40 @@ fn dc_input_memory_is_charged_only_for_the_full_jpeg_read_path() {
 }
 
 #[tokio::test]
+async fn png_thumbnails_match_full_decode_with_rotation_and_reject_truncation() {
+    use crate::image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("rotated.png");
+    let file = path.to_str().unwrap();
+    for color in [ExtendedColorType::Rgba8, ExtendedColorType::L8] {
+        let (w, h) = (513, 303);
+        let pixels: Vec<_> = (0..color.buffer_size(w, h))
+            .map(|i| (i ^ (i >> 8)) as u8)
+            .collect();
+        let mut png = Vec::new();
+        let mut encoder = PngEncoder::new(&mut png);
+        encoder
+            .set_exif_metadata(exif::test_app1_orientation(6)[10..].to_vec())
+            .unwrap();
+        encoder.write_image(&pixels, w, h, color).unwrap();
+        std::fs::write(&path, &png).unwrap();
+        let source = sniff::sniff_header(&png).unwrap();
+        let (tw, th) = target_size(h, w, (128, 128), Some(64));
+        let full = decode::image_full(&path).unwrap();
+        let bitmap = scale::resize_to(full, th, tw).apply_orientation(Orientation(6));
+        let expected = encode_bitmap(bitmap, 85, source.preserve_alpha).unwrap();
+        let actual = generate_still(file, 128, 128, Some(64))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual.as_ref(), expected);
+        std::fs::write(&path, &png[..png.len() / 2]).unwrap();
+        assert!(generate_still(file, 128, 128, Some(64)).await.is_err());
+    }
+}
+
+#[tokio::test]
 async fn png_thumbnails_keep_transparency() {
     let directory = crate::temporary::tempdir().unwrap();
     let path = directory.path().join("alpha.png");

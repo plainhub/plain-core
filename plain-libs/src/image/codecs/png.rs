@@ -149,6 +149,12 @@ impl<R: BufRead + Seek> PngDecoder<R> {
         })
     }
 
+    #[cfg(feature = "thumbnails")]
+    pub(crate) fn scanlines(&mut self) -> Option<&mut crate::image_codecs::png::Reader<R>> {
+        let info = self.reader.info();
+        (!info.interlaced && info.animation_control.is_none()).then_some(&mut self.reader)
+    }
+
     pub fn apng(self) -> ImageResult<ApngDecoder<R>> {
         Ok(ApngDecoder::new(self))
     }

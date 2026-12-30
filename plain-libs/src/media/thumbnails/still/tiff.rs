@@ -399,12 +399,7 @@ fn stream<R: Read + Seek, const C: usize>(
             rows.push(row);
         }
     }
-    let (data, w, h) = rows.finish();
-    if C == 4 {
-        Ok(Bitmap::new_rgba(data, w, h))
-    } else {
-        Ok(Bitmap::new_rgb(data, w, h))
-    }
+    Ok(rows.finish())
 }
 
 #[cfg(test)]

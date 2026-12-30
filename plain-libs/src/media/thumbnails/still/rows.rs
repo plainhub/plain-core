@@ -1,4 +1,4 @@
-use super::super::scale::{BoxRowFilter, MAX_BOX_FACTOR};
+use super::super::scale::{Bitmap, BoxRowFilter, MAX_BOX_FACTOR, rebuild_kind};
 
 pub(in crate::media::thumbnails) struct Rows<const CHANNELS: usize, T = u16> {
     width: u32,
@@ -108,8 +108,9 @@ where
         }
     }
 
-    pub(in crate::media::thumbnails) fn finish(self) -> (Vec<u8>, u32, u32) {
-        (
+    pub(in crate::media::thumbnails) fn finish(self) -> Bitmap {
+        rebuild_kind(
+            CHANNELS,
             self.output,
             self.width.div_ceil(self.factor),
             self.height.div_ceil(self.factor),

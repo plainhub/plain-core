@@ -1,5 +1,5 @@
-use super::super::super::scale::{Bitmap, box_downscale};
 use super::*;
+use crate::media::thumbnails::{self as thumb, scale::box_downscale};
 
 thread_local! {
     pub(super) static SCRATCH_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -52,8 +52,7 @@ fn row_filter_matches_rgb_and_rgba_rounding_with_bounded_scratch() {
             } else {
                 box_downscale(&source, factor)
             };
-            let (actual, aw, ah) = rows.finish();
-            assert_eq!((actual.as_slice(), aw, ah), expected.raw());
+            assert_eq!(rows.finish().raw(), expected.raw());
         }
     }
     check::<3>();
@@ -72,7 +71,8 @@ fn first_row_of_each_group_overwrites_the_previous_filtered_sums() {
     rows.push(&[9; 6]);
     rows.push(&[42; 6]);
     assert_eq!(rows.vertical.as_ptr(), scratch);
-    let (pixels, width, height) = rows.finish();
+    let bitmap = rows.finish();
+    let (pixels, width, height) = bitmap.raw();
     assert_eq!((width, height), (1, 3));
     assert_eq!(&pixels[pixels.len() - 3..], &[42; 3]);
 }
@@ -83,7 +83,36 @@ fn maximum_box_preserves_white_and_partial_edges() {
     for _ in 0..129 {
         rows.push(&[255; 129 * 4]);
     }
-    let (pixels, width, height) = rows.finish();
+    let bitmap = rows.finish();
+    let (pixels, width, height) = bitmap.raw();
     assert_eq!((width, height), (3, 3));
     assert_eq!(pixels, [255; 3 * 3 * 4]);
+}
+
+#[test]
+fn png_thumbnail_skips_full_bitmap_filter_and_matches_partial_boxes() {
+    use crate::image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("partial.png");
+    let spec = thumb::ThumbSpec::sanitize(path.to_str().unwrap(), 128, 128, 85, 0);
+    for color in [ExtendedColorType::Rgb8, ExtendedColorType::Rgba8] {
+        let (w, h) = (1031, 583);
+        let pixels: Vec<_> = (0..color.buffer_size(w, h))
+            .map(|i| (i * 37) as u8)
+            .collect();
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&pixels, w, h, color)
+            .unwrap();
+        std::fs::write(&path, &png).unwrap();
+        let source = thumb::sniff::sniff_header(&png).unwrap();
+        let (tw, th) = thumb::compute_target_size(w, h, 128, 128);
+        let full = thumb::decode::image_full(&path).unwrap();
+        let expected = thumb::scale::resize_to(full, tw, th);
+        assert!(SCRATCH_BYTES.take() > 0);
+        let actual = thumb::decode::png_thumbnail(&spec, source).unwrap();
+        assert_eq!(SCRATCH_BYTES.get(), 0);
+        assert_eq!(actual.raw(), expected.raw());
+    }
 }
