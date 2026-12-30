@@ -209,11 +209,10 @@ async fn resolve_resource(
                 .map_err(plain_libs::anyhow::Error::msg)?
                 .to_string_lossy()
                 .into_owned();
-                let names = crate::features::chat::attachments::app_file_store::file_name_map(
-                    &state.db.get_all_chats(),
-                );
-                file.name =
-                    crate::features::chat::attachments::app_file_store::display_name(&row, &names);
+                if download_name.is_none() {
+                    let names = state.db.attachment_names(std::slice::from_ref(&row))?;
+                    file.name = crate::features::chat::attachments::app_file_store::display_name(&row, &names);
+                }
             }
             ResourceType::Media => {
                 file.media_id = resource.id;

@@ -4,7 +4,8 @@ use crate::infrastructure::db::chat_tests::unique_tmp_dir;
 fn seed_chat(db: &Db, id: &str, from_id: &str, to_id: &str, channel_id: &str) {
     let mut chat = DChat::new(from_id, to_id, channel_id, "{}");
     chat.id = id.to_string();
-    db.insert_chat(&chat);
+    chat.created_at = "2026-01-01T00:00:00.000Z".into();
+    db.insert_chat(&chat).unwrap();
 }
 
 #[test]

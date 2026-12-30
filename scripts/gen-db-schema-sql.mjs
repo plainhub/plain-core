@@ -21,7 +21,7 @@ export function schemaStatements(src) {
   const literals = [...src.matchAll(/r(#+)?"([\s\S]*?)"\1|"((?:\\[\s\S]|[^"\\])*)"/g)]
     .map((match) => match[2] ?? match[3].replace(/\\(["\\])/g, '$1'))
     .join('\n')
-  return [...literals.matchAll(/(CREATE (?:VIRTUAL TABLE|TABLE|UNIQUE INDEX|INDEX) IF NOT EXISTS [\s\S]*?;|CREATE TRIGGER IF NOT EXISTS [\s\S]*?\nEND;)/g)].map((m) =>
+  return [...literals.matchAll(/(CREATE (?:VIRTUAL TABLE|TABLE|VIEW|UNIQUE INDEX|INDEX) IF NOT EXISTS [\s\S]*?;|CREATE TRIGGER IF NOT EXISTS [\s\S]*?\nEND;)/g)].map((m) =>
     m[1]
       .split('\n')
       .map((l) => l.trimEnd())

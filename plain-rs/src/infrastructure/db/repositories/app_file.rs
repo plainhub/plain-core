@@ -20,6 +20,32 @@ fn row_to_app_file(row: &plain_libs::rusqlite::Row<'_>) -> plain_libs::rusqlite:
 }
 
 impl Db {
+    pub fn attachment_names(
+        &self,
+        files: &[DAppFile],
+    ) -> plain_libs::rusqlite::Result<std::collections::HashMap<String, String>> {
+        if files.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let ids = files
+            .iter()
+            .map(|file| file.id.as_str())
+            .collect::<Vec<_>>();
+        self.with_conn(|conn| {
+            conn.prepare(
+                "SELECT n.file_id,n.file_name FROM json_each(?1) f
+                 CROSS JOIN chat_attachment_names n ON (n.chat_id,n.position)=(
+                     SELECT chat_id,position FROM chat_attachment_names WHERE file_id=f.value
+                     ORDER BY created_at DESC,chat_row,position LIMIT 1
+                 )",
+            )?
+            .query_map([crate::infrastructure::db::json_param(&ids)?], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect()
+        })
+    }
+
     pub(crate) fn app_files_by_ids(&self, ids:&[&str]) -> plain_libs::rusqlite::Result<Vec<DAppFile>> {
         self.with_conn(|c| c.prepare("SELECT f.id,f.size_bytes,f.mime_type,f.real_path,f.ref_count,f.weak_hash,f.created_at,f.updated_at
             FROM json_each(?) j CROSS JOIN app_files f ON f.id=j.value ORDER BY j.key")?

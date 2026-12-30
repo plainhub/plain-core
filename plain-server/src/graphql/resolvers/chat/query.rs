@@ -1,6 +1,6 @@
 use super::{ChatChannel, ChatItem, actor, channel, db, item, rows};
 use plain_graphql::{Context, Enum, Object};
-use plain_rs::infrastructure::db::chat_store::messages::{self, Filter};
+use plain_rs::infrastructure::db::chat_store::messages::{self, Anchor, Filter};
 
 #[derive(Clone, Copy, Enum, Eq, PartialEq)]
 enum ChatSortBy {
@@ -21,7 +21,24 @@ impl ChatQuery {
         limit: i32,
         sort_by: ChatSortBy,
     ) -> plain_graphql::Result<Vec<ChatItem>> {
-        let filter = chat_filter(&query)?;
+        let (filter, anchor) = chat_filter(&query)?;
+        if let Some(anchor) = anchor {
+            if offset != 0 {
+                return Err(plain_graphql::Error::new(
+                    "Chat windows require offset zero",
+                ));
+            }
+            return messages::window(
+                db(ctx)?,
+                &filter,
+                anchor,
+                limit.into(),
+                sort_by == ChatSortBy::NewestFirst,
+            )?
+            .iter()
+            .map(item)
+            .collect();
+        }
         let rows = messages::list(
             db(ctx)?,
             &filter,
@@ -38,10 +55,11 @@ impl ChatQuery {
     }
 
     fn chat_count(&self, ctx: &Context<'_>, query: String) -> plain_graphql::Result<i32> {
-        Ok(i32::try_from(messages::count(
-            db(ctx)?,
-            &chat_filter(&query)?,
-        )?)?)
+        let (filter, anchor) = chat_filter(&query)?;
+        if anchor.is_some() {
+            return Err(plain_graphql::Error::new("Chat windows require chatItems"));
+        }
+        Ok(i32::try_from(messages::count(db(ctx)?, &filter)?)?)
     }
 
     fn chat_item(
@@ -63,13 +81,22 @@ impl ChatQuery {
     }
 }
 
-fn chat_filter(query: &str) -> plain_graphql::Result<Filter> {
+fn chat_filter(query: &str) -> plain_graphql::Result<(Filter, Option<Anchor>)> {
+    let mut anchor = None;
     let (mut peer, mut channel, mut text) = (None, None, None);
     for field in plain_libs::utils::search_dsl::parse(query) {
         let slot = match field.name.as_str() {
             "peer" if !field.value.trim().is_empty() => &mut peer,
             "channel" if !field.value.trim().is_empty() => &mut channel,
             "text" => &mut text,
+            "around" | "before" | "after" if !field.value.trim().is_empty() && anchor.is_none() => {
+                anchor = Some(match field.name.as_str() {
+                    "around" => Anchor::Around(field.value),
+                    "before" => Anchor::Before(field.value),
+                    _ => Anchor::After(field.value),
+                });
+                continue;
+            }
             _ => {
                 return Err(plain_graphql::Error::new(format!(
                     "Invalid chat filter: {}",
@@ -84,9 +111,12 @@ fn chat_filter(query: &str) -> plain_graphql::Result<Filter> {
             )));
         }
     }
-    Ok(Filter {
-        peer,
-        channel,
-        text: text.unwrap_or_default(),
-    })
+    Ok((
+        Filter {
+            peer,
+            channel,
+            text: text.unwrap_or_default(),
+        },
+        anchor,
+    ))
 }

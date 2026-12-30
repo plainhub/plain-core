@@ -206,3 +206,55 @@ fn nested_archive_download_rejects_overflow_before_staging_an_extra_file() {
     assert_eq!(items.len(), MAX_ENTRIES);
     assert!(!staging.entry_path(MAX_ENTRIES).exists());
 }
+
+#[test]
+fn chat_cost_archive_looks_up_only_selected_attachment_names() {
+    use crate::infrastructure::db::{DChat, Db};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let db = Db::open(Path::new(":memory:")).unwrap();
+    db.with_conn(|c| c.execute(
+        "INSERT INTO app_files VALUES ('a',1,'image/jpeg','files/a.jpg',1,'','2026-01-01','2026-01-01')", []
+    )).unwrap();
+    let read = || {
+        let count = Arc::new(AtomicUsize::new(0));
+        let steps = count.clone();
+        db.with_conn(|c| {
+            c.progress_handler(
+                1,
+                Some(move || {
+                    steps.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+        })
+        .unwrap();
+        let rows = app_file_entries(&db, Path::new("fixture"), "ids:a").unwrap();
+        db.with_conn(|c| c.progress_handler(0, None::<fn() -> bool>))
+            .unwrap();
+        assert_eq!(rows[0].1, "selected.jpg");
+        count.load(Ordering::Relaxed)
+    };
+    let chat = DChat::new(
+        "me",
+        "local",
+        "",
+        r#"{"value":{"items":[{"attachment":{"uri":"fid:a.jpg","fileName":"selected.jpg"}}]}}"#,
+    );
+    db.insert_chat(&chat).unwrap();
+    let small = read();
+    for i in 0..512 {
+        let mut unrelated = DChat::new(
+            "me",
+            "local",
+            "",
+            r#"{"value":{"items":[{"attachment":{"uri":"fid:b.jpg","fileName":"other.jpg"}}]}}"#,
+        );
+        unrelated.id = format!("other-{i}");
+        db.insert_chat(&unrelated).unwrap();
+    }
+    let large = read();
+    assert!(large < small * 2, "{small} -> {large}");
+}

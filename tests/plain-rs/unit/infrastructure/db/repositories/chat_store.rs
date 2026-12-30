@@ -211,3 +211,91 @@ fn discovery_refreshes_only_paired_peers_and_preserves_identity_and_unrelated_ro
             .is_none()
     );
 }
+
+fn history(size: usize) -> Db {
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    db.with_conn(|conn| conn.execute(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+         INSERT INTO chats(id,from_id,to_id,content,created_at,updated_at)
+         SELECT printf('%06d',i),'me','local','{}',strftime('%Y-%m-%dT%H:%M:%fZ',i,'unixepoch'),'2026-01-01T00:00:00Z' FROM n",
+        [size as i64],
+    )).unwrap();
+    db
+}
+
+fn operations(db: &Db, read: impl FnOnce()) -> usize {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let count = Arc::new(AtomicUsize::new(0));
+    let steps = count.clone();
+    db.with_conn(|c| {
+        c.progress_handler(
+            1,
+            Some(move || {
+                steps.fetch_add(1, Ordering::Relaxed);
+                false
+            }),
+        )
+    })
+    .unwrap();
+    read();
+    db.with_conn(|c| c.progress_handler(0, None::<fn() -> bool>))
+        .unwrap();
+    count.load(Ordering::Relaxed)
+}
+
+#[test]
+fn chat_cost_summary_does_not_rescan_history_for_each_row() {
+    let read = |size| {
+        let db = history(size);
+        operations(&db, || {
+            let rows = crate::features::chat::cacher::ChatCacher::conversations(&db).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].1.id, format!("{size:06}"));
+        })
+    };
+    let (small, large) = (read(128), read(512));
+    assert!(large < small * 6, "{small} -> {large}");
+}
+
+#[test]
+fn chat_cost_first_page_does_not_sort_the_entire_history() {
+    let read = |size| {
+        let db = history(size);
+        let filter = messages::Filter {
+            peer: Some("local".into()),
+            channel: None,
+            text: String::new(),
+        };
+        operations(&db, || {
+            let rows = messages::list(&db, &filter, 0, Some(20), true).unwrap();
+            assert_eq!(rows.len(), 20);
+            assert_eq!(rows[0].id, format!("{size:06}"));
+        })
+    };
+    let (small, large) = (read(128), read(1024));
+    assert!(large < small * 2, "{small} -> {large}");
+}
+
+#[test]
+fn chat_cost_window_seeks_to_the_anchor_at_any_depth() {
+    let filter = messages::Filter {
+        peer: Some("local".into()),
+        channel: None,
+        text: String::new(),
+    };
+    let read = |size| {
+        let db = history(size);
+        let id = format!("{:06}", size / 2);
+        operations(&db, || {
+            let anchor = messages::Anchor::Around(id.clone());
+            let rows = messages::window(&db, &filter, anchor, 20, true).unwrap();
+            assert_eq!(rows.len(), 20);
+            assert_eq!(rows[10].id, id);
+        })
+    };
+    let (small, large) = (read(128), read(2048));
+    assert!(large < small * 2, "{small} -> {large}");
+}
