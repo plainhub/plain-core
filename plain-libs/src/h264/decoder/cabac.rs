@@ -15,7 +15,8 @@ const fn build_fused() -> [u32; 4 * 256] {
                 let new_mps = if s >> 1 == 0 { 1 - mps } else { mps };
                 ((STATE_TRANS[s >> 1][0] << 1) | new_mps) as u32
             };
-            t[q * 256 + s] = lps | (tm << 8) | (tl << 16);
+            let shift = lps.leading_zeros() - 23;
+            t[q * 256 + s] = lps | (tm << 8) | (tl << 16) | (shift << 24);
             s += 1;
         }
         q += 1;
@@ -25,10 +26,6 @@ const fn build_fused() -> [u32; 4 * 256] {
 static FUSED: [u32; 4 * 256] = build_fused();
 const OFF: u32 = 41;
 const REFILL_AT: i32 = 8;
-#[inline(always)]
-fn tr(kind: &str, eng: &Engine) {
-    let _ = (kind, eng);
-}
 #[cold]
 #[inline(never)]
 fn refill_tail(data: &[u8], p: usize) -> u32 {
@@ -55,8 +52,7 @@ impl Engine {
         self.cnt += 32;
     }
     #[inline(always)]
-    fn renorm(&mut self, data: &[u8]) {
-        let n = self.range.leading_zeros() - 23;
+    fn renorm(&mut self, data: &[u8], n: u32) {
         self.range <<= n;
         self.low <<= n;
         self.cnt -= n as i32;
@@ -66,7 +62,6 @@ impl Engine {
     }
     #[inline(always)]
     pub fn decode_decision(&mut self, data: &[u8], ctx: &mut Ctx, ctx_idx: usize) -> u32 {
-        tr("D", self);
         let ctx_idx = ctx_idx & 511;
         let s = ctx[ctx_idx] as usize;
         let q = ((self.range >> 6) & 3) as usize;
@@ -77,49 +72,52 @@ impl Engine {
             "renorm invariant broken: range={}",
             self.range
         );
-        self.range -= lps;
-        let scaled = (self.range as u64) << OFF;
-        let mask64 = ((scaled as i64 - self.low as i64 - 1) >> 63) as u64;
-        let mask = mask64 as u32;
-        self.low -= scaled & mask64;
-        self.range = self.range.wrapping_add(lps.wrapping_sub(self.range) & mask);
-        ctx[ctx_idx] = ((e >> (8 + (mask & 8))) & 0xFF) as u8;
-        let bin = (s as u32 ^ mask) & 1;
-        self.renorm(data);
+        let mps = self.range - lps;
+        let scaled = (mps as u64) << OFF;
+        let is_lps = self.low >= scaled;
+        self.low -= if is_lps { scaled } else { 0 };
+        self.range = if is_lps { lps } else { mps };
+        ctx[ctx_idx] = (e >> if is_lps { 16 } else { 8 }) as u8;
+        let bin = (s as u32 & 1) ^ u32::from(is_lps);
+        // The MPS range is always at least 128, so it needs at most one shift.
+        let shift = if is_lps {
+            e >> 24
+        } else {
+            u32::from(mps < 256)
+        };
+        self.renorm(data, shift);
         bin
     }
     #[inline(always)]
     pub fn decode_bypass(&mut self, data: &[u8]) -> u32 {
-        tr("B", self);
         self.low <<= 1;
         self.cnt -= 1;
         if self.cnt < REFILL_AT {
             self.refill(data);
         }
-        let scaled = (self.range as u64) << OFF;
-        let mask = ((scaled as i64 - self.low as i64 - 1) >> 63) as u64;
-        self.low -= scaled & mask;
-        (mask & 1) as u32
+        self.bypass_bin()
     }
     #[inline(always)]
     pub fn decode_bypass_sign(&mut self) -> u32 {
-        tr("B", self);
         debug_assert!(self.cnt >= 1, "sign bypass needs a buffered bit");
         self.low <<= 1;
         self.cnt -= 1;
+        self.bypass_bin()
+    }
+    #[inline(always)]
+    fn bypass_bin(&mut self) -> u32 {
         let scaled = (self.range as u64) << OFF;
-        let mask = ((scaled as i64 - self.low as i64 - 1) >> 63) as u64;
-        self.low -= scaled & mask;
-        (mask & 1) as u32
+        let bin = self.low >= scaled;
+        self.low -= if bin { scaled } else { 0 };
+        u32::from(bin)
     }
     #[inline(always)]
     pub fn decode_terminate(&mut self, data: &[u8]) -> bool {
-        tr("T", self);
         self.range -= 2;
         if self.low >= (self.range as u64) << OFF {
             true
         } else {
-            self.renorm(data);
+            self.renorm(data, u32::from(self.range < 256));
             false
         }
     }
@@ -203,3 +201,7 @@ impl<'a> Cabac<'a> {
         b
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/h264/decoder/cabac.rs"]
+mod tests;

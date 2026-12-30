@@ -270,3 +270,7 @@ fn decode_coded_body<const MAX: usize, const N: usize>(
     }
     Ok((total_coeff as u8, c.bit_pos()))
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/h264/common/cavlc.rs"]
+mod tests;
