@@ -45,3 +45,20 @@ fn shortest_decimals_at_binary_rounding_boundaries() {
         assert_eq!(buffer.format(value), expected);
     }
 }
+
+#[test]
+fn form_and_json_formatters_share_nonfinite_spellings() {
+    for (value, expected) in [
+        (f64::NAN, "NaN"),
+        (-f64::NAN, "NaN"),
+        (f64::INFINITY, "inf"),
+        (f64::NEG_INFINITY, "-inf"),
+    ] {
+        let mut form = Buffer::new();
+        let mut json = crate::zmij::Buffer::new();
+        assert_eq!(form.format(value), expected);
+        assert_eq!(form.format(value as f32), expected);
+        assert_eq!(json.format(value), expected);
+        assert_eq!(json.format(value as f32), expected);
+    }
+}

@@ -1,6 +1,6 @@
+use super::BufList;
 use crate::http::HeaderMap;
 use crate::http_body::{Body, Frame};
-use crate::http_body_util::util::BufList;
 use bytes::{Buf, Bytes};
 use std::{
     convert::Infallible,

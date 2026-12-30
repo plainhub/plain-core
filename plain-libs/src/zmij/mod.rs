@@ -45,9 +45,6 @@ use core::ptr;
 use core::slice;
 use core::str;
 const BUFFER_SIZE: usize = 24;
-const NAN: &str = "NaN";
-const INFINITY: &str = "inf";
-const NEG_INFINITY: &str = "-inf";
 struct AArch64Mem<const VALUE: u64> {
     #[cfg(target_arch = "aarch64")]
     value: u64,
@@ -1162,8 +1159,8 @@ impl Buffer {
         Buffer { bytes }
     }
     pub fn format<F: Float>(&mut self, f: F) -> &str {
-        if f.is_nonfinite() {
-            f.format_nonfinite()
+        if let Some(text) = crate::serde_support::nonfinite_float(f.into()) {
+            text
         } else {
             self.format_finite(f)
         }
@@ -1177,59 +1174,19 @@ impl Buffer {
         }
     }
 }
-pub trait Float: private::Sealed {}
+pub trait Float: Into<f64> + private::Sealed {}
 impl Float for f32 {}
 impl Float for f64 {}
 mod private {
     pub trait Sealed: crate::zmij::traits::Float {
-        fn is_nonfinite(self) -> bool;
-        fn format_nonfinite(self) -> &'static str;
         unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8;
     }
     impl Sealed for f32 {
-        #[inline]
-        fn is_nonfinite(self) -> bool {
-            const EXP_MASK: u32 = 0x7f800000;
-            let bits = self.to_bits();
-            bits & EXP_MASK == EXP_MASK
-        }
-        #[cold]
-        fn format_nonfinite(self) -> &'static str {
-            const MANTISSA_MASK: u32 = 0x007fffff;
-            const SIGN_MASK: u32 = 0x80000000;
-            let bits = self.to_bits();
-            if bits & MANTISSA_MASK != 0 {
-                crate::zmij::NAN
-            } else if bits & SIGN_MASK != 0 {
-                crate::zmij::NEG_INFINITY
-            } else {
-                crate::zmij::INFINITY
-            }
-        }
         unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8 {
             unsafe { crate::zmij::write(self, buffer) }
         }
     }
     impl Sealed for f64 {
-        #[inline]
-        fn is_nonfinite(self) -> bool {
-            const EXP_MASK: u64 = 0x7ff0000000000000;
-            let bits = self.to_bits();
-            bits & EXP_MASK == EXP_MASK
-        }
-        #[cold]
-        fn format_nonfinite(self) -> &'static str {
-            const MANTISSA_MASK: u64 = 0x000fffffffffffff;
-            const SIGN_MASK: u64 = 0x8000000000000000;
-            let bits = self.to_bits();
-            if bits & MANTISSA_MASK != 0 {
-                crate::zmij::NAN
-            } else if bits & SIGN_MASK != 0 {
-                crate::zmij::NEG_INFINITY
-            } else {
-                crate::zmij::INFINITY
-            }
-        }
         unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8 {
             unsafe { crate::zmij::write(self, buffer) }
         }

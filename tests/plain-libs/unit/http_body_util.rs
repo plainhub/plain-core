@@ -67,3 +67,22 @@ async fn either_keeps_copy_and_polls_only_the_selected_future() {
     assert_eq!(left.await, 1);
     assert_eq!(right.await, 2);
 }
+
+#[test]
+fn queued_buffers_advance_and_copy_across_frame_boundaries() {
+    use bytes::Buf;
+    use std::io::IoSlice;
+    let mut queue = BufList::default();
+    for bytes in [b"abc", b"def", b"ghi"] {
+        queue.push(Bytes::from_static(bytes));
+    }
+    queue.advance(2);
+    let mut slices = [IoSlice::new(&[]); 2];
+    assert_eq!(queue.chunks_vectored(&mut slices), 2);
+    assert_eq!(&*slices[0], b"c");
+    assert_eq!(&*slices[1], b"def");
+    assert_eq!(queue.copy_to_bytes(5), &b"cdefg"[..]);
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.pop().unwrap(), &b"hi"[..]);
+    assert!(!queue.has_remaining());
+}

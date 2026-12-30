@@ -33,3 +33,15 @@ macro_rules! forward_deserialize {
         $($crate::forward_deserialize!(@$group);)+
     };
 }
+
+pub(crate) fn nonfinite_float(value: f64) -> Option<&'static str> {
+    if value.is_finite() {
+        None
+    } else if value.is_nan() {
+        Some("NaN")
+    } else if value.is_sign_negative() {
+        Some("-inf")
+    } else {
+        Some("inf")
+    }
+}

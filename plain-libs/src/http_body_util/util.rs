@@ -11,6 +11,9 @@ impl<T: Buf> BufList<T> {
         debug_assert!(buf.has_remaining());
         self.bufs.push_back(buf);
     }
+    pub(crate) fn len(&self) -> usize {
+        self.bufs.len()
+    }
     #[inline]
     pub(crate) fn pop(&mut self) -> Option<T> {
         self.bufs.pop_front()

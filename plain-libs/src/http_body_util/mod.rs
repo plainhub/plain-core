@@ -13,6 +13,7 @@ pub use self::empty::Empty;
 pub use self::full::Full;
 pub use self::limited::{LengthLimitError, Limited};
 pub use self::stream::{BodyDataStream, BodyStream, StreamBody};
+pub(crate) use util::BufList;
 pub trait BodyExt: crate::http_body::Body {
     fn frame(&mut self) -> combinators::Frame<'_, Self>
     where

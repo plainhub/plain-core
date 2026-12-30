@@ -1,5 +1,5 @@
 use super::{Http1Transaction, ParseContext, ParsedMessage};
-use crate::hyper::common::buf::BufList;
+use crate::http_body_util::BufList;
 use crate::hyper::rt::{Read, ReadBufCursor, Write};
 use bytes::{Buf, Bytes, BytesMut};
 use futures_core::ready;
@@ -73,11 +73,11 @@ where
         self.read_buf_strategy = ReadStrategy::Exact(sz);
     }
     pub(crate) fn set_write_strategy_flatten(&mut self) {
-        debug_assert_eq!(self.write_buf.queue.bufs_cnt(), 0);
+        debug_assert_eq!(self.write_buf.queue.len(), 0);
         self.write_buf.set_strategy(WriteStrategy::Flatten);
     }
     pub(crate) fn set_write_strategy_queue(&mut self) {
-        debug_assert_eq!(self.write_buf.queue.bufs_cnt(), 0);
+        debug_assert_eq!(self.write_buf.queue.len(), 0);
         self.write_buf.set_strategy(WriteStrategy::Queue);
     }
     pub(crate) fn read_buf(&self) -> &[u8] {
@@ -384,7 +384,7 @@ impl<B: Buf> WriteBuf<B> {
         WriteBuf {
             headers: Cursor::new(Vec::with_capacity(INIT_BUFFER_SIZE)),
             max_buf_size: DEFAULT_MAX_BUFFER_SIZE,
-            queue: BufList::new(),
+            queue: BufList::default(),
             strategy,
         }
     }
@@ -423,7 +423,7 @@ where
         match self.strategy {
             WriteStrategy::Flatten => self.remaining() < self.max_buf_size,
             WriteStrategy::Queue => {
-                self.queue.bufs_cnt() < MAX_BUF_LIST_BUFFERS && self.remaining() < self.max_buf_size
+                self.queue.len() < MAX_BUF_LIST_BUFFERS && self.remaining() < self.max_buf_size
             }
         }
     }
