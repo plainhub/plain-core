@@ -1,0 +1,1 @@
+function e(e){return e?new Date(Date.now()+e*36e5).toISOString():null}export{e as t};
