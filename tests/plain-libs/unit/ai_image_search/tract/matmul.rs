@@ -1,4 +1,5 @@
 use super::*;
+use crate::binary16::from_f32;
 
 thread_local! {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
@@ -183,29 +184,6 @@ fn vector_and_transposed_products_validate_shapes_across_types() {
     check!(U64, u64);
     check!(F32, f32);
     check!(F64, f64);
-}
-
-#[test]
-fn projection_conversions_preserve_half_bits_and_rounding_boundaries() {
-    let mut bits: Vec<_> = (0..=u16::MAX).collect();
-    bits.extend([1, 0x8000, 0x7c01]);
-    let values = widen(&array(&[bits.len()], bits.clone()).unwrap());
-    for (&v, &x) in values.iter().zip(&bits) {
-        assert_eq!(v.to_bits(), to_f32(x).to_bits());
-    }
-    let mut inputs = values;
-    for x in 0..0x7bff {
-        let tie = (to_f32(x) + to_f32(x + 1)) * 0.5;
-        for v in [tie.next_down(), tie, tie.next_up()] {
-            inputs.extend([v, -v]);
-        }
-    }
-    inputs.extend([65519., 65520., -65520., f32::from_bits(0x7f800001)]);
-    let result = narrow(&inputs);
-    assert_eq!(result.len(), inputs.len());
-    for (&v, &x) in result.iter().zip(&inputs) {
-        assert_eq!(v, from_f32(x), "{x:?}");
-    }
 }
 
 #[test]

@@ -2,7 +2,6 @@ use super::{
     onnx::proto::NodeProto,
     tensor::{Array, Tensor},
 };
-use crate::binary16::{from_f32, to_f32};
 
 use num_traits::Float;
 
@@ -129,13 +128,10 @@ impl Conv {
             (Tensor::F16(x), Tensor::F16(w), bias) => {
                 let b = match bias {
                     None => None,
-                    Some(Tensor::F16(b)) => Some(b.mapv(to_f32)),
+                    Some(Tensor::F16(b)) => Some(b.to_f32()),
                     _ => return Err("Conv bias type mismatch".into()),
                 };
-                Tensor::F16(
-                    self.float(&x.mapv(to_f32), &w.mapv(to_f32), b.as_ref())?
-                        .mapv(from_f32),
-                )
+                Tensor::F16(self.float(&x.to_f32(), &w.to_f32(), b.as_ref())?.to_f16())
             }
             _ => return Err("Inconsistent Conv input types".into()),
         })

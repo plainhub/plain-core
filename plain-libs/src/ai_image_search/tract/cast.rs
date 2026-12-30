@@ -2,7 +2,7 @@ use super::{
     onnx::proto::tensor_proto::DataType,
     tensor::{Tensor, array},
 };
-use crate::binary16::{from_f32, to_f32};
+use crate::binary16::to_f32;
 use std::sync::Arc;
 
 impl Tensor {
@@ -54,7 +54,10 @@ impl Tensor {
             DataType::Int16 => cast!(i16, I16),
             DataType::Int32 => cast!(i32, I32),
             DataType::Int64 => cast!(i64, I64),
-            DataType::Float => cast!(f32, F32),
+            DataType::Float => match self {
+                Self::F16(a) => Self::F32(a.to_f32()),
+                _ => cast!(f32, F32),
+            },
             DataType::Double => cast!(f64, F64),
             DataType::Float16 => match self {
                 Self::F64(a) => Self::F16(a.mapv(crate::binary16::from_f64)),
@@ -62,7 +65,7 @@ impl Tensor {
                     let Self::F32(a) = self.cast(DataType::Float)? else {
                         unreachable!()
                     };
-                    Self::F16(a.mapv(from_f32))
+                    Self::F16(a.to_f16())
                 }
             },
             DataType::Bool => {

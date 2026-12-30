@@ -4,7 +4,7 @@ use super::onnx::proto::{GraphProto, NodeProto, TensorProto, tensor_proto::DataT
 use super::ops::Op;
 use super::reduce::Reducer;
 use super::tensor::{Tensor, array};
-use crate::binary16::{from_f32, to_f32};
+use crate::binary16::to_f32;
 
 use std::collections::HashMap;
 
@@ -86,7 +86,7 @@ impl LayerNorm {
     pub(super) fn eval(&self, input: &Tensor) -> Result<Tensor, String> {
         let at = axis(self.axis, input.shape().len(), false)?;
         let mut x = match input {
-            Tensor::F16(a) => a.mapv(to_f32),
+            Tensor::F16(a) => a.to_f32(),
             Tensor::F32(a) => a.to_owned(),
             _ => return Err("Layer normalization requires float data".into()),
         };
@@ -102,7 +102,7 @@ impl LayerNorm {
             });
         }
         Ok(if matches!(input, Tensor::F16(_)) {
-            Tensor::F16(x.mapv(from_f32))
+            Tensor::F16(x.to_f16())
         } else {
             Tensor::F32(x)
         })

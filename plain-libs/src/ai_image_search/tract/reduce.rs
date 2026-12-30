@@ -2,7 +2,6 @@ use super::{
     array_ops::axis,
     tensor::{Array, Tensor},
 };
-use crate::binary16::{from_f32, to_f32};
 
 use num_traits::Float;
 
@@ -98,10 +97,9 @@ impl Reducer {
             return Err("Duplicate reduction axis".into());
         }
         Ok(match data {
-            Tensor::F16(a) => Tensor::F16(
-                self.reduce_float(&a.mapv(to_f32), &resolved, keep)?
-                    .mapv(from_f32),
-            ),
+            Tensor::F16(a) => {
+                Tensor::F16(self.reduce_float(&a.to_f32(), &resolved, keep)?.to_f16())
+            }
             Tensor::F32(a) => Tensor::F32(self.reduce_float(a, &resolved, keep)?),
             Tensor::F64(a) => Tensor::F64(self.reduce_float(a, &resolved, keep)?),
             _ => return Err("Expected a floating-point reduction input".into()),

@@ -403,3 +403,6 @@ async fn image_index_batches_preserve_embedding_bytes_scores_and_ranking() {
     };
     assert_eq!(scores(&db), scores(&reference));
 }
+
+#[path = "index/benchmark.rs"]
+mod benchmark;

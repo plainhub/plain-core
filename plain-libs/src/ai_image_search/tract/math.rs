@@ -300,7 +300,7 @@ pub(super) fn softmax(input: &Tensor, axis: i64, log: bool) -> Result<Tensor, St
         result
     }
     Ok(match input {
-        Tensor::F16(a) => Tensor::F16(run(a.mapv(to_f32), at, log).mapv(from_f32)),
+        Tensor::F16(a) => Tensor::F16(run(a.to_f32(), at, log).to_f16()),
         Tensor::F32(a) => Tensor::F32(run(a.to_owned(), at, log)),
         Tensor::F64(a) => Tensor::F64(run(a.to_owned(), at, log)),
         _ => return Err("Softmax requires float data".into()),

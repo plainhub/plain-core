@@ -117,6 +117,32 @@ impl<T> Array<T> {
     }
 }
 
+impl Array<u16> {
+    pub fn to_f32(&self) -> Array<f32> {
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        if let Some(src) = self.as_slice()
+            && super::standard_half_mode()
+        {
+            use super::half_neon::{convert, widen};
+            return Array::dense(&self.shape, convert(src, widen, crate::binary16::to_f32));
+        }
+        self.mapv(crate::binary16::to_f32)
+    }
+}
+
+impl Array<f32> {
+    pub fn to_f16(&self) -> Array<u16> {
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        if let Some(src) = self.as_slice()
+            && super::standard_half_mode()
+        {
+            use super::half_neon::{convert, narrow};
+            return Array::dense(&self.shape, convert(src, narrow, crate::binary16::from_f32));
+        }
+        self.mapv(crate::binary16::from_f32)
+    }
+}
+
 impl<T: Clone> Array<T> {
     pub fn contiguous(&self) -> Cow<'_, [T]> {
         if let Some(data) = self.as_slice() {

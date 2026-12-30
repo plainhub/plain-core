@@ -3,6 +3,8 @@ mod array_ops;
 mod cast;
 mod conv;
 mod einsum;
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+mod half_neon;
 mod infer;
 mod layer_norm;
 mod logic;

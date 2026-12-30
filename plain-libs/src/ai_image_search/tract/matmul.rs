@@ -2,7 +2,7 @@ use super::{
     math::multi_broadcast,
     tensor::{Array, Tensor, array, checked_volume},
 };
-use crate::binary16::{from_f32, to_f32};
+use crate::binary16::to_f32;
 
 use std::sync::Arc;
 
@@ -16,16 +16,21 @@ use tile as projection_tile;
 // Keep 256-term partial sums to preserve embedding bits.
 const DEPTH: usize = 256;
 
-fn pack<T: Copy, U: Copy>(b: &[U], n: usize, dst: &mut [[T; 8]], convert: impl Fn(U) -> T) {
+fn pack<T: Copy, U: Copy + num_traits::Zero>(
+    b: &[U],
+    n: usize,
+    dst: &mut [[T; 8]],
+    convert: impl Fn(&[U; 8], &mut [T; 8]),
+) {
     let depth = b.len() / n;
     for (j, block) in (0..n).step_by(8).zip(dst.chunks_exact_mut(depth)) {
         for (y, d) in b.chunks_exact(n).zip(block) {
             if let Some(row) = y[j..].first_chunk::<8>() {
-                *d = row.map(&convert);
+                convert(row, d);
             } else {
-                for (out, &v) in d.iter_mut().zip(&y[j..]) {
-                    *out = convert(v);
-                }
+                let mut row = [U::zero(); 8];
+                row[..n - j].copy_from_slice(&y[j..]);
+                convert(&row, d);
             }
         }
     }
@@ -50,13 +55,21 @@ impl Projection {
         blocks.try_reserve_exact(count).map_err(|e| e.to_string())?;
         blocks.resize(count, [0.; 8]);
         let src = b.contiguous();
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        let simd = super::standard_half_mode();
         for p in (0..k).step_by(DEPTH) {
             let end = (p + DEPTH).min(k);
             pack(
                 &src[p * n..end * n],
                 n,
                 &mut blocks[p * n.div_ceil(8)..end * n.div_ceil(8)],
-                to_f32,
+                |row, dst| {
+                    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+                    if simd {
+                        return super::half_neon::widen(row, dst);
+                    }
+                    *dst = row.map(to_f32);
+                },
             );
         }
         Ok(Arc::new(Self { k, n, blocks }))
@@ -83,7 +96,7 @@ impl Projection {
         let mut output = Vec::new();
         output.try_reserve_exact(count).map_err(|e| e.to_string())?;
         output.resize(count, 0.);
-        let a = widen(a);
+        let a = a.to_f32().into_vec();
         let mut left = vec![[0.; 8]; k.min(DEPTH)];
         for (i, right) in self.blocks.chunks(DEPTH * n.div_ceil(8)).enumerate() {
             panel(
@@ -98,26 +111,8 @@ impl Projection {
                 projection_tile,
             );
         }
-        Ok(Tensor::F16(array(&shape, narrow(&output))?))
+        Ok(Tensor::F16(array(&shape, output)?.to_f16()))
     }
-}
-
-fn widen(a: &Array<u16>) -> Vec<f32> {
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-    if let Some(src) = a.as_slice()
-        && super::standard_half_mode()
-    {
-        return neon::convert(src, neon::widen, to_f32);
-    }
-    a.mapv(to_f32).into_vec()
-}
-
-fn narrow(src: &[f32]) -> Vec<u16> {
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-    if super::standard_half_mode() {
-        return neon::convert(src, neon::narrow, from_f32);
-    }
-    src.iter().copied().map(from_f32).collect()
 }
 
 pub(super) fn multiply<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T>>(
@@ -146,7 +141,7 @@ pub(super) fn multiply<T: num_traits::Num + Copy + num_traits::MulAdd<Output = T
                 }
             }
         } else {
-            pack(&b[p * n..q * n], n, &mut right, |v| v);
+            pack(&b[p * n..q * n], n, &mut right, |v, d| *d = *v);
         }
         panel(a, &right, c, [m, k, n], alpha, ta, p, &mut left, tile);
     }
@@ -275,7 +270,7 @@ pub(super) use tests::{HALF_PRODUCTS, RHS_CONVERSIONS};
 fn widen_rhs(rhs: &Array<u16>) -> Array<f32> {
     #[cfg(test)]
     RHS_CONVERSIONS.set(RHS_CONVERSIONS.get() + 1);
-    rhs.mapv(to_f32)
+    rhs.to_f32()
 }
 
 fn half_product(
@@ -288,7 +283,7 @@ fn half_product(
     #[cfg(test)]
     HALF_PRODUCTS.set(HALF_PRODUCTS.get() + 1);
     Ok(Tensor::F16(
-        product(&a.mapv(to_f32), b, a_trans, b_trans, alpha)?.mapv(from_f32),
+        product(&a.to_f32(), b, a_trans, b_trans, alpha)?.to_f16(),
     ))
 }
 

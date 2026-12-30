@@ -52,3 +52,33 @@ fn shape_validation_distinguishes_empty_scalar_and_overflow() {
     let scalar = array(&[], vec![7]).unwrap();
     assert_eq!(scalar.broadcast(&[2, 3]).unwrap().into_vec(), [7; 6]);
 }
+
+#[test]
+fn dense_conversions_preserve_half_bits_and_rounding_boundaries() {
+    use crate::binary16::{from_f32, to_f32};
+    let mut bits: Vec<_> = (0..=u16::MAX).collect();
+    bits.extend([1, 0x8000, 0x7c01]);
+    let values = array(&[bits.len()], bits.clone())
+        .unwrap()
+        .to_f32()
+        .into_vec();
+    for (&v, &x) in values.iter().zip(&bits) {
+        assert_eq!(v.to_bits(), to_f32(x).to_bits());
+    }
+    let mut inputs = values;
+    for x in 0..0x7bff {
+        let tie = (to_f32(x) + to_f32(x + 1)) * 0.5;
+        for v in [tie.next_down(), tie, tie.next_up()] {
+            inputs.extend([v, -v]);
+        }
+    }
+    inputs.extend([65519., 65520., -65520., f32::from_bits(0x7f800001)]);
+    let result = array(&[inputs.len()], inputs.clone())
+        .unwrap()
+        .to_f16()
+        .into_vec();
+    assert_eq!(result.len(), inputs.len());
+    for (&v, &x) in result.iter().zip(&inputs) {
+        assert_eq!(v, from_f32(x), "{x:?}");
+    }
+}
