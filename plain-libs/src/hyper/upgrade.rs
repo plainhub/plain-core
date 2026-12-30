@@ -2,7 +2,7 @@ use crate::hyper::common::io::Rewind;
 use crate::hyper::common::lock::LockResultExt;
 use crate::hyper::rt::{Read, ReadBufCursor, Write};
 use bytes::Bytes;
-use std::any::TypeId;
+use std::any::Any;
 use std::error::Error as StdError;
 use std::fmt;
 use std::future::Future;
@@ -50,15 +50,16 @@ impl Upgraded {
     }
     pub fn downcast<T: Read + Write + Unpin + 'static>(self) -> Result<Parts<T>, Self> {
         let (io, buf) = self.io.into_inner();
-        match io.__hyper_downcast() {
-            Ok(t) => Ok(Parts {
-                io: *t,
-                read_buf: buf,
-            }),
-            Err(io) => Err(Upgraded {
+        if !(&*io as &dyn Any).is::<T>() {
+            return Err(Self {
                 io: Rewind::new_buffered(io, buf),
-            }),
+            });
         }
+        let io: Box<dyn Any> = io;
+        Ok(Parts {
+            io: *io.downcast::<T>().unwrap(),
+            read_buf: buf,
+        })
     }
 }
 impl Read for Upgraded {
@@ -150,28 +151,8 @@ impl fmt::Display for UpgradeExpected {
     }
 }
 impl StdError for UpgradeExpected {}
-pub(super) trait Io: Read + Write + Unpin + 'static {
-    fn __hyper_type_id(&self) -> TypeId {
-        TypeId::of::<Self>()
-    }
-}
-impl<T: Read + Write + Unpin + 'static> Io for T {}
-impl dyn Io + Send {
-    fn __hyper_is<T: Io>(&self) -> bool {
-        let t = TypeId::of::<T>();
-        self.__hyper_type_id() == t
-    }
-    fn __hyper_downcast<T: Io>(self: Box<Self>) -> Result<Box<T>, Box<Self>> {
-        if self.__hyper_is::<T>() {
-            unsafe {
-                let raw: *mut dyn Io = Box::into_raw(self);
-                Ok(Box::from_raw(raw.cast()))
-            }
-        } else {
-            Err(self)
-        }
-    }
-}
+pub(super) trait Io: Read + Write + Unpin + Any {}
+impl<T: Read + Write + Unpin + Any> Io for T {}
 mod sealed {
     use super::OnUpgrade;
     pub trait CanUpgrade {

@@ -1,4 +1,4 @@
-use crate::try_lock::TryLock;
+use crate::async_channel::Lock;
 use std::fmt;
 use std::mem;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::task::{self, Poll, Waker};
 pub fn new() -> (Giver, Taker) {
     let inner = Arc::new(Inner {
         state: AtomicUsize::new(usize::from(State::Idle)),
-        task: TryLock::new(None),
+        task: Lock::new(None),
     });
     let inner2 = inner.clone();
     (Giver { inner }, Taker { inner: inner2 })
@@ -56,7 +56,7 @@ impl From<usize> for State {
 }
 struct Inner {
     state: AtomicUsize,
-    task: TryLock<Option<Waker>>,
+    task: Lock<Option<Waker>>,
 }
 impl Giver {
     pub fn poll_want(&mut self, cx: &mut task::Context<'_>) -> Poll<Result<(), Closed>> {
@@ -70,7 +70,7 @@ impl Giver {
                     return Poll::Ready(Err(Closed { _inner: () }));
                 }
                 State::Idle | State::Give => {
-                    if let Some(mut locked) = self.inner.task.try_lock_explicit(SeqCst, SeqCst) {
+                    if let Some(mut locked) = self.inner.task.try_lock() {
                         let old = self.inner.state.compare_exchange(
                             state.into(),
                             usize::from(State::Give),
@@ -91,7 +91,6 @@ impl Giver {
                             }
                             return Poll::Pending;
                         }
-                    } else {
                     }
                 }
             }
@@ -159,13 +158,12 @@ impl Taker {
         match old_state {
             State::Idle | State::Want | State::Closed => (),
             State::Give => loop {
-                if let Some(mut locked) = self.inner.task.try_lock_explicit(SeqCst, SeqCst) {
+                if let Some(mut locked) = self.inner.task.try_lock() {
                     if let Some(task) = locked.take() {
                         drop(locked);
                         task.wake();
                     }
                     return;
-                } else {
                 }
             },
         }

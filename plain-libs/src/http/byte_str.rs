@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use std::{ops, str};
-#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Debug, Default, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) struct ByteStr {
     bytes: Bytes,
 }
@@ -30,6 +30,10 @@ impl ByteStr {
         }
         ByteStr { bytes }
     }
+    pub(crate) fn bytes_ref(&self) -> &Bytes {
+        &self.bytes
+    }
+    #[inline]
     pub(crate) fn from_utf8(bytes: Bytes) -> Result<ByteStr, std::str::Utf8Error> {
         str::from_utf8(&bytes)?;
         Ok(ByteStr { bytes })

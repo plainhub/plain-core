@@ -353,30 +353,31 @@ impl WebSocketContext {
             },
             OpCode::Data(data) => {
                 let fin = frame.header().is_final;
-                let payload = match (data, self.incomplete.as_mut()) {
+                let kind = match (data, self.incomplete.as_mut()) {
                     (OpData::Continue, None) => Err(ProtocolError::UnexpectedContinueFrame),
                     (OpData::Continue, Some(incomplete)) => {
-                        incomplete.extend(frame.into_payload(), self.config.max_message_size)?;
+                        incomplete.extend(frame.payload(), self.config.max_message_size)?;
                         Ok(None)
                     }
                     (_, Some(_)) => Err(ProtocolError::ExpectedFragment(data)),
-                    (OpData::Text, _) => Ok(Some((frame.into_payload(), MessageType::Text))),
-                    (OpData::Binary, _) => Ok(Some((frame.into_payload(), MessageType::Binary))),
+                    (OpData::Text, _) => Ok(Some(MessageType::Text)),
+                    (OpData::Binary, _) => Ok(Some(MessageType::Binary)),
                     (OpData::Reserved(i), _) => Err(ProtocolError::UnknownDataFrameType(i)),
                 }?;
-                match (payload, fin) {
+                match (kind, fin) {
                     (None, true) => Ok(Some(self.incomplete.take().unwrap().complete()?)),
                     (None, false) => Ok(None),
-                    (Some((payload, t)), true) => {
+                    (Some(t), true) => {
+                        let payload = frame.into_payload();
                         check_max_size(payload.len(), self.config.max_message_size)?;
                         match t {
                             MessageType::Text => Ok(Some(Message::Text(payload.try_into()?))),
                             MessageType::Binary => Ok(Some(Message::Binary(payload))),
                         }
                     }
-                    (Some((payload, t)), false) => {
+                    (Some(t), false) => {
                         let mut incomplete = IncompleteMessage::new(t);
-                        incomplete.extend(payload, self.config.max_message_size)?;
+                        incomplete.extend(frame.payload(), self.config.max_message_size)?;
                         self.incomplete = Some(incomplete);
                         Ok(None)
                     }

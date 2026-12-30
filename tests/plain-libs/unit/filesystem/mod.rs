@@ -314,3 +314,25 @@ async fn macos_hidden_entries_follow_system_flags_in_lists_counts_and_search() {
     assert_eq!(search(root, "needle show_hidden:true").count, 2);
     assert_eq!(search(&root.join("hidden-dir"), "").count, 1);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn directory_open_preserves_directory_only_and_not_found_errors() {
+    let tmp = crate::temporary::tempdir().unwrap();
+    let file = tmp.path().join("entry");
+    assert_eq!(
+        open_dir(&file).unwrap_err().raw_os_error(),
+        Some(libc::ENOENT)
+    );
+    std::fs::write(&file, b"data").unwrap();
+    assert_eq!(
+        open_dir(&file).unwrap_err().raw_os_error(),
+        Some(libc::ENOTDIR)
+    );
+    assert!(
+        std::fs::File::from(open_dir(tmp.path()).unwrap())
+            .metadata()
+            .unwrap()
+            .is_dir()
+    );
+}

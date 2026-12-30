@@ -82,3 +82,43 @@ fn nearby_escapes_keep_the_word_scan_instead_of_entering_vectors() {
         assert_eq!(BLOCKS.get(), 0);
     }
 }
+
+#[test]
+fn writing_a_long_string_reuses_the_vector_scan_and_preserves_utf8_boundaries() {
+    for offset in 0..32 {
+        let prefix = "a".repeat(offset);
+        let input = format!("{prefix}文🌍\n\\\"\u{1f}λ");
+        let expected = format!("\"{prefix}文🌍\\n\\\\\\\"\\u001fλ\"");
+        BLOCKS.set(0);
+        assert_eq!(crate::serde_json::to_string(&input).unwrap(), expected);
+        if offset >= 16
+            && cfg!(any(
+                all(target_arch = "aarch64", target_feature = "neon"),
+                target_arch = "x86_64"
+            ))
+        {
+            assert!(BLOCKS.get() > 0);
+        }
+        assert_eq!(
+            crate::serde_json::to_string_pretty(&input).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn writing_reuses_vector_scan_after_long_fragments() {
+    let text = "a".repeat(32);
+    let input = format!("{text}\n{text}\t{text}");
+    BLOCKS.set(0);
+    assert_eq!(
+        crate::serde_json::to_string(&input).unwrap(),
+        format!("\"{text}\\n{text}\\t{text}\"")
+    );
+    if cfg!(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )) {
+        assert!(BLOCKS.get() >= 6);
+    }
+}

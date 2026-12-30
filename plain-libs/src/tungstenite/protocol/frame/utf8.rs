@@ -1,16 +1,24 @@
+use crate::http::byte_str::ByteStr;
 use bytes::{Bytes, BytesMut};
 use core::str;
 use std::fmt::Display;
-#[derive(Debug, Default, Clone, Eq, PartialEq)]
-pub struct Utf8Bytes(Bytes);
+#[derive(Default, Clone, Eq, PartialEq)]
+pub struct Utf8Bytes(ByteStr);
+impl std::fmt::Debug for Utf8Bytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Utf8Bytes")
+            .field(self.0.bytes_ref())
+            .finish()
+    }
+}
 impl Utf8Bytes {
     #[inline]
     pub const fn from_static(str: &'static str) -> Self {
-        Self(Bytes::from_static(str.as_bytes()))
+        Self(ByteStr::from_static(str))
     }
     #[inline]
     pub fn as_str(&self) -> &str {
-        unsafe { str::from_utf8_unchecked(&self.0) }
+        &self.0
     }
 }
 impl std::ops::Deref for Utf8Bytes {
@@ -23,7 +31,7 @@ impl std::ops::Deref for Utf8Bytes {
 impl AsRef<[u8]> for Utf8Bytes {
     #[inline]
     fn as_ref(&self) -> &[u8] {
-        &self.0
+        self.0.as_bytes()
     }
 }
 impl AsRef<str> for Utf8Bytes {
@@ -35,7 +43,7 @@ impl AsRef<str> for Utf8Bytes {
 impl AsRef<Bytes> for Utf8Bytes {
     #[inline]
     fn as_ref(&self) -> &Bytes {
-        &self.0
+        self.0.bytes_ref()
     }
 }
 impl std::borrow::Borrow<str> for Utf8Bytes {
@@ -77,8 +85,7 @@ impl TryFrom<Bytes> for Utf8Bytes {
     type Error = str::Utf8Error;
     #[inline]
     fn try_from(bytes: Bytes) -> Result<Self, Self::Error> {
-        str::from_utf8(&bytes)?;
-        Ok(Self(bytes))
+        ByteStr::from_utf8(bytes).map(Self)
     }
 }
 impl TryFrom<BytesMut> for Utf8Bytes {
@@ -104,7 +111,7 @@ impl From<String> for Utf8Bytes {
 impl From<&str> for Utf8Bytes {
     #[inline]
     fn from(s: &str) -> Self {
-        Self(Bytes::copy_from_slice(s.as_bytes()))
+        Self(s.into())
     }
 }
 impl From<&String> for Utf8Bytes {
@@ -116,6 +123,6 @@ impl From<&String> for Utf8Bytes {
 impl From<Utf8Bytes> for Bytes {
     #[inline]
     fn from(Utf8Bytes(bytes): Utf8Bytes) -> Self {
-        bytes
+        bytes.into()
     }
 }

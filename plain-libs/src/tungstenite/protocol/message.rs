@@ -6,11 +6,11 @@ use crate::tungstenite::{
 use std::{fmt, result::Result as StdResult, str};
 mod string_collect {
     use crate::tungstenite::error::{Error, Result};
-    use crate::tungstenite::utf8::DecodeError;
+    use crate::tungstenite::utf8::Incomplete;
     #[derive(Debug)]
     pub struct StringCollector {
         data: String,
-        incomplete: Option<crate::tungstenite::utf8::Incomplete>,
+        incomplete: Option<Incomplete>,
     }
     impl StringCollector {
         pub fn new() -> Self {
@@ -24,50 +24,48 @@ mod string_collect {
                 .len()
                 .saturating_add(self.incomplete.map(|i| i.buffer_len as usize).unwrap_or(0))
         }
-        pub fn extend<T: AsRef<[u8]>>(&mut self, tail: T) -> Result<()> {
-            let mut input: &[u8] = tail.as_ref();
+        pub fn extend(&mut self, mut input: &[u8]) -> Result<()> {
             if let Some(mut incomplete) = self.incomplete.take() {
-                if let Some(completed) = incomplete.try_complete(input) {
-                    input = completed.remaining_input;
-                    match completed.result {
-                        Ok(text) => self.data.push_str(text),
-                        Err(result_bytes) => {
-                            return Err(Error::Utf8(String::from_utf8_lossy(result_bytes).into()));
-                        }
+                match incomplete.complete(&mut input) {
+                    Some(Ok(text)) => self.data.push_str(text),
+                    Some(Err(bytes)) => {
+                        return Err(Error::Utf8(String::from_utf8_lossy(bytes).into()));
                     }
-                } else {
-                    input = &[];
-                    self.incomplete = Some(incomplete);
-                }
-            }
-            if !input.is_empty() {
-                match crate::tungstenite::utf8::decode(input) {
-                    Ok(text) => {
-                        self.data.push_str(text);
-                        Ok(())
-                    }
-                    Err(DecodeError::Incomplete {
-                        valid_prefix,
-                        incomplete_suffix,
-                    }) => {
-                        self.data.push_str(valid_prefix);
-                        self.incomplete = Some(incomplete_suffix);
-                        Ok(())
-                    }
-                    Err(DecodeError::Invalid {
-                        valid_prefix,
-                        invalid_sequence,
-                        ..
-                    }) => {
-                        self.data.push_str(valid_prefix);
-                        Err(Error::Utf8(
-                            String::from_utf8_lossy(invalid_sequence).into(),
-                        ))
+                    None => {
+                        self.incomplete = Some(incomplete);
+                        return Ok(());
                     }
                 }
-            } else {
-                Ok(())
             }
+            if input.is_empty() {
+                return Ok(());
+            }
+            let mut text = input;
+            if input.last().is_some_and(|b| !b.is_ascii()) {
+                let tail = &input[input.len().saturating_sub(3)..];
+                if let Some(i) = tail.iter().rposition(|&b| b >= 0xc2) {
+                    let suffix = &tail[i..];
+                    if suffix[0].leading_ones() as usize > suffix.len()
+                        && std::str::from_utf8(suffix).is_err_and(|e| e.error_len().is_none())
+                    {
+                        text = &input[..input.len() - suffix.len()];
+                    }
+                }
+            }
+            match std::str::from_utf8(text) {
+                Ok(valid) => {
+                    self.data.push_str(valid);
+                    if text.len() != input.len() {
+                        self.incomplete = Some(Incomplete::new(&input[text.len()..]));
+                    }
+                }
+                Err(_) => {
+                    let chunk = input.utf8_chunks().next().unwrap();
+                    self.data.push_str(chunk.valid());
+                    return Err(Error::Utf8(String::from_utf8_lossy(chunk.invalid()).into()));
+                }
+            }
+            Ok(())
         }
         pub fn into_string(self) -> Result<String> {
             if let Some(incomplete) = self.incomplete {
@@ -104,10 +102,10 @@ impl IncompleteMessage {
             IncompleteMessageCollector::Binary(ref b) => b.len(),
         }
     }
-    pub fn extend<T: AsRef<[u8]>>(&mut self, tail: T, size_limit: Option<usize>) -> Result<()> {
+    pub fn extend(&mut self, tail: &[u8], size_limit: Option<usize>) -> Result<()> {
         let max_size = size_limit.unwrap_or_else(usize::max_value);
         let my_size = self.len();
-        let portion_size = tail.as_ref().len();
+        let portion_size = tail.len();
         if my_size > max_size || portion_size > max_size - my_size {
             return Err(Error::Capacity(CapacityError::MessageTooLong {
                 size: my_size + portion_size,
@@ -116,7 +114,7 @@ impl IncompleteMessage {
         }
         match self.collector {
             IncompleteMessageCollector::Binary(ref mut v) => {
-                v.extend(tail.as_ref());
+                v.extend_from_slice(tail);
                 Ok(())
             }
             IncompleteMessageCollector::Text(ref mut t) => t.extend(tail),

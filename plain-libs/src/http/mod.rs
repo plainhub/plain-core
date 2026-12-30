@@ -1,6 +1,6 @@
 #[macro_use]
 mod convert;
-mod byte_str;
+pub(crate) mod byte_str;
 mod error;
 mod extensions;
 pub mod header;

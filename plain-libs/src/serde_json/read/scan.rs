@@ -1,5 +1,5 @@
 #[inline]
-pub(super) fn find_escape(bytes: &[u8]) -> Option<usize> {
+pub(in crate::serde_json) fn find_escape(bytes: &[u8]) -> Option<usize> {
     if bytes.len() < 16 {
         return None;
     }

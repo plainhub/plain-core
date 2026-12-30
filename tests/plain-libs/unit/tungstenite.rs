@@ -100,3 +100,67 @@ fn socket_split_multibyte_character_across_frames() {
         assert!(socket.read().is_err());
     }
 }
+
+#[test]
+fn fragmented_text_accepts_empty_continuations_and_rejects_invalid_sequences() {
+    use crate::tungstenite::{Error, Message, WebSocket, protocol::Role};
+    let read = |frames: &[u8]| {
+        WebSocket::from_raw_socket(std::io::Cursor::new(frames.to_vec()), Role::Client, None).read()
+    };
+    let frames = b"\x01\x01\xf0\x00\x00\x00\x01\x9f\x00\x01\xa6\x80\x04\x80\xe4\xb8\xad";
+    assert_eq!(read(frames).unwrap(), Message::text("🦀中"));
+    for frames in [
+        &b"\x01\x01\xed\x80\x02\xa0\x80"[..],
+        b"\x01\x02\xe4\xb8\x80\x01X",
+        b"\x01\x01a\x80\x02\xc2\xc2",
+    ] {
+        assert!(matches!(read(frames), Err(Error::Utf8(e)) if e == "�"));
+    }
+    assert!(matches!(read(b"\x01\x01a\x80\x02\xe4\xb8"),
+        Err(Error::Utf8(e)) if e == "incomplete string: Incomplete { buffer: [228, 184, 0, 0], buffer_len: 2 }"));
+}
+
+#[test]
+#[ignore = "Requires PLAIN_LIBS_CODEGEN_RLIB and PLAIN_LIBS_CODEGEN_DEPS"]
+fn websocket_text_inlines_shared_storage_validation() {
+    use crate::codegen_test::{compile_probe, external_calls};
+    let ir = compile_probe(
+        r#"
+use plain_libs::tungstenite::{Bytes, Utf8Bytes};
+pub fn parse_ws_text(input: Bytes) -> Result<Utf8Bytes, std::str::Utf8Error> {
+    Utf8Bytes::try_from(input)
+}
+"#,
+    );
+    let calls = external_calls(&ir, "parse_ws_text");
+    assert!(
+        !calls.iter().any(|line| line.contains("ByteStr")),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn fragmented_messages_count_pending_utf8_and_binary_bytes_toward_the_limit() {
+    use error::CapacityError;
+    use protocol::{Role, WebSocketConfig};
+
+    for (opcode, expected) in [
+        (1, Message::text("🦀")),
+        (2, Message::binary("🦀".as_bytes())),
+    ] {
+        let read = |limit| {
+            let frames = vec![opcode, 2, 0xf0, 0x9f, 0x80, 2, 0xa6, 0x80];
+            let config = WebSocketConfig::default().max_message_size(Some(limit));
+            WebSocket::from_raw_socket(std::io::Cursor::new(frames), Role::Client, Some(config))
+                .read()
+        };
+        assert_eq!(read(4).unwrap(), expected);
+        assert!(matches!(
+            read(3),
+            Err(Error::Capacity(CapacityError::MessageTooLong {
+                size: 4,
+                max_size: 3
+            }))
+        ));
+    }
+}

@@ -59,3 +59,13 @@ async fn invalid_client_preface_is_rejected() {
     drop(client);
     assert!(server::handshake::<_>(server).await.is_err());
 }
+
+#[test]
+fn pseudo_header_text_checks_utf8_and_keeps_the_original_bytes() {
+    let bytes = bytes::Bytes::from_static("/路径".as_bytes());
+    let text = hpack::BytesStr::try_from(bytes.clone()).unwrap();
+    assert_eq!(text.as_str(), "/路径");
+    assert_eq!(format!("{text:?}"), format!("{bytes:?}"));
+    assert_eq!(text.into_inner().as_ptr(), bytes.as_ptr());
+    assert!(hpack::BytesStr::try_from(bytes::Bytes::from_static(b"/\xc0\xaf")).is_err());
+}
