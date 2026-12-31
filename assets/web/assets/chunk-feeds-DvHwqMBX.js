@@ -1,1 +1,0 @@
-import{Ji as e,Wu as t,_ as n}from"./chunk-full-app-C3qGNKve.js";var r=r=>({viewAll:()=>{n(r,`/feeds`)},viewFeed:i=>{n(r,`/feeds?q=${t(e([{name:`feed_id`,op:``,value:i.id}]))}`)},viewToday:()=>{n(r,`/feeds?q=${t(e([{name:`today`,op:``,value:`true`}]))}`)}});export{r as t};
