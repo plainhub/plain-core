@@ -255,22 +255,50 @@ fn seed_named_chat(db: &Db, at: &str, uri: &str, name: &str) {
     db.insert_chat(&chat).unwrap();
 }
 
-#[test]
-fn file_name_map_prefers_newest_chat_and_strips_fid_ext() {
-    let dir = unique_tmp_dir("name-map");
-    let db = Db::open(&dir.join("plain.db")).unwrap();
-    seed_named_chat(&db, "2026-01-01T00:00:01.000Z", "fid:aa11.jpg", "old.jpg");
-    seed_named_chat(&db, "2026-01-02T00:00:01.000Z", "fid:aa11.jpg", "new.jpg");
-    let file = DAppFile {
+fn named_file() -> DAppFile {
+    DAppFile {
         id: "aa11".into(),
         size_bytes: 1,
         mime_type: "image/jpeg".into(),
         real_path: "files/aa11.jpg".into(),
-        ref_count: 2,
+        ref_count: 1,
         weak_hash: String::new(),
         created_at: String::new(),
         updated_at: String::new(),
-    };
+    }
+}
+
+#[test]
+fn attachment_names_read_messages_present_before_database_open() {
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let path = dir.path().join("plain.db");
+    plain_libs::rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            r#"CREATE TABLE chats (
+                id TEXT PRIMARY KEY, from_id TEXT, to_id TEXT, channel_id TEXT,
+                status TEXT, status_data TEXT, content TEXT, created_at TEXT, updated_at TEXT
+            );
+            INSERT INTO chats VALUES ('old','me','peer',NULL,'SENT',NULL,
+                '{"type":"MESSAGE","value":{"format":"PLAIN","items":[{"attachment":{"uri":"fid:aa11.jpg","fileName":"report.jpg"}}]}}',
+                '2026-01-01','2026-01-01');"#,
+        )
+        .unwrap();
+    let db = Db::open(&path).unwrap();
+    seed_named_chat(&db, "2026-02-02T00:00:01.000Z", "fid:aa112.jpg", "unrelated.jpg");
+    let file = named_file();
+    let names = db.attachment_names(std::slice::from_ref(&file)).unwrap();
+    assert_eq!(names.len(), 1);
+    assert_eq!(display_name(&file, &names), "report.jpg");
+}
+
+#[test]
+fn attachment_names_prefer_newest_chat_and_strips_fid_ext() {
+    let dir = unique_tmp_dir("name-map");
+    let db = Db::open(&dir.join("plain.db")).unwrap();
+    seed_named_chat(&db, "2026-01-01T00:00:01.000Z", "fid:aa11.jpg", "old.jpg");
+    seed_named_chat(&db, "2026-01-02T00:00:01.000Z", "fid:aa11.jpg", "new.jpg");
+    let file = named_file();
     let name = || {
         db.attachment_names(std::slice::from_ref(&file))
             .unwrap()

@@ -33,11 +33,27 @@ impl Db {
             .collect::<Vec<_>>();
         self.with_conn(|conn| {
             conn.prepare(
-                "SELECT n.file_id,n.file_name FROM json_each(?1) f
-                 CROSS JOIN chat_attachment_names n ON (n.chat_id,n.position)=(
-                     SELECT chat_id,position FROM chat_attachment_names WHERE file_id=f.value
-                     ORDER BY created_at DESC,chat_row,position LIMIT 1
-                 )",
+                "WITH attachments AS (
+                    SELECT c.created_at, c.rowid AS chat_row, item.key AS position,
+                           item.value->>'$.attachment.uri' AS uri,
+                           item.value->>'$.attachment.fileName' AS name
+                    FROM chats c CROSS JOIN json_each(
+                        CASE WHEN json_valid(c.content) THEN c.content END, '$.value.items'
+                    ) item
+                    WHERE item.type='object' AND typeof(item.key)='integer'
+                      AND json_type(item.value,'$.attachment.fileName')='text'
+                ), matches AS (
+                    SELECT substr(uri,5,instr(substr(uri,5)||'.','.')-1) AS file_id,
+                           name, created_at, chat_row, position
+                    FROM attachments
+                    WHERE substr(uri,1,4)='fid:' AND name<>''
+                ), ranked AS (
+                    SELECT file_id, name, row_number() OVER (
+                        PARTITION BY file_id ORDER BY created_at DESC, chat_row, position
+                    ) AS rank
+                    FROM matches WHERE file_id IN (SELECT value FROM json_each(?1))
+                )
+                SELECT file_id, name FROM ranked WHERE rank=1",
             )?
             .query_map([crate::infrastructure::db::json_param(&ids)?], |row| {
                 Ok((row.get(0)?, row.get(1)?))

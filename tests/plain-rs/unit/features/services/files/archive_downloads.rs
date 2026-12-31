@@ -208,7 +208,7 @@ fn nested_archive_download_rejects_overflow_before_staging_an_extra_file() {
 }
 
 #[test]
-fn chat_cost_archive_looks_up_only_selected_attachment_names() {
+fn chat_cost_archive_batches_selected_attachment_names() {
     use crate::infrastructure::db::{DChat, Db};
     use std::sync::{
         Arc,
@@ -216,9 +216,11 @@ fn chat_cost_archive_looks_up_only_selected_attachment_names() {
     };
     let db = Db::open(Path::new(":memory:")).unwrap();
     db.with_conn(|c| c.execute(
-        "INSERT INTO app_files VALUES ('a',1,'image/jpeg','files/a.jpg',1,'','2026-01-01','2026-01-01')", []
+        "INSERT INTO app_files VALUES
+         ('a',1,'image/jpeg','files/a.jpg',1,'','2026-01-01','2026-01-01'),
+         ('c',1,'image/jpeg','files/c.jpg',1,'','2026-01-01','2026-01-01')", []
     )).unwrap();
-    let read = || {
+    let read = |query: &str| {
         let count = Arc::new(AtomicUsize::new(0));
         let steps = count.clone();
         db.with_conn(|c| {
@@ -231,20 +233,18 @@ fn chat_cost_archive_looks_up_only_selected_attachment_names() {
             )
         })
         .unwrap();
-        let rows = app_file_entries(&db, Path::new("fixture"), "ids:a").unwrap();
+        let rows = app_file_entries(&db, Path::new("fixture"), query).unwrap();
         db.with_conn(|c| c.progress_handler(0, None::<fn() -> bool>))
             .unwrap();
-        assert_eq!(rows[0].1, "selected.jpg");
-        count.load(Ordering::Relaxed)
+        (rows, count.load(Ordering::Relaxed))
     };
     let chat = DChat::new(
         "me",
         "local",
         "",
-        r#"{"value":{"items":[{"attachment":{"uri":"fid:a.jpg","fileName":"selected.jpg"}}]}}"#,
+        r#"{"value":{"items":[{"attachment":{"uri":"fid:a.jpg","fileName":"selected.jpg"}},{"attachment":{"uri":"fid:c","fileName":"third.jpg"}}]}}"#,
     );
     db.insert_chat(&chat).unwrap();
-    let small = read();
     for i in 0..512 {
         let mut unrelated = DChat::new(
             "me",
@@ -255,6 +255,12 @@ fn chat_cost_archive_looks_up_only_selected_attachment_names() {
         unrelated.id = format!("other-{i}");
         db.insert_chat(&unrelated).unwrap();
     }
-    let large = read();
-    assert!(large < small * 2, "{small} -> {large}");
+    let (one, single) = read("ids:a");
+    let (both, batch) = read("ids:c,a");
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].1, "selected.jpg");
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[0].1, "third.jpg");
+    assert_eq!(both[1], one[0]);
+    assert!(batch < single * 3 / 2, "{single} -> {batch}");
 }
