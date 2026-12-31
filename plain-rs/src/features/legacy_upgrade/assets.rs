@@ -130,16 +130,20 @@ impl<'a> Assets<'a> {
                 .find([')', '>', '\'', '"', '\n', '\r'])
                 .unwrap_or(suffix.len());
             let name = &suffix[..end];
-            let fid = self.note_image(name, created, updated)?;
-            result.push_str("fid:");
-            result.push_str(&fid);
+            if let Some(fid) = self.note_image(name, created, updated)? {
+                result.push_str("fid:");
+                result.push_str(&fid);
+            } else {
+                result.push_str("app://note-images/");
+                result.push_str(name);
+            }
             remaining = &suffix[end..];
         }
         result.push_str(remaining);
         Ok(result)
     }
 
-    fn note_image(&mut self, name: &str, created: &str, updated: &str) -> Result<String> {
+    fn note_image(&mut self, name: &str, created: &str, updated: &str) -> Result<Option<String>> {
         ensure!(
             matches!(
                 Path::new(name).components().collect::<Vec<_>>().as_slice(),
@@ -147,7 +151,11 @@ impl<'a> Assets<'a> {
             ),
             "Invalid legacy note image name"
         );
-        self.store_file(&Path::new("note-images").join(name), created, updated)
+        let relative = Path::new("note-images").join(name);
+        if !self.source.join(&relative).try_exists()? {
+            return Ok(None);
+        }
+        self.store_file(&relative, created, updated).map(Some)
     }
 
     fn store_file(&mut self, relative: &Path, created: &str, updated: &str) -> Result<String> {

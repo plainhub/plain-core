@@ -628,3 +628,76 @@ fn rejects_unknown_room_identity_without_changing_either_database() {
     assert!(storage.database().is_file());
     assert!(db.trashed_message_ids().unwrap().is_empty());
 }
+
+#[test]
+fn missing_note_images_keep_their_links_without_blocking_other_images() {
+    let temp = plain_libs::temporary::tempdir().unwrap();
+    let (storage, current, _) = fixture(temp.path());
+    let images = storage.files_directory.join("note-images");
+    std::fs::create_dir(&images).unwrap();
+    std::fs::write(images.join("present.png"), b"generated image").unwrap();
+    let old = Connection::open(storage.database()).unwrap();
+    let prefix = "Before ![lost](app://note-images/missing.png) ![photo](";
+    let content = format!("{prefix}app://note-images/present.png) after");
+    old.execute(
+        "INSERT INTO notes VALUES ('note','Example',NULL,?1,?2,?2)",
+        params![content, TIME],
+    )
+    .unwrap();
+    let prefs = Prefs::in_memory();
+    storage.prepare_identity(&prefs).unwrap();
+    let db = Db::open(&current.join("plain.db")).unwrap();
+    assert_eq!(
+        storage.import(&db, &prefs, &current).unwrap(),
+        Status::Imported
+    );
+    db.with_conn(|conn| {
+        let stored: String = conn
+            .query_row(
+                "SELECT real_path FROM app_files WHERE mime_type='image/png'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            std::fs::read(current.join(&stored)).unwrap(),
+            b"generated image"
+        );
+        let name = Path::new(&stored).file_name().unwrap().to_str().unwrap();
+        let note: String = conn
+            .query_row("SELECT content FROM notes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(note, format!("{prefix}fid:{name}) after"));
+    });
+    assert_eq!(
+        old.query_row("SELECT content FROM notes", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        content
+    );
+}
+
+#[test]
+fn invalid_note_image_paths_still_roll_back_the_import() {
+    let temp = plain_libs::temporary::tempdir().unwrap();
+    let (storage, current, _) = fixture(temp.path());
+    let old = Connection::open(storage.database()).unwrap();
+    old.execute(
+        "INSERT INTO notes VALUES ('note','Example',NULL,'![image](app://note-images/../missing.png)',?1,?1)",
+        [TIME],
+    ).unwrap();
+    let prefs = Prefs::in_memory();
+    storage.prepare_identity(&prefs).unwrap();
+    let db = Db::open(&current.join("plain.db")).unwrap();
+    let error = storage.import(&db, &prefs, &current).unwrap_err();
+    assert!(format!("{error:#}").contains("Invalid legacy note image name"));
+    assert_eq!(storage.status(&db, &current).unwrap(), Status::Pending);
+    db.with_conn(|conn| {
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM app_files", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    });
+}
