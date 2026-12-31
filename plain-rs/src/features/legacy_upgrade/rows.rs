@@ -258,6 +258,20 @@ fn import_other_tables(source: &Connection, target: &Connection) -> Result<()> {
         )?;
         Ok(())
     })?;
+    for_each(source, "SELECT * FROM trashed_messages", |row| {
+        let id: String = row.get("message_id")?;
+        let is_mms: i64 = row.get("is_mms")?;
+        let message_id = match (is_mms, id.strip_prefix("mms_")) {
+            (0, None) => id.as_str(),
+            (1, Some(id)) => id,
+            _ => bail!("Invalid legacy message type"),
+        };
+        target.execute(
+            "INSERT INTO trashed_sms(message_id,is_mms,trashed_at) VALUES (?1,?2,?3) ON CONFLICT(message_id,is_mms) DO NOTHING",
+            params![message_id, is_mms, date(row, "trashed_at")?],
+        )?;
+        Ok(())
+    })?;
     for_each(source, "SELECT * FROM archived_conversations", |row| {
         let millis: i64 = row.get("conversation_date")?;
         let archived = plain_libs::chrono::DateTime::from_timestamp_millis(millis)

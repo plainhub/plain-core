@@ -569,3 +569,62 @@ fn a_feed_added_before_import_keeps_its_entries_and_gains_legacy_tags() {
         );
     });
 }
+
+#[test]
+fn imports_room_message_trash_by_schema_identity_and_keeps_the_source() {
+    for version in [26, 100] {
+        let temp = plain_libs::temporary::tempdir().unwrap();
+        let (storage, current, _) = fixture(temp.path());
+        let old = Connection::open(storage.database()).unwrap();
+        old.pragma_update(None, "user_version", version).unwrap();
+        old.execute_batch(
+            "CREATE TABLE trashed_messages(message_id TEXT NOT NULL PRIMARY KEY, is_mms INTEGER NOT NULL, trashed_at TEXT NOT NULL);
+             UPDATE room_master_table SET identity_hash='ee522fb25e27884082530aec084efb2f' WHERE id=42;",
+        ).unwrap();
+        old.execute(
+            "INSERT INTO trashed_messages VALUES('17',0,?1),('mms_17',1,?1)",
+            [TIME],
+        )
+        .unwrap();
+        let prefs = Prefs::in_memory();
+        storage.prepare_identity(&prefs).unwrap();
+        let db = Db::open(&current.join("plain.db")).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                storage.import(&db, &prefs, &current).unwrap(),
+                Status::Imported
+            );
+            let mut ids = db.trashed_message_ids().unwrap();
+            ids.sort();
+            assert_eq!(ids, ["17", "mms_17"]);
+        }
+        assert!(storage.database().is_file());
+        assert_eq!(
+            old.query_row(
+                "SELECT COUNT(*) FROM trashed_messages WHERE trashed_at=?1",
+                [TIME],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+    }
+}
+
+#[test]
+fn rejects_unknown_room_identity_without_changing_either_database() {
+    let temp = plain_libs::temporary::tempdir().unwrap();
+    let (storage, current, _) = fixture(temp.path());
+    let old = Connection::open(storage.database()).unwrap();
+    old.execute_batch(
+        "PRAGMA user_version=26; UPDATE room_master_table SET identity_hash='unknown' WHERE id=42",
+    )
+    .unwrap();
+    let prefs = Prefs::in_memory();
+    storage.prepare_identity(&prefs).unwrap();
+    let db = Db::open(&current.join("plain.db")).unwrap();
+    assert!(storage.import(&db, &prefs, &current).is_err());
+    assert_eq!(storage.status(&db, &current).unwrap(), Status::Pending);
+    assert!(storage.database().is_file());
+    assert!(db.trashed_message_ids().unwrap().is_empty());
+}
