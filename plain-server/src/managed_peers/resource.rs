@@ -56,12 +56,14 @@ impl PeerResource {
             url.query_pairs_mut().append_pair("action", "DOWNLOAD");
             request(&route, Method::GET, url)
         } else {
-            // ZIP generation completes before headers; the stream has its own read timeout.
             request(&route, Method::GET, url).read_timeout(None)
         };
         let response = request.send().await.map_err(|error| error.to_string())?;
         validate(&response, StatusCode::OK)?;
-        let size = response.content_length().ok_or("Resource length missing")?;
+        let size = response.content_length();
+        if path == "/fs" && size.is_none() {
+            return Err("Resource length missing".into());
+        }
         let file = stage_response(state, &route, response, size, slot, directory, progress).await?;
         Ok((file, route))
     }
@@ -144,7 +146,7 @@ impl PeerResource {
             &self.state,
             &self.route,
             self.download().await?,
-            self.size,
+            Some(self.size),
             slot,
             directory,
             progress,
@@ -230,7 +232,7 @@ async fn stage_response(
     state: &ServerState,
     route: &PeerRoute,
     response: http_client::Response,
-    size: u64,
+    size: Option<u64>,
     slot: plain_rs::features::services::files::remote_cache::DownloadSlot<'_>,
     directory: &std::path::Path,
     progress: impl FnMut(u64, u64) + Send,

@@ -1,4 +1,4 @@
-use super::archives::{ArchiveReader, photo_path};
+use super::archives::{self, photo_path};
 use crate::features::capability::Capability;
 use crate::features::enums::DataType;
 use crate::runtime::Runtime as CoreRuntime;
@@ -23,7 +23,10 @@ pub enum Error {
 }
 
 pub struct Download {
-    pub reader: ArchiveReader,
+    state: CoreRuntime,
+    items: Vec<(PathBuf, String)>,
+    staging: Option<Staging>,
+    permit: tokio::sync::OwnedSemaphorePermit,
     pub name: String,
 }
 
@@ -167,33 +170,31 @@ impl Staging {
     }
 }
 
-async fn build_download(
+impl Download {
+    pub fn into_stream(self) -> impl futures_util::Stream<Item = Result<bytes::Bytes, String>> {
+        archives::stream(self.state, self.items, self.staging, self.permit)
+    }
+}
+
+fn prepare_download(
     state: &CoreRuntime,
     items: Vec<(PathBuf, String)>,
-    name: &str,
+    name: String,
     staging: Option<Staging>,
     permit: tokio::sync::OwnedSemaphorePermit,
-    task_download: bool,
 ) -> Result<Download, Error> {
     for (path, _) in items.iter().filter(|_| staging.is_none()) {
         crate::features::services::files::links::authorize_path(state, &path.to_string_lossy())
             .map_err(|error| Error::Denied(error.to_string()))?;
     }
-    let reader = state
-        .archives
-        .build_with_inputs(
-            items,
-            permit,
-            state.stop.clone(),
-            staging,
-            Some(state.clone()),
-            task_download,
-        )
-        .await
-        .map_err(Error::Invalid)?;
+    let items =
+        archives::validate_items(items).map_err(|error| Error::Invalid(error.to_string()))?;
     Ok(Download {
-        reader,
-        name: name.to_owned(),
+        state: state.clone(),
+        items,
+        staging,
+        permit,
+        name,
     })
 }
 pub async fn directory(state: &CoreRuntime, id: &str) -> Result<Download, Error> {
@@ -225,7 +226,7 @@ pub async fn directory(state: &CoreRuntime, id: &str) -> Result<Download, Error>
                 .map(|value| value.to_string_lossy().to_string())
                 .unwrap_or_default()
         );
-        return build_download(state, items, &name, None, permit, false).await;
+        return prepare_download(state, items, name, None, permit);
     }
     if !remote_access_allowed(state) {
         return Err(Error::Denied("".into()));
@@ -235,7 +236,7 @@ pub async fn directory(state: &CoreRuntime, id: &str) -> Result<Download, Error>
         Ok(file) => file,
         Err(error) => return Err(Error::Denied(error.to_string())),
     };
-    directory_at(state, file.path, file.name, permit, false).await
+    directory_at(state, file.path, file.name, permit, false)
 }
 
 pub(crate) async fn prepare_directory_task(
@@ -244,7 +245,7 @@ pub(crate) async fn prepare_directory_task(
     task_id: String,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> plain_libs::anyhow::Result<super::archives::TaskArchive> {
-    let prepare = async {
+    let prepare = || {
         let path = super::references::resolve(state.db.clone(), state.directory.clone(), &path)
             .map_err(|error| Error::Denied(error.to_string()))?;
         if !Path::new(&path).is_absolute() {
@@ -252,9 +253,9 @@ pub(crate) async fn prepare_directory_task(
         }
         super::links::authorize_path(state, &path)
             .map_err(|error| Error::Denied(error.to_string()))?;
-        directory_at(state, path, String::new(), permit, true).await
+        directory_at(state, path, String::new(), permit, true)
     };
-    let Download { reader, name } = prepare.await.map_err(|error| {
+    let download = prepare().map_err(|error| {
         let message = match error {
             Error::Invalid(message) | Error::Denied(message) | Error::Failed(message) => message,
             Error::Missing => "Directory not found".into(),
@@ -262,11 +263,22 @@ pub(crate) async fn prepare_directory_task(
         };
         plain_libs::anyhow::anyhow!(message)
     })?;
-    let cache = state.cache.root().to_owned();
-    Ok(tokio::task::spawn_blocking(move || reader.retain_for_task(&cache, &task_id, name)).await??)
+    let cancel = super::archive_operations::Cancel(Default::default());
+    let canceled = cancel.0.clone();
+    crate::features::files::tasks::archive_worker(move || {
+        let Download {
+            state,
+            items,
+            staging: _staging,
+            permit: _permit,
+            name,
+        } = download;
+        archives::build_task(&state, items, task_id, name, &canceled)
+    })
+    .await?
 }
 
-async fn directory_at(
+fn directory_at(
     state: &CoreRuntime,
     path: String,
     json_name: String,
@@ -307,7 +319,7 @@ async fn directory_at(
         } else {
             json_name
         };
-        return build_download(state, items, &name, Some(staging), permit, task_download).await;
+        return prepare_download(state, items, name, Some(staging), permit);
     }
     let root = PathBuf::from(&path);
     if !root.is_dir() {
@@ -324,7 +336,7 @@ async fn directory_at(
     } else {
         json_name
     };
-    build_download(state, items, &name, None, permit, task_download).await
+    prepare_download(state, items, name, None, permit)
 }
 
 /// Resolve attachment paths against the shared data root.
@@ -549,7 +561,7 @@ pub async fn files(state: &CoreRuntime, id: &str) -> Result<Download, Error> {
     } else {
         request.name
     };
-    build_download(state, items, &name, None, permit, false).await
+    prepare_download(state, items, name, None, permit)
 }
 
 #[cfg(test)]

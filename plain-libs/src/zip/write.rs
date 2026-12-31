@@ -95,6 +95,7 @@ pub(crate) mod zip_writer {
         pub(super) files: IndexMap<Box<[u8]>, ZipFileData>,
         pub(super) stats: ZipWriterStats,
         pub(super) writing_to_file: bool,
+        pub(super) streaming: bool,
         pub(super) deflate_cache: DeflateCache<W>,
     }
     impl<W: Write + Seek> Debug for ZipWriter<W> {
@@ -201,8 +202,14 @@ impl<W: Write + Seek> ZipWriter<W> {
             files: IndexMap::new(),
             stats: ZipWriterStats::default(),
             writing_to_file: false,
+            streaming: false,
             deflate_cache: DeflateCache::default(),
         }
+    }
+    pub fn new_stream(inner: W) -> Self {
+        let mut writer = Self::new(inner);
+        writer.streaming = true;
+        writer
     }
     fn ok_or_abort_file<T, E: Into<ZipError>>(&mut self, result: Result<T, E>) -> ZipResult<T> {
         match result {
@@ -277,7 +284,7 @@ impl<W: Write + Seek> ZipWriter<W> {
             }
             file.file_comment = comment;
         }
-        if matches!(options.encrypt_with, Some(EncryptWith::ZipCrypto(..)))
+        if (self.streaming || matches!(options.encrypt_with, Some(EncryptWith::ZipCrypto(..))))
             && file
                 .unix_mode()
                 .is_some_and(|p| p & ffi::S_IFDIR != ffi::S_IFDIR)
@@ -492,6 +499,9 @@ impl<W: Write + Seek> ZipWriter<W> {
     fn finalize(&mut self) -> ZipResult<u64> {
         self.finish_file()?;
         let (central_start, is_zip64) = self.write_central_and_footer()?;
+        if self.streaming {
+            return Ok(central_start);
+        }
         let writer = self.inner.try_inner_mut()?;
         let footer_end = writer.stream_position()?;
         let stream_end = writer.seek(SeekFrom::End(0))?;
@@ -585,7 +595,7 @@ impl<W: Write + Seek> ZipWriter<W> {
 }
 impl<W: Write + Seek> Drop for ZipWriter<W> {
     fn drop(&mut self) {
-        if !self.inner.is_closed()
+        if !self.streaming && !self.inner.is_closed()
             && let Err(e) = self.finalize()
         {
             let _ = write!(

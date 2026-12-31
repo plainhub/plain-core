@@ -24,7 +24,7 @@ fn plain(status: StatusCode, body: impl Into<String>) -> Response {
 }
 
 fn response(result: Result<Download, Error>) -> Response {
-    let Download { reader, name } = match result {
+    let download = match result {
         Ok(download) => download,
         Err(error) => {
             return match error {
@@ -36,15 +36,13 @@ fn response(result: Result<Download, Error>) -> Response {
             };
         }
     };
-    let encoded = plain_libs::utils::query::url_encode(&name);
+    let encoded = plain_libs::utils::query::url_encode(&download.name);
     let disposition = format!("attachment;filename=\"{encoded}\";filename*=utf-8''{encoded}");
-    let length = reader.size;
-    let stream = reader.into_stream();
+    let stream = download.into_stream();
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/zip")
         .header(header::CONTENT_DISPOSITION, disposition)
-        .header(header::CONTENT_LENGTH, length)
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }

@@ -1,11 +1,11 @@
 use super::archive_operations;
 use crate::runtime::Runtime as CoreRuntime;
 use std::{
-    io::{Seek, SeekFrom},
+    io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 pub struct Archives {
     previews: Arc<plain_libs::utils::keyed_locks::KeyedLocks>,
@@ -67,63 +67,11 @@ impl Archives {
     }
 
     pub(crate) async fn wait_for_slot(&self) -> OwnedSemaphorePermit {
-        self.gate.clone().acquire_owned().await.expect("archive gate is never closed")
-    }
-
-    pub async fn build(
-        &self,
-        items: Vec<(PathBuf, String)>,
-        permit: OwnedSemaphorePermit,
-        stop: watch::Receiver<bool>,
-    ) -> Result<ArchiveReader, String> {
-        self.build_with_inputs(items, permit, stop, (), None, false)
+        self.gate
+            .clone()
+            .acquire_owned()
             .await
-    }
-
-    pub(super) async fn build_with_inputs<Inputs: Send + 'static>(
-        &self,
-        items: Vec<(PathBuf, String)>,
-        permit: OwnedSemaphorePermit,
-        stop: watch::Receiver<bool>,
-        input_guard: Inputs,
-        photos: Option<CoreRuntime>,
-        task_download: bool,
-    ) -> Result<ArchiveReader, String> {
-        ensure_running(&stop)?;
-        let directory = if task_download {
-            task_download_root(self.cache.root())
-        } else {
-            self.cache.root().join("archives")
-        };
-        let runtime = tokio::runtime::Handle::current();
-        let cancel = archive_operations::Cancel(Arc::default());
-        let canceled = cancel.0.clone();
-        let worker_stop = stop.clone();
-        let (file, staging, size, permit) = crate::features::files::tasks::archive_worker(move || {
-            let _input_guard = input_guard;
-            let _permit = permit;
-            let (file, staging) = build_archive(
-                &directory,
-                items,
-                photos.as_ref().map(|photos| (&runtime, photos)),
-                &worker_stop,
-                &canceled,
-            )?;
-            let size = file.metadata()?.len();
-            Ok::<_, plain_libs::anyhow::Error>((file, staging, size, _permit))
-        })
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
-        let reader = ArchiveReader {
-            file: Some(tokio::fs::File::from_std(file)),
-            _staging: staging,
-            size,
-            _permit: permit,
-            stop,
-        };
-        ensure_running(&reader.stop)?;
-        Ok(reader)
+            .expect("archive gate is never closed")
     }
 }
 
@@ -153,87 +101,92 @@ impl Drop for StagedFile {
     }
 }
 
-pub struct ArchiveReader {
-    file: Option<tokio::fs::File>,
-    _staging: StagedFile,
-    pub size: u64,
-    _permit: OwnedSemaphorePermit,
-    stop: watch::Receiver<bool>,
+const CHUNK_SIZE: usize = 64 * 1024;
+
+struct StreamWriter {
+    tx: mpsc::Sender<bytes::Bytes>,
+    buffer: Vec<u8>,
+    position: u64,
 }
 
-impl ArchiveReader {
-    pub(super) fn retain_for_task(
-        mut self,
-        cache: &Path,
-        task_id: &str,
-        name: String,
-    ) -> std::io::Result<TaskArchive> {
-        self.file.take();
-        let root = task_download_root(cache);
-        std::fs::create_dir_all(&root)?;
-        let path = root.join(format!("{task_id}.zip"));
-        std::fs::rename(&self._staging.0, &path)?;
-        Ok(TaskArchive {
-            file: Arc::new(StagedFile(path)),
-            name,
-        })
-    }
-
-    pub fn into_stream(self) -> impl futures_util::Stream<Item = Result<bytes::Bytes, String>> {
-        futures_util::stream::try_unfold(self, |mut reader| async move {
-            reader.read().await.map(|chunk| chunk.map(|bytes| (bytes::Bytes::from(bytes), reader)))
-        })
-    }
-
-    pub async fn read(&mut self) -> Result<Option<Vec<u8>>, String> {
-        use tokio::io::AsyncReadExt;
-        ensure_running(&self.stop)?;
-        let Some(file) = self.file.as_mut() else {
-            return Ok(None);
-        };
-        let mut buffer = vec![0; 64 * 1024];
-        let read = match file.read(&mut buffer).await {
-            Ok(read) => read,
-            Err(error) => {
-                self.file.take();
-                return Err(error.to_string());
-            }
-        };
-        if read == 0 {
-            self.file.take();
-            return Ok(None);
+impl Write for StreamWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let count = bytes.len().min(CHUNK_SIZE - self.buffer.len());
+        if self.buffer.is_empty() {
+            self.buffer.reserve_exact(CHUNK_SIZE);
         }
-        buffer.truncate(read);
-        Ok(Some(buffer))
+        self.buffer.extend_from_slice(&bytes[..count]);
+        self.position += count as u64;
+        if self.buffer.len() == CHUNK_SIZE {
+            self.flush()?;
+        }
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.buffer.is_empty() {
+            self.tx
+                .blocking_send(std::mem::take(&mut self.buffer).into())
+                .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        }
+        Ok(())
     }
 }
 
-impl Drop for ArchiveReader {
-    fn drop(&mut self) {
-        self.file.take();
+impl Seek for StreamWriter {
+    fn seek(&mut self, offset: SeekFrom) -> io::Result<u64> {
+        match offset {
+            SeekFrom::Current(0) => Ok(self.position),
+            _ => Err(io::Error::from(io::ErrorKind::Unsupported)),
+        }
     }
 }
 
-fn ensure_running(stop: &watch::Receiver<bool>) -> Result<(), String> {
-    if *stop.borrow() || stop.has_changed().is_err() {
-        return Err("Rust core stopped".into());
-    }
-    Ok(())
+pub(super) fn stream(
+    state: CoreRuntime,
+    items: Vec<(PathBuf, String)>,
+    inputs: impl Send + 'static,
+    permit: OwnedSemaphorePermit,
+) -> impl futures_util::Stream<Item = Result<bytes::Bytes, String>> {
+    let (tx, rx) = mpsc::channel(2);
+    let cancel = archive_operations::Cancel(Default::default());
+    let canceled = cancel.0.clone();
+    let permit = Arc::new(permit);
+    let worker_permit = permit.clone();
+    let worker = crate::features::files::tasks::archive_worker(move || {
+        let _permit = worker_permit;
+        let _inputs = inputs;
+        let output = StreamWriter {
+            tx,
+            buffer: Vec::new(),
+            position: 0,
+        };
+        let writer = plain_libs::zip::ZipWriter::new_stream(output);
+        write_archive(writer, items, &state, &canceled)?.flush()?;
+        Ok::<_, plain_libs::anyhow::Error>(())
+    });
+    futures_util::stream::try_unfold((rx, worker, cancel, permit), |mut state| async move {
+        if let Some(chunk) = state.0.recv().await {
+            return Ok(Some((chunk, state)));
+        }
+        state
+            .1
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        Ok(None)
+    })
 }
 
 pub(super) fn photo_path(path: &Path) -> Option<&str> {
     path.to_str().filter(|path| path.starts_with("ph://"))
 }
 
-fn build_archive(
-    directory: &Path,
+pub(super) fn validate_items(
     items: Vec<(PathBuf, String)>,
-    photos: Option<(&tokio::runtime::Handle, &CoreRuntime)>,
-    stop: &watch::Receiver<bool>,
-    canceled: &std::sync::atomic::AtomicBool,
-) -> plain_libs::anyhow::Result<(std::fs::File, StagedFile)> {
+) -> plain_libs::anyhow::Result<Vec<(PathBuf, String)>> {
     plain_libs::anyhow::ensure!(!items.is_empty(), "nothing to zip");
-    let items = items
+    items
         .into_iter()
         .map(|(source, name)| {
             let name = if name.is_empty() {
@@ -256,30 +209,51 @@ fn build_archive(
             );
             Ok((source, name))
         })
-        .collect::<plain_libs::anyhow::Result<Vec<_>>>()?;
-    std::fs::create_dir_all(directory)?;
-    let path = directory.join(format!("archive-{}.tmp", plain_libs::utils::uuid::Uuid::new_v4()));
-    let staging = StagedFile(path.clone());
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    let mut writer = plain_libs::zip::ZipWriter::new(file);
+        .collect()
+}
+
+pub(super) fn build_task(
+    state: &CoreRuntime,
+    items: Vec<(PathBuf, String)>,
+    task_id: String,
+    name: String,
+    canceled: &std::sync::atomic::AtomicBool,
+) -> plain_libs::anyhow::Result<TaskArchive> {
+    let directory = task_download_root(state.cache.root());
+    std::fs::create_dir_all(&directory)?;
+    let mut temporary = plain_libs::temporary::Builder::new().tempfile_in(&directory)?;
+    let writer = plain_libs::zip::ZipWriter::new(temporary.as_file_mut());
+    write_archive(writer, items, state, canceled)?;
+    let path = directory.join(format!("{task_id}.zip"));
+    temporary.persist(&path).map_err(|error| error.error)?;
+    Ok(TaskArchive {
+        file: Arc::new(StagedFile(path)),
+        name,
+    })
+}
+
+fn write_archive<W: Write + Seek>(
+    mut writer: plain_libs::zip::ZipWriter<W>,
+    items: Vec<(PathBuf, String)>,
+    state: &CoreRuntime,
+    canceled: &std::sync::atomic::AtomicBool,
+) -> plain_libs::anyhow::Result<W> {
+    let stop = &state.stop;
     let options = plain_libs::zip::write::SimpleFileOptions::default()
         .compression_method(plain_libs::zip::CompressionMethod::Deflated);
-    for (source, entry_name) in items {
+    for (index, (source, entry_name)) in items.into_iter().enumerate() {
         archive_operations::running(stop, canceled).map_err(plain_libs::anyhow::Error::msg)?;
         if source.is_dir() {
             writer.add_directory(format!("{}/", entry_name.trim_end_matches('/')), options)?;
+            if index == 0 {
+                writer.flush()?;
+            }
             continue;
         }
         let mut photo;
         let mut file;
         let mut reader: &mut dyn std::io::Read = if let Some(path) = photo_path(&source) {
-            let (runtime, state) = photos
-                .ok_or_else(|| plain_libs::anyhow::anyhow!("PhotoKit archive input is unavailable"))?;
-            photo = runtime
+            photo = tokio::runtime::Handle::current()
                 .block_on(super::photo_catalog::open_resource(
                     &state.db,
                     &state.resources,
@@ -294,11 +268,13 @@ fn build_archive(
             &mut file
         };
         writer.start_file(entry_name, options)?;
-        archive_operations::copy(&mut reader, &mut writer, stop, canceled).map_err(plain_libs::anyhow::Error::msg)?;
+        if index == 0 {
+            writer.flush()?;
+        }
+        archive_operations::copy(&mut reader, &mut writer, stop, canceled)
+            .map_err(plain_libs::anyhow::Error::msg)?;
     }
-    let mut file = writer.finish()?;
-    file.seek(SeekFrom::Start(0))?;
-    Ok((file, staging))
+    Ok(writer.finish()?)
 }
 
 #[cfg(test)]

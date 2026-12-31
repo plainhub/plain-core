@@ -505,7 +505,7 @@ async fn native_archive_batch_reports_real_zip_bytes_for_local_and_paired_source
             let file = std::fs::File::open(path).unwrap();
             let length = file.metadata().unwrap().len();
             assert!(
-                matches!(events.first(), Some(DownloadEvent::Progress { bytes:0, total, .. }) if *total == length)
+                matches!(events.first(), Some(DownloadEvent::Progress { bytes:0, total:0, .. }))
             );
             assert!(
                 matches!(&events[events.len()-2], DownloadEvent::Progress { bytes, total, .. } if *bytes == length && *total == length)

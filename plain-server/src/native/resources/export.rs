@@ -232,9 +232,8 @@ impl NativeResources {
                         _ => archive_downloads::files(&self.state, &id).await,
                     }
                     .map_err(|error| format!("Archive unavailable: {error:?}"))?;
-                    let reader = archive.reader;
                     return slot
-                        .stage_stream_in(directory, reader.size, reader.into_stream(), progress)
+                        .stage_stream_in(directory, None, archive.into_stream(), progress)
                         .await
                         .map(|file| (Some(file), None));
                 }
@@ -293,7 +292,7 @@ impl NativeResources {
                     )))
                 },
             );
-            slot.stage_stream_in(directory, size, stream, progress)
+            slot.stage_stream_in(directory, Some(size), stream, progress)
                 .await
                 .map(|file| (Some(file), None))
         };

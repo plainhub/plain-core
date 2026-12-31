@@ -84,25 +84,32 @@ impl<'a> DownloadSlot<'a> {
     pub async fn stage_stream_in<S>(
         self,
         directory: &Path,
-        expected: u64,
+        expected: Option<u64>,
         stream: S,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<plain_libs::temporary::NamedTempFile, String>
     where
         S: Stream<Item = Result<bytes::Bytes, String>> + Send,
     {
-        progress(0, expected);
+        let total = expected.unwrap_or_default();
+        progress(0, total);
         if let Some(control) = self.control {
             control.wait_running().await?;
         }
         let mut last = std::time::Instant::now();
-        write_download(directory, Some(expected), stream, self.control, |bytes| {
-            if bytes == expected || last.elapsed() >= Duration::from_millis(150) {
-                progress(bytes, expected);
+        let mut received = 0;
+        let file = write_download(directory, expected, stream, self.control, |bytes| {
+            received = bytes;
+            if Some(bytes) == expected || last.elapsed() >= Duration::from_millis(150) {
+                progress(bytes, total);
                 last = std::time::Instant::now();
             }
         })
-        .await
+        .await?;
+        if expected.is_none() {
+            progress(received, received);
+        }
+        Ok(file)
     }
 }
 

@@ -158,14 +158,15 @@ async fn check_photo_archive(mixed: bool) {
     let payload = json!({"type":"IMAGE","query":query,"name":"selected.zip"}).to_string();
     let id = resource_link::encrypt(&scope, ResourcePurpose::ZipFiles, &key, payload.as_bytes()).unwrap();
     let (generation, mut requests) = state.host.connect();
-    let mut task = {
-        let state = state.clone();
-        tokio::spawn(async move {
-            files(State(state), Query(Params { id }), Request::new(Body::empty())).await
-        })
-    };
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        files(State(state.clone()), Query(Params { id }), Request::new(Body::empty())),
+    ).await.expect("headers must be available before the photo is supplied");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = plain_libs::axum::body::to_bytes(response.into_body(), 1024 * 1024);
+    tokio::pin!(body);
     let request = tokio::select! {
-        response = &mut task => panic!("archive returned before reading the selected photo: {}", response.unwrap().status()),
+        _ = &mut body => panic!("archive ended before reading the selected photo"),
         request = requests.recv() => request.expect("photo resource stream"),
         () = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("photo resource request timed out"),
     };
@@ -183,9 +184,7 @@ async fn check_photo_archive(mixed: bool) {
     stream.file(plain_rs::infrastructure::host::resource_stream::NativeResourceFile::new(
         file, 6, original.len() as i64,
     ).unwrap()).await.unwrap();
-    let response = task.await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = plain_libs::axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let bytes = body.await.unwrap();
     let mut archive = plain_libs::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     assert_eq!(archive.len(), if mixed { 2 } else { 1 });
     let mut bytes = Vec::new();
@@ -287,4 +286,97 @@ async fn shared_directory_download_preserves_empty_directories_and_excludes_outs
         assert!(requests.try_recv().is_err());
         core.stop_core().await;
     }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test]
+async fn bulk_zip_streams_before_reading_last_source_and_keeps_exclusive_access() {
+    use futures_util::StreamExt;
+    let directory = plain_libs::temporary::tempdir().unwrap();
+    let core = crate::server::ContentServer::open(&directory.path().join("core")).unwrap();
+    let state = core.runtime_state();
+    let source = directory.path().join("image.jpg");
+    std::fs::write(&source, b"synthetic photo").unwrap();
+    let last = directory.path().join("last.jpg");
+    let id = plain_rs::features::files::resource_link::encrypt(
+        &plain_rs::features::files::resource_link::Scope::Session(
+            state.native_client_id().unwrap(),
+        ),
+        plain_libs::aad::ResourcePurpose::ZipFiles,
+        &plain_rs::features::sessions::token_key(&state.native_url_token().unwrap()).unwrap(),
+        json!({"type":"FILE","id":"selection"})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    let request = || {
+        files(
+            State(state.clone()),
+            Query(Params { id: id.clone() }),
+            Request::new(Body::empty()),
+        )
+    };
+    let select = |count: usize| {
+        std::fs::write(&last, b"last photo").unwrap();
+        let items = (0..count)
+            .map(|index| {
+                let path = if index + 1 == count { &last } else { &source };
+                json!({"path":path,"name":format!("{index}.jpg")})
+            })
+            .collect::<Vec<_>>();
+        state
+            .temp_values
+            .set("selection".into(), json!(items).to_string());
+    };
+    for count in [100, 500, 1000] {
+        select(count);
+        let response = request().await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
+        assert_eq!(request().await.status(), StatusCode::TOO_MANY_REQUESTS);
+        let bytes = plain_libs::axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let mut archive = plain_libs::zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(archive.len(), count);
+        for index in 0..count {
+            let mut data = String::new();
+            archive
+                .by_name(&format!("{index}.jpg"))
+                .unwrap()
+                .read_to_string(&mut data)
+                .unwrap();
+            assert_eq!(
+                data,
+                if index + 1 == count {
+                    "last photo"
+                } else {
+                    "synthetic photo"
+                }
+            );
+        }
+    }
+    let data = (0..1024u32).flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+    std::fs::write(&source, data).unwrap();
+    select(1000);
+    let mut canceled = request().await.into_body().into_data_stream();
+    assert!(canceled.next().await.unwrap().unwrap().starts_with(b"PK"));
+    drop(canceled);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while state.archives.acquire().is_none() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    select(1000);
+    let mut stream = request().await.into_body().into_data_stream();
+    assert!(stream.next().await.unwrap().unwrap().starts_with(b"PK"));
+    std::fs::remove_file(&last).unwrap();
+    while let Some(chunk) = stream.next().await {
+        if chunk.is_err() {
+            return;
+        }
+    }
+    panic!("a late source failure must abort the HTTP body");
 }
