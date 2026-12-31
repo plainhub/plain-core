@@ -136,7 +136,15 @@ fn check_half_binary(op: Binary, lhs: &Array<u16>, rhs: &Array<u16>) {
         .zip(b.iter())
         .map(|(&x, &y)| from_f64(f64::from(op.float(to_f32(x), to_f32(y)))))
         .collect::<Vec<_>>();
-    assert_eq!(actual.into_vec(), expected);
+    let actual = actual.into_vec();
+    assert_eq!(actual.len(), expected.len());
+    // Floating-point arithmetic does not guarantee the sign or payload of NaNs.
+    for (index, (&actual, &expected)) in actual.iter().zip(&expected).enumerate() {
+        assert!(
+            actual == expected || (to_f32(actual).is_nan() && to_f32(expected).is_nan()),
+            "half result at {index}: {actual:04x}, expected {expected:04x}"
+        );
+    }
 }
 
 #[test]
