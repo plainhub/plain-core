@@ -136,7 +136,9 @@ fn full_resolution_output_agrees_with_existing_encoder() {
             quality,
         )
         .unwrap();
-        let expected = crate::image::load_from_memory(&reference).unwrap().to_rgb8();
+        let expected = crate::image::load_from_memory(&reference)
+            .unwrap()
+            .to_rgb8();
         let actual = crate::image::load_from_memory(&output).unwrap().to_rgb8();
         let max = expected
             .as_raw()
@@ -348,4 +350,22 @@ fn color_conversion_preserves_rounding_for_every_rgb_triplet() {
             }
         }
     }
+}
+
+#[test]
+fn batched_scan_preserves_dc_prediction_and_partial_edge_blocks() {
+    let (w, h) = (1031, 517);
+    let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 73 ^ (i >> 7)) as u8).collect();
+    let encode = |parallel| {
+        let mut scan = Scan {
+            bytes: Vec::new(),
+            pending: 0,
+            len: 0,
+        };
+        encode_scan(&mut scan, &rgb, w, h, profile(85).unwrap(), parallel).unwrap();
+        (scan.bytes, scan.pending, scan.len)
+    };
+    let serial = encode(false);
+    let batched = encode(true);
+    assert!(serial == batched);
 }

@@ -7,7 +7,8 @@ use std::borrow::ToOwned;
 use std::io::Read;
 use std::vec;
 use std::vec::Vec;
-const LUT_BITS: u8 = 8;
+// Cover common AC symbols plus their amplitude in one lookup.
+const LUT_BITS: u8 = 10;
 #[derive(Debug)]
 pub struct HuffmanDecoder {
     bits: u64,
@@ -177,7 +178,10 @@ impl HuffmanTable {
                 for (i, &(value, size)) in lut.iter().enumerate() {
                     let run_length = value >> 4;
                     let magnitude_category = value & 0x0f;
-                    if magnitude_category > 0 && size + magnitude_category <= LUT_BITS {
+                    if value == 0 && size != 0 {
+                        // EOB has no amplitude. A decoded AC amplitude is always nonzero.
+                        table[i] = (0, size);
+                    } else if magnitude_category > 0 && size + magnitude_category <= LUT_BITS {
                         let unextended_ac_value = (((i << size) & ((1 << LUT_BITS) - 1))
                             >> (LUT_BITS - magnitude_category))
                             as u16;
@@ -283,3 +287,7 @@ pub fn fill_default_mjpeg_tables(
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/plain-libs/unit/jpeg/huffman.rs"]
+mod tests;

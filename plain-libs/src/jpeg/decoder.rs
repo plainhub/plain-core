@@ -673,6 +673,9 @@ fn decode_block<R: Read>(
     }
     while index < spectral_selection.end {
         if let Some((value, run)) = huffman.decode_fast_ac(reader, ac_table.unwrap())? {
+            if value == 0 {
+                break; // EOB
+            }
             index += run;
             if index >= spectral_selection.end {
                 break;

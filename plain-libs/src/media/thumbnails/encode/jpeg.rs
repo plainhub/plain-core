@@ -246,13 +246,12 @@ impl Scan {
 
     fn block(
         &mut self,
-        block: &[f64; 64],
+        coefficients: &[i16; 64],
         component: usize,
         previous: &mut i16,
         profile: &Profile,
     ) -> Result<()> {
         let table = usize::from(component != 0);
-        let coefficients = transform(block, &profile.quant[table]);
         let difference = coefficients[0] - *previous;
         *previous = coefficients[0];
         self.symbol(&profile.codes[table * 2], category(difference))?;
@@ -414,6 +413,60 @@ fn sampling_blocks(rgb: &[u8], w: usize, h: usize, left: usize, top: usize) -> [
     blocks
 }
 
+const COMPONENTS: [usize; 6] = [0, 0, 0, 0, 1, 2];
+type Mcu = [[i16; 64]; 6];
+
+fn quantize(rgb: &[u8], w: usize, h: usize, index: usize, profile: &Profile) -> Mcu {
+    let columns = w.div_ceil(16);
+    let blocks = sampling_blocks(rgb, w, h, index % columns * 16, index / columns * 16);
+    std::array::from_fn(|i| transform(&blocks[i], &profile.quant[usize::from(COMPONENTS[i] != 0)]))
+}
+
+fn encode_scan(
+    scan: &mut Scan,
+    rgb: &[u8],
+    w: usize,
+    h: usize,
+    profile: &Profile,
+    parallel: bool,
+) -> Result<()> {
+    let count = w.div_ceil(16) * h.div_ceil(16);
+    let mut previous = [0; 3];
+    let mut write = |mcu: &Mcu| -> Result<()> {
+        for (block, component) in mcu.iter().zip(COMPONENTS) {
+            scan.block(block, component, &mut previous[component], profile)?;
+        }
+        Ok(())
+    };
+    if !parallel {
+        for index in 0..count {
+            write(&quantize(rgb, w, h, index, profile))?;
+        }
+        return Ok(());
+    }
+
+    // Only color sampling and DCT are independent. Keep DC prediction and the
+    // entropy stream in raster order, with at most 768 KiB of coefficient storage.
+    const BATCH: usize = 1024;
+    let mut buffer = vec![[[0; 64]; 6]; count.min(BATCH)];
+    for start in (0..count).step_by(BATCH) {
+        let batch = &mut buffer[..(count - start).min(BATCH)];
+        let chunk = batch.len().div_ceil(4);
+        crate::image_resize::threading::for_each_part(
+            batch.chunks_mut(chunk).enumerate(),
+            |(part, out)| {
+                for (offset, mcu) in out.iter_mut().enumerate() {
+                    *mcu = quantize(rgb, w, h, start + part * chunk + offset, profile);
+                }
+            },
+        );
+        for mcu in batch {
+            write(mcu)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn encode(rgb: &[u8], width: u16, height: u16, quality: u8) -> Result<Vec<u8>> {
     let (w, h) = (usize::from(width), usize::from(height));
     ensure!(rgb.len() == w * h * 3, "Invalid JPEG pixel buffer length");
@@ -430,15 +483,7 @@ pub(super) fn encode(rgb: &[u8], width: u16, height: u16, quality: u8) -> Result
         .extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
     scan.bytes
         .extend_from_slice(&[0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0]);
-    let mut previous = [0; 3];
-    for top in (0..h).step_by(16) {
-        for left in (0..w).step_by(16) {
-            let blocks = sampling_blocks(rgb, w, h, left, top);
-            for (block, component) in blocks.iter().zip([0, 0, 0, 0, 1, 2]) {
-                scan.block(block, component, &mut previous[component], profile)?;
-            }
-        }
-    }
+    encode_scan(&mut scan, rgb, w, h, profile, w * h >= 512 * 1024)?;
     if scan.len != 0 {
         scan.bits((1 << (8 - scan.len)) - 1, 8 - scan.len);
     }
