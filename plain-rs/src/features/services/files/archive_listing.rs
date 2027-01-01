@@ -7,6 +7,11 @@ use std::{
 };
 
 pub fn list(reference: &str) -> Result<Vec<FileRecord>> {
+    let (archive, _) = reference.split_once("!zip!/").ok_or_else(|| anyhow!("archive entry reference required"))?;
+    list_file(reference, std::fs::File::open(archive)?)
+}
+
+pub(super) fn list_file(reference: &str, file: std::fs::File) -> Result<Vec<FileRecord>> {
     let (archive, internal) = reference
         .split_once("!zip!/")
         .ok_or_else(|| anyhow!("archive entry reference required"))?;
@@ -23,7 +28,7 @@ pub fn list(reference: &str) -> Result<Vec<FileRecord>> {
     } else {
         format!("{internal}/")
     };
-    let mut archive_file = plain_libs::zip::ZipArchive::new(std::fs::File::open(archive)?)?;
+    let mut archive_file = plain_libs::zip::ZipArchive::new(file)?;
     let mut entries = BTreeMap::new();
     let mut children: HashMap<String, HashSet<String>> = HashMap::new();
     for index in 0..archive_file.len() {

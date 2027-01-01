@@ -26,15 +26,15 @@ pub struct Request {
 }
 pub struct Plan {
     pub root: String,
-    show_hidden: bool,
+    pub show_hidden: bool,
     text: String,
     sizes: Vec<FilterField>,
-    recursive: bool,
+    pub recursive: bool,
     sort: SortBy,
     offset: usize,
     limit: Option<usize>,
-    count_only: bool,
-    count_children: bool,
+    pub count_only: bool,
+    pub count_children: bool,
     excluded: ExcludedPaths,
 }
 #[derive(Clone, Serialize)]

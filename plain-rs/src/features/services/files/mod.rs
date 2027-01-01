@@ -75,6 +75,7 @@ pub mod content;
 pub mod previews;
 
 pub mod browse;
+pub mod restricted;
 
 pub mod catalog_events;
 pub mod docs_preview;

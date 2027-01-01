@@ -143,16 +143,16 @@ impl FilesQuery {
         path: String,
     ) -> plain_graphql::Result<Option<FileInfo>> {
         public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
-        let Some(record) = file_reads::stat_record(
-            ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?,
-            &path,
-        )
-        .await
-        .map_err(|error| plain_graphql::Error::from(error))?
-        else {
+        let restricted = super::restricted(ctx, [path.as_str()]).await?;
+        let record = if let Some(files) = &restricted {
+            files.stat(&path).await?
+        } else {
+            file_reads::stat_record(ctx.data::<Arc<FilePlatform>>()?, &path).await?
+        };
+        let Some(record) = record else {
             return Ok(None);
         };
-        let data = if !record.is_dir && ctx.look_ahead().field("data").exists() {
+        let data = if restricted.is_none() && !record.is_dir && ctx.look_ahead().field("data").exists() {
             media_info(ctx, &record.path, &record.name).await?
         } else {
             None
@@ -320,12 +320,13 @@ async fn read_page(ctx: &Context<'_>, request: Request) -> Result<Value, String>
         .await
         .map_err(|error| error.to_string());
     }
-    file_reads::execute(
-        ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()
-            .map_err(|error| error.message)?,
-        request,
-    )
-    .await
+    let plan = request.plan().map_err(|error| error.to_string())?;
+    let platform = ctx.data::<Arc<FilePlatform>>().map_err(|error| error.message)?;
+    if let Some(files) = super::restricted(ctx, [plan.root.as_str()]).await.map_err(|e| e.message)? {
+        let page = files.page(plan).await.map_err(|e| e.to_string())?;
+        return plain_libs::serde_json::to_value(page).map_err(|e| e.to_string());
+    }
+    file_reads::execute_plan(platform, plan).await
 }
 
 fn file(item: &Value) -> File {

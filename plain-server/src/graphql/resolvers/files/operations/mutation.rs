@@ -1,6 +1,7 @@
 //! Public `/graphql` roots that write: file operations, media-library
 //! actions and the resumable-upload merge state.
 //!
+use super::super::restricted;
 use super::{MergeTask, STORAGE, merge_task, prefs};
 use crate::graphql::resolvers::files::types::{File, VolumeBookmark};
 use crate::graphql::resolvers::media::query::MediaDataType;
@@ -16,6 +17,18 @@ use plain_rs::infrastructure::db::Db;
 use plain_rs::infrastructure::events::WsEvent;
 use std::sync::Arc;
 use tokio::sync::broadcast::Sender;
+
+async fn write_file(
+    ctx: &Context<'_>,
+    operation: plain_libs::filesystem::writes::Operation,
+) -> plain_graphql::Result<File> {
+    if let Some(files) = restricted(ctx, [operation.path()]).await? {
+        return Ok(files.write(operation).await?.into());
+    }
+    let platform = ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?;
+    Ok(plain_rs::features::services::files::writes::execute(platform, operation)
+        .await.map_err(plain_graphql::Error::new)?.into())
+}
 
 #[derive(Default)]
 pub struct FileOpsMutation;
@@ -55,13 +68,7 @@ impl FileOpsMutation {
 
     async fn create_file(&self, ctx: &Context<'_>, path: String) -> plain_graphql::Result<File> {
         public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
-        let record = plain_rs::features::services::files::writes::execute(
-            ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?,
-            plain_libs::filesystem::writes::Operation::CreateFile { path },
-        )
-        .await
-        .map_err(plain_graphql::Error::new)?;
-        Ok(record.into())
+        write_file(ctx, plain_libs::filesystem::writes::Operation::CreateFile { path }).await
     }
     async fn cache_zip_entry(
         &self,
@@ -70,6 +77,9 @@ impl FileOpsMutation {
     ) -> plain_graphql::Result<String> {
         public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
         let services = ctx.data::<plain_rs::runtime::Runtime>()?;
+        if let Some(files) = restricted(ctx, [path.as_str()]).await? {
+            return Ok(files.preview(services, path).await?.to_string_lossy().into_owned());
+        }
         let path = services
             .archives
             .preview(&services.file_platform, path)
@@ -80,13 +90,7 @@ impl FileOpsMutation {
 
     async fn create_dir(&self, ctx: &Context<'_>, path: String) -> plain_graphql::Result<File> {
         public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
-        let record = plain_rs::features::services::files::writes::execute(
-            ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?,
-            plain_libs::filesystem::writes::Operation::CreateDirectory { path },
-        )
-        .await
-        .map_err(plain_graphql::Error::new)?;
-        Ok(record.into())
+        write_file(ctx, plain_libs::filesystem::writes::Operation::CreateDirectory { path }).await
     }
 
     async fn rename_file(
@@ -96,6 +100,9 @@ impl FileOpsMutation {
         name: String,
     ) -> plain_graphql::Result<Option<String>> {
         public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
+        if let Some(files) = restricted(ctx, [path.as_str()]).await? {
+            return Ok(Some(files.rename(&path, &name).await?));
+        }
         Ok(ctx
             .data::<Arc<plain_rs::features::services::files::file_tasks::FileTasks>>()?
             .rename(&super::super::tasks::caller(ctx)?, path, name)
@@ -110,17 +117,13 @@ impl FileOpsMutation {
         overwrite: bool,
     ) -> plain_graphql::Result<File> {
         public_gate::require(ctx, prefs(ctx), &[STORAGE])?;
-        let record = plain_rs::features::services::files::writes::execute(
-            ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?,
+        write_file(ctx,
             plain_libs::filesystem::writes::Operation::WriteText {
                 path,
                 content,
                 overwrite,
             },
-        )
-        .await
-        .map_err(plain_graphql::Error::new)?;
-        Ok(record.into())
+        ).await
     }
 
     async fn copy_file_to_directory(
@@ -135,6 +138,12 @@ impl FileOpsMutation {
             && !public_gate::is_local(ctx)
         {
             return Err(plain_graphql::Error::from(AccessErrorCode::NoPermission));
+        }
+        if let Some(files) = restricted(ctx, [src.as_str(), directory.as_str()]).await? {
+            let dst = plain_rs::features::services::files::file_tasks::named_directory(&directory, &name)?.join(name);
+            let path = dst.to_string_lossy().into_owned();
+            files.copy(&src, &path, false).await?;
+            return Ok(path);
         }
         Ok(plain_rs::features::services::files::named_copy::copy(
             ctx.data::<crate::server::ServerState>()?,
@@ -174,7 +183,16 @@ impl FileOpsMutation {
         let platform =
             ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?;
         let path = platform.resolve_reference(&path)?;
-        let kind = if path.starts_with("content://") {
+        let kind = if let Some(files) = restricted(ctx, [path.as_str()]).await? {
+            plain_rs::features::files::uploads::Kind::Resource {
+                name: path.rsplit('/').next().unwrap_or_default().to_owned(),
+                write: Arc::new(move |source| {
+                    let files = files.clone();
+                    let path = path.clone();
+                    Box::pin(async move { files.copy(&source.to_string_lossy(), &path, replace).await })
+                }),
+            }
+        } else if path.starts_with("content://") {
             if !replace {
                 return Err("Resource upload requires replacement".into());
             }

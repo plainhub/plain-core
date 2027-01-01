@@ -6,6 +6,11 @@ use std::{
 };
 
 pub fn extract(cache: &Path, reference: &str) -> Result<PathBuf, String> {
+    let (archive, _) = reference.split_once("!zip!/").ok_or("Archive entry reference required")?;
+    extract_file(cache, reference, File::open(archive).map_err(|e| e.to_string())?)
+}
+
+pub(super) fn extract_file(cache: &Path, reference: &str, file: File) -> Result<PathBuf, String> {
     let (archive, name) = reference
         .split_once("!zip!/")
         .ok_or("Archive entry reference required")?;
@@ -16,7 +21,6 @@ pub fn extract(cache: &Path, reference: &str) -> Result<PathBuf, String> {
     if name.is_empty() {
         return Err("Archive entry name required".into());
     }
-    let file = File::open(archive).map_err(|error| error.to_string())?;
     let metadata = file.metadata().map_err(|error| error.to_string())?;
     let mut zip = plain_libs::zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
     let index = zip

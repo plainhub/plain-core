@@ -1,3 +1,4 @@
+use super::super::restricted;
 use super::{FileTaskResult, caller};
 use plain_graphql::{Context, ID, Object, Result};
 use plain_rs::features::access::AccessFeature;
@@ -62,6 +63,12 @@ impl FileTaskMutation {
                 .map_err(|_| plain_graphql::Error::new("Directory download requires one path"))?;
             return Ok(tasks.prepare_directory_download(state, &client, path)?.into());
         }
+        if let Some(files) = restricted(ctx, paths.iter().map(String::as_str).chain([target.as_str()])).await? {
+            return Ok(tasks.enqueue(&client, FileTaskType::CreateZip, paths.clone(), async move {
+                let result = files.archive(&state, paths.clone(), target, true).await;
+                (if result.is_ok() { paths } else { Vec::new() }, result)
+            })?.into());
+        }
         Ok(tasks
             .enqueue(&client, FileTaskType::CreateZip, paths.clone(), async move {
                 let result = archive_operations::pack(
@@ -86,6 +93,13 @@ impl FileTaskMutation {
     ) -> Result<FileTaskResult> {
         let (client, tasks) = context(ctx)?;
         let state = ctx.data::<plain_rs::runtime::Runtime>()?.clone();
+        let paths = vec![path.clone()];
+        if let Some(files) = restricted(ctx, paths.iter().map(String::as_str).chain([target.as_str()])).await? {
+            return Ok(tasks.enqueue(&client, FileTaskType::ExtractZip, paths.clone(), async move {
+                let result = files.archive(&state, paths.clone(), target, false).await;
+                (if result.is_ok() { paths } else { Vec::new() }, result)
+            })?.into());
+        }
         Ok(tasks
             .enqueue(&client, FileTaskType::ExtractZip, vec![path.clone()], async move {
                 let result = archive_operations::unpack(
@@ -125,6 +139,14 @@ async fn transfer(
         let state = ctx.data::<crate::server::ServerState>()?.clone();
         return Ok(crate::managed_peers::transfer::enqueue(state, &client, kind, src, dst_dir, overwrite, peer.0)?.into());
     }
+    if let Some(files) = restricted(ctx, src.iter().map(String::as_str).chain([dst_dir.as_str()])).await? {
+        let worker = tasks.clone();
+        return Ok(tasks.enqueue(&client, kind, src.clone(), async move {
+            let mut done = Vec::new();
+            let result = files.transfer(&worker, kind, src, &dst_dir, overwrite, &mut done).await;
+            (done, result)
+        })?.into());
+    }
     let platform =
         ctx.data::<Arc<plain_rs::features::services::files::platform::FilePlatform>>()?;
     platform.authorize(&dst_dir, true).await?;
@@ -151,15 +173,17 @@ async fn selection(
     paths: Vec<String>,
 ) -> Result<FileTaskResult> {
     let (client, tasks) = context(ctx)?;
+    let files = restricted(ctx, paths.iter().map(String::as_str)).await?;
     Ok(tasks
         .enqueue(&client, kind, paths.clone(), {
             let tasks = tasks.clone();
             async move {
                 let mut done = Vec::new();
-                let result = match kind {
-                    FileTaskType::Trash => tasks.trash_selection(paths, &mut done).await,
-                    FileTaskType::Delete => tasks.delete_selected(paths, &mut done).await,
-                    FileTaskType::Restore => tasks.restore_paths(paths, &mut done).await,
+                let result = match (kind, files) {
+                    (FileTaskType::Delete, Some(files)) => files.delete(paths, &mut done).await,
+                    (FileTaskType::Trash, _) => tasks.trash_selection(paths, &mut done).await,
+                    (FileTaskType::Delete, _) => tasks.delete_selected(paths, &mut done).await,
+                    (FileTaskType::Restore, _) => tasks.restore_paths(paths, &mut done).await,
                     _ => unreachable!("not a selection task"),
                 };
                 (done, result.map(|_| ()))

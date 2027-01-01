@@ -8,7 +8,13 @@ pub async fn execute(
     platform: &crate::features::services::files::platform::FilePlatform,
     request: Request,
 ) -> Result<Value, String> {
-    let mut plan = request.plan().map_err(|e| e.to_string())?;
+    execute_plan(platform, request.plan().map_err(|e| e.to_string())?).await
+}
+
+pub async fn execute_plan(
+    platform: &crate::features::services::files::platform::FilePlatform,
+    mut plan: plain_libs::filesystem::browse::Plan,
+) -> Result<Value, String> {
     let page = if let Some(archive) = plan.archive_path() {
         authorize(platform, archive).await?;
         let reference = plan.root.clone();
