@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn zigzag_and_transform_follow_frequency_order() {
-    let mut sorted = *ZIGZAG;
+    let mut sorted = ZIGZAG;
     sorted.sort_unstable();
     assert_eq!(sorted, std::array::from_fn(|i| i));
     assert_eq!(&ZIGZAG[..10], &[0, 1, 8, 16, 9, 2, 3, 10, 17, 24]);
@@ -237,7 +237,7 @@ fn factored_dct_matches_the_definition_at_every_frequency() {
 
 fn reference_transform(block: &[f64; 64], quant: &[u8; 64]) -> [i16; 64] {
     let basis = &BASIS;
-    let zigzag = &*ZIGZAG;
+    let zigzag = &ZIGZAG;
     let mut rows = [[0.0; 8]; 8];
     for y in 0..8 {
         for k in 0..8 {
@@ -368,4 +368,32 @@ fn batched_scan_preserves_dc_prediction_and_partial_edge_blocks() {
     let serial = encode(false);
     let batched = encode(true);
     assert!(serial == batched);
+}
+
+#[test]
+fn scan_join_restuffs_ff_at_every_bit_alignment() {
+    let empty = || Scan {
+        bytes: vec![],
+        len: 0,
+        pending: 0,
+    };
+    for prefix in 0..8 {
+        for tail in 0..8 {
+            let mut joined = empty();
+            let mut serial = empty();
+            let mut part = empty();
+            for output in [&mut joined, &mut serial] {
+                output.bits((1 << prefix) - 1, prefix);
+            }
+            for output in [&mut part, &mut serial] {
+                for byte in [0xff, 0x00, 0x7f, 0xff, 0xff, 0x80, 0x01] {
+                    output.bits(byte, 8);
+                }
+                output.bits((1 << tail) - 1, tail);
+            }
+            joined.append(&part);
+            assert_eq!(joined.bytes, serial.bytes);
+            assert_eq!((joined.pending, joined.len), (serial.pending, serial.len));
+        }
+    }
 }

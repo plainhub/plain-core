@@ -10,15 +10,29 @@ fn fast_ac_consumes_only_the_encoded_bits_including_end_of_block() {
     let mut decoder = HuffmanDecoder::new();
     assert_eq!(
         decoder.decode_fast_ac(&mut input, &table).unwrap(),
-        Some((128, 2))
+        Ac {
+            value: 128,
+            step: 3,
+            bits: 10
+        }
     );
     assert_eq!(
         decoder.decode_fast_ac(&mut input, &table).unwrap(),
-        Some((0, 0))
+        Ac {
+            value: 0,
+            step: 64,
+            bits: 2
+        }
     );
-    assert_eq!(decoder.decode_fast_ac(&mut input, &table).unwrap(), None);
+    assert_eq!(
+        decoder.decode_fast_ac(&mut input, &table).unwrap(),
+        Ac::default()
+    );
     assert_eq!(decoder.decode(&mut input, &table).unwrap(), 0xf0);
-    assert_eq!(decoder.decode_fast_ac(&mut input, &table).unwrap(), None);
+    assert_eq!(
+        decoder.decode_fast_ac(&mut input, &table).unwrap(),
+        Ac::default()
+    );
 }
 
 #[test]
@@ -44,4 +58,37 @@ fn six_byte_refill_matches_byte_reader_through_stuffing_and_restart() {
         slow.take_marker(&mut reference).unwrap(),
         Some(Marker::RST(0))
     );
+}
+
+#[test]
+fn fast_ac_matches_scalar_for_every_eleven_bit_prefix() {
+    let mut counts = [0; 16];
+    counts[1] = 3;
+    let table = HuffmanTable::new(&counts, &[0xf9, 0, 0x02], HuffmanTableClass::AC).unwrap();
+    for prefix in 0u64..2048 {
+        let mut fast = HuffmanDecoder::new();
+        fast.bits = prefix << 53;
+        fast.num_bits = 11;
+        let mut scalar = HuffmanDecoder::new();
+        scalar.bits = fast.bits;
+        scalar.num_bits = 16;
+        let entry = fast.decode_fast_ac(&mut &[][..], &table).unwrap();
+        if prefix >= 1536 {
+            assert_eq!(entry, Ac::default());
+            assert_eq!(fast.num_bits, 11);
+            continue;
+        }
+        let code = scalar.decode(&mut &[][..], &table).unwrap();
+        if code == 0 {
+            assert_eq!(entry.step, 64);
+        } else {
+            assert_eq!(entry.step, (code >> 4) + 1);
+            assert_eq!(
+                entry.value,
+                scalar.receive_extend(&mut &[][..], code & 15).unwrap()
+            );
+        }
+        assert_eq!(fast.bits, scalar.bits);
+        assert_eq!(fast.num_bits + 5, scalar.num_bits);
+    }
 }

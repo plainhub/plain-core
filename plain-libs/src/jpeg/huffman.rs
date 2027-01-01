@@ -8,13 +8,21 @@ use std::io::BufRead;
 use std::vec;
 use std::vec::Vec;
 // Cover common AC symbols plus their amplitude in one lookup.
-const LUT_BITS: u8 = 10;
+const LUT_BITS: u8 = 11;
 #[derive(Debug)]
 pub struct HuffmanDecoder {
     bits: u64,
     num_bits: u8,
     marker: Option<Marker>,
 }
+// Step includes the nonzero coefficient. EOB advances beyond the block.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(super) struct Ac {
+    pub bits: u8,
+    pub step: u8,
+    pub value: i16,
+}
+
 impl HuffmanDecoder {
     pub fn new() -> HuffmanDecoder {
         HuffmanDecoder {
@@ -46,24 +54,17 @@ impl HuffmanDecoder {
         }
     }
     #[inline]
-    pub fn decode_fast_ac<R: BufRead>(
+    pub(super) fn decode_fast_ac<R: BufRead>(
         &mut self,
         reader: &mut R,
         table: &HuffmanTable,
-    ) -> Result<Option<(i16, u8)>> {
-        if let Some(ref ac_lut) = table.ac_lut {
-            if self.num_bits < LUT_BITS {
-                self.read_bits(reader)?;
-            }
-            let (value, run_size) = ac_lut[self.peek_bits(LUT_BITS) as usize];
-            if run_size != 0 {
-                let run = run_size >> 4;
-                let size = run_size & 0x0f;
-                self.consume_bits(size);
-                return Ok(Some((value, run)));
-            }
+    ) -> Result<Ac> {
+        if self.num_bits < LUT_BITS {
+            self.read_bits(reader)?;
         }
-        Ok(None)
+        let ac = table.ac_lut.as_ref().unwrap()[self.peek_bits(LUT_BITS) as usize];
+        self.consume_bits(ac.bits);
+        Ok(ac)
     }
     #[inline]
     pub fn get_bits<R: BufRead>(&mut self, reader: &mut R, count: u8) -> Result<u16> {
@@ -107,7 +108,8 @@ impl HuffmanDecoder {
             if let Some(word) = bytes.first_chunk::<8>() {
                 let word = u64::from_be_bytes(*word);
                 let inverted = !word;
-                if inverted.wrapping_sub(0x0101_0101_0101_0101) & word & 0x8080_8080_8080_8080 == 0 {
+                if inverted.wrapping_sub(0x0101_0101_0101_0101) & word & 0x8080_8080_8080_8080 == 0
+                {
                     self.bits |= (word >> 16) << (16 - self.num_bits);
                     self.num_bits += 48;
                     reader.consume(6);
@@ -166,7 +168,7 @@ pub struct HuffmanTable {
     delta: [i32; 16],
     maxcode: [i32; 16],
     lut: [(u8, u8); 1 << LUT_BITS],
-    ac_lut: Option<[(i16, u8); 1 << LUT_BITS]>,
+    ac_lut: Option<Box<[Ac; 1 << LUT_BITS]>>,
 }
 impl HuffmanTable {
     pub fn new(bits: &[u8; 16], values: &[u8], class: HuffmanTableClass) -> Result<HuffmanTable> {
@@ -197,19 +199,27 @@ impl HuffmanTable {
         let ac_lut = match class {
             HuffmanTableClass::DC => None,
             HuffmanTableClass::AC => {
-                let mut table = [(0i16, 0u8); 1 << LUT_BITS];
+                let mut table = Box::new([Ac::default(); 1 << LUT_BITS]);
                 for (i, &(value, size)) in lut.iter().enumerate() {
                     let run_length = value >> 4;
                     let magnitude_category = value & 0x0f;
                     if value == 0 && size != 0 {
                         // EOB has no amplitude. A decoded AC amplitude is always nonzero.
-                        table[i] = (0, size);
+                        table[i] = Ac {
+                            bits: size,
+                            step: 64,
+                            value: 0,
+                        };
                     } else if magnitude_category > 0 && size + magnitude_category <= LUT_BITS {
                         let unextended_ac_value = (((i << size) & ((1 << LUT_BITS) - 1))
                             >> (LUT_BITS - magnitude_category))
                             as u16;
                         let ac_value = extend(unextended_ac_value, magnitude_category);
-                        table[i] = (ac_value, (run_length << 4) | (size + magnitude_category));
+                        table[i] = Ac {
+                            bits: size + magnitude_category,
+                            step: run_length + 1,
+                            value: ac_value,
+                        };
                     }
                 }
                 Some(table)

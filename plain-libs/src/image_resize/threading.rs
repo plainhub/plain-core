@@ -109,6 +109,10 @@ static PARALLELISM: LazyLock<NonZeroU32> = LazyLock::new(|| {
             .unwrap_or(1),
     )
 });
+pub(crate) fn batch_parts() -> usize {
+    PARALLELISM.get().min(4) as usize
+}
+
 static ACTIVE_WORKERS: AtomicU32 = AtomicU32::new(0);
 
 struct Worker;

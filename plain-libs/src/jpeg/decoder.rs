@@ -478,7 +478,9 @@ impl<R: BufRead> Decoder<R> {
         if !is_progressive
             && is_interleaved
             && scan.component_indices.len() == frame.components.len()
-            && finished[..scan.component_indices.len()].iter().all(|&done| done)
+            && finished[..scan.component_indices.len()]
+                .iter()
+                .all(|&done| done)
             && (self.restart_interval == 0
                 || (self.restart_interval == frame.mcu_size.width && self.restart_interval <= 1024))
         {
@@ -685,16 +687,14 @@ fn decode_block<R: BufRead>(
         return Ok(());
     }
     while index < spectral_selection.end {
-        if let Some((value, run)) = huffman.decode_fast_ac(reader, ac_table.unwrap())? {
-            if value == 0 {
-                break; // EOB
-            }
-            index += run;
-            if index >= spectral_selection.end {
+        let ac = huffman.decode_fast_ac(reader, ac_table.unwrap())?;
+        if ac.bits != 0 {
+            index += ac.step;
+            if index > spectral_selection.end {
                 break;
             }
-            coefficients[UNZIGZAG[index as usize] as usize] = value << successive_approximation_low;
-            index += 1;
+            coefficients[UNZIGZAG[index as usize - 1] as usize] =
+                ac.value << successive_approximation_low;
         } else {
             let byte = huffman.decode(reader, ac_table.unwrap())?;
             let r = byte >> 4;

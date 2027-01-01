@@ -148,7 +148,9 @@ impl<R: BufRead> Decoder<R> {
                     last = Some(end);
                     first += 1;
                 }
-                let chunk = jobs.len().div_ceil(4);
+                let chunk = jobs
+                    .len()
+                    .div_ceil(crate::image_resize::threading::batch_parts());
                 crate::image_resize::threading::for_each_part(jobs.chunks_mut(chunk), |part| {
                     for (range, row, end, result) in part {
                         *result = decode_rows(&mut &bytes[range.clone()], &channels, row, width, 1)

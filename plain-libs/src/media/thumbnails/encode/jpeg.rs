@@ -1,5 +1,5 @@
 use crate::anyhow::{Result, ensure};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Default)]
 struct Code {
@@ -14,13 +14,15 @@ struct Profile {
 }
 
 static PROFILES: [OnceLock<Profile>; 89] = [const { OnceLock::new() }; 89];
-static ZIGZAG: LazyLock<[usize; 64]> = LazyLock::new(|| {
+const ZIGZAG: [usize; 64] = {
     let mut order = [0; 64];
     let mut i = 0;
-    for diagonal in 0..15usize {
+    let mut diagonal = 0usize;
+    while diagonal < 15 {
         let start = diagonal.saturating_sub(7);
-        let end = diagonal.min(7);
-        for step in start..=end {
+        let end = if diagonal < 7 { diagonal } else { 7 };
+        let mut step = start;
+        while step <= end {
             let row = if diagonal % 2 == 0 {
                 end + start - step
             } else {
@@ -28,10 +30,12 @@ static ZIGZAG: LazyLock<[usize; 64]> = LazyLock::new(|| {
             };
             order[i] = row * 8 + diagonal - row;
             i += 1;
+            step += 1;
         }
+        diagonal += 1;
     }
     order
-});
+};
 // Frozen reference DCT weights preserve half-integer rounding across platform math libraries.
 const BASIS: [[f64; 8]; 8] = [
     [0.35355339059327373; 8],
@@ -211,6 +215,24 @@ struct Scan {
 }
 
 impl Scan {
+    fn append(&mut self, other: &Scan) {
+        // Each segment starts at bit zero. Remove local byte stuffing
+        // before shifting into the previous segment's partial byte.
+        if self.len == 0 {
+            self.bytes.extend_from_slice(&other.bytes);
+        } else {
+            let mut bytes = other.bytes.iter();
+            while let Some(&byte) = bytes.next() {
+                self.bits(u16::from(byte), 8);
+                if byte == 0xff {
+                    bytes.next();
+                }
+            }
+        }
+        self.bits(other.pending as u16, other.len);
+    }
+
+    #[inline]
     fn bits(&mut self, bits: u16, len: u8) {
         self.pending = (self.pending << len) | u32::from(bits);
         self.len += len;
@@ -328,7 +350,7 @@ struct Quantizer {
 impl Quantizer {
     fn new(divisors: [u8; 64]) -> Result<Self> {
         ensure!(!divisors.contains(&0), "Invalid JPEG quantization divisor");
-        let zigzag = &*ZIGZAG;
+        let zigzag = &ZIGZAG;
         let multipliers = std::array::from_fn(|i| {
             let pos = zigzag[i];
             let scale = match (pos % 8 == 0, pos / 8 == 0) {
@@ -349,15 +371,17 @@ fn transform(block: &[f64; 64], quant: &Quantizer) -> [i16; 64] {
     let rows: [[f64; 8]; 8] =
         std::array::from_fn(|y| dct8(std::array::from_fn(|x| block[y * 8 + x] - 128.0)));
     let columns: [[f64; 8]; 8] = std::array::from_fn(|x| dct8(std::array::from_fn(|y| rows[y][x])));
-    let zigzag = &*ZIGZAG;
+    let zigzag = &ZIGZAG;
     std::array::from_fn(|i| {
         let pos = zigzag[i];
         let (x, y) = (pos % 8, pos / 8);
         let value = columns[x][y] * quant.multipliers[i];
-        let magnitude = value.abs();
-        let rounded = (magnitude + 0.5) as i16;
+        // At this exponent f64 has unit spacing. The low bits hold the
+        // nearest signed integer for our bounded 8-bit DCT coefficients.
+        const BIAS: f64 = (3u64 << 51) as f64;
+        let biased = value + BIAS;
         // Retain the reference rounding at half-integers; reassociation changes the last few bits.
-        if (magnitude - f64::from(rounded)).abs() >= 0.5 - 1e-10 {
+        if (value - (biased - BIAS)).abs() >= 0.5 - 1e-10 {
             let basis = &BASIS;
             let exact: f64 = (0..8)
                 .map(|row| {
@@ -368,10 +392,8 @@ fn transform(block: &[f64; 64], quant: &Quantizer) -> [i16; 64] {
                 })
                 .sum();
             (exact / f64::from(quant.divisors[i])).round() as i16
-        } else if value < 0.0 {
-            -rounded
         } else {
-            rounded
+            biased.to_bits() as i16
         }
     })
 }
@@ -431,37 +453,58 @@ fn encode_scan(
     parallel: bool,
 ) -> Result<()> {
     let count = w.div_ceil(16) * h.div_ceil(16);
-    let mut previous = [0; 3];
-    let mut write = |mcu: &Mcu| -> Result<()> {
-        for (block, component) in mcu.iter().zip(COMPONENTS) {
-            scan.block(block, component, &mut previous[component], profile)?;
-        }
-        Ok(())
-    };
-    if !parallel {
-        for index in 0..count {
-            write(&quantize(rgb, w, h, index, profile))?;
-        }
-        return Ok(());
-    }
-
-    // Only color sampling and DCT are independent. Keep DC prediction and the
-    // entropy stream in raster order, with at most 768 KiB of coefficient storage.
-    const BATCH: usize = 1024;
-    let mut buffer = vec![[[0; 64]; 6]; count.min(BATCH)];
-    for start in (0..count).step_by(BATCH) {
-        let batch = &mut buffer[..(count - start).min(BATCH)];
-        let chunk = batch.len().div_ceil(4);
-        crate::image_resize::threading::for_each_part(
-            batch.chunks_mut(chunk).enumerate(),
-            |(part, out)| {
-                for (offset, mcu) in out.iter_mut().enumerate() {
-                    *mcu = quantize(rgb, w, h, start + part * chunk + offset, profile);
+    use crate::image_resize::threading;
+    let encode_range =
+        |out: &mut Scan, range: std::ops::Range<usize>, mut previous: [i16; 3]| -> Result<()> {
+            for index in range {
+                let mcu = quantize(rgb, w, h, index, profile);
+                for (block, component) in mcu.iter().zip(COMPONENTS) {
+                    out.block(block, component, &mut previous[component], profile)?;
                 }
-            },
-        );
-        for mcu in batch {
-            write(mcu)?;
+            }
+            Ok(())
+        };
+    let parts = threading::batch_parts();
+    if !parallel || parts == 1 {
+        return encode_range(scan, 0..count, [0; 3]);
+    }
+    // Only three DC predictors cross segment boundaries. Recompute one
+    // preceding MCU per segment to keep quantization and coding independent.
+    // Bound scratch storage even when encoding a very large image.
+    const BATCH: usize = 2048;
+    let mut segments: Vec<_> = (0..parts)
+        .map(|_| {
+            (
+                Scan {
+                    bytes: Vec::new(),
+                    pending: 0,
+                    len: 0,
+                },
+                Ok(()),
+            )
+        })
+        .collect();
+    for start in (0..count).step_by(BATCH) {
+        let end = count.min(start + BATCH);
+        let n = parts.min(end - start);
+        let segments = &mut segments[..n];
+        threading::for_each_part(segments.iter_mut().enumerate(), |(i, (out, result))| {
+            out.bytes.clear();
+            out.pending = 0;
+            out.len = 0;
+            let begin = start + (end - start) * i / n;
+            let next = start + (end - start) * (i + 1) / n;
+            let previous = if begin == 0 {
+                [0; 3]
+            } else {
+                let mcu = quantize(rgb, w, h, begin - 1, profile);
+                [mcu[3][0], mcu[4][0], mcu[5][0]]
+            };
+            *result = encode_range(out, begin..next, previous);
+        });
+        for (out, result) in segments {
+            std::mem::replace(result, Ok(()))?;
+            scan.append(out);
         }
     }
     Ok(())

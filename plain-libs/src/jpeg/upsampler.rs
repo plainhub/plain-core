@@ -65,7 +65,8 @@ impl Upsampler {
         debug_assert_eq!(component_count, self.components.len());
         let line_size = output_width * component_count;
         let lines = image.len() / line_size;
-        let parts = (image.len() / component_count / (256 * 1024)).clamp(1, 4);
+        let parts = (image.len() / component_count / (256 * 1024))
+            .clamp(1, crate::image_resize::threading::batch_parts());
         let rows = lines.div_ceil(parts);
         crate::image_resize::threading::for_each_part(
             image.chunks_mut(rows * line_size).enumerate(),

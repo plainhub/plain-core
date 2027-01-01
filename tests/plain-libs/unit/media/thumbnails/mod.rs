@@ -778,3 +778,54 @@ fn jpeg_metadata_in_the_prefix_never_touches_the_file() {
         assert_eq!((image.width, image.height, image.orientation), (600, 480, 6));
     }
 }
+
+/// Run on a fixed machine with PLAIN_JPEG_DIR pointing to real originals.
+/// Bypass the server cache on every iteration. This measures Rust generation
+/// only. PLAIN_JPEG_MEDIAN_MS is an optional machine-specific regression gate.
+#[tokio::test]
+#[ignore = "requires real photo corpus and a quiet machine"]
+async fn uncached_large_jpeg_latency() {
+    let dir = std::env::var_os("PLAIN_JPEG_DIR").expect("set PLAIN_JPEG_DIR");
+    let mut files = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| {
+            p.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg")
+            })
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    assert!(files.len() >= 8, "provide at least eight original JPEGs");
+    let mut timings = Vec::new();
+    for (i, path) in files.iter().enumerate() {
+        let mut reference = None;
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            let bytes = generate_still(path.to_str().unwrap(), 2048, 2048, Some(1024))
+                .await
+                .unwrap()
+                .unwrap();
+            let elapsed = start.elapsed().as_micros();
+            timings.push(elapsed);
+            assert!(bytes.starts_with(&[0xff, 0xd8]));
+            assert!(
+                reference.get_or_insert_with(|| bytes.clone()) == &bytes,
+                "output changed for photo {i}"
+            );
+        }
+    }
+    timings.sort_unstable();
+    let n = timings.len();
+    let median = (timings[n / 2] + timings[(n - 1) / 2]) as f64 / 2000.;
+    println!(
+        "n={n} median={median:.2}ms p95={:.2}ms",
+        timings[(n * 95).div_ceil(100) - 1] as f64 / 1000.
+    );
+    if let Ok(limit) = std::env::var("PLAIN_JPEG_MEDIAN_MS") {
+        assert!(
+            median <= limit.parse::<f64>().unwrap(),
+            "median {median:.2} ms exceeded {limit} ms"
+        );
+    }
+}
