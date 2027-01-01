@@ -231,16 +231,21 @@ impl Upsample for UpsamplerH2V2 {
             output[1] = value;
             return;
         }
-        // Even the second filter fits in u16 (16 * 255 + 8). Keep lanes narrow.
-        let mut t1 = 3 * input_near[0] as u16 + input_far[0] as u16;
-        output[0] = ((t1 + 2) >> 2) as u8;
-        for i in 1..input_width {
-            let t0 = t1;
-            t1 = 3 * input_near[i] as u16 + input_far[i] as u16;
-            output[i * 2 - 1] = ((3 * t0 + t1 + 8) >> 4) as u8;
-            output[i * 2] = ((3 * t1 + t0 + 8) >> 4) as u8;
+        // Each output pair depends only on the two adjacent input columns.
+        // Keep all sums in u16 (16 * 255 + 8 fits) and remove the dependency
+        // between iterations so the compiler can vectorize the row.
+        let near = &input_near[..input_width];
+        let far = &input_far[..input_width];
+        let vertical = |i: usize| 3 * u16::from(near[i]) + u16::from(far[i]);
+        let last = input_width * 2 - 1;
+        output[0] = ((vertical(0) + 2) >> 2) as u8;
+        output[last] = ((vertical(input_width - 1) + 2) >> 2) as u8;
+        for (i, pair) in output[1..last].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let left = vertical(i);
+            let right = vertical(i + 1);
+            pair[0] = ((3 * left + right + 8) >> 4) as u8;
+            pair[1] = ((3 * right + left + 8) >> 4) as u8;
         }
-        output[input_width * 2 - 1] = ((t1 + 2) >> 2) as u8;
     }
 }
 impl Upsample for UpsamplerGeneric {

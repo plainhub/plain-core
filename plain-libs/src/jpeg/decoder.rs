@@ -670,14 +670,19 @@ fn decode_block<R: BufRead>(
 ) -> Result<()> {
     debug_assert_eq!(coefficients.len(), 64);
     if spectral_selection.start == 0 {
-        let value = huffman.decode(reader, dc_table.unwrap())?;
-        let diff = match value {
-            0 => 0,
-            1..=11 => huffman.receive_extend(reader, value)?,
-            _ => {
-                return Err(Error::Format(
-                    "invalid DC difference magnitude category".to_owned(),
-                ));
+        let dc = dc_table.unwrap();
+        let symbol = huffman.decode_amplitude(reader, dc)?;
+        let diff = if symbol.bits != 0 {
+            symbol.value
+        } else {
+            match huffman.decode(reader, dc)? {
+                0 => 0,
+                size @ 1..=11 => huffman.receive_extend(reader, size)?,
+                _ => {
+                    return Err(Error::Format(
+                        "invalid DC difference magnitude category".to_owned(),
+                    ));
+                }
             }
         };
         *dc_predictor = dc_predictor.wrapping_add(diff);
@@ -689,13 +694,15 @@ fn decode_block<R: BufRead>(
         return Ok(());
     }
     while index < spectral_selection.end {
-        if let Some((lookup, last)) = tail && index > last {
+        if let Some((lookup, last)) = tail
+            && index > last
+        {
             index = huffman.skip_tail(reader, lookup, index)?;
             if index >= 64 {
                 break;
             }
         }
-        let ac = huffman.decode_fast_ac(reader, ac_table.unwrap())?;
+        let ac = huffman.decode_amplitude(reader, ac_table.unwrap())?;
         if ac.bits != 0 {
             index += ac.step;
             if index > spectral_selection.end {

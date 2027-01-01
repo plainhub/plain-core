@@ -200,7 +200,7 @@ fn decode<const N: usize>(
     let limit = total.div_ceil(parts) * 2;
     let tables: Vec<_> = channels.iter().map(|ch| Tail::new(ch.ac)).collect();
     let mut work: Vec<_> = (0..parts).map(|_| None).collect();
-    threading::for_each_part(work.iter_mut().enumerate(), |(i, slot)| {
+    threading::for_each_scan_part(work.iter_mut().enumerate(), |(i, slot)| {
         *slot = segment::<N>(
             raw,
             len * i / parts,

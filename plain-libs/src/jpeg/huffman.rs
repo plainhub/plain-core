@@ -7,7 +7,7 @@ use std::borrow::ToOwned;
 use std::io::BufRead;
 use std::vec;
 use std::vec::Vec;
-// Cover common AC symbols plus their amplitude in one lookup.
+// Cover common DC and AC symbols plus their amplitude in one lookup.
 const LUT_BITS: u8 = 11;
 #[derive(Debug)]
 pub struct HuffmanDecoder {
@@ -17,7 +17,7 @@ pub struct HuffmanDecoder {
 }
 // Step includes the nonzero coefficient. EOB advances beyond the block.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
-pub(super) struct Ac {
+pub(super) struct Amplitude {
     pub bits: u8,
     pub step: u8,
     pub value: i16,
@@ -54,17 +54,17 @@ impl HuffmanDecoder {
         }
     }
     #[inline]
-    pub(super) fn decode_fast_ac<R: BufRead>(
+    pub(super) fn decode_amplitude<R: BufRead>(
         &mut self,
         reader: &mut R,
         table: &HuffmanTable,
-    ) -> Result<Ac> {
+    ) -> Result<Amplitude> {
         if self.num_bits < LUT_BITS {
             self.read_bits(reader)?;
         }
-        let ac = table.ac_lut.as_ref().unwrap()[self.peek_bits(LUT_BITS) as usize];
-        self.consume_bits(ac.bits);
-        Ok(ac)
+        let symbol = table.amplitudes[self.peek_bits(LUT_BITS) as usize];
+        self.consume_bits(symbol.bits);
+        Ok(symbol)
     }
     #[inline]
     pub fn get_bits<R: BufRead>(&mut self, reader: &mut R, count: u8) -> Result<u16> {
@@ -183,7 +183,7 @@ pub struct HuffmanTable {
     delta: [i32; 16],
     maxcode: [i32; 16],
     lut: [(u8, u8); 1 << LUT_BITS],
-    ac_lut: Option<Box<[Ac; 1 << LUT_BITS]>>,
+    amplitudes: Box<[Amplitude; 1 << LUT_BITS]>,
 }
 impl HuffmanTable {
     pub fn new(bits: &[u8; 16], values: &[u8], class: HuffmanTableClass) -> Result<HuffmanTable> {
@@ -211,41 +211,37 @@ impl HuffmanTable {
                 *b = val;
             }
         }
-        let ac_lut = match class {
-            HuffmanTableClass::DC => None,
-            HuffmanTableClass::AC => {
-                let mut table = Box::new([Ac::default(); 1 << LUT_BITS]);
-                for (i, &(value, size)) in lut.iter().enumerate() {
-                    let run_length = value >> 4;
-                    let magnitude_category = value & 0x0f;
-                    if value == 0 && size != 0 {
-                        // EOB has no amplitude. A decoded AC amplitude is always nonzero.
-                        table[i] = Ac {
-                            bits: size,
-                            step: 64,
-                            value: 0,
-                        };
-                    } else if magnitude_category > 0 && size + magnitude_category <= LUT_BITS {
-                        let unextended_ac_value = (((i << size) & ((1 << LUT_BITS) - 1))
-                            >> (LUT_BITS - magnitude_category))
-                            as u16;
-                        let ac_value = extend(unextended_ac_value, magnitude_category);
-                        table[i] = Ac {
-                            bits: size + magnitude_category,
-                            step: run_length + 1,
-                            value: ac_value,
-                        };
-                    }
-                }
-                Some(table)
+        let mut amplitudes = Box::new([Amplitude::default(); 1 << LUT_BITS]);
+        for (i, &(value, size)) in lut.iter().enumerate() {
+            if class == HuffmanTableClass::DC && value > 11 {
+                continue;
             }
-        };
+            let run_length = value >> 4;
+            let magnitude_category = value & 0x0f;
+            if value == 0 && size != 0 {
+                // EOB and a zero DC difference have no amplitude.
+                amplitudes[i] = Amplitude {
+                    bits: size,
+                    step: 64,
+                    value: 0,
+                };
+            } else if magnitude_category > 0 && size + magnitude_category <= LUT_BITS {
+                let raw = (((i << size) & ((1 << LUT_BITS) - 1)) >> (LUT_BITS - magnitude_category))
+                    as u16;
+                let amplitude = extend(raw, magnitude_category);
+                amplitudes[i] = Amplitude {
+                    bits: size + magnitude_category,
+                    step: run_length + 1,
+                    value: amplitude,
+                };
+            }
+        }
         Ok(HuffmanTable {
             values: values.to_vec(),
             delta,
             maxcode,
             lut,
-            ac_lut,
+            amplitudes,
         })
     }
 }

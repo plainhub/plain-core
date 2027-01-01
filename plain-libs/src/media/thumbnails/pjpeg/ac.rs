@@ -93,20 +93,25 @@ impl AcTable {
     }
     #[inline(always)]
     pub(super) fn skip(&self, reader: &mut Bits) -> Result<()> {
+        // Consume a complete first group even when the block continues.
+        // Retrying that same prefix in the loop wastes a lookup on busy tiles.
+        let mut coefficient = 1;
         if reader.cnt >= i32::from(GROUP_BITS) {
             let group = self.groups[(reader.cur >> (64 - GROUP_BITS)) as usize];
-            if group.end() && group.advance() < 63 {
+            if group.bits() != 0 && i32::from(group.bits()) <= reader.cnt && group.advance() < 63 {
                 #[cfg(test)]
                 GROUP_HITS.set(GROUP_HITS.get() + 1);
                 reader.consume(u32::from(group.bits()));
-                return Ok(());
+                if group.end() {
+                    return Ok(());
+                }
+                coefficient += usize::from(group.advance());
             }
         }
-        self.skip_block(reader)
+        self.skip_block(reader, coefficient)
     }
 
-    fn skip_block(&self, reader: &mut Bits) -> Result<()> {
-        let mut coefficient = 1usize;
+    fn skip_block(&self, reader: &mut Bits, mut coefficient: usize) -> Result<()> {
         while coefficient < 64 {
             while reader.cnt < i32::from(GROUP_BITS) {
                 if reader.refill().is_none() {

@@ -60,3 +60,16 @@ fn real_jpegs_match_streaming_and_reject_wrong_boundary() {
     );
     assert!(verified > 0);
 }
+
+#[test]
+fn independent_scan_segments_run_on_distinct_threads() {
+    let _guard = SCRATCH.lock().unwrap();
+    let parts = threading::batch_parts();
+    let mut ids = vec![None; parts];
+    threading::for_each_scan_part(ids.iter_mut(), |slot| {
+        *slot = Some(std::thread::current().id());
+    });
+    let distinct: std::collections::HashSet<_> = ids.into_iter().flatten().collect();
+    assert_eq!(distinct.len(), parts);
+    assert!(distinct.contains(&std::thread::current().id()));
+}

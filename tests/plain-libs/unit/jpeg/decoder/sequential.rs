@@ -40,7 +40,7 @@ fn reject_a_truncated_marker_or_excess_row_data() {
 
 #[test]
 fn bulk_reader_stops_at_each_marker_alignment_and_preserves_trailing_input() {
-    for skip in 0..8 {
+    for skip in 0..16 {
         let mut scan = END[skip..END.len() - 2].to_vec();
         scan.extend_from_slice(&END[..END.len() - 2]);
         scan.extend_from_slice(&[0xff, 0xff, 0xd9]);

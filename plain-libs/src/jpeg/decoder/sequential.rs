@@ -67,6 +67,27 @@ fn read_interval(input: &mut impl BufRead, bytes: &mut Vec<u8>, limit: usize) ->
             return Err(Error::Format("missing JPEG row marker".into()));
         }
         let mut pos = 0;
+        // SSE2 is part of the x86-64 baseline. Test marker bytes and
+        // their successors together so FF 00 never stalls a bulk scan.
+        #[cfg(target_arch = "x86_64")]
+        while let Some(window) = buf[pos..].first_chunk::<17>() {
+            use std::arch::x86_64::*;
+            // SAFETY: both unaligned 16-byte loads fit in this 17-byte window.
+            let markers = unsafe {
+                let ptr = window.as_ptr();
+                let a = _mm_loadu_si128(ptr.cast());
+                let b = _mm_loadu_si128(ptr.add(1).cast());
+                let ff = _mm_cmpeq_epi8(a, _mm_set1_epi8(-1));
+                let zero = _mm_cmpeq_epi8(b, _mm_setzero_si128());
+                _mm_movemask_epi8(_mm_andnot_si128(zero, ff))
+            };
+            if markers != 0 {
+                pos += markers.trailing_zeros() as usize;
+                break;
+            }
+            pos += 16;
+        }
+        #[cfg(not(target_arch = "x86_64"))]
         while pos + 8 < buf.len() {
             let word = u64::from_le_bytes(buf[pos..pos + 8].try_into().unwrap());
             let mask = (!word).wrapping_sub(0x0101_0101_0101_0101) & word & 0x8080_8080_8080_8080;
@@ -117,12 +138,18 @@ impl<R: BufRead> Decoder<R> {
             .enumerate()
             .map(|(i, &plane)| {
                 let c = &frame.components[plane];
-                let ac = self.ac_huffman_tables[scan.ac_table_indices[i]].as_ref().unwrap();
+                let ac = self.ac_huffman_tables[scan.ac_table_indices[i]]
+                    .as_ref()
+                    .unwrap();
                 // Restart rows share one lookup per channel for the entire scan.
-                let tail = if self.restart_interval != 0 && matches!(c.dct_scale, 2 | 4)
+                let tail = if self.restart_interval != 0
+                    && matches!(c.dct_scale, 2 | 4)
                     && usize::from(c.block_size.width) * usize::from(c.block_size.height) >= 4096
                 {
-                    Some((crate::jpeg::huffman::Tail::new(ac), if c.dct_scale == 2 { 4 } else { 24 }))
+                    Some((
+                        crate::jpeg::huffman::Tail::new(ac),
+                        if c.dct_scale == 2 { 4 } else { 24 },
+                    ))
                 } else {
                     None
                 };
@@ -184,10 +211,20 @@ impl<R: BufRead> Decoder<R> {
                     last = Some(end);
                     first += 1;
                 }
-                let chunk = jobs
-                    .len()
-                    .div_ceil(crate::image_resize::threading::batch_parts());
-                crate::image_resize::threading::for_each_part(jobs.chunks_mut(chunk), |part| {
+                let workers = crate::image_resize::threading::batch_parts().min(jobs.len());
+                let mut rows = jobs.as_mut_slice();
+                // Balance entropy work by compressed bytes, keeping at least
+                // one independent restart row for every remaining worker.
+                let parts = (1..=workers).rev().map(|left| {
+                    let start = rows[0].0.start;
+                    let target = start + (bytes.len() - start).div_ceil(left);
+                    let cut = rows.partition_point(|job| job.0.end < target);
+                    let count = (cut + 1).min(rows.len() - left + 1);
+                    let (part, rest) = std::mem::take(&mut rows).split_at_mut(count);
+                    rows = rest;
+                    part
+                });
+                crate::image_resize::threading::for_each_part(parts, |part| {
                     for (range, row, end, result) in part {
                         *result = decode_rows(&mut &bytes[range.clone()], &channels, row, width, 1)
                             .and_then(|marker| {

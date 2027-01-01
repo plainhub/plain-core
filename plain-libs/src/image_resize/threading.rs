@@ -84,10 +84,10 @@ static ACTIVE_WORKERS: AtomicU32 = AtomicU32::new(0);
 struct Worker;
 
 impl Worker {
-    fn reserve() -> Option<Self> {
+    fn reserve(scan: bool) -> Option<Self> {
         ACTIVE_WORKERS
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
-                (active < PARALLELISM.get() - 1).then_some(active + 1)
+                (scan || active < PARALLELISM.get() - 1).then_some(active + 1)
             })
             .ok()
             .map(|_| Self)
@@ -100,14 +100,29 @@ impl Drop for Worker {
     }
 }
 
-pub(crate) fn for_each_part<T: Send>(mut parts: impl Iterator<Item = T>, apply: impl Fn(T) + Sync) {
+pub(crate) fn for_each_part<T: Send>(parts: impl Iterator<Item = T>, apply: impl Fn(T) + Sync) {
+    run_parts(parts, apply, false);
+}
+
+// Only used while the JPEG scratch lock is held. Don't serialize two
+// entropy segments on the caller when a grid helper is finishing. Count
+// these helpers as active so other work still respects the shared budget.
+pub(crate) fn for_each_scan_part<T: Send>(
+    parts: impl ExactSizeIterator<Item = T>,
+    apply: impl Fn(T) + Sync,
+) {
+    assert!(parts.len() <= batch_parts());
+    run_parts(parts, apply, true);
+}
+
+fn run_parts<T: Send>(mut parts: impl Iterator<Item = T>, apply: impl Fn(T) + Sync, scan: bool) {
     let Some(first) = parts.next() else {
         return;
     };
     thread::scope(|scope| {
         let apply = &apply;
         for part in parts {
-            if let Some(worker) = Worker::reserve() {
+            if let Some(worker) = Worker::reserve(scan) {
                 scope.spawn(move || {
                     let _worker = worker;
                     apply(part);
