@@ -145,17 +145,20 @@ macro_rules! impl_u8_convolution {
                 debug_assert!(src_view.width() - offset >= dst_view.width());
 
                 let normalizer = Normalizer16::new(coeffs);
-                let normalizer_ref = &normalizer;
-
-                try_process_in_threads_v! {
-                    vert_convolution_u8(
-                        src_view,
-                        dst_view,
-                        offset,
-                        normalizer_ref,
-                        cpu_extensions,
-                    );
+                // Vertical filtering only needs complete source rows. Share the
+                // source and partition output rows instead of cropping every
+                // input row into narrow columns for every vector load.
+                #[cfg(feature = "thumbnails")]
+                {
+                    use crate::image_resize::threading::{for_each_part, split_h_one_image_for_threading};
+                    if let Some(bands) = split_h_one_image_for_threading(dst_view) {
+                        for_each_part(normalizer.into_bands(bands), |(mut band, filter)| {
+                            vert_convolution_u8(src_view, &mut band, offset, &filter, cpu_extensions);
+                        });
+                        return;
+                    }
                 }
+                vert_convolution_u8(src_view, dst_view, offset, &normalizer, cpu_extensions);
             }
         }
 

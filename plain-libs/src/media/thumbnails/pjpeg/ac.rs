@@ -39,6 +39,7 @@ impl AcTable {
     fn build(counts: &[u8; 16], values: &[u8]) -> Result<Self> {
         let codes = Codebook::new(counts, values)?;
         let mut fast = [AcSkip::default(); 1024];
+        let mut lengths = [0u8; 1024];
         for (code, len, symbol) in codes.entries() {
             let magnitude = symbol & 15;
             if magnitude > 10 || (magnitude == 0 && symbol != 0 && symbol != 0xf0) {
@@ -52,6 +53,7 @@ impl AcTable {
                     0xf0 => 16,
                     _ => (symbol >> 4) + 1,
                 };
+                lengths[start..end].fill(len);
                 fast[start..end].fill(AcSkip {
                     bits: len + magnitude,
                     advance,
@@ -64,8 +66,11 @@ impl AcTable {
             let mut advance = 0u8;
             while bits < GROUP_BITS {
                 let window = ((prefix as u32) << bits) & ((1 << GROUP_BITS) - 1);
-                let entry = fast[(window >> (GROUP_BITS - 10)) as usize];
-                if entry.bits == 0 || bits + entry.bits > GROUP_BITS {
+                let index = (window >> (GROUP_BITS - 10)) as usize;
+                let entry = fast[index];
+                // Only the code must fit the prefix. The discarded amplitude
+                // may extend past it if the reader has enough bits available.
+                if entry.bits == 0 || bits + lengths[index] > GROUP_BITS {
                     break;
                 }
                 bits += entry.bits;

@@ -398,7 +398,24 @@ fn transform(block: &[f64; 64], quant: &Quantizer) -> [i16; 64] {
     })
 }
 
+#[inline]
 fn ycbcr(pixel: &[u8]) -> [u16; 3] {
+    let r = u32::from(pixel[0]);
+    let g = u32::from(pixel[1]);
+    let b = u32::from(pixel[2]);
+    // The decimal coefficients have exact denominators 1000 and 31250.
+    // At exact half steps preserve the old floating-point evaluation order.
+    let y = 299 * r + 587 * g + 114 * b + 500;
+    let cb = 128 * 31250 + 15625 * b + 15625 - 5273 * r - 10352 * g;
+    let cr = 128 * 31250 + 15625 * r + 15625 - 13084 * g - 2541 * b;
+    if y.is_multiple_of(1000) || cb.is_multiple_of(31250) || cr.is_multiple_of(31250) {
+        return rounded_tie(pixel);
+    }
+    [(y / 1000) as u16, (cb / 31250) as u16, (cr / 31250) as u16]
+}
+
+#[cold]
+fn rounded_tie(pixel: &[u8]) -> [u16; 3] {
     let r = f64::from(pixel[0]);
     let g = f64::from(pixel[1]);
     let b = f64::from(pixel[2]);

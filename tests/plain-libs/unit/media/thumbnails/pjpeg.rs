@@ -519,3 +519,42 @@ fn progressive_and_sequential_color_use_the_same_vector_rounding_and_scalar_tail
         assert_eq!(image.raw().0, expected, "sequential={sequential}");
     }
 }
+
+#[test]
+#[ignore = "set PLAIN_JPEG_DIR to original JPEGs including row-restart 4:4:4 photos"]
+fn real_grid_photos_match_one_eighth_reference() {
+    let mut checked = 0;
+    let mut direct = 0;
+    let mut restarts = 0;
+    let mut progressive = 0;
+    for entry in std::fs::read_dir(std::env::var_os("PLAIN_JPEG_DIR").unwrap()).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("jpg") || s.eq_ignore_ascii_case("jpeg")) {
+            continue;
+        }
+        let bytes = std::fs::read(path).unwrap();
+        DIRECT_444_BLOCKS.set(0);
+        let info = super::super::sniff::sniff_header(&bytes).unwrap();
+        let actual = if info.progressive {
+            progressive += 1;
+            // Progressive refinement can require the scaled fallback used in production.
+            decode_dc_only_bytes(&bytes).unwrap_or_else(|_| {
+                super::super::decode::jpeg_scaled_bytes(
+                    &bytes, (info.width / 8).max(1), (info.height / 8).max(1),
+                ).unwrap()
+            })
+        } else {
+            decode_dc_only_bytes(&bytes).unwrap()
+        };
+        assert_same(&actual, &reference_1_8(&bytes), &format!("photo {checked}"));
+        if DIRECT_444_BLOCKS.get() != 0 {
+            direct += 1;
+            if bytes.windows(2).any(|b| b == [0xff, 0xdd]) {
+                restarts += 1;
+            }
+        }
+        checked += 1;
+    }
+    println!("{checked} exact grid decodes, {direct} direct 4:4:4, {restarts} with restart markers, {progressive} progressive");
+    assert!(restarts > 0);
+}

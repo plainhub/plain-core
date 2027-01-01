@@ -153,3 +153,18 @@ fn invalid_tables_and_truncated_or_overflowing_blocks_are_rejected() {
     let data = encoded(&counts, &[0, 0xf0], &[(0xf0, 0); 4], 0);
     assert!(table.skip(&mut Bits::new(&data, 0)).is_err());
 }
+
+#[test]
+fn group_can_skip_amplitude_past_prefix_but_never_past_input() {
+    let mut counts = [0; 16];
+    counts[3] = 2;
+    let table = AcTable::build(&counts, &[10, 0]).unwrap();
+    // Four bits of Huffman code plus ten amplitude bits, then EOB.
+    let bytes = encoded(&counts, &[10, 0], &[(10, 714), (0, 0)], 0);
+    let prefix = u16::from_be_bytes([bytes[0], bytes[1]]) >> (16 - GROUP_BITS);
+    assert_eq!(table.groups[usize::from(prefix)].bits(), 14);
+    let mut bits = Bits::new(&bytes, 0);
+    table.skip(&mut bits).unwrap();
+    assert_eq!(bits.pos_after(), 3);
+    assert!(table.skip(&mut Bits::new(&bytes[..1], 0)).is_err());
+}

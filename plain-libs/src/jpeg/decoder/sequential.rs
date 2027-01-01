@@ -11,6 +11,7 @@ struct Channel<'a> {
     dc: &'a HuffmanTable,
     ac: &'a HuffmanTable,
     row_bytes: usize,
+    tail: Option<(crate::jpeg::huffman::Tail, u8)>,
 }
 
 fn decode_rows(
@@ -44,7 +45,7 @@ fn decode_rows(
                             0,
                             &mut eob,
                             predictor,
-                            None,
+                            channel.tail.as_ref().map(|(table, last)| (table, *last)),
                         )?;
                         write_block(c, channel.quant, &block, x, y, plane);
                     }
@@ -116,6 +117,15 @@ impl<R: BufRead> Decoder<R> {
             .enumerate()
             .map(|(i, &plane)| {
                 let c = &frame.components[plane];
+                let ac = self.ac_huffman_tables[scan.ac_table_indices[i]].as_ref().unwrap();
+                // Restart rows share one lookup per channel for the entire scan.
+                let tail = if self.restart_interval != 0 && matches!(c.dct_scale, 2 | 4)
+                    && usize::from(c.block_size.width) * usize::from(c.block_size.height) >= 4096
+                {
+                    Some((crate::jpeg::huffman::Tail::new(ac), if c.dct_scale == 2 { 4 } else { 24 }))
+                } else {
+                    None
+                };
                 Channel {
                     component: c,
                     quant: self.quantization_tables[c.quantization_table_index]
@@ -124,9 +134,8 @@ impl<R: BufRead> Decoder<R> {
                     dc: self.dc_huffman_tables[scan.dc_table_indices[i]]
                         .as_ref()
                         .unwrap(),
-                    ac: self.ac_huffman_tables[scan.ac_table_indices[i]]
-                        .as_ref()
-                        .unwrap(),
+                    ac,
+                    tail,
                     row_bytes: usize::from(c.block_size.width)
                         * c.dct_scale
                         * c.dct_scale
@@ -154,10 +163,10 @@ impl<R: BufRead> Decoder<R> {
                 })
                 .sum::<usize>()
                 + 1024;
+            let mut jobs = Vec::new();
             while first < height {
                 bytes.clear();
-                let mut jobs = Vec::new();
-                while first < height && jobs.len() < 32 && bytes.len() < 1024 * 1024 {
+                while first < height && jobs.len() < 96 && bytes.len() < 2 * 1024 * 1024 {
                     let start = bytes.len();
                     let end = read_interval(&mut self.reader, &mut bytes, limit)?;
                     if first + 1 < height && end != Marker::RST((first % 8) as u8) {
@@ -190,7 +199,7 @@ impl<R: BufRead> Decoder<R> {
                             });
                     }
                 });
-                for (_, _, _, result) in jobs {
+                for (_, _, _, result) in jobs.drain(..) {
                     result?;
                 }
             }

@@ -69,6 +69,20 @@ impl Normalizer16 {
         Self { precision, chunks }
     }
 
+    // Preserve the precision chosen for the full filter. Only move the
+    // row descriptors, leaving each row's coefficient allocation intact.
+    #[cfg(feature = "thumbnails")]
+    pub(super) fn into_bands<V: crate::image_resize::ImageViewMut>(
+        self,
+        bands: impl Iterator<Item = V>,
+    ) -> impl Iterator<Item = (V, Self)> {
+        let mut chunks = self.chunks.into_iter();
+        bands.map(move |band| {
+            let rows = chunks.by_ref().take(band.height() as usize).collect();
+            (band, Self { precision: self.precision, chunks: rows })
+        })
+    }
+
     #[inline(always)]
     pub fn precision(&self) -> u8 {
         self.precision
@@ -99,27 +113,6 @@ macro_rules! try_process_in_threads_h {
                 use crate::image_resize::threading::for_each_part;
 
                 if let Some(iter) = split_h_two_images_for_threading($src_view, $dst_view, $offset) {
-                    for_each_part(iter, |(src, mut dst)| {
-                        $op(&src, &mut dst, 0, $($arg),+);
-                    });
-                    break 'block;
-                }
-            }
-            $op($src_view, $dst_view, $offset, $($arg),+);
-        }
-    };
-}
-
-macro_rules! try_process_in_threads_v {
-    {$op: ident($src_view: ident, $dst_view: ident, $offset: ident, $($arg: ident),+$(,)?);}  => {
-
-        'block: {
-            #[cfg(feature = "thumbnails")]
-            {
-                use crate::image_resize::threading::split_v_two_images_for_threading;
-                use crate::image_resize::threading::for_each_part;
-
-                if let Some(iter) = split_v_two_images_for_threading($src_view, $dst_view, $offset) {
                     for_each_part(iter, |(src, mut dst)| {
                         $op(&src, &mut dst, 0, $($arg),+);
                     });

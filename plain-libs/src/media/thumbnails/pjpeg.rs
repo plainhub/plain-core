@@ -143,6 +143,8 @@ impl<'a> Decoder<'a> {
     }
 
     fn decode(mut self, prefix_only: bool, crop: Option<(u32, u32)>) -> Result<Bitmap> {
+        // DHT may precede SOF. Only sequential scans need the AC skip tables.
+        let mut early_tables = Vec::new();
         let mut saw_dc_scan = false;
         let mut decoded_components = [false; 3];
         let mut color_declared = false;
@@ -154,14 +156,17 @@ impl<'a> Decoder<'a> {
             self.pos = seg_start + seg_len;
             match m {
                 0xD9 => break, // EOI
-                0xC0 => {
-                    if prefix_only {
+                0xC0 | 0xC2 => {
+                    if m == 0xC0 && prefix_only {
                         bail!("sequential scan requires the full file");
                     }
-                    self.sequential = true;
+                    self.sequential = m == 0xC0;
                     self.parse_sof(seg_start, seg_len)?;
+                    for (start, len) in early_tables.drain(..) {
+                        self.parse_dht(start, len)?;
+                    }
                 }
-                0xC2 => self.parse_sof(seg_start, seg_len)?,
+                0xC4 if self.frame.is_none() => early_tables.push((seg_start, seg_len)),
                 0xC4 => self.parse_dht(seg_start, seg_len)?,
                 0xDB => self.parse_dqt(seg_start, seg_len)?,
                 0xDD => {
@@ -542,7 +547,8 @@ impl<'a> Decoder<'a> {
                 cr,
             )?;
         } else if self.sequential
-            && self.restart_interval == 0
+            && ctx.interleaved
+            && (self.restart_interval == 0 || self.restart_interval == dims[0].0)
             && frame.hmax == 1
             && frame.vmax == 1
             && ctx.comps == [0, 1, 2]
@@ -558,19 +564,33 @@ impl<'a> Decoder<'a> {
             let channels = [tables(0)?, tables(1)?, tables(2)?];
             #[cfg(test)]
             DIRECT_444_BLOCKS.set(y.len());
-            let mut sample = |i: usize| -> Result<i16> {
-                let (dc, ac) = channels[i];
-                pred[i] += dc.difference(&mut reader)?;
-                ac.skip(&mut reader)?;
-                Ok(pred[i].clamp(-32768, 32767) as i16)
-            };
-            for (i, ((y, cb), cr)) in y.iter_mut().zip(cb).zip(cr).enumerate() {
-                if i.is_multiple_of(512) {
-                    yield_to_preview();
+            // One MCU is one sample from each plane. Handle row-aligned
+            // restarts once per row instead of checking every block.
+            let width = dims[0].0;
+            for (row, ((y, cb), cr)) in y.chunks_mut(width)
+                .zip(cb.chunks_mut(width))
+                .zip(cr.chunks_mut(width))
+                .enumerate()
+            {
+                yield_to_preview();
+                if row != 0 && self.restart_interval != 0 {
+                    reader.align_to_byte();
+                    if !reader.consume_restart() {
+                        bail!("missing DC restart marker");
+                    }
+                    pred.fill(0);
                 }
-                *y = sample(0)?;
-                *cb = sample(1)?;
-                *cr = sample(2)?;
+                let mut sample = |i: usize| -> Result<i16> {
+                    let (dc, ac) = channels[i];
+                    pred[i] += dc.difference(&mut reader)?;
+                    ac.skip(&mut reader)?;
+                    Ok(pred[i].clamp(-32768, 32767) as i16)
+                };
+                for ((y, cb), cr) in y.iter_mut().zip(cb).zip(cr) {
+                    *y = sample(0)?;
+                    *cb = sample(1)?;
+                    *cr = sample(2)?;
+                }
             }
         } else if ctx.interleaved {
             let mcus_x = (u64::from(frame.width).div_ceil(u64::from(frame.hmax) * 8)) as usize;
@@ -1156,6 +1176,15 @@ impl<'a> Bits<'a> {
     }
 
     fn refill(&mut self) -> Option<()> {
+        if self.cnt <= 16 && let Some(bytes) = self.data.get(self.pos..self.pos + 8) {
+            let word = u64::from_be_bytes(bytes.try_into().unwrap());
+            if !has_ff_byte(word) {
+                self.cur |= (word >> 16) << (16 - self.cnt);
+                self.cnt += 48;
+                self.pos += 6;
+                return Some(());
+            }
+        }
         if let Some(bytes) = self.data.get(self.pos..self.pos + 4) {
             let word = u32::from_be_bytes(bytes.try_into().unwrap());
             let inverted = !word;

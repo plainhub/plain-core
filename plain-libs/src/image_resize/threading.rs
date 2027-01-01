@@ -65,40 +65,6 @@ pub(crate) fn split_h_one_image_for_threading<P: InnerPixel>(
     None
 }
 
-#[inline]
-pub(crate) fn split_v_two_images_for_threading<'a, P: InnerPixel>(
-    src_view: &'a impl ImageView<Pixel = P>,
-    dst_view: &'a mut impl ImageViewMut<Pixel = P>,
-    src_offset: u32,
-) -> Option<
-    impl Iterator<
-        Item = (
-            impl ImageView<Pixel = P> + 'a,
-            impl ImageViewMut<Pixel = P> + 'a,
-        ),
-    >,
-> {
-    debug_assert!(src_view.width() - src_offset >= dst_view.width());
-
-    let dst_width = dst_view.width();
-    let dst_height = dst_view.height();
-
-    let num_threads = *PARALLELISM;
-    let max_height = dst_height.max(src_view.height());
-    let num_parts = calculate_max_number_of_vertical_parts(dst_width, max_height).min(num_threads);
-    if num_parts > ONE {
-        let dst_width = NonZeroU32::new(dst_width).unwrap();
-        if let Some(src_parts) = src_view.split_by_width(src_offset, dst_width, num_parts) {
-            if let Some(dst_parts) = dst_view.split_by_width_mut(0, dst_width, num_parts) {
-                let src_iter = src_parts.into_iter();
-                let dst_iter = dst_parts.into_iter();
-                return Some(src_iter.zip(dst_iter));
-            }
-        }
-    }
-    None
-}
-
 const PIXELS_PER_THREAD: u64 = 64 * 1024;
 
 static PARALLELISM: LazyLock<NonZeroU32> = LazyLock::new(|| {
@@ -157,11 +123,5 @@ pub(crate) fn for_each_part<T: Send>(mut parts: impl Iterator<Item = T>, apply: 
 fn calculate_max_number_of_horizontal_parts(width: u32, height: u32) -> NonZeroU32 {
     let area = width as u64 * height as u64;
     let num_parts = (area / PIXELS_PER_THREAD).min(height as _) as u32;
-    non_zero_or_one(num_parts)
-}
-
-fn calculate_max_number_of_vertical_parts(width: u32, height: u32) -> NonZeroU32 {
-    let area = width as u64 * height as u64;
-    let num_parts = (area / PIXELS_PER_THREAD).min(width as _) as u32;
     non_zero_or_one(num_parts)
 }

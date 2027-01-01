@@ -37,3 +37,23 @@ fn clipping_preserves_old_lookup_range_and_handles_extreme_accumulators() {
         assert_eq!(normalizer.clip(i32::MAX), 255);
     }
 }
+
+#[cfg(feature = "thumbnails")]
+#[test]
+fn uneven_bands_keep_filter_precision_and_source_offsets() {
+    use crate::image_resize::{ImageViewMut, images::Image, pixels::U8x3, PixelType};
+    let mut image = Image::new(9, 7, PixelType::U8x3);
+    let mut target = image.typed_image_mut::<U8x3>().unwrap();
+    let bands = target.split_by_height_mut(0, 7u32.try_into().unwrap(), 3u32.try_into().unwrap()).unwrap();
+    let filter = Normalizer16::new(Coefficients {
+        values: vec![0.5, 0.25, 0.125, 1.0, 0.25, 0.25, 0.5],
+        window_size: 1,
+        bounds: (0..7).map(|i| Bound { start: i * 2, size: 1 }).collect(),
+    });
+    let precision = filter.precision();
+    let rows = filter.into_bands(bands.into_iter()).flat_map(|(_, part)| {
+        assert_eq!(part.precision(), precision);
+        part.chunks.into_iter().map(|row| row.start)
+    }).collect::<Vec<_>>();
+    assert_eq!(rows, [0, 2, 4, 6, 8, 10, 12]);
+}
