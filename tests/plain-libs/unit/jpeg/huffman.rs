@@ -92,3 +92,25 @@ fn fast_ac_matches_scalar_for_every_eleven_bit_prefix() {
         assert_eq!(fast.num_bits + 5, scalar.num_bits);
     }
 }
+
+#[test]
+fn entropy_offsets_track_partial_bytes_and_stuffing() {
+    // Real entropy data ending with FF 00 (one encoded FF) and a restart marker.
+    let raw = [
+        0xd2, 0xf0, 0x00, 0xc0, 0x24, 0xe3, 0x1c, 0x64, 0xff, 0x00, 0x9e, 0xd4, 0xe3, 0xb8, 0x9e,
+        0xc7, 0xff, 0xd0,
+    ];
+    let mut input = raw.as_slice();
+    let mut decoder = HuffmanDecoder::new();
+    for bit in 0..=80 {
+        assert_eq!(
+            decoder.offset(&raw, input),
+            Some(bit + if bit >= 72 { 8 } else { 0 })
+        );
+        decoder.get_bits(&mut input, 1).unwrap();
+    }
+    decoder.get_bits(&mut input, 15).unwrap();
+    decoder.get_bits(&mut input, 15).unwrap();
+    decoder.get_bits(&mut input, 15).unwrap();
+    assert_eq!(decoder.offset(&raw, input), None);
+}

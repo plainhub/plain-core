@@ -1,3 +1,4 @@
+mod parallel;
 use super::{
     Component, Decoder, Error, FrameInfo, HuffmanDecoder, HuffmanTable, Marker, Result, ScanInfo,
     decode_block, write_block,
@@ -53,9 +54,8 @@ fn decode_rows(
     decoder.take_marker(input)
 }
 
-// Keep entropy bytes intact, including byte-stuffed FFs. Each restart interval
-// covers exactly one MCU row and resets the predictors for the next row.
-fn read_row(input: &mut impl BufRead, bytes: &mut Vec<u8>, limit: usize) -> Result<Marker> {
+// Keep entropy bytes intact, including byte-stuffed FFs and the terminator.
+fn read_interval(input: &mut impl BufRead, bytes: &mut Vec<u8>, limit: usize) -> Result<Marker> {
     let mut input = input.take(limit as u64);
     loop {
         let n = input.read_until(0xff, bytes)?;
@@ -111,7 +111,7 @@ impl<R: BufRead> Decoder<R> {
         let height = usize::from(frame.mcu_size.height);
         let mut remaining: Vec<_> = planes.iter_mut().map(Vec::as_mut_slice).collect();
         let mut marker = if self.restart_interval == 0 {
-            decode_rows(&mut self.reader, &channels, &mut remaining, width, height)?
+            parallel::scan(&mut self.reader, &channels, &mut remaining, width, height)?
         } else {
             let mut bytes = Vec::new();
             let mut first = 0;
@@ -132,7 +132,7 @@ impl<R: BufRead> Decoder<R> {
                 let mut jobs = Vec::new();
                 while first < height && jobs.len() < 32 && bytes.len() < 1024 * 1024 {
                     let start = bytes.len();
-                    let end = read_row(&mut self.reader, &mut bytes, limit)?;
+                    let end = read_interval(&mut self.reader, &mut bytes, limit)?;
                     if first + 1 < height && end != Marker::RST((first % 8) as u8) {
                         return Err(Error::Format("unexpected JPEG restart marker".into()));
                     }

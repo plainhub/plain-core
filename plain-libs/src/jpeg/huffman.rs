@@ -80,6 +80,21 @@ impl HuffmanDecoder {
         let value = self.get_bits(reader, count)?;
         Ok(extend(value, count))
     }
+    // Locate the next bit in the original entropy stream, undoing
+    // read-ahead. Each stuffed FF occupies two bytes in the source.
+    pub(super) fn offset(&self, raw: &[u8], input: &[u8]) -> Option<usize> {
+        if self.marker.is_some() {
+            return None;
+        }
+        let mut i = raw.len() - input.len();
+        for _ in 0..self.num_bits.div_ceil(8) {
+            i = i.checked_sub(1)?;
+            if raw[i] == 0 && i > 0 && raw[i - 1] == 255 {
+                i -= 1
+            }
+        }
+        Some(i * 8 + usize::from((8 - self.num_bits % 8) % 8))
+    }
     pub fn reset(&mut self) {
         self.bits = 0;
         self.num_bits = 0;

@@ -14,13 +14,13 @@ fn preserve_stuffed_bytes_and_stop_at_the_restart_boundary() {
         let mut input = BufReader::with_capacity(capacity, END.chain(END));
         let mut buf = Vec::new();
         assert_eq!(
-            read_row(&mut input, &mut buf, END.len()).unwrap(),
+            read_interval(&mut input, &mut buf, END.len()).unwrap(),
             Marker::RST(0)
         );
         assert_eq!(buf, END);
         buf.clear();
         assert_eq!(
-            read_row(&mut input, &mut buf, END.len()).unwrap(),
+            read_interval(&mut input, &mut buf, END.len()).unwrap(),
             Marker::RST(0)
         );
         assert_eq!(buf, END);
@@ -31,9 +31,9 @@ fn preserve_stuffed_bytes_and_stop_at_the_restart_boundary() {
 fn reject_a_truncated_marker_or_excess_row_data() {
     let mut buf = Vec::new();
     let mut truncated = &END[..END.len() - 1];
-    assert!(read_row(&mut truncated, &mut buf, 1024).is_err());
+    assert!(read_interval(&mut truncated, &mut buf, 1024).is_err());
     buf.clear();
     let mut bytes = END;
-    assert!(read_row(&mut bytes, &mut buf, 7).is_err());
+    assert!(read_interval(&mut bytes, &mut buf, 7).is_err());
     assert_eq!(buf.len(), 7);
 }
