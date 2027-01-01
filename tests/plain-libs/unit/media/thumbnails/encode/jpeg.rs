@@ -354,7 +354,7 @@ fn color_conversion_preserves_rounding_for_every_rgb_triplet() {
 
 #[test]
 fn batched_scan_preserves_dc_prediction_and_partial_edge_blocks() {
-    let (w, h) = (1031, 517);
+    let (w, h) = (2051, 1027);
     let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 73 ^ (i >> 7)) as u8).collect();
     let encode = |parallel| {
         let mut scan = Scan {

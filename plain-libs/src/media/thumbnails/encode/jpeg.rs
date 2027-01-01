@@ -488,7 +488,9 @@ fn encode_scan(
     // Only three DC predictors cross segment boundaries. Recompute one
     // preceding MCU per segment to keep quantization and coding independent.
     // Bound scratch storage even when encoding a very large image.
-    const BATCH: usize = 2048;
+    // Most 1024-short-edge previews fit into one group of worker segments.
+    // A 2048 x 1024 image has 8192 MCUs. Keep larger encodes bounded.
+    const BATCH: usize = 8192;
     let mut segments: Vec<_> = (0..parts)
         .map(|_| {
             (
