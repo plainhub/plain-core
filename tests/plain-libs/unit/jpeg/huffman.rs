@@ -114,3 +114,25 @@ fn entropy_offsets_track_partial_bytes_and_stuffing() {
     decoder.get_bits(&mut input, 15).unwrap();
     assert_eq!(decoder.offset(&raw, input), None);
 }
+
+#[test]
+fn tail_lookup_does_not_consume_the_next_block() {
+    let mut counts = [0; 16];
+    counts[1] = 3;
+    let ac = HuffmanTable::new(&counts, &[0x01, 0, 0xf0], HuffmanTableClass::AC).unwrap();
+    let tail = Tail::new(&ac);
+    // A nonzero coefficient (00 + 1), ZRL (10), EOB (01), then the next DC bit.
+    let data = [0b00110011, 0, 0, 0, 0, 0, 0, 0];
+    let mut decoder = HuffmanDecoder::new();
+    let mut input = data.as_slice();
+    assert_eq!(
+        decoder.skip_tail(&mut input, &tail, 25).unwrap(),
+        25 + 17 + 64
+    );
+    assert_eq!(decoder.get_bits(&mut input, 1).unwrap(), 1);
+    let mut decoder = HuffmanDecoder::new();
+    let mut input = data.as_slice();
+    // The first coefficient already fills the block. Fall back to single-symbol decoding.
+    assert_eq!(decoder.skip_tail(&mut input, &tail, 63).unwrap(), 63);
+    assert_eq!(decoder.get_bits(&mut input, 8).unwrap(), 0b00110011);
+}

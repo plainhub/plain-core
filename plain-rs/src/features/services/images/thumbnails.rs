@@ -291,16 +291,9 @@ impl Drop for Output<'_> {
 }
 impl Thumbnails {
     pub(super) fn workers(&self) -> usize {
-        #[cfg(feature = "media")]
-        {
-            plain_libs::media::thumbnails::admission::global().workers()
-        }
-        #[cfg(not(feature = "media"))]
-        {
-            plain_libs::media::thumbnail_limits::workers(
-                std::thread::available_parallelism().map_or(1, |n| n.get()),
-            )
-        }
+        plain_libs::media::thumbnail_limits::workers(
+            std::thread::available_parallelism().map_or(1, |n| n.get()),
+        )
     }
 
     pub fn submit(&self, token: &str, bytes: Vec<u8>) -> Result<(), String> {

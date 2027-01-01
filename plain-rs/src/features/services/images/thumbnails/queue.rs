@@ -59,6 +59,16 @@ struct Pending {
     replies: HashMap<String, Entry>,
 }
 
+impl Pending {
+    fn take_next(&mut self, tile_slot_free: bool) -> Option<Job> {
+        let entry = self.jobs.last_entry()?;
+        if !tile_slot_free && !entry.get().large_preview() {
+            return None;
+        }
+        Some(entry.remove())
+    }
+}
+
 #[derive(Default)]
 pub(in crate::features::services::images) struct Queue {
     pending: Mutex<Pending>,
@@ -139,6 +149,10 @@ impl Queue {
 
     pub(super) async fn run(state: CoreRuntime) {
         let workers = state.thumbnails.workers();
+        #[cfg(feature = "media")]
+        let capacity = plain_libs::media::thumbnails::admission::global().workers();
+        #[cfg(not(feature = "media"))]
+        let capacity = workers;
         let mut stop = state.stop.clone();
         let mut running = FuturesUnordered::new();
         let mut preview_active = false;
@@ -151,9 +165,9 @@ impl Queue {
             }
             // Large previews already parallelize across the CPU. Let in-flight
             // tiles finish, but avoid refilling their slots during this decode.
-            if !preview_active && running.len() < workers {
+            if !preview_active && running.len() < capacity {
                 let mut pending = state.thumbnails.queue.pending.lock().unwrap();
-                if let Some((_, job)) = pending.jobs.pop_last() {
+                if let Some(job) = pending.take_next(running.len() < workers) {
                     let entry = pending.replies.get_mut(job.key()).unwrap();
                     entry.queued_order = None;
                     if entry.reply.receiver_count() == 0 {

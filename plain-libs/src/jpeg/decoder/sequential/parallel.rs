@@ -4,6 +4,7 @@
 //! to the start of a segment until the prefix sums have been applied.
 use super::super::{Marker, Result};
 use super::{Channel, HuffmanDecoder, decode_block, decode_rows, read_interval};
+use crate::jpeg::huffman::Tail;
 use std::io::{BufRead, Read};
 use std::sync::Mutex;
 
@@ -51,7 +52,7 @@ pub(super) fn scan(
         };
         if verified.is_some() {
             #[cfg(test)]
-            tests::VERIFIED.set(tests::VERIFIED.get()+1);
+            tests::VERIFIED.set(tests::VERIFIED.get() + 1);
             return Ok(Some(end));
         }
         raw.truncate(len + 2);
@@ -81,10 +82,11 @@ fn mcu<const N: usize>(
     input: &mut &[u8],
     decoder: &mut HuffmanDecoder,
     channels: &[Channel<'_>],
+    tables: &[Tail],
     dc: &mut [i16; 3],
     out: &mut Vec<[i16; N]>,
 ) -> Option<()> {
-    for (ch, predictor) in channels.iter().zip(dc) {
+    for ((ch, predictor), table) in channels.iter().zip(dc).zip(tables) {
         let c = ch.component;
         for _ in 0..c.horizontal_sampling_factor * c.vertical_sampling_factor {
             let mut block = [0; 64];
@@ -99,6 +101,8 @@ fn mcu<const N: usize>(
                 0,
                 &mut eob,
                 predictor,
+                // Zigzag positions of (1,1) and (3,3), respectively.
+                Some((table, if N == 4 { 4 } else { 24 })),
             )
             .ok()?;
             if eob != 0 {
@@ -117,6 +121,7 @@ fn segment<const N: usize>(
     begin: usize,
     end: usize,
     channels: &[Channel<'_>],
+    tables: &[Tail],
     limit: usize,
 ) -> Option<Segment<N>> {
     let mut input = &raw[begin.saturating_sub(8192)..];
@@ -125,7 +130,16 @@ fn segment<const N: usize>(
     let mut blocks = Vec::with_capacity(limit);
     // A probe begins mid-code, so early invalid symbols are expected.
     while raw.len() - input.len() < begin || decoder.offset(raw, input)? < begin * 8 {
-        if mcu(&mut input, &mut decoder, channels, &mut dc, &mut blocks).is_none() {
+        if mcu(
+            &mut input,
+            &mut decoder,
+            channels,
+            tables,
+            &mut dc,
+            &mut blocks,
+        )
+        .is_none()
+        {
             decoder = HuffmanDecoder::new();
         }
         blocks.clear();
@@ -146,7 +160,14 @@ fn segment<const N: usize>(
         if blocks.len() >= limit {
             return None;
         }
-        mcu(&mut input, &mut decoder, channels, &mut dc, &mut blocks)?;
+        mcu(
+            &mut input,
+            &mut decoder,
+            channels,
+            tables,
+            &mut dc,
+            &mut blocks,
+        )?;
     }
     Some(Segment {
         start,
@@ -177,6 +198,7 @@ fn decode<const N: usize>(
     // Allow uneven compression across the image. Two i16 copies of the
     // scaled sample count cap coefficient storage at about 40 MiB.
     let limit = total.div_ceil(parts) * 2;
+    let tables: Vec<_> = channels.iter().map(|ch| Tail::new(ch.ac)).collect();
     let mut work: Vec<_> = (0..parts).map(|_| None).collect();
     threading::for_each_part(work.iter_mut().enumerate(), |(i, slot)| {
         *slot = segment::<N>(
@@ -188,6 +210,7 @@ fn decode<const N: usize>(
                 len * (i + 1) / parts
             },
             channels,
+            &tables,
             limit,
         );
     });

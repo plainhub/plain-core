@@ -258,3 +258,19 @@ async fn large_preview_precedes_even_reaccessed_tiles_and_cancels_cleanly() {
     drop(preview);
     assert_eq!(next(), "tile");
 }
+
+#[test]
+fn reserved_slot_only_takes_the_selected_preview() {
+    let mut pending = Pending::default();
+    pending.jobs.insert((false, 2, Reverse(0)), job("tile"));
+    assert!(pending.take_next(false).is_none());
+    let mut preview = job("preview");
+    let Job::Thumbnail(ref mut lg) = preview else {
+        unreachable!()
+    };
+    lg.request.short_edge = Some(1024);
+    pending.jobs.insert((true, 1, Reverse(1)), preview);
+    assert_eq!(pending.take_next(false).unwrap().key(), "preview");
+    assert!(pending.take_next(false).is_none());
+    assert_eq!(pending.take_next(true).unwrap().key(), "tile");
+}

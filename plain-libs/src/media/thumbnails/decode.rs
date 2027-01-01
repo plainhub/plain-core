@@ -62,7 +62,9 @@ pub fn jpeg_scaled(path: &std::path::Path, tw: u32, th: u32) -> Result<Bitmap> {
 }
 
 pub(super) fn jpeg_scaled_stream(input: impl Read, tw: u32, th: u32) -> Result<Bitmap> {
-    jpeg_scaled_reader(JpegInput(BufReader::new(input)), tw, th)
+    // Large scans can span thousands of default-sized reads.
+    let capacity = if tw.max(th) >= 1024 { 64 * 1024 } else { 8192 };
+    jpeg_scaled_reader(JpegInput(BufReader::with_capacity(capacity, input)), tw, th)
 }
 
 /// Same as [`jpeg_scaled`] for in-memory JPEG bytes (embedded covers).

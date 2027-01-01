@@ -114,7 +114,9 @@ fn build(raw: i64) -> Admission {
     let cpu_permits = crate::media::thumbnail_limits::workers(cpus);
     // Missing/invalid key (get_int → 0) falls back to the 2 GB default.
     let mb = if raw <= 0 { 2048 } else { raw.clamp(1, 16_384) } as u32;
-    Admission::new(cpu_permits, mb)
+    // The gallery queue keeps the usual tile limit. Allow one selected
+    // preview to enter while those tiles finish, without exceeding CPU count.
+    Admission::new((cpu_permits + 1).min(cpus), mb)
 }
 
 pub fn initialize(mem_budget_mb: i64) {

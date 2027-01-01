@@ -196,6 +196,9 @@ async fn process_image<T: Send + 'static>(
             if s.kind == ImageKind::Png {
                 return finish(decode::png_thumbnail(&spec, s)?);
             }
+            let _priority = (spec.short_edge.is_some_and(|edge| edge >= 1024)
+                && scaled_jpeg && !dc_fast_eligible(s, rw, rh))
+                .then(|| pjpeg::PREVIEW.lock().unwrap_or_else(|e| e.into_inner()));
             let (bm, orientation, (rw, rh)) = if s.kind == ImageKind::WebP {
                 let (bm, orientation) = decode::image_full_with_orientation(std::path::Path::new(&spec.path))?;
                 (bm, orientation, stored_target_size(&spec, s, orientation))

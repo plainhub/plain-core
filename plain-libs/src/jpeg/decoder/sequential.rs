@@ -44,6 +44,7 @@ fn decode_rows(
                             0,
                             &mut eob,
                             predictor,
+                            None,
                         )?;
                         write_block(c, channel.quant, &block, x, y, plane);
                     }
@@ -58,9 +59,35 @@ fn decode_rows(
 fn read_interval(input: &mut impl BufRead, bytes: &mut Vec<u8>, limit: usize) -> Result<Marker> {
     let mut input = input.take(limit as u64);
     loop {
-        let n = input.read_until(0xff, bytes)?;
-        if n == 0 || bytes.last() != Some(&0xff) {
+        // Copy a buffer at a time. Stuffed FF 00 pairs are data, so
+        // don't split a multi-megabyte scan into thousands of tiny copies.
+        let buf = input.fill_buf()?;
+        if buf.is_empty() {
             return Err(Error::Format("missing JPEG row marker".into()));
+        }
+        let mut pos = 0;
+        while pos + 8 < buf.len() {
+            let word = u64::from_le_bytes(buf[pos..pos + 8].try_into().unwrap());
+            let mask = (!word).wrapping_sub(0x0101_0101_0101_0101) & word & 0x8080_8080_8080_8080;
+            if mask == 0 {
+                pos += 8;
+            } else {
+                pos += mask.trailing_zeros() as usize / 8;
+                if buf[pos + 1] != 0 {
+                    break;
+                }
+                pos += 2;
+            }
+        }
+        while pos < buf.len() && buf[pos] != 0xff {
+            pos += 1;
+        }
+        let found = pos < buf.len();
+        let n = pos + usize::from(found);
+        bytes.extend_from_slice(&buf[..n]);
+        input.consume(n);
+        if !found {
+            continue;
         }
         let mut code = super::read_u8(&mut input)?;
         bytes.push(code);

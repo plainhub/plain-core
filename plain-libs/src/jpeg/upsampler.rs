@@ -231,11 +231,12 @@ impl Upsample for UpsamplerH2V2 {
             output[1] = value;
             return;
         }
-        let mut t1 = 3 * input_near[0] as u32 + input_far[0] as u32;
+        // Even the second filter fits in u16 (16 * 255 + 8). Keep lanes narrow.
+        let mut t1 = 3 * input_near[0] as u16 + input_far[0] as u16;
         output[0] = ((t1 + 2) >> 2) as u8;
         for i in 1..input_width {
             let t0 = t1;
-            t1 = 3 * input_near[i] as u32 + input_far[i] as u32;
+            t1 = 3 * input_near[i] as u16 + input_far[i] as u16;
             output[i * 2 - 1] = ((3 * t0 + t1 + 8) >> 4) as u8;
             output[i * 2] = ((3 * t1 + t0 + 8) >> 4) as u8;
         }

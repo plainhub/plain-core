@@ -37,3 +37,20 @@ fn reject_a_truncated_marker_or_excess_row_data() {
     assert!(read_interval(&mut bytes, &mut buf, 7).is_err());
     assert_eq!(buf.len(), 7);
 }
+
+#[test]
+fn bulk_reader_stops_at_each_marker_alignment_and_preserves_trailing_input() {
+    for skip in 0..8 {
+        let mut scan = END[skip..END.len() - 2].to_vec();
+        scan.extend_from_slice(&END[..END.len() - 2]);
+        scan.extend_from_slice(&[0xff, 0xff, 0xd9]);
+        let mut input = scan.as_slice().chain(END);
+        let mut bytes = vec![7];
+        assert_eq!(
+            read_interval(&mut input, &mut bytes, 1024).unwrap(),
+            Marker::EOI
+        );
+        assert_eq!(&bytes[1..], scan);
+        assert_eq!(input.fill_buf().unwrap(), END);
+    }
+}

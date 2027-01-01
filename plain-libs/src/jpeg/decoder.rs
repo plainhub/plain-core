@@ -570,6 +570,7 @@ impl<R: BufRead> Decoder<R> {
                                     scan.successive_approximation_low,
                                     &mut eob_run,
                                     &mut dc_predictors[i],
+                                    None,
                                 )?;
                             } else {
                                 decode_block_successive_approximation(
@@ -665,6 +666,7 @@ fn decode_block<R: BufRead>(
     successive_approximation_low: u8,
     eob_run: &mut u16,
     dc_predictor: &mut i16,
+    tail: Option<(&crate::jpeg::huffman::Tail, u8)>,
 ) -> Result<()> {
     debug_assert_eq!(coefficients.len(), 64);
     if spectral_selection.start == 0 {
@@ -687,6 +689,12 @@ fn decode_block<R: BufRead>(
         return Ok(());
     }
     while index < spectral_selection.end {
+        if let Some((lookup, last)) = tail && index > last {
+            index = huffman.skip_tail(reader, lookup, index)?;
+            if index >= 64 {
+                break;
+            }
+        }
         let ac = huffman.decode_fast_ac(reader, ac_table.unwrap())?;
         if ac.bits != 0 {
             index += ac.step;

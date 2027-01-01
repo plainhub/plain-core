@@ -336,6 +336,71 @@ pub fn fill_default_mjpeg_tables(
     }
 }
 
+// A scaled sequential scan needs only the top-left square of each block.
+// After the last contributing zigzag index, advance over whole AC symbols
+// without constructing discarded amplitudes. One 16 KiB table per channel.
+const PREFIX: u8 = 13;
+pub(super) struct Tail(Box<[(u8, u8)]>);
+
+impl Tail {
+    pub(super) fn new(ac: &HuffmanTable) -> Self {
+        let mut entries = Vec::with_capacity(1 << PREFIX);
+        for i in 0..(1usize << PREFIX) {
+            let mut bits = 0u8;
+            let mut step = 0u8;
+            while bits < PREFIX {
+                let idx = ((i << bits) & ((1 << PREFIX) - 1)) >> (PREFIX - LUT_BITS);
+                let (code, len) = ac.lut[idx];
+                if len == 0 || len + bits > PREFIX {
+                    break;
+                }
+                let size = code & 15;
+                // Bit 6 flags EOB. The lower bits count coefficients before it.
+                if code == 0 {
+                    bits += len;
+                    step += 64;
+                    break;
+                }
+                if size == 0 && code != 240 {
+                    break;
+                }
+                // Limit the whole group to one guaranteed bit reservoir window.
+                if bits + len + size > 16 || step + (code >> 4) + 1 >= 63 {
+                    break;
+                }
+                bits += len + size;
+                step += (code >> 4) + 1;
+            }
+            entries.push((bits, step));
+        }
+        Self(entries.into_boxed_slice())
+    }
+}
+
+impl HuffmanDecoder {
+    #[inline(always)]
+    pub(super) fn skip_tail(
+        &mut self,
+        reader: &mut impl BufRead,
+        tail: &Tail,
+        mut index: u8,
+    ) -> Result<u8> {
+        while index < 64 {
+            if self.num_bits < 16 {
+                self.read_bits(reader)?;
+            }
+            let (bits, step) = tail.0[self.peek_bits(PREFIX) as usize];
+            // Never cross the block boundary by consuming an extra symbol.
+            if bits == 0 || index + (step & 63) > 63 {
+                break;
+            }
+            self.consume_bits(bits);
+            index += step;
+        }
+        Ok(index)
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../tests/plain-libs/unit/jpeg/huffman.rs"]
 mod tests;

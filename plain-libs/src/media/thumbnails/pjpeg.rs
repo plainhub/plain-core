@@ -11,6 +11,15 @@ use crate::jpeg::ycbcr_to_rgb;
 use crate::media::thumbnails::scale::Bitmap;
 use crate::anyhow::{Result, bail};
 
+// A selected JPEG already spreads its work across the CPU. Let grid
+// scans yield between rows without discarding partial coefficients.
+// The preview takes the lock only after admission, and never on a DC decode.
+pub(super) static PREVIEW: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn yield_to_preview() {
+    drop(PREVIEW.lock().unwrap_or_else(|e| e.into_inner()));
+}
+
 /// Matches the engine-wide decompression-bomb guard.
 const MAX_SOURCE_PIXELS: u64 = 300_000_000;
 
@@ -555,7 +564,10 @@ impl<'a> Decoder<'a> {
                 ac.skip(&mut reader)?;
                 Ok(pred[i].clamp(-32768, 32767) as i16)
             };
-            for ((y, cb), cr) in y.iter_mut().zip(cb).zip(cr) {
+            for (i, ((y, cb), cr)) in y.iter_mut().zip(cb).zip(cr).enumerate() {
+                if i.is_multiple_of(512) {
+                    yield_to_preview();
+                }
                 *y = sample(0)?;
                 *cb = sample(1)?;
                 *cr = sample(2)?;
@@ -564,6 +576,9 @@ impl<'a> Decoder<'a> {
             let mcus_x = (u64::from(frame.width).div_ceil(u64::from(frame.hmax) * 8)) as usize;
             let mcus_y = (u64::from(frame.height).div_ceil(u64::from(frame.vmax) * 8)) as usize;
             for my in 0..mcus_y {
+                if self.sequential {
+                    yield_to_preview();
+                }
                 for mx in 0..mcus_x {
                     let mcu = my * mcus_x + mx;
                     if self.restart_interval > 0
@@ -614,6 +629,9 @@ impl<'a> Decoder<'a> {
                 let (bw, bh) = frame.block_dims(c);
                 let n = bw * bh;
                 for i in 0..n {
+                    if self.sequential && i.is_multiple_of(512) {
+                        yield_to_preview();
+                    }
                     if self.restart_interval > 0 && i > 0 && i.is_multiple_of(self.restart_interval)
                     {
                         reader.align_to_byte();
