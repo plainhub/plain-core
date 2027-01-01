@@ -232,3 +232,32 @@ fn box_pass_benchmark() {
         println!("box {w}x{h}/{f} median_ms={:.5}", times[7]);
     }
 }
+
+#[test]
+#[ignore = "set PLAIN_JPEG_DIR to a directory containing original JPEG photographs"]
+fn tiled_rotation_matches_source_coordinates_on_real_photo() {
+    let dir = std::env::var_os("PLAIN_JPEG_DIR").unwrap();
+    let mut files = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jpg")))
+        .collect::<Vec<_>>();
+    files.sort();
+    let original = files.iter().find_map(|path| {
+        let bitmap = super::super::decode::jpeg_scaled(path, 1024, 1024).ok()?;
+        (bitmap.width() > 1024 && bitmap.height() > 1024).then_some(bitmap)
+    }).expect("expected at least one large photograph");
+    let (src, w, h) = original.raw();
+    let channels = original.channels();
+    let rotated = original.clone().apply_orientation(Orientation(6));
+    let (dst, width, height) = rotated.raw();
+    assert_eq!((width, height), (h, w));
+    for y in 0..h {
+        for x in 0..w {
+            let from = px_index(x, y, w, channels);
+            let to = px_index(h - 1 - y, x, h, channels);
+            assert_eq!(&src[from..from + channels], &dst[to..to + channels]);
+        }
+    }
+    assert_eq!(rotated.apply_orientation(Orientation(8)).raw(), original.raw());
+}

@@ -150,20 +150,37 @@ impl Bitmap {
     }
 
     /// Same as [`Bitmap::transform`] but for maps that swap the axes.
-    fn transform_swapping(self, map: impl Fn(u32, u32, u32, u32) -> (u32, u32, u32, u32)) -> Self {
+    fn transform_swapping(&self, map: impl Fn(u32, u32, u32, u32) -> (u32, u32, u32, u32) + Sync) -> Self {
+        use crate::image_resize::threading;
         let ch = self.channels();
-        let (src, w, h) = self.raw_owned();
+        let (src, w, h) = self.raw();
         let (nw, nh) = (h, w);
         let mut dst = vec![0u8; src.len()];
-        for y in 0..nh {
-            for x in 0..nw {
-                let (sx, sy, ow, oh) = map(x, y, w, h);
-                debug_assert_eq!((ow, oh), (nw, nh));
-                let d = px_index(x, y, nw, ch);
-                let s = px_index(sx, sy, w, ch);
-                copy_px(&mut dst[d..], &src[s..], ch);
-            }
+        if dst.is_empty() {
+            return rebuild_kind(ch, dst, nw, nh);
         }
+        // Tile the transpose so each source cache line serves several output
+        // rows before eviction. Workers write to disjoint horizontal bands.
+        let parts = (src.len() / (512 * 1024)).clamp(1, threading::batch_parts());
+        let band = (nh as usize).div_ceil(parts);
+        let stride = nw as usize * ch;
+        threading::for_each_part(dst.chunks_mut(band * stride).enumerate(), |(i, rows)| {
+            let first = (i * band) as u32;
+            let height = (rows.len() / stride) as u32;
+            for top in (0..height).step_by(32) {
+                for left in (0..nw).step_by(32) {
+                    for y in top..height.min(top + 32) {
+                        for x in left..nw.min(left + 32) {
+                            let (sx, sy, ow, oh) = map(x, first + y, w, h);
+                            debug_assert_eq!((ow, oh), (nw, nh));
+                            let d = px_index(x, y, nw, ch);
+                            let s = px_index(sx, sy, w, ch);
+                            copy_px(&mut rows[d..], &src[s..], ch);
+                        }
+                    }
+                }
+            }
+        });
         rebuild_kind(ch, dst, nw, nh)
     }
 

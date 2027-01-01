@@ -59,10 +59,7 @@ async fn newest_requests_run_first_and_reaccess_promotes_one_shared_job() {
         );
         assert_eq!(pending.replies.len(), 3);
         for (_, entry) in pending.replies.drain() {
-            entry
-                .reply
-                .send(Some(Ok(Some(bytes.clone()))))
-                .unwrap();
+            entry.reply.send(Some(Ok(Some(bytes.clone())))).unwrap();
         }
     }
     for result in [first.await, second.await, third.await, reaccess.await] {
@@ -121,7 +118,7 @@ async fn delayed_old_file_lookups_cannot_overtake_a_new_page_or_demote_a_reacces
     let pending = queue.pending.lock().unwrap();
     assert_eq!(pending.jobs.len(), 2);
     assert_eq!(pending.jobs.last_key_value().unwrap().1.key(), "old-page");
-    assert_eq!(pending.jobs.last_key_value().unwrap().0.0, 4);
+    assert_eq!(pending.jobs.last_key_value().unwrap().0.1, 4);
 }
 
 #[tokio::test]
@@ -229,4 +226,35 @@ async fn foreground_promotes_one_request_without_losing_parallel_background_jobs
     assert_eq!(queue.pending.lock().unwrap().jobs.len(), 1);
     drop(three);
     assert!(queue.pending.lock().unwrap().jobs.is_empty());
+}
+
+#[tokio::test]
+async fn large_preview_precedes_even_reaccessed_tiles_and_cancels_cleanly() {
+    let queue = Queue::default();
+    let mut large = job("large");
+    let Job::Thumbnail(ref mut lg) = large else {
+        unreachable!()
+    };
+    lg.request.short_edge = Some(1024);
+    let mut preview = Box::pin(queue.submit(large, 1));
+    let mut tile = Box::pin(queue.submit(job("tile"), 2));
+    let mut reaccess = Box::pin(queue.submit(job("tile"), 3));
+    assert!(poll!(&mut preview).is_pending());
+    assert!(poll!(&mut tile).is_pending());
+    assert!(poll!(&mut reaccess).is_pending());
+    let next = || {
+        queue
+            .pending
+            .lock()
+            .unwrap()
+            .jobs
+            .values()
+            .next_back()
+            .unwrap()
+            .key()
+            .to_owned()
+    };
+    assert_eq!(next(), "large");
+    drop(preview);
+    assert_eq!(next(), "tile");
 }

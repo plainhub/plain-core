@@ -3,7 +3,7 @@
 //! the preceding segment, starting at bit zero. DC differences are relative
 //! to the start of a segment until the prefix sums have been applied.
 use super::super::{Marker, Result};
-use super::{Channel, HuffmanDecoder, decode_block, decode_rows, read_interval, write_block};
+use super::{Channel, HuffmanDecoder, decode_block, decode_rows, read_interval};
 use std::io::{BufRead, Read};
 use std::sync::Mutex;
 
@@ -227,7 +227,6 @@ fn decode<const N: usize>(
         }
     }
     threading::for_each_part(jobs.into_iter(), |(first, mut rows)| {
-        let mut block = [0; 64];
         let mut offset = first * width * per_mcu;
         let mut pieces = segments.iter();
         let mut piece = pieces.next().unwrap();
@@ -243,12 +242,22 @@ fn decode<const N: usize>(
                     let ny = usize::from(c.vertical_sampling_factor);
                     for y in row * ny..(row + 1) * ny {
                         for x in col * nx..(col + 1) * nx {
-                            let side = if N == 4 { 2 } else { 4 };
-                            for (j, &v) in piece.blocks[offset].iter().enumerate() {
-                                block[j / side * 8 + j % side] = v
-                            }
+                            // Keep the compact coefficient stride through IDCT.
+                            // Quantization tables always retain their 8x8 layout.
+                            let mut block = piece.blocks[offset];
                             block[0] = block[0].wrapping_add(piece.dc[i]);
-                            write_block(c, ch.quant, &block, x, y, plane);
+                            let side = if N == 4 { 2 } else { 4 };
+                            let stride = usize::from(c.block_size.width) * side;
+                            let output = &mut plane[(y * stride + x) * side..];
+                            if N == 4 {
+                                crate::jpeg::idct::dequantize_and_idct_block_2x2::<2>(
+                                    &block, ch.quant, stride, output,
+                                );
+                            } else {
+                                crate::jpeg::idct::dequantize_and_idct_block_4x4::<4>(
+                                    &block, ch.quant, stride, output,
+                                );
+                            }
                             offset += 1;
                         }
                     }

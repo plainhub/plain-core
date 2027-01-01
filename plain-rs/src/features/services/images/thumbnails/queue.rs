@@ -30,6 +30,11 @@ pub(super) enum Job {
 }
 
 impl Job {
+    fn large_preview(&self) -> bool {
+        matches!(self, Self::Thumbnail(job)
+            if job.request.short_edge.is_some_and(|edge| edge > super::THUMBNAIL_SIZE))
+    }
+
     fn key(&self) -> &str {
         match self {
             Self::Thumbnail(request) => &request.key,
@@ -40,7 +45,7 @@ impl Job {
     }
 }
 
-type Order = (u64, Reverse<u64>);
+type Order = (bool, u64, Reverse<u64>);
 
 struct Entry {
     reply: watch::Sender<Reply>,
@@ -97,10 +102,10 @@ impl Queue {
             if let Some(entry) = replies.get_mut(&key) {
                 if let Some(previous) = entry
                     .queued_order
-                    .filter(|previous| previous.0 < access_order)
+                    .filter(|previous| previous.1 < access_order)
                 {
                     let previous_job = jobs.remove(&previous).unwrap();
-                    let order = (access_order, previous.1);
+                    let order = (previous.0, access_order, previous.2);
                     jobs.insert(order, previous_job);
                     entry.queued_order = Some(order);
                 }
@@ -108,7 +113,7 @@ impl Queue {
                 entry.reply.subscribe()
             } else {
                 let (sender, receiver) = watch::channel(None);
-                let order = (access_order, Reverse(*sequence));
+                let order = (job.large_preview(), access_order, Reverse(*sequence));
                 *sequence += 1;
                 replies.insert(
                     key.clone(),
@@ -136,6 +141,7 @@ impl Queue {
         let workers = state.thumbnails.workers();
         let mut stop = state.stop.clone();
         let mut running = FuturesUnordered::new();
+        let mut preview_active = false;
         loop {
             let ready = state.thumbnails.queue.ready.notified();
             tokio::pin!(ready);
@@ -143,7 +149,9 @@ impl Queue {
             if *stop.borrow() {
                 break;
             }
-            if running.len() < workers {
+            // Large previews already parallelize across the CPU. Let in-flight
+            // tiles finish, but avoid refilling their slots during this decode.
+            if !preview_active && running.len() < workers {
                 let mut pending = state.thumbnails.queue.pending.lock().unwrap();
                 if let Some((_, job)) = pending.jobs.pop_last() {
                     let entry = pending.replies.get_mut(job.key()).unwrap();
@@ -151,6 +159,7 @@ impl Queue {
                     if entry.reply.receiver_count() == 0 {
                         pending.replies.remove(job.key());
                     } else {
+                        preview_active = job.large_preview();
                         running.push(Self::complete(&state, job));
                     }
                     continue;
@@ -158,7 +167,11 @@ impl Queue {
             }
             tokio::select! {
                 _ = stop.wait_for(|value| *value) => break,
-                _ = running.next(), if !running.is_empty() => {},
+                Some(was_preview) = running.next(), if !running.is_empty() => {
+                    if was_preview {
+                        preview_active = false;
+                    }
+                },
                 _ = ready => {},
             }
         }
@@ -168,7 +181,7 @@ impl Queue {
         pending.replies.clear();
     }
 
-    async fn complete(state: &CoreRuntime, job: Job) {
+    async fn complete(state: &CoreRuntime, job: Job) -> bool {
         let result = match &job {
             Job::Thumbnail(request) => Thumbnails::generate(state, request).await,
             Job::Photo { request, .. } => super::decode_sdk(state, request, false)
@@ -191,6 +204,7 @@ impl Queue {
             .remove(job.key())
             .unwrap();
         let _ = reply.reply.send(Some(result));
+        job.large_preview()
     }
 
     #[cfg(any(test, feature = "test-seams"))]

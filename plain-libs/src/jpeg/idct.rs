@@ -29,13 +29,13 @@ pub(crate) fn dequantize_and_idct_block(
             output_linestride,
             output,
         ),
-        4 => dequantize_and_idct_block_4x4(
+        4 => dequantize_and_idct_block_4x4::<8>(
             coefficients,
             quantization_table,
             output_linestride,
             output,
         ),
-        2 => dequantize_and_idct_block_2x2(
+        2 => dequantize_and_idct_block_2x2::<8>(
             coefficients,
             quantization_table,
             output_linestride,
@@ -217,22 +217,23 @@ fn dequantize(c: i16, q: u16) -> Wrapping<i32> {
     Wrapping(i32::from(c) * i32::from(q))
 }
 // Reduced IDCT follows A Fast Scheme for Image Size Change in the Compressed Domain (2001).
-fn dequantize_and_idct_block_4x4(
-    coefficients: &[i16; 64],
+#[inline]
+pub(super) fn dequantize_and_idct_block_4x4<const STRIDE: usize>(
+    coefficients: &[i16],
     quantization_table: &[u16; 64],
     output_linestride: usize,
     output: &mut [u8],
 ) {
-    debug_assert_eq!(coefficients.len(), 64);
+    debug_assert_eq!(coefficients.len(), STRIDE * STRIDE);
     let mut temp = [Wrapping(0i32); 4 * 4];
     const CONST_BITS: usize = 12;
     const PASS1_BITS: usize = 2;
     const FINAL_BITS: usize = CONST_BITS + PASS1_BITS + 3;
     for i in 0..4 {
-        let s0 = Wrapping(coefficients[i + 8 * 0] as i32 * quantization_table[i + 8 * 0] as i32);
-        let s1 = Wrapping(coefficients[i + 8 * 1] as i32 * quantization_table[i + 8 * 1] as i32);
-        let s2 = Wrapping(coefficients[i + 8 * 2] as i32 * quantization_table[i + 8 * 2] as i32);
-        let s3 = Wrapping(coefficients[i + 8 * 3] as i32 * quantization_table[i + 8 * 3] as i32);
+        let s0 = Wrapping(coefficients[i] as i32 * quantization_table[i + 8 * 0] as i32);
+        let s1 = Wrapping(coefficients[i + STRIDE] as i32 * quantization_table[i + 8 * 1] as i32);
+        let s2 = Wrapping(coefficients[i + STRIDE * 2] as i32 * quantization_table[i + 8 * 2] as i32);
+        let s3 = Wrapping(coefficients[i + STRIDE * 3] as i32 * quantization_table[i + 8 * 3] as i32);
         let x0 = (s0 + s2) << PASS1_BITS;
         let x2 = (s0 - s2) << PASS1_BITS;
         let p1 = (s1 + s3) * stbi_f2f(0.541196100);
@@ -262,20 +263,21 @@ fn dequantize_and_idct_block_4x4(
         output[2] = stbi_clamp((x2 - t0) >> FINAL_BITS);
     }
 }
-fn dequantize_and_idct_block_2x2(
-    coefficients: &[i16; 64],
+#[inline]
+pub(super) fn dequantize_and_idct_block_2x2<const STRIDE: usize>(
+    coefficients: &[i16],
     quantization_table: &[u16; 64],
     output_linestride: usize,
     output: &mut [u8],
 ) {
-    debug_assert_eq!(coefficients.len(), 64);
+    debug_assert_eq!(coefficients.len(), STRIDE * STRIDE);
     const SCALE_BITS: usize = 3;
-    let s00 = Wrapping(coefficients[8 * 0] as i32 * quantization_table[8 * 0] as i32);
-    let s10 = Wrapping(coefficients[8 * 1] as i32 * quantization_table[8 * 1] as i32);
+    let s00 = Wrapping(coefficients[0] as i32 * quantization_table[8 * 0] as i32);
+    let s10 = Wrapping(coefficients[STRIDE] as i32 * quantization_table[8 * 1] as i32);
     let x0 = s00 + s10;
     let x2 = s00 - s10;
-    let s01 = Wrapping(coefficients[8 * 0 + 1] as i32 * quantization_table[8 * 0 + 1] as i32);
-    let s11 = Wrapping(coefficients[8 * 1 + 1] as i32 * quantization_table[8 * 1 + 1] as i32);
+    let s01 = Wrapping(coefficients[1] as i32 * quantization_table[8 * 0 + 1] as i32);
+    let s11 = Wrapping(coefficients[STRIDE + 1] as i32 * quantization_table[8 * 1 + 1] as i32);
     let x1 = s01 + s11;
     let x3 = s01 - s11;
     let x0 = x0 + Wrapping(1 << (SCALE_BITS - 1)) + Wrapping(128 << SCALE_BITS);
