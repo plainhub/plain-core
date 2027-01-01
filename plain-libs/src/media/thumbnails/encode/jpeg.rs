@@ -498,16 +498,7 @@ fn encode_scan(
     // A 2048 x 1024 image has 8192 MCUs. Keep larger encodes bounded.
     const BATCH: usize = 8192;
     let mut segments: Vec<_> = (0..parts)
-        .map(|_| {
-            (
-                Scan {
-                    bytes: Vec::new(),
-                    pending: 0,
-                    len: 0,
-                },
-                Ok(()),
-            )
-        })
+        .map(|_| (Scan::default(), Ok(())))
         .collect();
     for start in (0..count).step_by(BATCH) {
         let end = count.min(start + BATCH);

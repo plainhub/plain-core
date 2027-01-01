@@ -229,6 +229,18 @@ pub(super) fn dequantize_and_idct_block_4x4<const STRIDE: usize>(
     const CONST_BITS: usize = 12;
     const PASS1_BITS: usize = 2;
     const FINAL_BITS: usize = CONST_BITS + PASS1_BITS + 3;
+    // A constant reduced block needs one value. Preserve both wrapping
+    // shifts and the final rounding bias for extreme quantization tables.
+    if STRIDE == 4 && coefficients[1..] == [0; 15] {
+        let dc = dequantize(coefficients[0], quantization_table[0]);
+        let bias = Wrapping((1 << (FINAL_BITS - 1)) + (128 << FINAL_BITS));
+        let sample = stbi_clamp(((dc << (PASS1_BITS + CONST_BITS)) + bias) >> FINAL_BITS);
+        for y in 0..4 {
+            let start = y * output_linestride;
+            output[start..start + 4].fill(sample);
+        }
+        return;
+    }
     for i in 0..4 {
         let s0 = Wrapping(coefficients[i] as i32 * quantization_table[i + 8 * 0] as i32);
         let s1 = Wrapping(coefficients[i + STRIDE] as i32 * quantization_table[i + 8 * 1] as i32);

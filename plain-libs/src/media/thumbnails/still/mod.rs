@@ -72,7 +72,7 @@ pub(super) fn thumbnail(path: &Path, kind: ImageKind, tw: u32, th: u32) -> Resul
         ImageKind::Tiff => {
             tiff::thumbnail(std::io::BufReader::new(std::fs::File::open(path)?), tw, th)
         }
-        _ => heif::decode_unoriented(&std::fs::read(path)?),
+        _ => heif::thumbnail(&std::fs::read(path)?, tw, th),
     }
 }
 

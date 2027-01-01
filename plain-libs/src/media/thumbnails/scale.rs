@@ -196,15 +196,18 @@ impl Bitmap {
     pub fn flatten_to_rgb(self) -> Bitmap {
         match self {
             Bitmap::Rgb8 { .. } => self,
-            Bitmap::Rgba8 { data, w, h } => {
-                let mut out = Vec::with_capacity(data.len() / 4 * 3);
-                for px in data.chunks_exact(4) {
-                    let a = px[3] as u32;
-                    out.push(((px[0] as u32 * a + (255 - a) * 255) / 255) as u8);
-                    out.push(((px[1] as u32 * a + (255 - a) * 255) / 255) as u8);
-                    out.push(((px[2] as u32 * a + (255 - a) * 255) / 255) as u8);
+            Bitmap::Rgba8 { mut data, w, h } => {
+                // RGB always ends before the next unread RGBA pixel.
+                let pixels = data.len() / 4;
+                for i in 0..pixels {
+                    let [r, g, b, a] = *data[4 * i..].first_chunk::<4>().unwrap();
+                    let alpha = u32::from(a);
+                    let white = (255 - alpha) * 255;
+                    let rgb = [r, g, b].map(|v| ((u32::from(v) * alpha + white) / 255) as u8);
+                    data[i * 3..][..3].copy_from_slice(&rgb);
                 }
-                Bitmap::new_rgb(out, w, h)
+                data.truncate(pixels * 3);
+                Bitmap::new_rgb(data, w, h)
             }
         }
     }
@@ -292,6 +295,25 @@ impl BoxRowFilter {
         rows: u32,
         output: &mut Vec<u8>,
     ) {
+        // Keep the two rounding steps. A fixed pair width avoids computing
+        // reciprocal weights and checking the length for every output pixel.
+        if self.full.count == 2 && rows == 2 {
+            for sum in vertical.iter_mut() {
+                *sum = ((((*sum).into() + 1) >> 1) as u8).into();
+            }
+            let pixels = vertical.as_chunks::<CHANNELS>().0;
+            let (pairs, edge) = pixels.as_chunks::<2>();
+            for [left, right] in pairs {
+                let pixel: [u8; CHANNELS] = std::array::from_fn(|c| {
+                    ((left[c].into() + right[c].into() + 1) >> 1) as u8
+                });
+                output.extend_from_slice(&pixel);
+            }
+            if let Some(last) = edge.first() {
+                output.extend_from_slice(&last.map(|value| value.into() as u8));
+            }
+            return;
+        }
         let mean = RoundedMean::new(rows);
         for sum in vertical.iter_mut() {
             *sum = (mean.of((*sum).into()) as u8).into();

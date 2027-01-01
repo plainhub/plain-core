@@ -314,3 +314,22 @@ fn high_bit_depth_avif_gradients_match_reference_planes() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires PLAIN_STILL_DIR with large real AVIF and HEIC photos"]
+fn banded_color_and_filter_match_full_resolution() {
+    use crate::media::thumbnails::scale;
+    let dir = std::path::PathBuf::from(std::env::var_os("PLAIN_STILL_DIR").unwrap());
+    for name in ["photo.avif", "photo.heic"] {
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        let full = decode_unoriented(&bytes).unwrap();
+        for width in [256, 1312] {
+            let height = width * full.height() / full.width();
+            let reduced = thumbnail(&bytes, width, height).unwrap();
+            assert!(reduced.width() < full.width());
+            let expected = scale::resize_to(full.clone(), width, height);
+            let actual = scale::resize_to(reduced, width, height);
+            assert!(actual.raw() == expected.raw(), "{name} at {width}");
+        }
+    }
+}

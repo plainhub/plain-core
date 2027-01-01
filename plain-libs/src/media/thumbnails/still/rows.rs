@@ -23,10 +23,48 @@ impl<const CHANNELS: usize> Rows<CHANNELS> {
         }
         // Thumbnail factors fit in u16 (64 * 255), but the public box filter accepts larger factors.
         if factor <= MAX_BOX_FACTOR {
+            if src.len() >= 4 * 1024 * 1024 && factor >= 2 {
+                let stride = w as usize * CHANNELS;
+                return Self::bands(w, h, factor, |range, rows| {
+                    for row in src[range.start as usize * stride..range.end as usize * stride]
+                        .chunks_exact(stride)
+                    {
+                        rows.push(row);
+                    }
+                    Ok::<_, std::convert::Infallible>(())
+                }).unwrap();
+            }
             Self::filter(src, w, h, factor)
         } else {
             Rows::<CHANNELS, u32>::filter(src, w, h, factor)
         }
+    }
+
+    // Each band ends on a box boundary. Only the final band can contain
+    // a partial box, so the two rounding passes match the serial filter.
+    pub(super) fn bands<E: Send>(
+        width: u32,
+        height: u32,
+        factor: u32,
+        read: impl Fn(std::ops::Range<u32>, &mut Self) -> Result<(), E> + Sync,
+    ) -> Result<Vec<u8>, E> {
+        use crate::image_resize::threading;
+        let count = height.div_ceil(factor);
+        let parts = threading::batch_parts().min(count as usize);
+        let mut bands: Vec<_> = (0..parts).map(|_| Ok(Vec::new())).collect();
+        threading::for_each_part(bands.iter_mut().enumerate(), |(i, output)| {
+            let start = (count as usize * i / parts) as u32 * factor;
+            let end = ((count as usize * (i + 1) / parts) as u32 * factor).min(height);
+            let mut rows = Self::with_factor(width, end - start, factor);
+            *output = read(start..end, &mut rows).map(|_| rows.output);
+        });
+        let mut bands = bands.into_iter();
+        let mut pixels = bands.next().unwrap()?;
+        pixels.reserve_exact(width.div_ceil(factor) as usize * count as usize * CHANNELS - pixels.len());
+        for band in bands {
+            pixels.extend_from_slice(&band?);
+        }
+        Ok(pixels)
     }
 
     pub(in crate::media::thumbnails) fn new(width: u32, height: u32, tw: u32, th: u32) -> Self {

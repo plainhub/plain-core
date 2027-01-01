@@ -42,7 +42,7 @@ pub(crate) fn map_rgb_bands<T: Send>(
         let end = (16 * (units * (i + 1) / parts)).min(h as usize);
         (start..end).step_by(64).map(move |y| (end - y).min(64))
     });
-    let mut windows = vertical.row_windows(heights).peekable();
+    let mut windows = vertical.row_windows(heights);
     let mut jobs = Vec::with_capacity(parts);
     for i in 0..parts {
         let n = (units * (i + 1) / parts - units * i / parts).div_ceil(4);

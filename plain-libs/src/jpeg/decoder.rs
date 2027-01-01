@@ -731,12 +731,34 @@ fn decode_block<R: BufRead>(
         return Ok(());
     }
     while index < spectral_selection.end {
-        if let Some((lookup, last)) = tail
-            && index > last
-        {
-            index = huffman.skip_tail(reader, lookup, index)?;
-            if index >= 64 {
-                break;
+        if let Some((lookup, last)) = tail {
+            // The reduced sequential decoder keeps through zigzag 24 at
+            // most. Two nonzero runs advance at most 32 positions, so they
+            // cannot cross into the next block. Long codes use the decoder below.
+            debug_assert!(last <= 24 && spectral_selection.end == 64 && successive_approximation_low == 0);
+            while index <= last {
+                let [first, second] = huffman.ac_pair(reader, lookup)?;
+                if first.bits == 0 {
+                    break;
+                }
+                if first.step == 64 {
+                    return Ok(());
+                }
+                index += first.step;
+                coefficients[UNZIGZAG[index as usize - 1] as usize] = first.value;
+                if second.bits != 0 {
+                    if second.step == 64 {
+                        return Ok(());
+                    }
+                    index += second.step;
+                    coefficients[UNZIGZAG[index as usize - 1] as usize] = second.value;
+                }
+            }
+            if index > last {
+                index = huffman.skip_tail(reader, lookup, index)?;
+                if index >= 64 {
+                    break;
+                }
             }
         }
         let ac = huffman.decode_amplitude(reader, ac_table.unwrap())?;

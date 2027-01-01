@@ -1,6 +1,4 @@
-pub use crate::image_codecs::jpeg::components::SampleRatios;
-pub use crate::image_codecs::jpeg::decoder::{ImageInfo, JpegDecoder};
-pub use crate::image_codecs::jpeg::marker::Marker;
+pub use crate::image_codecs::jpeg::decoder::JpegDecoder;
 
 mod bitstream;
 mod color_convert;

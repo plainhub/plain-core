@@ -116,3 +116,21 @@ fn png_thumbnail_skips_full_bitmap_filter_and_matches_partial_boxes() {
         assert_eq!(actual.raw(), expected.raw());
     }
 }
+
+#[test]
+fn independent_bands_preserve_partial_box_edges() {
+    for factor in [2, 3, 4, 7, 64] {
+        let (w, h) = (73, 259);
+        let input = (0..w * h * 4).map(|i| (i * 97) as u8).collect::<Vec<_>>();
+        let expected = Rows::<4>::filter(&input, w, h, factor);
+        let stride = w as usize * 4;
+        let actual = Rows::<4>::bands(w, h, factor, |range, rows| {
+            for y in range {
+                let offset = y as usize * stride;
+                rows.push(&input[offset..offset + stride]);
+            }
+            Ok::<_, ()>(())
+        }).unwrap();
+        assert_eq!(actual, expected);
+    }
+}

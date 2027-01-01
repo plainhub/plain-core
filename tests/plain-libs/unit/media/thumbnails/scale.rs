@@ -178,6 +178,8 @@ fn row_buffer_preserves_both_rounding_steps_at_every_edge() {
     for channels in [3, 4] {
         for (w, h, f) in [
             (17u32, 13u32, 3u32),
+            (15, 11, 2),
+            (16, 12, 2),
             (8, 9, 4),
             (2, 1, 64),
             (131, 67, 65),

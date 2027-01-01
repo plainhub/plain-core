@@ -6,10 +6,6 @@ use crate::image_codecs::jpeg::color_convert::scalar::{
 use core::arch::x86::*;
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::*;
-pub union YmmRegister {
-    mm256: __m256i,
-    array: [i16; 16],
-}
 const R_AVX_COEF: i32 = i32::from_ne_bytes([CR_CF.to_ne_bytes()[0], CR_CF.to_ne_bytes()[1], 0, 0]);
 const B_AVX_COEF: i32 = i32::from_ne_bytes([0, 0, CB_CF.to_ne_bytes()[0], CB_CF.to_ne_bytes()[1]]);
 const G_COEF_AVX_COEF: i32 = i32::from_ne_bytes([

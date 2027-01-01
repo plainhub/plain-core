@@ -334,9 +334,12 @@ pub fn fill_default_mjpeg_tables(
 
 // A scaled sequential scan needs only the top-left square of each block.
 // After the last contributing zigzag index, advance over whole AC symbols
-// without constructing discarded amplitudes. One 16 KiB table per channel.
+// without constructing discarded amplitudes. The second table pairs short AC codes for the retained frequencies.
 const PREFIX: u8 = 13;
-pub(super) struct Tail(Box<[(u8, u8)]>);
+pub(super) struct Tail {
+    skips: Box<[(u8, u8)]>,
+    pairs: Box<[[Amplitude; 2]]>,
+}
 
 impl Tail {
     pub(super) fn new(ac: &HuffmanTable) -> Self {
@@ -369,11 +372,33 @@ impl Tail {
             }
             entries.push((bits, step));
         }
-        Self(entries.into_boxed_slice())
+        // A lookup may only consume complete symbols within its prefix.
+        // Never look beyond an EOB, even if more bits are available.
+        let pairs = ac.amplitudes.iter().enumerate().map(|(i, &first)| {
+            let mut second = Amplitude::default();
+            if first.bits != 0 && first.step != 64 {
+                let next = ac.amplitudes[(i << first.bits) & ((1 << LUT_BITS) - 1)];
+                if first.bits + next.bits <= LUT_BITS {
+                    second = next;
+                }
+            }
+            [first, second]
+        }).collect();
+        Self { skips: entries.into_boxed_slice(), pairs }
     }
 }
 
 impl HuffmanDecoder {
+    #[inline(always)]
+    pub(super) fn ac_pair(&mut self, reader: &mut impl BufRead, table: &Tail) -> Result<[Amplitude; 2]> {
+        if self.num_bits < LUT_BITS {
+            self.read_bits(reader)?;
+        }
+        let pair = table.pairs[self.peek_bits(LUT_BITS) as usize];
+        self.consume_bits(pair[0].bits + pair[1].bits);
+        Ok(pair)
+    }
+
     #[inline(always)]
     pub(super) fn skip_tail(
         &mut self,
@@ -385,7 +410,7 @@ impl HuffmanDecoder {
             if self.num_bits < 16 {
                 self.read_bits(reader)?;
             }
-            let (bits, step) = tail.0[self.peek_bits(PREFIX) as usize];
+            let (bits, step) = tail.skips[self.peek_bits(PREFIX) as usize];
             // Never cross the block boundary by consuming an extra symbol.
             if bits == 0 || index + (step & 63) > 63 {
                 break;

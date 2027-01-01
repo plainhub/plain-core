@@ -1,7 +1,7 @@
 use crate::image_resize::alpha::{AlphaMulDiv, multiply_alpha_inplace};
 use crate::image_resize::convolution::{self, FilterType};
 use crate::image_resize::images::{Image, TypedImage};
-use crate::image_resize::pixels::{self, InnerPixel};
+use crate::image_resize::pixels;
 use crate::image_resize::{
     CpuExtensions, ImageView, ImageViewMut, IntoImageView, IntoImageViewMut, PixelTrait, PixelType,
     ResizeError, image_view::try_pixel_type,

@@ -168,3 +168,32 @@ fn dc_differences_match_scalar_or_leave_long_codes_untouched() {
         }
     }
 }
+
+#[test]
+fn reduced_ac_pairs_respect_prefix_length_and_eob() {
+    let mut counts = [0; 16];
+    counts[1] = 3;
+    let table = HuffmanTable::new(&counts, &[0x01, 0, 0x34], HuffmanTableClass::AC).unwrap();
+    let tail = Tail::new(&table);
+    for prefix in 0u64..1 << LUT_BITS {
+        let mut reader = HuffmanDecoder::new();
+        reader.bits = prefix << (64 - LUT_BITS);
+        reader.num_bits = LUT_BITS;
+        let mut expected = [Amplitude::default(); 2];
+        let mut consumed = 0;
+        for item in &mut expected {
+            let index = ((prefix << consumed) & ((1 << LUT_BITS) - 1)) as usize;
+            let entry = table.amplitudes[index];
+            if entry.bits == 0 || consumed + entry.bits > LUT_BITS {
+                break;
+            }
+            consumed += entry.bits;
+            *item = entry;
+            if entry.step == 64 {
+                break;
+            }
+        }
+        assert_eq!(reader.ac_pair(&mut &[][..], &tail).unwrap(), expected);
+        assert_eq!(reader.num_bits, LUT_BITS - consumed);
+    }
+}

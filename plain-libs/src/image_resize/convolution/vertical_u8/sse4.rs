@@ -38,6 +38,7 @@ fn vert_convolution_p<T, const PRECISION: i32>(
     let dst_rows = dst_view.iter_rows_mut(0);
     let dst_row_and_coefs = dst_rows.zip(coefficients_chunks);
 
+    let mut pairs = Vec::new();
     for (dst_row, coeffs_chunk) in dst_row_and_coefs {
         unsafe {
             vert_convolution_into_one_row::<T, PRECISION>(
@@ -46,18 +47,20 @@ fn vert_convolution_p<T, const PRECISION: i32>(
                 src_x,
                 coeffs_chunk,
                 normalizer,
+                &mut pairs,
             );
         }
     }
 }
 
 #[target_feature(enable = "sse4.1")]
-unsafe fn vert_convolution_into_one_row<T, const PRECISION: i32>(
-    src_view: &impl ImageView<Pixel = T>,
+unsafe fn vert_convolution_into_one_row<'a, T: 'a, const PRECISION: i32>(
+    src_view: &'a impl ImageView<Pixel = T>,
     dst_row: &mut [T],
     mut src_x: usize,
     coeffs_chunk: &CoefficientsI16Chunk,
     normalizer: &Normalizer16,
+    pairs: &mut Vec<(&'a [u8], &'a [u8], __m128i)>,
 ) where
     T: InnerPixel<Component = u8>,
 {
@@ -68,6 +71,16 @@ unsafe fn vert_convolution_into_one_row<T, const PRECISION: i32>(
     let mut dst_u8 = T::components_mut(dst_row);
 
     let initial = _mm_set1_epi32(1 << (PRECISION - 1));
+
+    // Resolve the source rows and broadcast the filter weights once
+    // per destination row, instead of once per 32-byte group of pixels.
+    let (weights, remainder) = coeffs.as_chunks::<2>();
+    pairs.clear();
+    pairs.extend(src_view.iter_2_rows(y_start, max_rows).zip(weights)
+        .map(|([a, b], k)| (T::components(a), T::components(b), simd_utils::mm_load_and_clone_i16x2(k))));
+    let odd = remainder.first().and_then(|&k| {
+        src_view.iter_rows(y_last).next().map(|row| (T::components(row), _mm_set1_epi32(k as i32)))
+    });
 
     let mut dst_chunks_32 = dst_u8.chunks_exact_mut(32);
     for dst_chunk in &mut dst_chunks_32 {
@@ -80,15 +93,7 @@ unsafe fn vert_convolution_into_one_row<T, const PRECISION: i32>(
         let mut sss6 = initial;
         let mut sss7 = initial;
 
-        let (coeffs_chunks, coeffs_reminder) = coeffs.as_chunks::<2>();
-
-        for (src_rows, two_coeffs) in src_view.iter_2_rows(y_start, max_rows).zip(coeffs_chunks) {
-            let components1 = T::components(src_rows[0]);
-            let components2 = T::components(src_rows[1]);
-
-            // Load two coefficients at once
-            let mmk = simd_utils::mm_load_and_clone_i16x2(two_coeffs);
-
+        for &(components1, components2, mmk) in pairs.iter() {
             let source1 = simd_utils::loadu_si128(components1, src_x); // top line
             let source2 = simd_utils::loadu_si128(components2, src_x); // bottom line
 
@@ -120,39 +125,34 @@ unsafe fn vert_convolution_into_one_row<T, const PRECISION: i32>(
             sss7 = _mm_add_epi32(sss7, _mm_madd_epi16(pix, mmk));
         }
 
-        if let Some(&k) = coeffs_reminder.first() {
-            if let Some(s_row) = src_view.iter_rows(y_last).next() {
-                let components = T::components(s_row);
-                let mmk = _mm_set1_epi32(k as i32);
+        if let Some((components, mmk)) = odd {
+            let source1 = simd_utils::loadu_si128(components, src_x); // top line
 
-                let source1 = simd_utils::loadu_si128(components, src_x); // top line
+            let source = _mm_unpacklo_epi8(source1, _mm_setzero_si128());
+            let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
+            sss0 = _mm_add_epi32(sss0, _mm_madd_epi16(pix, mmk));
+            let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
+            sss1 = _mm_add_epi32(sss1, _mm_madd_epi16(pix, mmk));
 
-                let source = _mm_unpacklo_epi8(source1, _mm_setzero_si128());
-                let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
-                sss0 = _mm_add_epi32(sss0, _mm_madd_epi16(pix, mmk));
-                let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
-                sss1 = _mm_add_epi32(sss1, _mm_madd_epi16(pix, mmk));
+            let source = _mm_unpackhi_epi8(source1, _mm_setzero_si128());
+            let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
+            sss2 = _mm_add_epi32(sss2, _mm_madd_epi16(pix, mmk));
+            let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
+            sss3 = _mm_add_epi32(sss3, _mm_madd_epi16(pix, mmk));
 
-                let source = _mm_unpackhi_epi8(source1, _mm_setzero_si128());
-                let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
-                sss2 = _mm_add_epi32(sss2, _mm_madd_epi16(pix, mmk));
-                let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
-                sss3 = _mm_add_epi32(sss3, _mm_madd_epi16(pix, mmk));
+            let source1 = simd_utils::loadu_si128(components, src_x + 16); // top line
 
-                let source1 = simd_utils::loadu_si128(components, src_x + 16); // top line
+            let source = _mm_unpacklo_epi8(source1, _mm_setzero_si128());
+            let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
+            sss4 = _mm_add_epi32(sss4, _mm_madd_epi16(pix, mmk));
+            let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
+            sss5 = _mm_add_epi32(sss5, _mm_madd_epi16(pix, mmk));
 
-                let source = _mm_unpacklo_epi8(source1, _mm_setzero_si128());
-                let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
-                sss4 = _mm_add_epi32(sss4, _mm_madd_epi16(pix, mmk));
-                let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
-                sss5 = _mm_add_epi32(sss5, _mm_madd_epi16(pix, mmk));
-
-                let source = _mm_unpackhi_epi8(source1, _mm_setzero_si128());
-                let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
-                sss6 = _mm_add_epi32(sss6, _mm_madd_epi16(pix, mmk));
-                let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
-                sss7 = _mm_add_epi32(sss7, _mm_madd_epi16(pix, mmk));
-            }
+            let source = _mm_unpackhi_epi8(source1, _mm_setzero_si128());
+            let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
+            sss6 = _mm_add_epi32(sss6, _mm_madd_epi16(pix, mmk));
+            let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
+            sss7 = _mm_add_epi32(sss7, _mm_madd_epi16(pix, mmk));
         }
 
         sss0 = _mm_srai_epi32::<PRECISION>(sss0);
@@ -184,14 +184,7 @@ unsafe fn vert_convolution_into_one_row<T, const PRECISION: i32>(
         let mut sss0 = initial; // left row
         let mut sss1 = initial; // right row
 
-        let (coeffs_chunks, coeffs_reminder) = coeffs.as_chunks::<2>();
-
-        for (src_rows, two_coeffs) in src_view.iter_2_rows(y_start, max_rows).zip(coeffs_chunks) {
-            let components1 = T::components(src_rows[0]);
-            let components2 = T::components(src_rows[1]);
-            // Load two coefficients at once
-            let mmk = simd_utils::mm_load_and_clone_i16x2(two_coeffs);
-
+        for &(components1, components2, mmk) in pairs.iter() {
             let source1 = simd_utils::loadl_epi64(components1, src_x); // top line
             let source2 = simd_utils::loadl_epi64(components2, src_x); // bottom line
 
@@ -202,19 +195,14 @@ unsafe fn vert_convolution_into_one_row<T, const PRECISION: i32>(
             sss1 = _mm_add_epi32(sss1, _mm_madd_epi16(pix, mmk));
         }
 
-        if let Some(&k) = coeffs_reminder.first() {
-            if let Some(s_row) = src_view.iter_rows(y_last).next() {
-                let components = T::components(s_row);
-                let mmk = _mm_set1_epi32(k as i32);
+        if let Some((components, mmk)) = odd {
+            let source1 = simd_utils::loadl_epi64(components, src_x); // top line
 
-                let source1 = simd_utils::loadl_epi64(components, src_x); // top line
-
-                let source = _mm_unpacklo_epi8(source1, _mm_setzero_si128());
-                let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
-                sss0 = _mm_add_epi32(sss0, _mm_madd_epi16(pix, mmk));
-                let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
-                sss1 = _mm_add_epi32(sss1, _mm_madd_epi16(pix, mmk));
-            }
+            let source = _mm_unpacklo_epi8(source1, _mm_setzero_si128());
+            let pix = _mm_unpacklo_epi8(source, _mm_setzero_si128());
+            sss0 = _mm_add_epi32(sss0, _mm_madd_epi16(pix, mmk));
+            let pix = _mm_unpackhi_epi8(source, _mm_setzero_si128());
+            sss1 = _mm_add_epi32(sss1, _mm_madd_epi16(pix, mmk));
         }
 
         sss0 = _mm_srai_epi32::<PRECISION>(sss0);
@@ -233,14 +221,7 @@ unsafe fn vert_convolution_into_one_row<T, const PRECISION: i32>(
     if let Some(dst_chunk) = dst_chunks_4.next() {
         let mut sss = initial;
 
-        let (coeffs_chunks, coeffs_reminder) = coeffs.as_chunks::<2>();
-
-        for (src_rows, two_coeffs) in src_view.iter_2_rows(y_start, max_rows).zip(coeffs_chunks) {
-            let components1 = T::components(src_rows[0]);
-            let components2 = T::components(src_rows[1]);
-            // Load two coefficients at once
-            let mmk = simd_utils::mm_load_and_clone_i16x2(two_coeffs);
-
+        for &(components1, components2, mmk) in pairs.iter() {
             let source1 = simd_utils::mm_cvtsi32_si128_from_u8(components1, src_x); // top line
             let source2 = simd_utils::mm_cvtsi32_si128_from_u8(components2, src_x); // bottom line
 
@@ -249,13 +230,9 @@ unsafe fn vert_convolution_into_one_row<T, const PRECISION: i32>(
             sss = _mm_add_epi32(sss, _mm_madd_epi16(pix, mmk));
         }
 
-        if let Some(&k) = coeffs_reminder.first() {
-            if let Some(s_row) = src_view.iter_rows(y_last).next() {
-                let components = T::components(s_row);
-                let pix = simd_utils::mm_cvtepu8_epi32_from_u8(components, src_x);
-                let mmk = _mm_set1_epi32(k as i32);
-                sss = _mm_add_epi32(sss, _mm_madd_epi16(pix, mmk));
-            }
+        if let Some((components, mmk)) = odd {
+            let pix = simd_utils::mm_cvtepu8_epi32_from_u8(components, src_x);
+            sss = _mm_add_epi32(sss, _mm_madd_epi16(pix, mmk));
         }
 
         sss = _mm_srai_epi32::<PRECISION>(sss);

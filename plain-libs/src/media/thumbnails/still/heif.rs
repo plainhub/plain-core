@@ -237,10 +237,57 @@ fn decode_primary(
     }
 }
 
+#[cfg(test)]
 pub(super) fn decode_unoriented(bytes: &[u8]) -> Result<Bitmap> {
+    thumbnail(bytes, u32::MAX, u32::MAX)
+}
+
+pub(super) fn thumbnail(bytes: &[u8], tw: u32, th: u32) -> Result<Bitmap> {
     let ctx = Context::open(bytes)?;
     let properties = ctx.props(ctx.meta.primary)?;
-    decode_primary(&ctx, orientation(&properties).is_none(), &coded)
+    let id = ctx.meta.primary;
+    let transformed = orientation(&properties).is_none();
+    // Single opaque pictures need no tile composition or alpha merge.
+    // Stream the color conversion into independent box filters, avoiding
+    // a full-size RGB copy. A single clean aperture can trim padding
+    // as we read, without changing chroma interpolation at the edges.
+    let crop = match properties.transforms.as_slice() {
+        [heic_rs::props::Transform::Crop(rect)] => Some(*rect),
+        _ => None,
+    };
+    if (!transformed || crop.is_some())
+        && ctx.alpha_item(id)?.is_none()
+        && ctx.grid(id)?.is_none()
+        && let Some(size) = properties.ispe
+    {
+        let (left, top, w, h) = match crop {
+            Some(rect) => heic_rs::transform::crop_rect(size.width, size.height, rect)?,
+            None => (0, 0, size.width, size.height),
+        };
+        let factor = (w / tw.max(1)).min(h / th.max(1));
+        let pixels = u64::from(size.width) * u64::from(size.height);
+        if (2..=super::super::scale::MAX_BOX_FACTOR).contains(&factor)
+            && (1_048_576..=admission::MAX_SOURCE_PIXELS).contains(&pixels)
+        {
+            let mut frame = coded(&ctx, id, &properties)?;
+            if (frame.width, frame.height) != (size.width, size.height) {
+                drop(frame);
+                return decode_primary(&ctx, transformed, &coded);
+            }
+            frame.color = properties.nclx.or(frame.color);
+            let rgb = super::rows::Rows::<3>::bands(w, h, factor, |range, rows| {
+                heic_rs::color::rgb8_rows(
+                    &frame,
+                    left..left + w,
+                    top + range.start..top + range.end,
+                    admission::MAX_SOURCE_PIXELS,
+                    |row| rows.push(row),
+                )
+            })?;
+            return Ok(Bitmap::new_rgb(rgb, w.div_ceil(factor), h.div_ceil(factor)));
+        }
+    }
+    decode_primary(&ctx, transformed, &coded)
 }
 
 #[cfg(test)]
