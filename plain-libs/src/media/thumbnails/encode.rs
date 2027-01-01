@@ -2,6 +2,7 @@ use crate::media::thumbnails::scale::Bitmap;
 use crate::anyhow::{Result, bail};
 
 mod jpeg;
+pub(super) use jpeg::encode_rows;
 
 /// Encode a bitmap as JPEG. `quality` is clamped to 1..=100.
 pub fn encode_jpeg(bm: Bitmap, quality: u8) -> Result<Vec<u8>> {

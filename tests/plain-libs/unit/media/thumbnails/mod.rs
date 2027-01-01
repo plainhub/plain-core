@@ -829,3 +829,41 @@ async fn uncached_large_jpeg_latency() {
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "requires PLAIN_JPEG_DIR with real downscaled JPEGs"]
+async fn real_banded_previews_match_full_frame() {
+    let mut checked = 0;
+    let dir = std::env::var_os("PLAIN_JPEG_DIR").expect("set PLAIN_JPEG_DIR");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg")
+        }) {
+            continue;
+        }
+        let path = path.to_str().unwrap();
+        let (_, facts) = inspect_image(path).await.unwrap();
+        let s = facts.unwrap();
+        if s.progressive || Orientation(s.orientation) != Orientation::NORMAL {
+            continue;
+        }
+        let (w, h) = target_size(s.width, s.height, (2048, 2048), Some(1024));
+        let (sw, sh) = decode::predict_scaled(s.width, s.height, w, h);
+        if !jpeg_use_scaled(s.width, s.height, w, h)
+            || dc_fast_eligible(s, w, h)
+            || w.max(h) > 2048
+            || sw <= w || sh <= h || sw >= 2 * w || sh >= 2 * h
+        {
+            continue;
+        }
+        let bytes = std::fs::read(path).unwrap();
+        let bitmap = decode::jpeg_scaled_bytes(&bytes, w, h).unwrap();
+        let expected = encode::encode_jpeg(scale::resize_to(bitmap, w, h), 85).unwrap();
+        let actual = decode::jpeg_preview(bytes.as_slice(), w, h).unwrap();
+        assert!(expected == actual, "band mismatch for preview {checked} ({w}x{h})");
+        checked += 1;
+    }
+    assert!(checked > 0);
+    println!("verified {checked} byte-identical banded previews");
+}

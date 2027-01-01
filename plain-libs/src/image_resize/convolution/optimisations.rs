@@ -69,6 +69,22 @@ impl Normalizer16 {
         Self { precision, chunks }
     }
 
+    // Keep the full-image precision and shift the filter into local row coordinates.
+    #[cfg(feature = "thumbnails")]
+    pub(super) fn row_windows(self, heights: impl Iterator<Item = usize>) -> impl Iterator<Item = (usize, u32, Self)> {
+        let mut chunks = self.chunks.into_iter();
+        heights.map(move |height| {
+            let mut rows: Vec<_> = chunks.by_ref().take(height).collect();
+            let first = rows[0].start;
+            let last = rows.last().unwrap();
+            let span = last.start + last.values.len() as u32 - first;
+            for row in &mut rows {
+                row.start -= first;
+            }
+            (first as usize, span, Self { precision: self.precision, chunks: rows })
+        })
+    }
+
     // Preserve the precision chosen for the full filter. Only move the
     // row descriptors, leaving each row's coefficient allocation intact.
     #[cfg(feature = "thumbnails")]

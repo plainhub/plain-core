@@ -151,12 +151,17 @@ fn stored_target_size(spec: &ThumbSpec, s: Sniffed, orientation: Orientation) ->
     if orientation.swaps_axes() { (th, tw) } else { (tw, th) }
 }
 
-async fn process_image<T: Send + 'static>(
+enum StillOutput {
+    Encoded,
+    Hash,
+}
+
+async fn process_image(
     spec: &ThumbSpec,
     s: Sniffed,
-    input: ImageInput,
-    finish: impl FnOnce(Bitmap) -> Result<T> + Send + 'static,
-) -> Result<T> {
+    mut input: ImageInput,
+    output: StillOutput,
+) -> Result<Vec<u8>> {
     let orientation = Orientation(s.orientation);
     let (rw, rh) = stored_target_size(spec, s, orientation);
 
@@ -192,6 +197,10 @@ async fn process_image<T: Send + 'static>(
     let spec = spec.clone();
     admission::global()
         .run(est, move || {
+            let finish = |bitmap| match output {
+                StillOutput::Encoded => encode_bitmap(bitmap, spec.quality, s.preserve_alpha),
+                StillOutput::Hash => Ok(thumb_hash::from_bitmap(&bitmap)),
+            };
             let preview = preview.as_ref().map(|(bytes, _)| bytes.as_slice());
             if s.kind == ImageKind::Png {
                 return finish(decode::png_thumbnail(&spec, s)?);
@@ -199,6 +208,24 @@ async fn process_image<T: Send + 'static>(
             let _priority = (spec.short_edge.is_some_and(|edge| edge >= 1024)
                 && scaled_jpeg && !dc_fast_eligible(s, rw, rh))
                 .then(|| pjpeg::PREVIEW.lock().unwrap_or_else(|e| e.into_inner()));
+            if matches!(output, StillOutput::Encoded)
+                && spec.short_edge == Some(1024) && spec.quality == 85
+                && orientation == Orientation::NORMAL && !s.progressive
+                && scaled_jpeg && !dc_fast_eligible(s, rw, rh)
+                && rw.max(rh) <= 2048
+            {
+                use std::io::{Read, Seek, SeekFrom};
+                let result = match &mut input.jpeg_tail {
+                    Some(file) => decode::jpeg_preview(input.head.as_slice().chain(file), rw, rh),
+                    None => decode::jpeg_preview(input.head.as_slice(), rw, rh),
+                };
+                if let Ok(bytes) = result {
+                    return Ok(bytes);
+                }
+                if let Some(file) = &mut input.jpeg_tail {
+                    file.seek(SeekFrom::Start(input.head.len() as u64))?;
+                }
+            }
             let (bm, orientation, (rw, rh)) = if s.kind == ImageKind::WebP {
                 let (bm, orientation) = decode::image_full_with_orientation(std::path::Path::new(&spec.path))?;
                 (bm, orientation, stored_target_size(&spec, s, orientation))
@@ -442,19 +469,18 @@ pub async fn generate_still(
     short_edge: Option<u32>,
 ) -> Result<Option<Bytes>> {
     let size = tokio::fs::metadata(path).await?.len();
-    process_still(path, width, height, short_edge, size, |bitmap, alpha| {
-        Ok(Bytes::from(encode_bitmap(bitmap, 85, alpha)?))
-    }).await
+    process_still(path, width, height, short_edge, size, StillOutput::Encoded)
+        .await.map(|bytes| bytes.map(Bytes::from))
 }
 
-async fn process_still<T: Send + 'static>(
+async fn process_still(
     path: &str,
     width: u32,
     height: u32,
     short_edge: Option<u32>,
     size: u64,
-    finish: impl FnOnce(Bitmap, bool) -> Result<T> + Send + 'static,
-) -> Result<Option<T>> {
+    output: StillOutput,
+) -> Result<Option<Vec<u8>>> {
     if size == 0 {
         return Ok(None);
     }
@@ -462,9 +488,7 @@ async fn process_still<T: Send + 'static>(
     let source = source.ok_or_else(|| crate::anyhow::anyhow!("unsupported file type for thumbnail"))?;
     let mut spec = ThumbSpec::sanitize(path, width.try_into()?, height.try_into()?, 85, size.try_into()?);
     spec.short_edge = short_edge;
-    Ok(Some(process_image(&spec, source, input, move |bitmap| {
-        finish(bitmap, source.preserve_alpha)
-    }).await?))
+    Ok(Some(process_image(&spec, source, input, output).await?))
 }
 
 pub async fn render_thumb_hash(path: &str, video: bool, size: u64) -> Result<Option<Vec<u8>>> {
@@ -476,9 +500,7 @@ pub async fn render_thumb_hash(path: &str, video: bool, size: u64) -> Result<Opt
             Ok(thumb_hash::from_bitmap(&bitmap))
         }).await?));
     }
-    process_still(path, edge, edge, None, size, |bitmap, _| {
-        Ok(thumb_hash::from_bitmap(&bitmap))
-    }).await
+    process_still(path, edge, edge, None, size, StillOutput::Hash).await
 }
 
 pub async fn render(
@@ -494,10 +516,7 @@ pub async fn render(
     let (input, image) = inspect_image(path).await?;
     let quality = spec.quality;
     let bytes = if let Some(source) = image {
-        process_image(&spec, source, input, move |bitmap| {
-            encode_bitmap(bitmap, quality, source.preserve_alpha)
-        })
-        .await?
+        process_image(&spec, source, input, StillOutput::Encoded).await?
     } else {
         if center_crop && (spec.w == 0 || spec.h == 0) {
             bail!("positive crop dimensions required");

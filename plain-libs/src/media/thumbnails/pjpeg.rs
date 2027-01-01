@@ -548,10 +548,11 @@ impl<'a> Decoder<'a> {
             )?;
         } else if self.sequential
             && ctx.interleaved
-            && (self.restart_interval == 0 || self.restart_interval == dims[0].0)
-            && frame.hmax == 1
-            && frame.vmax == 1
             && ctx.comps == [0, 1, 2]
+            && (self.restart_interval == 0 || self.restart_interval == dims[1].0)
+            && matches!((frame.hmax, frame.vmax), (1, 1) | (2, 2))
+            && frame.comps.iter().map(|c| (c.sx, c.sy))
+                .eq([(frame.hmax, frame.vmax), (1, 1), (1, 1)])
             && let [y, cb, cr] = self.coefs.as_mut_slice()
         {
             let tables = |i: usize| -> Result<_> {
@@ -563,11 +564,14 @@ impl<'a> Decoder<'a> {
             };
             let channels = [tables(0)?, tables(1)?, tables(2)?];
             #[cfg(test)]
-            DIRECT_444_BLOCKS.set(y.len());
-            // One MCU is one sample from each plane. Handle row-aligned
-            // restarts once per row instead of checking every block.
-            let width = dims[0].0;
-            for (row, ((y, cb), cr)) in y.chunks_mut(width)
+            if frame.hmax == 1 {
+                DIRECT_444_BLOCKS.set(y.len());
+            }
+            // Both layouts have one Cb and Cr sample per MCU. Resolve tables
+            // once per scan and handle row-aligned restarts once per MCU row.
+            let width = dims[1].0;
+            let stride = dims[0].0;
+            for (row, ((y, cb), cr)) in y.chunks_mut(stride * usize::from(frame.vmax))
                 .zip(cb.chunks_mut(width))
                 .zip(cr.chunks_mut(width))
                 .enumerate()
@@ -586,10 +590,27 @@ impl<'a> Decoder<'a> {
                     ac.skip(&mut reader)?;
                     Ok(pred[i].clamp(-32768, 32767) as i16)
                 };
-                for ((y, cb), cr) in y.iter_mut().zip(cb).zip(cr) {
-                    *y = sample(0)?;
-                    *cb = sample(1)?;
-                    *cr = sample(2)?;
+                if frame.hmax == 1 {
+                    for ((y, cb), cr) in y.iter_mut().zip(cb).zip(cr) {
+                        *y = sample(0)?;
+                        *cb = sample(1)?;
+                        *cr = sample(2)?;
+                    }
+                } else {
+                    let (top, bottom) = y.split_at_mut(stride);
+                    for (x, (cb, cr)) in cb.iter_mut().zip(cr).enumerate() {
+                        // Padded blocks still consume bits and update the DC predictor.
+                        let upper = [sample(0)?, sample(0)?];
+                        let lower = [sample(0)?, sample(0)?];
+                        let start = 2 * x;
+                        let count = (stride - start).min(2);
+                        top[start..start + count].copy_from_slice(&upper[..count]);
+                        if !bottom.is_empty() {
+                            bottom[start..start + count].copy_from_slice(&lower[..count]);
+                        }
+                        *cb = sample(1)?;
+                        *cr = sample(2)?;
+                    }
                 }
             }
         } else if ctx.interleaved {

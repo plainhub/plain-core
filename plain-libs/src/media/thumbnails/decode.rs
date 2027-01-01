@@ -61,6 +61,17 @@ pub fn jpeg_scaled(path: &std::path::Path, tw: u32, th: u32) -> Result<Bitmap> {
     jpeg_scaled_stream(file, tw, th)
 }
 
+pub(super) fn jpeg_preview(input: impl Read, w: u32, h: u32) -> Result<Vec<u8>> {
+    let mut decoder = crate::jpeg::Decoder::new(JpegInput(BufReader::with_capacity(64 * 1024, input)));
+    let (sw, sh) = decoder.scale(w.try_into()?, h.try_into()?)?;
+    let (sw, sh) = (u32::from(sw), u32::from(sh));
+    if sw <= w || sh <= h || sw >= 2 * w || sh >= 2 * h {
+        bail!("expected single-pass JPEG downscale");
+    }
+    let rows = decoder.decode_rgb_rows()?;
+    super::encode::encode_rows((sw, sh), (w, h), |first, out| rows.read(first, out))
+}
+
 pub(super) fn jpeg_scaled_stream(input: impl Read, tw: u32, th: u32) -> Result<Bitmap> {
     // Large scans can span thousands of default-sized reads.
     let capacity = if tw.max(th) >= 1024 { 64 * 1024 } else { 8192 };

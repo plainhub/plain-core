@@ -73,23 +73,36 @@ impl Upsampler {
             |(part, band)| {
                 #[cfg(test)]
                 tests::ROW_BUFFER_SETS.set(tests::ROW_BUFFER_SETS.get() + 1);
-                let mut line_buffers = vec![vec![0u8; self.line_buffer_size]; component_count];
-                for (row, output) in band.chunks_mut(line_size).enumerate() {
-                    for (i, component) in self.components.iter().enumerate() {
-                        component.upsampler.upsample_row(
-                            &component_data[i],
-                            component.width,
-                            component.height,
-                            component.row_stride,
-                            part * rows + row,
-                            output_width,
-                            &mut line_buffers[i],
-                        );
-                    }
-                    color_convert(&line_buffers, output);
-                }
+                self.rows(component_data, output_width, part * rows, band, color_convert);
             },
         );
+    }
+
+    pub(super) fn rows(
+        &self,
+        component_data: &[Vec<u8>],
+        output_width: usize,
+        first: usize,
+        band: &mut [u8],
+        color_convert: fn(&[Vec<u8>], &mut [u8]),
+    ) {
+        let component_count = component_data.len();
+        let line_size = output_width * component_count;
+        let mut line_buffers = vec![vec![0u8; self.line_buffer_size]; component_count];
+        for (row, output) in band.chunks_mut(line_size).enumerate() {
+            for (i, component) in self.components.iter().enumerate() {
+                component.upsampler.upsample_row(
+                    &component_data[i],
+                    component.width,
+                    component.height,
+                    component.row_stride,
+                    first + row,
+                    output_width,
+                    &mut line_buffers[i],
+                );
+            }
+            color_convert(&line_buffers, output);
+        }
     }
 }
 struct UpsamplerH1V1;

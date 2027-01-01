@@ -59,6 +59,24 @@ pub struct Decoder<R> {
     coefficients: Vec<Vec<i16>>,
     coefficients_finished: [u64; MAX_COMPONENTS],
 }
+enum Decoded {
+    Pixels(Vec<u8>),
+    Planes(Vec<Vec<u8>>),
+}
+
+pub(crate) struct RgbRows {
+    planes: Vec<Vec<u8>>,
+    upsampler: Upsampler,
+    convert: fn(&[Vec<u8>], &mut [u8]),
+    width: usize,
+}
+
+impl RgbRows {
+    pub(crate) fn read(&self, first: usize, output: &mut [u8]) {
+        self.upsampler.rows(&self.planes, self.width, first, output, self.convert);
+    }
+}
+
 impl<R: BufRead> Decoder<R> {
     pub fn new(reader: R) -> Decoder<R> {
         Decoder {
@@ -115,11 +133,35 @@ impl<R: BufRead> Decoder<R> {
         Ok((frame.output_size.width, frame.output_size.height))
     }
     pub fn decode(&mut self) -> Result<Vec<u8>> {
-        self.decode_internal(false)
+        match self.decode_internal(false)? {
+            Decoded::Pixels(pixels) => Ok(pixels),
+            Decoded::Planes(planes) => {
+                let frame = self.frame.as_ref().unwrap();
+                compute_image(&frame.components, planes, frame.output_size, self.determine_color_transform())
+            }
+        }
     }
-    fn decode_internal(&mut self, stop_after_metadata: bool) -> Result<Vec<u8>> {
+
+    pub(crate) fn decode_rgb_rows(mut self) -> Result<RgbRows> {
+        let Decoded::Planes(planes) = self.decode_internal(false)? else {
+            return Err(Error::Format("expected lossy JPEG".into()));
+        };
+        let frame = self.frame.as_ref().unwrap();
+        if frame.components.len() != 3 || planes.len() != 3 || planes.iter().any(Vec::is_empty) {
+            return Err(Error::Format("expected three JPEG planes".into()));
+        }
+        let size = frame.output_size;
+        Ok(RgbRows {
+            planes,
+            upsampler: Upsampler::new(&frame.components, size.width, size.height)?,
+            convert: choose_color_convert_func(3, self.determine_color_transform())?,
+            width: usize::from(size.width),
+        })
+    }
+
+    fn decode_internal(&mut self, stop_after_metadata: bool) -> Result<Decoded> {
         if stop_after_metadata && self.frame.is_some() {
-            return Ok(Vec::new());
+            return Ok(Decoded::Pixels(Vec::new()));
         } else if self.frame.is_none()
             && (read_u8(&mut self.reader)? != 0xFF
                 || Marker::from_u8(read_u8(&mut self.reader)?) != Some(Marker::SOI))
@@ -185,7 +227,7 @@ impl<R: BufRead> Decoder<R> {
                     )?;
                     self.frame = Some(frame);
                     if stop_after_metadata {
-                        return Ok(Vec::new());
+                        return Ok(Decoded::Pixels(Vec::new()));
                     }
                     planes = vec![Vec::new(); component_count];
                     planes_u16 = vec![Vec::new(); component_count];
@@ -346,14 +388,9 @@ impl<R: BufRead> Decoder<R> {
             }
         }
         if frame.coding_process == CodingProcess::Lossless {
-            compute_image_lossless(frame, planes_u16)
+            compute_image_lossless(frame, planes_u16).map(Decoded::Pixels)
         } else {
-            compute_image(
-                &frame.components,
-                planes,
-                frame.output_size,
-                self.determine_color_transform(),
-            )
+            Ok(Decoded::Planes(planes))
         }
     }
     fn determine_color_transform(&self) -> ColorTransform {

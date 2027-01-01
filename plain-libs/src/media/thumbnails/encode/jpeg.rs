@@ -208,6 +208,7 @@ impl Profile {
     }
 }
 
+#[derive(Default)]
 struct Scan {
     bytes: Vec<u8>,
     pending: u32,
@@ -461,6 +462,13 @@ fn quantize(rgb: &[u8], w: usize, h: usize, index: usize, profile: &Profile) -> 
     std::array::from_fn(|i| transform(&blocks[i], &profile.quant[usize::from(COMPONENTS[i] != 0)]))
 }
 
+fn write_mcu(out: &mut Scan, mcu: &Mcu, previous: &mut [i16; 3], profile: &Profile) -> Result<()> {
+    for (block, component) in mcu.iter().zip(COMPONENTS) {
+        out.block(block, component, &mut previous[component], profile)?;
+    }
+    Ok(())
+}
+
 fn encode_scan(
     scan: &mut Scan,
     rgb: &[u8],
@@ -475,9 +483,7 @@ fn encode_scan(
         |out: &mut Scan, range: std::ops::Range<usize>, mut previous: [i16; 3]| -> Result<()> {
             for index in range {
                 let mcu = quantize(rgb, w, h, index, profile);
-                for (block, component) in mcu.iter().zip(COMPONENTS) {
-                    out.block(block, component, &mut previous[component], profile)?;
-                }
+                write_mcu(out, &mcu, &mut previous, profile)?;
             }
             Ok(())
         };
@@ -532,6 +538,46 @@ fn encode_scan(
 pub(super) fn encode(rgb: &[u8], width: u16, height: u16, quality: u8) -> Result<Vec<u8>> {
     let (w, h) = (usize::from(width), usize::from(height));
     ensure!(rgb.len() == w * h * 3, "Invalid JPEG pixel buffer length");
+    write_image(width, height, quality, |scan, profile| {
+        encode_scan(scan, rgb, w, h, profile, w * h >= 512 * 1024)
+    })
+}
+
+pub(in crate::media::thumbnails) fn encode_rows(
+    source: (u32, u32),
+    target: (u32, u32),
+    read: impl Fn(usize, &mut [u8]) + Sync,
+) -> Result<Vec<u8>> {
+    let (width, height) = target;
+    let w = width as usize;
+    write_image(width as u16, height as u16, 85, |scan, profile| {
+        let segments = crate::image_resize::map_rgb_bands(source, target, read, |rgb, h| -> Result<_> {
+            // Only the first MCU needs a predictor from the preceding strip.
+            // Encode the rest immediately, without waiting for other workers.
+            let first = quantize(rgb, w, h, 0, profile);
+            let mut dc = [first[3][0], first[4][0], first[5][0]];
+            let mut tail = Scan::default();
+            for index in 1..w.div_ceil(16) * h.div_ceil(16) {
+                let mcu = quantize(rgb, w, h, index, profile);
+                write_mcu(&mut tail, &mcu, &mut dc, profile)?;
+            }
+            Ok((first, tail, dc))
+        });
+        let mut previous = [0; 3];
+        for segment in segments {
+            let (first, tail, last) = segment?;
+            write_mcu(scan, &first, &mut previous, profile)?;
+            scan.append(&tail);
+            previous = last;
+        }
+        Ok(())
+    }).map(|bytes| bytes.into_boxed_slice().into_vec())
+}
+
+fn write_image(
+    width: u16, height: u16, quality: u8,
+    build: impl FnOnce(&mut Scan, &Profile) -> Result<()>,
+) -> Result<Vec<u8>> {
     let profile = profile(quality)?;
     let mut scan = Scan {
         bytes: profile.header.clone(),
@@ -545,7 +591,7 @@ pub(super) fn encode(rgb: &[u8], width: u16, height: u16, quality: u8) -> Result
         .extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
     scan.bytes
         .extend_from_slice(&[0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0]);
-    encode_scan(&mut scan, rgb, w, h, profile, w * h >= 512 * 1024)?;
+    build(&mut scan, profile)?;
     if scan.len != 0 {
         scan.bits((1 << (8 - scan.len)) - 1, 8 - scan.len);
     }

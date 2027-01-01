@@ -148,3 +148,6 @@ pub(crate) fn precompute_coefficients(
 #[cfg(test)]
 #[path = "../../../../tests/plain-libs/unit/image_resize/convolution/native.rs"]
 mod native_tests;
+
+#[cfg(feature = "thumbnails")]
+pub(crate) use u8x3::map_rgb_bands;
