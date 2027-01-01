@@ -8,13 +8,14 @@ pub async fn execute(
     platform: &crate::features::services::files::platform::FilePlatform,
     request: Request,
 ) -> Result<Value, String> {
-    execute_plan(platform, request.plan().map_err(|e| e.to_string())?).await
+    let page = execute_plan(platform, request.plan().map_err(|e| e.to_string())?).await?;
+    plain_libs::serde_json::to_value(page).map_err(|e| e.to_string())
 }
 
 pub async fn execute_plan(
     platform: &crate::features::services::files::platform::FilePlatform,
     mut plan: plain_libs::filesystem::browse::Plan,
-) -> Result<Value, String> {
+) -> Result<plain_libs::filesystem::browse::Page, String> {
     let page = if let Some(archive) = plan.archive_path() {
         authorize(platform, archive).await?;
         let reference = plan.root.clone();
@@ -33,7 +34,7 @@ pub async fn execute_plan(
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?
     };
-    plain_libs::serde_json::to_value(page).map_err(|e| e.to_string())
+    Ok(page)
 }
 
 pub async fn search(

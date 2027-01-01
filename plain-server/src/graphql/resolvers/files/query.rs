@@ -321,12 +321,32 @@ async fn read_page(ctx: &Context<'_>, request: Request) -> Result<Value, String>
         .map_err(|error| error.to_string());
     }
     let plan = request.plan().map_err(|error| error.to_string())?;
-    let platform = ctx.data::<Arc<FilePlatform>>().map_err(|error| error.message)?;
-    if let Some(files) = super::restricted(ctx, [plan.root.as_str()]).await.map_err(|e| e.message)? {
-        let page = files.page(plan).await.map_err(|e| e.to_string())?;
-        return plain_libs::serde_json::to_value(page).map_err(|e| e.to_string());
-    }
-    file_reads::execute_plan(platform, plan).await
+    let platform = ctx
+        .data::<Arc<FilePlatform>>()
+        .map_err(|error| error.message)?;
+    let page = if let Some(files) = super::restricted(ctx, [plan.root.as_str()])
+        .await
+        .map_err(|e| e.message)?
+    {
+        files.page(plan).await.map_err(|e| e.to_string())?
+    } else {
+        let count_roots = plan.count_children && Path::new(&plan.root).ends_with("Android");
+        let show_hidden = plan.show_hidden;
+        let mut page = file_reads::execute_plan(platform, plan).await?;
+        if count_roots
+            && let Some(files) =
+                super::restricted(ctx, page.items.iter().map(|item| item.path.as_str()))
+                    .await
+                    .map_err(|e| e.message)?
+        {
+            files
+                .count_roots(&mut page.items, show_hidden)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        page
+    };
+    plain_libs::serde_json::to_value(page).map_err(|e| e.to_string())
 }
 
 fn file(item: &Value) -> File {

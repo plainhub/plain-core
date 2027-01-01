@@ -18,7 +18,7 @@ mod transfer;
 #[serde(tag = "command", rename_all = "UPPERCASE")]
 enum Command<'a> {
     List { count: bool },
-    Stat,
+    Stat { count: bool },
     Read,
     Create,
     Write,
@@ -43,8 +43,17 @@ struct Entry {
 }
 
 impl Entry {
-    fn record(self, path: String) -> FileRecord {
+    fn child_count(&self, show_hidden: bool) -> i32 {
+        if show_hidden {
+            self.children
+        } else {
+            self.visible
+        }
+    }
+
+    fn record(self, path: String, show_hidden: bool) -> FileRecord {
         FileRecord {
+            child_count: self.child_count(show_hidden),
             name: self.name,
             path,
             permission: "rw".into(),
@@ -52,7 +61,6 @@ impl Entry {
             updated_at: self.modified,
             size: self.size,
             is_dir: self.directory,
-            child_count: 0,
             file_id: String::new(),
         }
     }
@@ -127,8 +135,21 @@ impl RestrictedFiles {
     }
 
     pub async fn stat(&self, path: &str) -> Result<Option<FileRecord>> {
-        let entry: Option<Entry> = self.call(Command::Stat, path).await?;
-        Ok(entry.map(|e| e.record(path.into())))
+        let entry: Option<Entry> = self.call(Command::Stat { count: false }, path).await?;
+        Ok(entry.map(|e| e.record(path.into(), false)))
+    }
+
+    pub async fn count_roots(&self, items: &mut [FileRecord], show_hidden: bool) -> Result<()> {
+        for item in items {
+            let path = item.path.as_str();
+            if item.is_dir && root(path) == Some(path) {
+                let entry: Option<Entry> = self.call(Command::Stat { count: true }, path).await?;
+                if let Some(entry) = entry {
+                    item.child_count = entry.child_count(show_hidden);
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn list(&self, path: &str, plan: Option<&Plan>) -> Result<Vec<FileRecord>> {
@@ -143,14 +164,10 @@ impl RestrictedFiles {
         let mut rows = Vec::with_capacity(entries.len());
         for entry in entries {
             let child = named_directory(path, &entry.name)?.join(&entry.name);
-            let count = if plan.is_some_and(|p| p.show_hidden) {
-                entry.children
-            } else {
-                entry.visible
-            };
-            let mut row = entry.record(child.to_string_lossy().into_owned());
-            row.child_count = count;
-            rows.push(row);
+            rows.push(entry.record(
+                child.to_string_lossy().into_owned(),
+                plan.is_some_and(|p| p.show_hidden),
+            ));
         }
         Ok(rows)
     }

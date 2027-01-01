@@ -30,6 +30,14 @@ async fn only_local_system_folders_can_request_file_service() {
             ("systemCapabilities", json!(["ADB"])),
             (
                 "systemRestrictedFile",
+                json!({"name":"data","size":0,"directory":true,"modified":1}),
+            ),
+            (
+                "systemRestrictedFile",
+                json!({"name":"data","size":0,"directory":true,"modified":1,"children":2,"visible":1}),
+            ),
+            (
+                "systemRestrictedFile",
                 json!([
                     {"name":"item.txt","size":5,"directory":false,"modified":1},
                     {"name":".hidden","size":7,"directory":false,"modified":2}
@@ -40,7 +48,10 @@ async fn only_local_system_folders_can_request_file_service() {
             assert_eq!(request["method"], method);
             if method == "systemRestrictedFile" {
                 assert_eq!(request["params"]["path"], folder);
-                assert_eq!(request["params"]["command"], "LIST");
+                assert_eq!(
+                    request["params"]["command"],
+                    if result.is_array() { "LIST" } else { "STAT" }
+                );
             }
             host.reply(generation, json!({"id":request["id"],"result":result}))
                 .unwrap();
@@ -51,6 +62,8 @@ async fn only_local_system_folders_can_request_file_service() {
         .unwrap()
         .unwrap();
     assert!(files.stat(&format!("{folder}/../media")).await.is_err());
+    let mut parents = [files.stat(folder).await.unwrap().unwrap()];
+    files.count_roots(&mut parents, false).await.unwrap();
     let plan = plain_libs::filesystem::browse::Request {
         root: folder.into(),
         query: String::new(),
@@ -65,6 +78,7 @@ async fn only_local_system_folders_can_request_file_service() {
     let page = files.page(plan).await.unwrap();
     assert_eq!(page.count, 1);
     assert_eq!(page.items[0].path, format!("{folder}/item.txt"));
+    assert_eq!(parents[0].child_count as usize, page.items.len());
     worker.await.unwrap();
     state.host.disconnect(generation);
 }
