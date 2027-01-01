@@ -29,35 +29,55 @@ pub(crate) fn apply_interface_facts(
     interfaces
 }
 
+/// Tailscale uses RFC 6598 CGNAT space (`100.64.0.0/10`) on a tunnel/VPN interface.
+pub fn is_tailscale_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && (64..=127).contains(&b)
+}
+
 pub fn select_lan_ipv4_addresses(interfaces: &[Interface]) -> Vec<String> {
+    select_lan_ipv4_addresses_with_tailscale(interfaces, false)
+}
+
+pub fn select_lan_ipv4_addresses_with_tailscale(
+    interfaces: &[Interface],
+    include_tailscale: bool,
+) -> Vec<String> {
     let mut addresses = interfaces
         .iter()
-        .filter(|interface| {
-            interface.up
-                && !interface.loopback
-                && !interface.tunnel
-                && !matches!(
+        .flat_map(|interface| {
+            let is_tunnel = interface.tunnel
+                || matches!(
                     interface.if_type,
                     InterfaceType::Tunnel | InterfaceType::Ppp
-                )
-        })
-        .flat_map(|interface| {
-            let priority = match interface.if_type {
+                );
+            let base_priority = match interface.if_type {
                 InterfaceType::Wireless80211 => 0,
                 InterfaceType::Ethernet => 1,
                 _ => 2,
             };
-            interface
-                .ipv4
-                .iter()
-                .map(move |network| (priority, network.ip))
-        })
-        .filter(|(_, address)| {
-            !address.is_unspecified()
-                && !address.is_loopback()
-                && !address.is_link_local()
-                && !address.is_multicast()
-                && !address.is_broadcast()
+            let up_non_loopback = interface.up && !interface.loopback;
+            interface.ipv4.iter().filter_map(move |network| {
+                let ip = network.ip;
+                if !up_non_loopback
+                    || ip.is_unspecified()
+                    || ip.is_loopback()
+                    || ip.is_link_local()
+                    || ip.is_multicast()
+                    || ip.is_broadcast()
+                {
+                    return None;
+                }
+                if is_tunnel {
+                    if include_tailscale && is_tailscale_ipv4(ip) {
+                        Some((3, ip))
+                    } else {
+                        None
+                    }
+                } else {
+                    Some((base_priority, ip))
+                }
+            })
         })
         .collect::<Vec<_>>();
     addresses.sort_by_key(|(priority, _)| *priority);

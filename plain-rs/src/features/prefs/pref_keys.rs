@@ -62,6 +62,7 @@ pref_keys! {
         REMOTE_ACCESS = "remote_access",
         DEVELOPER_MODE = "developer_mode",
         ALLOW_ANY_HOST = "allow_any_host",
+        TAILSCALE_ENABLED = "tailscale_enabled",
         NEARBY_DISCOVERABLE = "nearby_discoverable",
         NOTIFICATION_FILTER = "notification_filter",
         LAUNCHER_SHORTCUTS = "launcher_shortcuts",

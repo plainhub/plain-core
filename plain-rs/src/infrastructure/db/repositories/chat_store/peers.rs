@@ -18,6 +18,15 @@ pub fn update_name(
     )
 }
 
+pub fn update_address(db: &Db, id: &str, ip: &str, port: u16) -> Result<bool> {
+    Ok(db.with_conn(|c| {
+        c.execute(
+            "UPDATE peers SET ip=?2, port=?3, updated_at=?4 WHERE id=?1 AND status='PAIRED'",
+            params![id, ip, port, crate::infrastructure::db::now_iso()],
+        )
+    })? == 1)
+}
+
 pub fn get(db: &Db, id: &str) -> Result<Option<DPeer>> {
     Ok(db.with_reader(|c| {
         c.query_row(
