@@ -25,6 +25,15 @@ pub fn predict_scaled(w: u32, h: u32, tw: u32, th: u32) -> (u32, u32) {
 
 struct JpegInput<R>(BufReader<R>);
 
+impl<R: Read> BufRead for JpegInput<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.0.fill_buf()
+    }
+    fn consume(&mut self, amount: usize) {
+        self.0.consume(amount);
+    }
+}
+
 impl<R: Read> Read for JpegInput<R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         self.0.read(out)
@@ -61,7 +70,7 @@ pub fn jpeg_scaled_bytes(data: &[u8], tw: u32, th: u32) -> Result<Bitmap> {
     jpeg_scaled_reader(std::io::Cursor::new(data), tw, th)
 }
 
-fn jpeg_scaled_reader<R: std::io::Read>(reader: R, tw: u32, th: u32) -> Result<Bitmap> {
+fn jpeg_scaled_reader<R: BufRead>(reader: R, tw: u32, th: u32) -> Result<Bitmap> {
     let mut dec = crate::jpeg::Decoder::new(reader);
     dec.read_info()?;
     let info = dec

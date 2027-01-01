@@ -62,25 +62,33 @@ impl Upsampler {
         color_convert: fn(&[Vec<u8>], &mut [u8]),
     ) {
         let component_count = component_data.len();
-        #[cfg(test)]
-        tests::ROW_BUFFER_SETS.set(tests::ROW_BUFFER_SETS.get() + 1);
-        let mut line_buffers = vec![vec![0u8; self.line_buffer_size]; component_count];
         debug_assert_eq!(component_count, self.components.len());
         let line_size = output_width * component_count;
-        for (row, output) in image.chunks_mut(line_size).enumerate() {
-            for (i, component) in self.components.iter().enumerate() {
-                component.upsampler.upsample_row(
-                    &component_data[i],
-                    component.width,
-                    component.height,
-                    component.row_stride,
-                    row,
-                    output_width,
-                    &mut line_buffers[i],
-                );
-            }
-            color_convert(&line_buffers, output);
-        }
+        let lines = image.len() / line_size;
+        let parts = (image.len() / component_count / (256 * 1024)).clamp(1, 4);
+        let rows = lines.div_ceil(parts);
+        crate::image_resize::threading::for_each_part(
+            image.chunks_mut(rows * line_size).enumerate(),
+            |(part, band)| {
+                #[cfg(test)]
+                tests::ROW_BUFFER_SETS.set(tests::ROW_BUFFER_SETS.get() + 1);
+                let mut line_buffers = vec![vec![0u8; self.line_buffer_size]; component_count];
+                for (row, output) in band.chunks_mut(line_size).enumerate() {
+                    for (i, component) in self.components.iter().enumerate() {
+                        component.upsampler.upsample_row(
+                            &component_data[i],
+                            component.width,
+                            component.height,
+                            component.row_stride,
+                            part * rows + row,
+                            output_width,
+                            &mut line_buffers[i],
+                        );
+                    }
+                    color_convert(&line_buffers, output);
+                }
+            },
+        );
     }
 }
 struct UpsamplerH1V1;

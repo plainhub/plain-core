@@ -4,8 +4,8 @@ use crate::jpeg::huffman::HuffmanDecoder;
 use crate::jpeg::marker::Marker;
 use crate::jpeg::parser::Predictor;
 use crate::jpeg::parser::{Component, FrameInfo, ScanInfo};
-use std::io::Read;
-impl<R: Read> Decoder<R> {
+use std::io::BufRead;
+impl<R: BufRead> Decoder<R> {
     pub fn decode_scan_lossless(
         &mut self,
         frame: &FrameInfo,

@@ -1,0 +1,179 @@
+use super::{
+    Component, Decoder, Error, FrameInfo, HuffmanDecoder, HuffmanTable, Marker, Result, ScanInfo,
+    decode_block, write_block,
+};
+use std::io::{BufRead, Read};
+
+struct Channel<'a> {
+    component: &'a Component,
+    quant: &'a [u16; 64],
+    dc: &'a HuffmanTable,
+    ac: &'a HuffmanTable,
+    row_bytes: usize,
+}
+
+fn decode_rows(
+    input: &mut impl BufRead,
+    channels: &[Channel<'_>],
+    planes: &mut [&mut [u8]],
+    width: usize,
+    rows: usize,
+) -> Result<Option<Marker>> {
+    let mut decoder = HuffmanDecoder::new();
+    let mut previous = [0; super::MAX_COMPONENTS];
+    let mut eob = 0;
+    for row in 0..rows {
+        for col in 0..width {
+            for ((channel, predictor), plane) in
+                channels.iter().zip(&mut previous).zip(planes.iter_mut())
+            {
+                let c = channel.component;
+                let nx = usize::from(c.horizontal_sampling_factor);
+                let ny = usize::from(c.vertical_sampling_factor);
+                for y in row * ny..(row + 1) * ny {
+                    for x in col * nx..(col + 1) * nx {
+                        let mut block = [0; 64];
+                        decode_block(
+                            input,
+                            &mut block,
+                            &mut decoder,
+                            Some(channel.dc),
+                            Some(channel.ac),
+                            0..64,
+                            0,
+                            &mut eob,
+                            predictor,
+                        )?;
+                        write_block(c, channel.quant, &block, x, y, plane);
+                    }
+                }
+            }
+        }
+    }
+    decoder.take_marker(input)
+}
+
+// Keep entropy bytes intact, including byte-stuffed FFs. Each restart interval
+// covers exactly one MCU row and resets the predictors for the next row.
+fn read_row(input: &mut impl BufRead, bytes: &mut Vec<u8>, limit: usize) -> Result<Marker> {
+    let mut input = input.take(limit as u64);
+    loop {
+        let n = input.read_until(0xff, bytes)?;
+        if n == 0 || bytes.last() != Some(&0xff) {
+            return Err(Error::Format("missing JPEG row marker".into()));
+        }
+        let mut code = super::read_u8(&mut input)?;
+        bytes.push(code);
+        if code == 0 {
+            continue;
+        }
+        while code == 0xff {
+            code = super::read_u8(&mut input)?;
+            bytes.push(code);
+        }
+        return Marker::from_u8(code)
+            .ok_or_else(|| Error::Format("invalid JPEG row marker".into()));
+    }
+}
+
+impl<R: BufRead> Decoder<R> {
+    pub(super) fn sequential_rows(
+        &mut self,
+        frame: &FrameInfo,
+        scan: &ScanInfo,
+        planes: &mut [Vec<u8>],
+    ) -> Result<Option<Marker>> {
+        let channels: Vec<_> = scan
+            .component_indices
+            .iter()
+            .enumerate()
+            .map(|(i, &plane)| {
+                let c = &frame.components[plane];
+                Channel {
+                    component: c,
+                    quant: self.quantization_tables[c.quantization_table_index]
+                        .as_ref()
+                        .unwrap(),
+                    dc: self.dc_huffman_tables[scan.dc_table_indices[i]]
+                        .as_ref()
+                        .unwrap(),
+                    ac: self.ac_huffman_tables[scan.ac_table_indices[i]]
+                        .as_ref()
+                        .unwrap(),
+                    row_bytes: usize::from(c.block_size.width)
+                        * c.dct_scale
+                        * c.dct_scale
+                        * usize::from(c.vertical_sampling_factor),
+                }
+            })
+            .collect();
+        let width = usize::from(frame.mcu_size.width);
+        let height = usize::from(frame.mcu_size.height);
+        let mut remaining: Vec<_> = planes.iter_mut().map(Vec::as_mut_slice).collect();
+        let mut marker = if self.restart_interval == 0 {
+            decode_rows(&mut self.reader, &channels, &mut remaining, width, height)?
+        } else {
+            let mut bytes = Vec::new();
+            let mut first = 0;
+            let mut last = None;
+            // Even a fully stuffed 16-bit code and 15-bit amplitude per coefficient
+            // fit within 512 bytes per block.
+            let limit = channels
+                .iter()
+                .map(|ch| {
+                    usize::from(ch.component.block_size.width)
+                        * usize::from(ch.component.vertical_sampling_factor)
+                        * 512
+                })
+                .sum::<usize>()
+                + 1024;
+            while first < height {
+                bytes.clear();
+                let mut jobs = Vec::new();
+                while first < height && jobs.len() < 32 && bytes.len() < 1024 * 1024 {
+                    let start = bytes.len();
+                    let end = read_row(&mut self.reader, &mut bytes, limit)?;
+                    if first + 1 < height && end != Marker::RST((first % 8) as u8) {
+                        return Err(Error::Format("unexpected JPEG restart marker".into()));
+                    }
+                    let mut row: [&mut [u8]; super::MAX_COMPONENTS] =
+                        std::array::from_fn(|_| &mut [][..]);
+                    for ((dst, plane), channel) in row.iter_mut().zip(&mut remaining).zip(&channels)
+                    {
+                        let (head, tail) = std::mem::take(plane).split_at_mut(channel.row_bytes);
+                        *plane = tail;
+                        *dst = head;
+                    }
+                    jobs.push((start..bytes.len(), row, end, Ok(())));
+                    last = Some(end);
+                    first += 1;
+                }
+                let chunk = jobs.len().div_ceil(4);
+                crate::image_resize::threading::for_each_part(jobs.chunks_mut(chunk), |part| {
+                    for (range, row, end, result) in part {
+                        *result = decode_rows(&mut &bytes[range.clone()], &channels, row, width, 1)
+                            .and_then(|marker| {
+                                if marker == Some(*end) {
+                                    Ok(())
+                                } else {
+                                    Err(Error::Format("incorrect JPEG restart interval".into()))
+                                }
+                            });
+                    }
+                });
+                for (_, _, _, result) in jobs {
+                    result?;
+                }
+            }
+            last
+        };
+        while let Some(Marker::RST(_)) = marker {
+            marker = self.read_marker().ok();
+        }
+        Ok(marker)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-libs/unit/jpeg/decoder/sequential.rs"]
+mod tests;

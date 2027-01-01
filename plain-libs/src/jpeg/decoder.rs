@@ -11,11 +11,12 @@ use core::cmp;
 use core::mem;
 use core::ops::Range;
 use std::borrow::ToOwned;
-use std::io::Read;
+use std::io::BufRead;
 use std::vec::Vec;
 use std::{format, vec};
 pub const MAX_COMPONENTS: usize = 4;
 mod lossless;
+mod sequential;
 use self::lossless::compute_image_lossless;
 # [rustfmt :: skip] static UNZIGZAG : [u8 ; 64] = [0 , 1 , 8 , 16 , 9 , 2 , 3 , 10 , 17 , 24 , 32 , 25 , 18 , 11 , 4 , 5 , 12 , 19 , 26 , 33 , 40 , 48 , 41 , 34 , 27 , 20 , 13 , 6 , 7 , 14 , 21 , 28 , 35 , 42 , 49 , 56 , 57 , 50 , 43 , 36 , 29 , 22 , 15 , 23 , 30 , 37 , 44 , 51 , 58 , 59 , 52 , 45 , 38 , 31 , 39 , 46 , 53 , 60 , 61 , 54 , 47 , 55 , 62 , 63 ,] ;
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,7 +59,7 @@ pub struct Decoder<R> {
     coefficients: Vec<Vec<i16>>,
     coefficients_finished: [u64; MAX_COMPONENTS],
 }
-impl<R: Read> Decoder<R> {
+impl<R: BufRead> Decoder<R> {
     pub fn new(reader: R) -> Decoder<R> {
         Decoder {
             reader,
@@ -472,6 +473,17 @@ impl<R: Read> Decoder<R> {
                 }
             }
         }
+        // A complete sequential scan can use fixed spectral bounds. Restart
+        // markers on row boundaries also make the rows independent.
+        if !is_progressive
+            && is_interleaved
+            && scan.component_indices.len() == frame.components.len()
+            && finished[..scan.component_indices.len()].iter().all(|&done| done)
+            && (self.restart_interval == 0
+                || (self.restart_interval == frame.mcu_size.width && self.restart_interval <= 1024))
+        {
+            return self.sequential_rows(frame, scan, planes);
+        }
         let mut huffman = HuffmanDecoder::new();
         let mut dc_predictors = [0i16; MAX_COMPONENTS];
         let mut mcus_left_until_restart = self.restart_interval;
@@ -640,7 +652,8 @@ fn decode_plane(component: &Component, table: &[u16; 64], coefficients: &[i16]) 
     plane
 }
 
-fn decode_block<R: Read>(
+#[inline(always)]
+fn decode_block<R: BufRead>(
     reader: &mut R,
     coefficients: &mut [i16; 64],
     huffman: &mut HuffmanDecoder,
@@ -710,7 +723,7 @@ fn decode_block<R: Read>(
     }
     Ok(())
 }
-fn decode_block_successive_approximation<R: Read>(
+fn decode_block_successive_approximation<R: BufRead>(
     reader: &mut R,
     coefficients: &mut [i16; 64],
     huffman: &mut HuffmanDecoder,
@@ -771,7 +784,7 @@ fn decode_block_successive_approximation<R: Read>(
     }
     Ok(())
 }
-fn refine_non_zeroes<R: Read>(
+fn refine_non_zeroes<R: BufRead>(
     reader: &mut R,
     coefficients: &mut [i16; 64],
     huffman: &mut HuffmanDecoder,

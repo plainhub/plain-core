@@ -1,0 +1,39 @@
+use super::*;
+use std::io::BufReader;
+
+// End of the first entropy row of a 4032 x 3024 CC0 photograph. The
+// FF 00 sequence belongs to the image, only FF D0 ends the row.
+const END: &[u8] = &[
+    0xd2, 0xf0, 0x00, 0xc0, 0x24, 0xe3, 0x1c, 0x64, 0xff, 0x00, 0x9e, 0xd4, 0xe3, 0xb8, 0x9e, 0xc7,
+    0xff, 0xd0,
+];
+
+#[test]
+fn preserve_stuffed_bytes_and_stop_at_the_restart_boundary() {
+    for capacity in 1..=END.len() {
+        let mut input = BufReader::with_capacity(capacity, END.chain(END));
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_row(&mut input, &mut buf, END.len()).unwrap(),
+            Marker::RST(0)
+        );
+        assert_eq!(buf, END);
+        buf.clear();
+        assert_eq!(
+            read_row(&mut input, &mut buf, END.len()).unwrap(),
+            Marker::RST(0)
+        );
+        assert_eq!(buf, END);
+    }
+}
+
+#[test]
+fn reject_a_truncated_marker_or_excess_row_data() {
+    let mut buf = Vec::new();
+    let mut truncated = &END[..END.len() - 1];
+    assert!(read_row(&mut truncated, &mut buf, 1024).is_err());
+    buf.clear();
+    let mut bytes = END;
+    assert!(read_row(&mut bytes, &mut buf, 7).is_err());
+    assert_eq!(buf.len(), 7);
+}

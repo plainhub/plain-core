@@ -4,7 +4,7 @@ use crate::jpeg::parser::ScanInfo;
 use crate::jpeg::read_u8;
 use core::iter;
 use std::borrow::ToOwned;
-use std::io::Read;
+use std::io::BufRead;
 use std::vec;
 use std::vec::Vec;
 // Cover common AC symbols plus their amplitude in one lookup.
@@ -23,7 +23,8 @@ impl HuffmanDecoder {
             marker: None,
         }
     }
-    pub fn decode<R: Read>(&mut self, reader: &mut R, table: &HuffmanTable) -> Result<u8> {
+    #[inline]
+    pub fn decode<R: BufRead>(&mut self, reader: &mut R, table: &HuffmanTable) -> Result<u8> {
         if self.num_bits < 16 {
             self.read_bits(reader)?;
         }
@@ -44,7 +45,8 @@ impl HuffmanDecoder {
             Err(Error::Format("failed to decode huffman code".to_owned()))
         }
     }
-    pub fn decode_fast_ac<R: Read>(
+    #[inline]
+    pub fn decode_fast_ac<R: BufRead>(
         &mut self,
         reader: &mut R,
         table: &HuffmanTable,
@@ -64,7 +66,7 @@ impl HuffmanDecoder {
         Ok(None)
     }
     #[inline]
-    pub fn get_bits<R: Read>(&mut self, reader: &mut R, count: u8) -> Result<u16> {
+    pub fn get_bits<R: BufRead>(&mut self, reader: &mut R, count: u8) -> Result<u16> {
         if self.num_bits < count {
             self.read_bits(reader)?;
         }
@@ -73,7 +75,7 @@ impl HuffmanDecoder {
         Ok(bits)
     }
     #[inline]
-    pub fn receive_extend<R: Read>(&mut self, reader: &mut R, count: u8) -> Result<i16> {
+    pub fn receive_extend<R: BufRead>(&mut self, reader: &mut R, count: u8) -> Result<i16> {
         let value = self.get_bits(reader, count)?;
         Ok(extend(value, count))
     }
@@ -81,8 +83,8 @@ impl HuffmanDecoder {
         self.bits = 0;
         self.num_bits = 0;
     }
-    pub fn take_marker<R: Read>(&mut self, reader: &mut R) -> Result<Option<Marker>> {
-        self.read_bits(reader).map(|_| self.marker.take())
+    pub fn take_marker<R: BufRead>(&mut self, reader: &mut R) -> Result<Option<Marker>> {
+        self.read_bytes(reader).map(|_| self.marker.take())
     }
     #[inline]
     fn peek_bits(&mut self, count: u8) -> u16 {
@@ -96,7 +98,28 @@ impl HuffmanDecoder {
         self.bits <<= count as usize;
         self.num_bits -= count;
     }
-    fn read_bits<R: Read>(&mut self, reader: &mut R) -> Result<()> {
+    #[inline]
+    fn read_bits<R: BufRead>(&mut self, reader: &mut R) -> Result<()> {
+        // Fast path for ordinary entropy bytes. Leave stuffed FFs and restart
+        // markers to the byte reader, including markers split across buffers.
+        if self.num_bits <= 16 && self.marker.is_none() {
+            let bytes = reader.fill_buf()?;
+            if let Some(word) = bytes.first_chunk::<8>() {
+                let word = u64::from_be_bytes(*word);
+                let inverted = !word;
+                if inverted.wrapping_sub(0x0101_0101_0101_0101) & word & 0x8080_8080_8080_8080 == 0 {
+                    self.bits |= (word >> 16) << (16 - self.num_bits);
+                    self.num_bits += 48;
+                    reader.consume(6);
+                    return Ok(());
+                }
+            }
+        }
+        self.read_bytes(reader)
+    }
+
+    #[inline(never)]
+    fn read_bytes<R: BufRead>(&mut self, reader: &mut R) -> Result<()> {
         while self.num_bits <= 56 {
             let byte = match self.marker {
                 Some(_) => 0,
