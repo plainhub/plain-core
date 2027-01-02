@@ -41,9 +41,18 @@ pub(super) fn local_tracks(movie: &[u8]) -> Option<()> {
                 }
                 let table = child(minf, b"stbl")?;
                 let stsd = child(table, b"stsd")?;
-                let entries = rewrite::sample_descriptions(stsd)?;
-                if entries.is_empty() || entries.iter().any(|e| e.data.get(6..8) != Some(&[0, 1])) {
-                    return None;
+                // Android's MPEG4Writer stores two MIME strings without a
+                // SampleEntry header. Only accept its known local metadata
+                // layout, after validating the sole self-contained data ref.
+                let android_metadata = child(mdia, b"hdlr").and_then(|data| data.get(8..12)) == Some(b"meta")
+                    && stsd.get(..8) == Some(&[0, 0, 0, 0, 0, 0, 0, 1])
+                    && matches!(atoms(&stsd[8..])?.as_slice(), [entry]
+                        if &entry.kind == b"mett" && entry.data == b"application/meta\0application/meta\0");
+                if !android_metadata {
+                    let entries = rewrite::sample_descriptions(stsd)?;
+                    if entries.is_empty() || entries.iter().any(|e| e.data.get(6..8) != Some(&[0, 1])) {
+                        return None;
+                    }
                 }
                 let mut offsets = 0;
                 for entry in atoms(table)? {

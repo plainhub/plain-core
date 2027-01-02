@@ -115,3 +115,53 @@ fn preview_from_brand_probe_reuses_open_file_and_handles_discontinuous_ranges() 
         assert_eq!(block, expected[start..start + 32]);
     }
 }
+
+#[test]
+fn android_timed_metadata_moves_with_its_local_media_only() {
+    fn atom(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        [
+            ((data.len() + 8) as u32).to_be_bytes().as_slice(),
+            kind,
+            data,
+        ]
+        .concat()
+    }
+    let media = atom(b"mdat", b"unchanged");
+    let entry = atom(b"mett", b"application/meta\0application/meta\0");
+    let count = 1u64.to_be_bytes().to_vec();
+    let stsd = atom(b"stsd", &[count.clone(), entry].concat());
+    let co64 = atom(
+        b"co64",
+        &[count.clone(), 8u64.to_be_bytes().to_vec()].concat(),
+    );
+    let table = atom(b"stbl", &[stsd, co64].concat());
+    let dref = atom(b"dref", &[count, atom(b"url ", &[0, 0, 0, 1])].concat());
+    let minf = atom(b"minf", &[atom(b"dinf", &dref), table].concat());
+    let handler = atom(b"hdlr", &[&[0; 8][..], b"meta"].concat());
+    let mdia = atom(b"mdia", &[handler, minf].concat());
+    let mut tkhd = [0; 16];
+    tkhd[15] = 1;
+    let track = atom(b"trak", &[atom(b"tkhd", &tkhd), mdia].concat());
+    let movie = atom(b"moov", &track);
+    let input = [media.clone(), movie.clone()].concat();
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("metadata.mp4");
+    std::fs::write(&path, &input).unwrap();
+    let mut preview = VideoPreview::open(&path).unwrap();
+    let mut output = Vec::new();
+    preview.read_to_end(&mut output).unwrap();
+    let mut expected = movie;
+    let offset = expected.windows(4).position(|b| b == b"co64").unwrap() + 12;
+    let shifted = (expected.len() as u64 + 8).to_be_bytes();
+    expected[offset..offset + 8].copy_from_slice(&shifted);
+    expected.extend(media);
+    assert_eq!(output, expected);
+    assert_eq!(std::fs::read(&path).unwrap(), input);
+    for (tag, delta) in [(b"meta", 0), (b"mett", 4), (b"url ", 7), (b"co64", 12)] {
+        let mut invalid = input.clone();
+        let pos = invalid.windows(4).position(|b| b == tag).unwrap() + delta;
+        invalid[pos] ^= 1;
+        std::fs::write(&path, invalid).unwrap();
+        assert!(VideoPreview::open(&path).is_none(), "{tag:?}");
+    }
+}

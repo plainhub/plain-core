@@ -1,1 +1,0 @@
-import{cl as e,na as t}from"./chunk-full-app-R0PUGSSt.js";import{L as n,et as r,j as i,mt as a}from"./chunk-framework-C3Q4n2MY.js";import{t as o}from"./chunk-EmptyDetailCard-C_FxTiXU.js";var s={};function c(e,s){let c=t,l=o;return r(),i(l,null,{icon:a(()=>[n(c)]),_:1})}var l=e(s,[[`render`,c]]);export{l as default};

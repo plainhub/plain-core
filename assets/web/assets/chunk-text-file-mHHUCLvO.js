@@ -1,1 +1,0 @@
-import{Fu as e,Jc as t,Pu as n,Qc as r,Tl as i}from"./chunk-full-app-R0PUGSSt.js";function a(a,o,s=n()){return s?t(r(i()),o,``,{mode:`c`,id:e()}):t(a,o)}export{a as t};
