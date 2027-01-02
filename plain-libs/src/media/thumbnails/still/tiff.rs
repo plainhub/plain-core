@@ -360,8 +360,13 @@ fn stream<R: Read + Seek, const C: usize>(
     for ty in 0..height.div_ceil(tile_h) {
         let y0 = ty * tile_h;
         let y1 = height.min((ty + 1) * tile_h);
-        band.resize((y1 - y0) as usize * width as usize * C, 0);
-        for tx in 0..width.div_ceil(tile_w) {
+        // A complete RGB(A) strip already has the row layout the reducer
+        // needs. Only tiles and color conversions need a staging band.
+        let direct = across == 1 && channels == C && !premultiplied;
+        if !direct {
+            band.resize((y1 - y0) as usize * width as usize * C, 0);
+        }
+        for tx in 0..across {
             let index = ty * across + tx;
             let layout = decoder.image_chunk_buffer_layout(index)?;
             chunk.resize(layout.len, 0);
@@ -375,6 +380,10 @@ fn stream<R: Read + Seek, const C: usize>(
             for y in y0..y1 {
                 let start = (y - ty * tile_h) as usize * stride;
                 let input = &chunk[start..start + (x1 - x0) as usize * channels];
+                if direct {
+                    rows.push(input);
+                    continue;
+                }
                 let start = ((y - y0) as usize * width as usize + x0 as usize) * C;
                 let output = &mut band[start..start + (x1 - x0) as usize * C];
                 if channels == C && !premultiplied {

@@ -65,7 +65,9 @@ fn first_row_of_each_group_overwrites_the_previous_filtered_sums() {
     let scratch = rows.vertical.as_ptr();
     rows.push(&[200; 6]);
     rows.push(&[100; 6]);
-    assert_eq!(rows.vertical, [150; 6]);
+    // The fused 2x2 path reads the sums without writing rounded values back.
+    assert_eq!(rows.vertical, [300; 6]);
+    assert_eq!(rows.output, [150; 3]);
     rows.push(&[7, 11, 13, 17, 19, 23]);
     assert_eq!(rows.vertical, [7, 11, 13, 17, 19, 23]);
     rows.push(&[9; 6]);
@@ -74,7 +76,7 @@ fn first_row_of_each_group_overwrites_the_previous_filtered_sums() {
     let bitmap = rows.finish();
     let (pixels, width, height) = bitmap.raw();
     assert_eq!((width, height), (1, 3));
-    assert_eq!(&pixels[pixels.len() - 3..], &[42; 3]);
+    assert_eq!(pixels, &[150, 150, 150, 11, 12, 14, 42, 42, 42]);
 }
 
 #[test]

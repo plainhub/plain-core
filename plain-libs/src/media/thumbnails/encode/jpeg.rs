@@ -211,8 +211,41 @@ impl Profile {
 #[derive(Default)]
 struct Scan {
     bytes: Vec<u8>,
-    pending: u32,
+    pending: u64,
     len: u8,
+}
+
+// Quantized AC blocks are sparse. Saturation to i8 preserves zero exactly,
+// so SSE2 can identify sixteen nonzero positions with one mask.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn nonzero_ac(block: &[i16; 64]) -> impl Iterator<Item = (usize, i16)> + '_ {
+    use std::arch::x86_64::*;
+    let mut zeros = 0u64;
+    for (index, group) in block.as_chunks::<16>().0.iter().enumerate() {
+        // SAFETY: x86-64 guarantees SSE2. Each load uses eight of the
+        // sixteen input coefficients and permits unaligned addresses.
+        let mask = unsafe {
+            let a = _mm_loadu_si128(group.as_ptr().cast());
+            let b = _mm_loadu_si128(group.as_ptr().add(8).cast());
+            _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_packs_epi16(a, b), _mm_setzero_si128()))
+        };
+        zeros |= (mask as u64) << (16 * index);
+    }
+    let mut remaining = !zeros & !1;
+    std::iter::from_fn(move || {
+        if remaining == 0 {
+            return None;
+        }
+        let i = remaining.trailing_zeros() as usize;
+        remaining &= remaining - 1;
+        Some((i, block[i]))
+    })
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn nonzero_ac(block: &[i16; 64]) -> impl Iterator<Item = (usize, i16)> + '_ {
+    block.iter().copied().enumerate().skip(1).filter(|&(_, v)| v != 0)
 }
 
 impl Scan {
@@ -235,7 +268,12 @@ impl Scan {
 
     #[inline]
     fn bits(&mut self, bits: u16, len: u8) {
-        self.pending = (self.pending << len) | u32::from(bits);
+        self.emit(u32::from(bits), len);
+    }
+
+    #[inline]
+    fn emit(&mut self, bits: u32, len: u8) {
+        self.pending = (self.pending << len) | u64::from(bits);
         self.len += len;
         while self.len >= 8 {
             self.len -= 8;
@@ -255,16 +293,13 @@ impl Scan {
         Ok(())
     }
 
-    fn value(&mut self, value: i16) {
-        let len = category(value);
-        if len != 0 {
-            let bits = if value < 0 {
-                i32::from(value) + (1 << len) - 1
-            } else {
-                i32::from(value)
-            };
-            self.bits(bits as u16, len);
-        }
+    // Emit the prefix and signed magnitude in one pass through byte stuffing.
+    #[inline]
+    fn coefficient(&mut self, code: Code, value: i16, len: u8) -> Result<()> {
+        ensure!(code.len != 0, "Missing JPEG coefficient code");
+        let magnitude = (i32::from(value) + i32::from(value >> 15)) as u32 & ((1 << len) - 1);
+        self.emit((u32::from(code.bits) << len) | magnitude, code.len + len);
+        Ok(())
     }
 
     fn block(
@@ -277,25 +312,22 @@ impl Scan {
         let table = usize::from(component != 0);
         let difference = coefficients[0] - *previous;
         *previous = coefficients[0];
-        self.symbol(&profile.codes[table * 2], category(difference))?;
-        self.value(difference);
-        let mut zeros = 0;
-        for &coefficient in &coefficients[1..] {
-            if coefficient == 0 {
-                zeros += 1;
-                continue;
-            }
+        let len = category(difference);
+        self.coefficient(profile.codes[table * 2][usize::from(len)], difference, len)?;
+        let mut next = 1;
+        for (position, coefficient) in nonzero_ac(coefficients) {
+            let mut zeros = (position - next) as u8;
+            next = position + 1;
             while zeros >= 16 {
                 self.symbol(&profile.codes[table * 2 + 1], 0xf0)?;
                 zeros -= 16;
             }
             let len = category(coefficient);
             ensure!(len <= 10, "JPEG coefficient out of range");
-            self.symbol(&profile.codes[table * 2 + 1], (zeros << 4) | len)?;
-            self.value(coefficient);
-            zeros = 0;
+            let code = profile.codes[table * 2 + 1][usize::from((zeros << 4) | len)];
+            self.coefficient(code, coefficient, len)?;
         }
-        if zeros != 0 {
+        if next != 64 {
             self.symbol(&profile.codes[table * 2 + 1], 0)?;
         }
         Ok(())
@@ -399,16 +431,31 @@ fn transform(block: &[f64; 64], quant: &Quantizer) -> [i16; 64] {
     })
 }
 
+// Pack three independent integer numerators in 18, 23 and 23 bits.
+// Bias each negative chroma term so the sums never borrow or carry across
+// lanes. The largest sums are 255500 and 8000000, respectively.
+const RGB_TERMS: [[u64; 256]; 3] = {
+    let mut terms = [[0; 256]; 3];
+    let mut i = 0;
+    while i < 256 {
+        let v = i as u64;
+        let inv = 255 - v;
+        terms[0][i] = 299 * v + 500 + ((5273 * inv + 31250) << 18) + ((15625 * v) << 41);
+        terms[1][i] = 587 * v + ((10352 * inv) << 18) + ((13084 * inv) << 41);
+        terms[2][i] = 114 * v + ((15625 * v) << 18) + ((2541 * inv + 31250) << 41);
+        i += 1;
+    }
+    terms
+};
+
 #[inline]
 fn ycbcr(pixel: &[u8]) -> [u16; 3] {
-    let r = u32::from(pixel[0]);
-    let g = u32::from(pixel[1]);
-    let b = u32::from(pixel[2]);
-    // The decimal coefficients have exact denominators 1000 and 31250.
-    // At exact half steps preserve the old floating-point evaluation order.
-    let y = 299 * r + 587 * g + 114 * b + 500;
-    let cb = 128 * 31250 + 15625 * b + 15625 - 5273 * r - 10352 * g;
-    let cr = 128 * 31250 + 15625 * r + 15625 - 13084 * g - 2541 * b;
+    let sums = RGB_TERMS[0][pixel[0] as usize]
+        + RGB_TERMS[1][pixel[1] as usize]
+        + RGB_TERMS[2][pixel[2] as usize];
+    let y = sums as u32 & 0x3ffff;
+    let cb = (sums >> 18) as u32 & 0x7fffff;
+    let cr = (sums >> 41) as u32;
     if y.is_multiple_of(1000) || cb.is_multiple_of(31250) || cr.is_multiple_of(31250) {
         return rounded_tie(pixel);
     }

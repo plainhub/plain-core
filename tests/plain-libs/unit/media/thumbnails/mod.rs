@@ -867,3 +867,30 @@ async fn real_banded_previews_match_full_frame() {
     assert!(checked > 0);
     println!("verified {checked} byte-identical banded previews");
 }
+
+/// Use a directory of real photos transcoded from the same original to
+/// compare codec costs. Optional per-format limits belong to the test host.
+#[tokio::test]
+#[ignore = "requires PLAIN_STILL_DIR with PNG, WebP, HEIC, AVIF, TIFF and BMP photos"]
+async fn uncached_still_format_latency() {
+    let dir = std::env::var_os("PLAIN_STILL_DIR").expect("set PLAIN_STILL_DIR");
+    for ext in ["png", "webp", "heic", "avif", "tiff", "bmp"] {
+        let path = std::path::Path::new(&dir).join(format!("photo.{ext}"));
+        let mut reference = None;
+        let mut samples = [0u128; 3];
+        for elapsed in &mut samples {
+            let start = std::time::Instant::now();
+            let bytes = generate_still(path.to_str().unwrap(), 2048, 2048, Some(1024))
+                .await.unwrap().unwrap();
+            *elapsed = start.elapsed().as_micros();
+            assert!(!bytes.is_empty());
+            assert!(reference.get_or_insert_with(|| bytes.clone()) == &bytes, "{ext}");
+        }
+        samples.sort_unstable();
+        let median = samples[1] as f64 / 1000.0;
+        println!("{ext} median {median:.2} ms");
+        if let Ok(limit) = std::env::var(format!("PLAIN_{}_MEDIAN_MS", ext.to_ascii_uppercase())) {
+            assert!(median <= limit.parse::<f64>().unwrap(), "{ext} median {median:.2} ms exceeds {limit} ms");
+        }
+    }
+}

@@ -298,19 +298,22 @@ impl BoxRowFilter {
         // Keep the two rounding steps. A fixed pair width avoids computing
         // reciprocal weights and checking the length for every output pixel.
         if self.full.count == 2 && rows == 2 {
-            for sum in vertical.iter_mut() {
-                *sum = ((((*sum).into() + 1) >> 1) as u8).into();
-            }
+            // Keep the vertical average in registers and write directly to
+            // the destination. Do not round the four-sample sum just once.
             let pixels = vertical.as_chunks::<CHANNELS>().0;
             let (pairs, edge) = pixels.as_chunks::<2>();
-            for [left, right] in pairs {
-                let pixel: [u8; CHANNELS] = std::array::from_fn(|c| {
-                    ((left[c].into() + right[c].into() + 1) >> 1) as u8
-                });
-                output.extend_from_slice(&pixel);
+            let first = output.len();
+            output.resize(first + pairs.len() * CHANNELS, 0);
+            let dest = output[first..].as_chunks_mut::<CHANNELS>().0;
+            for (pixel, [left, right]) in dest.iter_mut().zip(pairs) {
+                for c in 0..CHANNELS {
+                    let l = (left[c].into() + 1) >> 1;
+                    let r = (right[c].into() + 1) >> 1;
+                    pixel[c] = ((l + r + 1) >> 1) as u8;
+                }
             }
             if let Some(last) = edge.first() {
-                output.extend_from_slice(&last.map(|value| value.into() as u8));
+                output.extend_from_slice(&last.map(|value| ((value.into() + 1) >> 1) as u8));
             }
             return;
         }

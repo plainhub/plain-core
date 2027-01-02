@@ -274,3 +274,14 @@ fn reserved_slot_only_takes_the_selected_preview() {
     assert!(pending.take_next(false).is_none());
     assert_eq!(pending.take_next(true).unwrap().key(), "tile");
 }
+
+#[test]
+fn only_serial_still_formats_share_a_tile_during_preview() {
+    for ext in ["jpeg", "JPG", "gif", "mp4", "png", "HEIF", "heic", "avif", "webp", "tif", "bmp"] {
+        let mut preview = job("selection");
+        let Job::Thumbnail(ref mut lg) = preview else { unreachable!() };
+        lg.request.short_edge = Some(1024);
+        lg.request.path = format!("/photo.{ext}");
+        assert_eq!(preview.can_share_with_tile(), !matches!(ext, "jpeg" | "JPG" | "gif" | "mp4"));
+    }
+}

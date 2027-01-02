@@ -24,18 +24,26 @@ fn rgb_pixel(source: &[u8], output: &mut [u8], format: &FormatFullBytes) {
 }
 
 fn add_rgb<const CHANNELS: usize, const SOURCE: usize, const START: usize>(
-    sums: &mut [u32],
+    sums: &mut [u16],
     source: &[u8],
 ) {
+    // At most 64 rows contribute. Accumulate packed BGR in order and
+    // swap red and blue after reduction to avoid per-source-pixel shuffles.
+    if SOURCE == 3 && CHANNELS == 3 {
+        for (sum, &byte) in sums.iter_mut().zip(source) {
+            *sum += u16::from(byte);
+        }
+        return;
+    }
     for (sum, source) in sums
         .chunks_exact_mut(CHANNELS)
         .zip(source.chunks_exact(SOURCE))
     {
-        sum[0] += u32::from(source[START + 2]);
-        sum[1] += u32::from(source[START + 1]);
-        sum[2] += u32::from(source[START]);
+        sum[0] += u16::from(source[START + 2]);
+        sum[1] += u16::from(source[START + 1]);
+        sum[2] += u16::from(source[START]);
         if CHANNELS == 4 {
-            sum[3] += u32::from(source[3]);
+            sum[3] += u16::from(source[3]);
         }
     }
 }
@@ -112,7 +120,7 @@ impl<R: BufRead + Seek> BmpDecoder<R> {
         let oh = ch.div_ceil(factor);
         let mut output = vec![0; ow as usize * oh as usize * channels];
         let mut source = vec![0; cw as usize * source_channels];
-        let mut vertical = vec![0u32; cw as usize * channels];
+        let mut vertical = vec![0u16; cw as usize * channels];
         let mut row = Vec::with_capacity(ow as usize * channels);
         let filter = BoxRowFilter::new(cw, factor);
         self.reader.seek(SeekFrom::Start(
@@ -147,6 +155,11 @@ impl<R: BufRead + Seek> BmpDecoder<R> {
                 filter.append::<4>(&mut vertical, rows, &mut row);
             } else {
                 filter.append::<3>(&mut vertical, rows, &mut row);
+                if source_channels == 3 {
+                    for pixel in row.chunks_exact_mut(3) {
+                        pixel.swap(0, 2);
+                    }
+                }
             }
             let logical = if self.top_down { group } else { oh - 1 - group };
             let start = logical as usize * row.len();

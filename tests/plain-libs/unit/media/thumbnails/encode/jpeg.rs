@@ -39,10 +39,11 @@ fn entropy_bits_stuff_markers_and_encode_signed_values() {
         assert_eq!(category(value), len);
     }
     scan.bytes.clear();
-    scan.value(-3);
-    scan.value(3);
-    scan.bits(0, 4);
-    assert_eq!(scan.bytes, [0x30]);
+    let prefix = Code { bits: 1, len: 1 };
+    scan.coefficient(prefix, -3, 2).unwrap();
+    scan.coefficient(prefix, 3, 2).unwrap();
+    scan.bits(0, 2);
+    assert_eq!(scan.bytes, [0b10011100]);
     assert!(scan.symbol(&[Code::default(); 256], 0).is_err());
 }
 
@@ -396,4 +397,23 @@ fn scan_join_restuffs_ff_at_every_bit_alignment() {
             assert_eq!((joined.pending, joined.len), (serial.pending, serial.len));
         }
     }
+}
+
+#[test]
+fn sparse_ac_mask_keeps_every_nonzero_position_and_sign() {
+    for position in 0..64 {
+        for value in [i16::MIN, -256, -1, 1, 256, i16::MAX] {
+            let mut block = [0; 64];
+            block[position] = value;
+            let actual = nonzero_ac(&block).collect::<Vec<_>>();
+            if position == 0 {
+                assert!(actual.is_empty());
+            } else {
+                assert_eq!(actual, [(position, value)]);
+            }
+        }
+    }
+    let dense = std::array::from_fn(|i| i as i16 - 32);
+    let expected = (1..64).filter(|&i| i != 32).map(|i| (i, dense[i]));
+    assert!(nonzero_ac(&dense).eq(expected));
 }

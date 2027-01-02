@@ -67,6 +67,29 @@ fn mul_1d<const N: usize, const SKIP: bool>(
 ) -> [i32; N] {
     #[cfg(test)]
     tests::PRODUCTS.set(tests::PRODUCTS.get() + 1);
+    // DCT-II rows mirror with alternating sign. For the larger DCTs,
+    // accumulate each half once, then form the reflected outputs by
+    // addition and subtraction. The 4x4 DST has no such symmetry.
+    if N >= 8 {
+        let mut halves = [0i32; N];
+        let (even, odd) = halves.split_at_mut(N / 2);
+        for j in 0..terms.min(N) {
+            let c = src[j];
+            if c == 0 {
+                continue;
+            }
+            let part = if j & 1 == 0 { &mut *even } else { &mut *odd };
+            for (out, &weight) in part.iter_mut().zip(&m[j]) {
+                *out = out.wrapping_add(weight.wrapping_mul(c));
+            }
+        }
+        let mut result = [0; N];
+        for i in 0..N / 2 {
+            result[i] = even[i].wrapping_add(odd[i]);
+            result[N - 1 - i] = even[i].wrapping_sub(odd[i]);
+        }
+        return result;
+    }
     let mut acc = [0i32; N];
     for j in 0..core::cmp::min(terms, N) {
         let c = src[j];

@@ -193,6 +193,9 @@ fn reduced_ac_pairs_respect_prefix_length_and_eob() {
                 break;
             }
         }
+        if expected[1].bits == 0 {
+            expected[1].value = expected[0].value;
+        }
         assert_eq!(reader.ac_pair(&mut &[][..], &tail).unwrap(), expected);
         assert_eq!(reader.num_bits, LUT_BITS - consumed);
     }

@@ -382,6 +382,11 @@ impl Tail {
                     second = next;
                 }
             }
+            // When only one coefficient fits, the second store rewrites
+            // that coefficient with the same value and advances zero bits.
+            if second.bits == 0 {
+                second.value = first.value;
+            }
             [first, second]
         }).collect();
         Self { skips: entries.into_boxed_slice(), pairs }

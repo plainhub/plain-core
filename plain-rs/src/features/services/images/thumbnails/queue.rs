@@ -35,6 +35,15 @@ impl Job {
             if job.request.short_edge.is_some_and(|edge| edge > super::THUMBNAIL_SIZE))
     }
 
+    // Large JPEG scans use every core. For serial still-image decoders,
+    // one tile can make progress without filling all available slots.
+    fn can_share_with_tile(&self) -> bool {
+        let Self::Thumbnail(job) = self else { return false };
+        matches!(plain_libs::utils::mime::mime_from_ext(&job.request.path),
+            "image/png" | "image/webp" | "image/heic"
+            | "image/avif" | "image/tiff" | "image/bmp")
+    }
+
     fn key(&self) -> &str {
         match self {
             Self::Thumbnail(request) => &request.key,
@@ -155,7 +164,7 @@ impl Queue {
         let capacity = workers;
         let mut stop = state.stop.clone();
         let mut running = FuturesUnordered::new();
-        let mut preview_active = false;
+        let mut preview_shares_tile = None;
         loop {
             let ready = state.thumbnails.queue.ready.notified();
             tokio::pin!(ready);
@@ -163,17 +172,21 @@ impl Queue {
             if *stop.borrow() {
                 break;
             }
-            // Large previews already parallelize across the CPU. Let in-flight
-            // tiles finish, but avoid refilling their slots during this decode.
-            if !preview_active && running.len() < capacity {
+            let allow_tile = preview_shares_tile == Some(true) && running.len() == 1 && workers >= 3;
+            if (preview_shares_tile.is_none() || allow_tile) && running.len() < capacity {
                 let mut pending = state.thumbnails.queue.pending.lock().unwrap();
-                if let Some(job) = pending.take_next(running.len() < workers) {
+                // Never run two previews or jump past a newer selection.
+                if !(allow_tile && pending.jobs.last_key_value().is_some_and(|(_, j)| j.large_preview()))
+                    && let Some(job) = pending.take_next(running.len() < workers)
+                {
                     let entry = pending.replies.get_mut(job.key()).unwrap();
                     entry.queued_order = None;
                     if entry.reply.receiver_count() == 0 {
                         pending.replies.remove(job.key());
                     } else {
-                        preview_active = job.large_preview();
+                        if job.large_preview() {
+                            preview_shares_tile = Some(job.can_share_with_tile());
+                        }
                         running.push(Self::complete(&state, job));
                     }
                     continue;
@@ -183,7 +196,7 @@ impl Queue {
                 _ = stop.wait_for(|value| *value) => break,
                 Some(was_preview) = running.next(), if !running.is_empty() => {
                     if was_preview {
-                        preview_active = false;
+                        preview_shares_tile = None;
                     }
                 },
                 _ = ready => {},

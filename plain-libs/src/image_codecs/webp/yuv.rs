@@ -33,44 +33,53 @@ pub(crate) fn fill_rgb_buffer_fancy<const BPP: usize>(
     let top_row_v = &v_buffer[..chroma_width];
     let top_row_buffer = &mut buffer[..width * BPP];
     fill_row_fancy_with_1_uv_row::<BPP>(top_row_buffer, top_row_y, top_row_u, top_row_v);
-    let mut main_row_chunks = buffer[width * BPP..].chunks_exact_mut(width * BPP * 2);
-    let end_y_index = height * buffer_width;
-    let mut main_y_chunks = y_buffer[buffer_width..end_y_index].chunks_exact(buffer_width * 2);
-    let mut main_u_windows = u_buffer
-        .windows(chroma_buffer_width * 2)
-        .step_by(chroma_buffer_width);
-    let mut main_v_windows = v_buffer
-        .windows(chroma_buffer_width * 2)
-        .step_by(chroma_buffer_width);
-    for (((row_buffer, y_rows), u_rows), v_rows) in (&mut main_row_chunks)
-        .zip(&mut main_y_chunks)
-        .zip(&mut main_u_windows)
-        .zip(&mut main_v_windows)
-    {
-        let (u_row_1, u_row_2) = u_rows.split_at(chroma_buffer_width);
-        let (v_row_1, v_row_2) = v_rows.split_at(chroma_buffer_width);
-        let (row_buf_1, row_buf_2) = row_buffer.split_at_mut(width * BPP);
-        let (y_row_1, y_row_2) = y_rows.split_at(buffer_width);
-        fill_row_fancy_with_2_uv_rows::<BPP>(
-            row_buf_1,
-            &y_row_1[..width],
-            &u_row_1[..chroma_width],
-            &u_row_2[..chroma_width],
-            &v_row_1[..chroma_width],
-            &v_row_2[..chroma_width],
-        );
-        fill_row_fancy_with_2_uv_rows::<BPP>(
-            row_buf_2,
-            &y_row_2[..width],
-            &u_row_2[..chroma_width],
-            &u_row_1[..chroma_width],
-            &v_row_2[..chroma_width],
-            &v_row_1[..chroma_width],
-        );
+    // Interpolate in pairs of rows. Adjacent pairs share read-only chroma,
+    // but never write to the same RGB pixels.
+    let pairs = (height - 1) / 2;
+    let (middle, final_row_buffer) = buffer[width * BPP..].split_at_mut(pairs * width * BPP * 2);
+    let fill = |(start, band): (usize, &mut [u8])| {
+        for (i, row_buffer) in band.chunks_exact_mut(width * BPP * 2).enumerate() {
+            let pair = start + i;
+            let y_start = (2 * pair + 1) * buffer_width;
+            let y_rows = &y_buffer[y_start..y_start + buffer_width * 2];
+            let range = pair * chroma_buffer_width..(pair + 2) * chroma_buffer_width;
+            let u_rows = &u_buffer[range.clone()];
+            let v_rows = &v_buffer[range];
+            let (u_row_1, u_row_2) = u_rows.split_at(chroma_buffer_width);
+            let (v_row_1, v_row_2) = v_rows.split_at(chroma_buffer_width);
+            let (row_buf_1, row_buf_2) = row_buffer.split_at_mut(width * BPP);
+            let (y_row_1, y_row_2) = y_rows.split_at(buffer_width);
+            fill_row_fancy_with_2_uv_rows::<BPP>(
+                row_buf_1,
+                &y_row_1[..width],
+                &u_row_1[..chroma_width],
+                &u_row_2[..chroma_width],
+                &v_row_1[..chroma_width],
+                &v_row_2[..chroma_width],
+            );
+            fill_row_fancy_with_2_uv_rows::<BPP>(
+                row_buf_2,
+                &y_row_2[..width],
+                &u_row_2[..chroma_width],
+                &u_row_1[..chroma_width],
+                &v_row_2[..chroma_width],
+                &v_row_1[..chroma_width],
+            );
+        }
+    };
+    #[cfg(feature = "thumbnails")]
+    if width * height >= 1024 * 1024 && pairs > 1 {
+        use crate::image_resize::threading;
+        let step = pairs.div_ceil(threading::batch_parts());
+        let bands = middle.chunks_mut(step * width * BPP * 2);
+        threading::for_each_part((0..pairs).step_by(step).zip(bands), fill);
+    } else {
+        fill((0, middle));
     }
-    let final_row_buffer = main_row_chunks.into_remainder();
+    #[cfg(not(feature = "thumbnails"))]
+    fill((0, middle));
     if !final_row_buffer.is_empty() {
-        let final_y_row = main_y_chunks.remainder();
+        let final_y_row = &y_buffer[(height - 1) * buffer_width..];
         let chroma_height = height.div_ceil(2);
         let start_chroma_index = (chroma_height - 1) * chroma_buffer_width;
         let final_u_row = &u_buffer[start_chroma_index..];

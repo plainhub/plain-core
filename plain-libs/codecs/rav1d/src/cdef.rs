@@ -237,7 +237,7 @@ fn padding<BD: BitDepth>(
 }
 
 #[inline(never)]
-fn cdef_filter_block_rust<BD: BitDepth>(
+fn cdef_filter_block_rust<BD: BitDepth, const W: usize, const H: usize>(
     dst: Rav1dPictureDataComponentOffset,
     left: &[LeftPixelRow2px<BD::Pixel>; 8],
     top: CdefTop,
@@ -246,21 +246,30 @@ fn cdef_filter_block_rust<BD: BitDepth>(
     sec_strength: c_int,
     dir: c_int,
     damping: c_int,
-    w: usize,
-    h: usize,
     edges: CdefEdgeFlags,
     bd: BD,
 ) {
     let dir = dir as usize;
+    let (w, h) = (W, H);
 
     assert!((w == 4 || w == 8) && (h == 4 || h == 8));
     let mut tmp = [0; TMP_STRIDE * TMP_STRIDE]; // `12 * 12` is the maximum value of `TMP_STRIDE * (h + 4)`.
 
     padding::<BD>(&mut tmp, dst, left, top, bottom, w, h, edges);
 
-    let tmp = tmp;
-    let tmp_offset = 2 * TMP_STRIDE + 2;
-    let tmp_index = |x: usize, offset: isize| (x + tmp_offset).wrapping_add_signed(offset);
+    // Direction and distance are fixed for a whole block. Slice each
+    // neighbor plane once, with the same two-pixel padding as the center.
+    let neighbors = |direction: usize| {
+        dav1d_cdef_directions[direction].map(|offset| {
+            [offset, -offset].map(|delta| {
+                let start = (2 * TMP_STRIDE + 2).wrapping_add_signed(delta as isize);
+                &tmp[start..start + (H - 1) * TMP_STRIDE + W]
+            })
+        })
+    };
+    let pri = neighbors(dir + 2);
+    let sec_a = neighbors(dir + 4);
+    let sec_b = neighbors(dir);
 
     let dst = |y| {
         let dst = dst + (y as isize * dst.pixel_stride::<BD>());
@@ -274,7 +283,7 @@ fn cdef_filter_block_rust<BD: BitDepth>(
         if sec_strength != 0 {
             let sec_shift = damping - sec_strength.ilog2() as c_int;
             for y in 0..h {
-                let tmp = &tmp[y * TMP_STRIDE..];
+                let base = y * TMP_STRIDE;
                 let dst = &mut *dst(y);
                 for x in 0..w {
                     let px = dst[x].as_::<c_int>();
@@ -283,9 +292,8 @@ fn cdef_filter_block_rust<BD: BitDepth>(
                     let mut min = px;
                     let mut pri_tap_k = pri_tap;
                     for k in 0..2 {
-                        let off1 = dav1d_cdef_directions[dir + 2][k] as isize; // dir
-                        let p0 = tmp[tmp_index(x, off1)] as c_int;
-                        let p1 = tmp[tmp_index(x, -off1)] as c_int;
+                        let p0 = pri[k][0][base + x] as c_int;
+                        let p1 = pri[k][1][base + x] as c_int;
                         sum += pri_tap_k * constrain(p0 - px, pri_strength, pri_shift);
                         sum += pri_tap_k * constrain(p1 - px, pri_strength, pri_shift);
                         // If `pri_tap_k == 4`, then it becomes 2, else it remains 3.
@@ -294,12 +302,10 @@ fn cdef_filter_block_rust<BD: BitDepth>(
                         max = cmp::max(p0, max);
                         min = cmp::min(p1 as c_uint, min as c_uint) as c_int;
                         max = cmp::max(p1, max);
-                        let off2 = dav1d_cdef_directions[dir + 4][k] as isize;
-                        let off3 = dav1d_cdef_directions[dir + 0][k] as isize;
-                        let s0 = tmp[tmp_index(x, off2)] as c_int;
-                        let s1 = tmp[tmp_index(x, -off2)] as c_int;
-                        let s2 = tmp[tmp_index(x, off3)] as c_int;
-                        let s3 = tmp[tmp_index(x, -off3)] as c_int;
+                        let s0 = sec_a[k][0][base + x] as c_int;
+                        let s1 = sec_a[k][1][base + x] as c_int;
+                        let s2 = sec_b[k][0][base + x] as c_int;
+                        let s3 = sec_b[k][1][base + x] as c_int;
                         // `sec_tap` starts at 2 and becomes 1.
                         let sec_tap = 2 - k as c_int;
                         sum += sec_tap * constrain(s0 - px, sec_strength, sec_shift);
@@ -322,16 +328,15 @@ fn cdef_filter_block_rust<BD: BitDepth>(
         } else {
             // pri_strength only
             for y in 0..h {
-                let tmp = &tmp[y * TMP_STRIDE..];
+                let base = y * TMP_STRIDE;
                 let dst = &mut *dst(y);
                 for x in 0..w {
                     let px = dst[x].as_::<c_int>();
                     let mut sum = 0;
                     let mut pri_tap_k = pri_tap;
                     for k in 0..2 {
-                        let off = dav1d_cdef_directions[dir + 2][k] as isize;
-                        let p0 = tmp[tmp_index(x, off)] as c_int;
-                        let p1 = tmp[tmp_index(x, -off)] as c_int;
+                        let p0 = pri[k][0][base + x] as c_int;
+                        let p1 = pri[k][1][base + x] as c_int;
                         sum += pri_tap_k * constrain(p0 - px, pri_strength, pri_shift);
                         sum += pri_tap_k * constrain(p1 - px, pri_strength, pri_shift);
                         pri_tap_k = pri_tap_k & 3 | 2;
@@ -344,18 +349,16 @@ fn cdef_filter_block_rust<BD: BitDepth>(
         // sec_strength only
         let sec_shift = damping - sec_strength.ilog2() as c_int;
         for y in 0..h {
-            let tmp = &tmp[y * TMP_STRIDE..];
+            let base = y * TMP_STRIDE;
             let dst = &mut *dst(y);
             for x in 0..w {
                 let px = dst[x].as_::<c_int>();
                 let mut sum = 0;
                 for k in 0..2 {
-                    let off1 = dav1d_cdef_directions[dir + 4][k] as isize;
-                    let off2 = dav1d_cdef_directions[dir + 0][k] as isize;
-                    let s0 = tmp[tmp_index(x, off1)] as c_int;
-                    let s1 = tmp[tmp_index(x, -off1)] as c_int;
-                    let s2 = tmp[tmp_index(x, off2)] as c_int;
-                    let s3 = tmp[tmp_index(x, -off2)] as c_int;
+                    let s0 = sec_a[k][0][base + x] as c_int;
+                    let s1 = sec_a[k][1][base + x] as c_int;
+                    let s2 = sec_b[k][0][base + x] as c_int;
+                    let s3 = sec_b[k][1][base + x] as c_int;
                     let sec_tap = 2 - k as c_int;
                     sum += sec_tap * constrain(s0 - px, sec_strength, sec_shift);
                     sum += sec_tap * constrain(s1 - px, sec_strength, sec_shift);
@@ -397,7 +400,7 @@ unsafe extern "C" fn cdef_filter_block_c_erased<BD: BitDepth, const W: usize, co
     // SAFETY: Was passed as `FFISafe::new(_)` in `cdef::Fn::call`.
     let bottom = *unsafe { FFISafe::get(bottom) };
     let bd = BD::from_c(bitdepth_max);
-    cdef_filter_block_rust(
+    cdef_filter_block_rust::<BD, W, H>(
         dst,
         left,
         top,
@@ -406,8 +409,6 @@ unsafe extern "C" fn cdef_filter_block_c_erased<BD: BitDepth, const W: usize, co
         sec_strength,
         dir,
         damping,
-        W,
-        H,
         edges,
         bd,
     )

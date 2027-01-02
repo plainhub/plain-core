@@ -746,13 +746,11 @@ fn decode_block<R: BufRead>(
                 }
                 index += first.step;
                 coefficients[UNZIGZAG[index as usize - 1] as usize] = first.value;
-                if second.bits != 0 {
-                    if second.step == 64 {
-                        return Ok(());
-                    }
-                    index += second.step;
-                    coefficients[UNZIGZAG[index as usize - 1] as usize] = second.value;
+                if second.step == 64 {
+                    return Ok(());
                 }
+                index += second.step;
+                coefficients[UNZIGZAG[index as usize - 1] as usize] = second.value;
             }
             if index > last {
                 index = huffman.skip_tail(reader, lookup, index)?;

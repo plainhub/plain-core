@@ -531,19 +531,10 @@ fn entropy(buf: &[u8]) -> u64 {
     entropy as u64
 }
 fn sum_buffer(buf: &[u8]) -> u64 {
-    const CHUNK_SIZE: usize = 32;
-    let mut buf_chunks = buf.chunks_exact(CHUNK_SIZE);
-    let mut sum = 0_u64;
-    for chunk in &mut buf_chunks {
-        let mut acc = 0;
-        for &b in chunk {
-            acc += u64::from((b as i8).unsigned_abs());
-        }
-        sum = sum.saturating_add(acc);
-    }
-    let mut acc = 0;
-    for &b in buf_chunks.remainder() {
-        acc += u64::from((b as i8).unsigned_abs());
-    }
-    sum.saturating_add(acc)
+    // Each signed residual contributes at most 128. Narrow partial
+    // sums allow more SIMD lanes without overflowing on a wide row.
+    buf.chunks(256).fold(0u64, |sum, chunk| {
+        let partial: u16 = chunk.iter().map(|&v| u16::from((v as i8).unsigned_abs())).sum();
+        sum.saturating_add(u64::from(partial))
+    })
 }
