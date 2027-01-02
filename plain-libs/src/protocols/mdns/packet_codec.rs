@@ -55,19 +55,25 @@ pub fn build_response_if_match(
     hostname: &str,
     ips: &[String],
 ) -> Option<MdnsResponse> {
+    build_response_for_questions(read_questions(query)?, hostname, ips)
+}
+
+pub fn build_response_for_questions(
+    questions: Vec<MdnsQuestion>,
+    hostname: &str,
+    ips: &[String],
+) -> Option<MdnsResponse> {
     if ips.is_empty() {
         return None;
     }
-    let questions = read_questions(query)?;
     let matched_questions: Vec<MdnsQuestion> = questions
-        .iter()
+        .into_iter()
         .filter(|q| {
             q.name.eq_ignore_ascii_case(hostname)
                 && q.qclass == DNS_CLASS_IN
                 && (matches!(q.qtype, TYPE_A | TYPE_ANY)
                     || (q.qtype == TYPE_AAAA && ipv4_only(ips)))
         })
-        .cloned()
         .collect();
     if matched_questions.is_empty() {
         return None;

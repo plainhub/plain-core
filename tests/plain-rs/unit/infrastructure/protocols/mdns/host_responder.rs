@@ -104,3 +104,25 @@ fn directed_queries_scope_only_link_local_ipv6() {
         ["[fe80::2%7]:5353", "[fe80::2%9]:5353", "[2001:db8::1]:5353"]
     );
 }
+
+#[test]
+fn ipv6_on_the_reply_interface_suppresses_only_negative_address_answers() {
+    let alias = "alias.local";
+    let v6 = packet_codec::build_query(alias, packet_codec::TYPE_AAAA, false);
+    let mut both = v6.clone();
+    both[5] = 2;
+    both.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1]);
+    for ip in ["fe80::1", "2001:db8::1"] {
+        let addresses = [Ifv6 {
+            name: "lan".into(),
+            multicast: true,
+            ip: ip.parse().unwrap(),
+            index: 2,
+        }];
+        assert!(interface_questions(&v6, "lan", &addresses).is_none());
+        let kept = interface_questions(&both, "lan", &addresses).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].qtype, TYPE_A);
+        assert_eq!(interface_questions(&both, "other", &addresses).unwrap().len(), 2);
+    }
+}

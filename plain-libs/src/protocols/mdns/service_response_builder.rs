@@ -25,7 +25,13 @@ pub fn build_response_if_match(
     query: &[u8],
     service: &MdnsServiceInfo,
 ) -> Option<MdnsServiceResponse> {
-    let questions: Vec<MdnsQuestion> = packet_codec::read_questions(query)?;
+    build_response_for_questions(&packet_codec::read_questions(query)?, service)
+}
+
+pub fn build_response_for_questions(
+    questions: &[MdnsQuestion],
+    service: &MdnsServiceInfo,
+) -> Option<MdnsServiceResponse> {
     let instance_fqdn = service.instance_fqdn();
 
     let mut want_ptr = false;
@@ -33,7 +39,7 @@ pub fn build_response_if_match(
     let mut want_txt = false;
     let mut want_a = false;
     let mut want_nsec = false;
-    for q in &questions {
+    for q in questions {
         if q.qclass != DNS_CLASS_IN {
             continue;
         }
