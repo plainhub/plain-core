@@ -69,6 +69,7 @@ fn sniff_png_gif_bmp_webp_vp8x() {
     gif.extend_from_slice(&[0; 4]);
     let s = sniff_header(&gif).unwrap();
     assert_eq!((s.kind, s.width, s.height), (ImageKind::Gif, 320, 240));
+    assert!(s.preserve_alpha);
 
     let mut bmp = vec![b'B', b'M'];
     bmp.extend_from_slice(&[0u8; 16]); // up to offset 18

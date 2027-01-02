@@ -44,7 +44,10 @@ pub fn thumbnail(
         image.width(), image.height(), (width, height), short_edge,
     );
     let image = image.thumbnail_exact(width, height);
-    encode_thumbnail(&image, format == Some(crate::image::ImageFormat::Png)).map(Some)
+    encode_thumbnail(
+        &image,
+        matches!(format, Some(crate::image::ImageFormat::Png | crate::image::ImageFormat::Gif)),
+    ).map(Some)
 }
 
 fn encode_thumbnail(image: &crate::image::DynamicImage, png: bool) -> Result<Vec<u8>, String> {

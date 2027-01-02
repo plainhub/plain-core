@@ -305,6 +305,7 @@ async fn read_content(
             return Ok(Preview::Video(reader));
         }
         if mime == "image/x-icon"
+            || (preview && options.size.is_none() && mime == "image/gif")
             || (preview
                 && mime.starts_with("image/")
                 && mime != "image/jpeg"

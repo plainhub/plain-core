@@ -103,7 +103,7 @@ pub fn sniff_header(buf: &[u8]) -> Result<Sniffed, SniffError> {
             width: w,
             height: h,
             progressive: false,
-            preserve_alpha: false,
+            preserve_alpha: true,
             orientation: 1,
             work_bytes: 0,
         });

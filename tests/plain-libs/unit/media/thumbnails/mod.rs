@@ -894,3 +894,24 @@ async fn uncached_still_format_latency() {
         }
     }
 }
+
+#[tokio::test]
+async fn static_gif_resize_keeps_transparency_and_the_original_file() {
+    let directory = crate::temporary::tempdir().unwrap();
+    let path = directory.path().join("alpha.gif");
+    crate::image::RgbaImage::from_fn(128, 128, |x, _| {
+        crate::image::Rgba([40, 90, 150, if x < 64 { 0 } else { 255 }])
+    })
+    .save(&path)
+    .unwrap();
+    let original = std::fs::read(&path).unwrap();
+    #[cfg(feature = "filesystem")]
+    assert!(!crate::filesystem::image_format::is_animated_image_or_svg(&path));
+    let bytes = thumbnail(&path, 32, 32).await.unwrap();
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let decoded = crate::image::load_from_memory(&bytes).unwrap().into_rgba8();
+    assert_eq!(decoded.dimensions(), (32, 32));
+    assert_eq!(decoded.get_pixel(4, 16)[3], 0);
+    assert_eq!(decoded.get_pixel(28, 16)[3], 255);
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}

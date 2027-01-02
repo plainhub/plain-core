@@ -180,3 +180,38 @@ fn webp_animation_uses_extended_flags_and_rejects_every_incomplete_header() {
         }
     }
 }
+
+#[test]
+fn gif_detection_follows_blocks_and_keeps_ambiguous_inputs() {
+    let directory = crate::temporary::tempdir().unwrap();
+    let path = directory.path().join("photo.gif");
+    let check = |bytes: &[u8], expected| {
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            is_animated_image_or_svg(&path),
+            expected,
+            "length {}",
+            bytes.len()
+        );
+    };
+    for version in [b"GIF87a", b"GIF89a"] {
+        let mut bytes = version.to_vec();
+        bytes.extend_from_slice(&[1, 0, 1, 0, 128, 0, 0, 44, 59, 33, 0, 0, 0]);
+        bytes.extend_from_slice(&[33, 254, 255]);
+        bytes.extend_from_slice(&[44; 255]);
+        bytes.extend_from_slice(&[2, 59, 44, 0]);
+        let frame = [
+            44, 0, 0, 0, 0, 1, 0, 1, 0, 128, 44, 59, 33, 0, 0, 0, 2, 2, 68, 1, 0,
+        ];
+        bytes.extend_from_slice(&frame);
+        bytes.push(59);
+        check(&bytes, false);
+        for end in [6, 12, 18, 40, bytes.len() - 2, bytes.len() - 1] {
+            check(&bytes[..end], true);
+        }
+        bytes.pop();
+        bytes.extend_from_slice(&frame);
+        bytes.push(59);
+        check(&bytes, true);
+    }
+}

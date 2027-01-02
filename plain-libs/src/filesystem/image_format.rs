@@ -33,7 +33,10 @@ pub fn is_animated_image_or_svg(path: &Path) -> bool {
     let header = &header[..n];
 
     if n >= 6 && matches!(&header[..6], b"GIF87a" | b"GIF89a") {
-        return true;
+        // Keep the original on malformed or unusually large inputs. Reuse the
+        // bytes already read and bound the scan independently of file size.
+        let input = header.chain(file).take(64 * 1024 * 1024);
+        return !single_frame_gif(std::io::BufReader::new(input)).unwrap_or(false);
     }
 
     let b0 = header.first().copied();
@@ -52,6 +55,53 @@ pub fn is_animated_image_or_svg(path: &Path) -> bool {
     }
 
     header.windows(4).any(|w| w == b"<svg")
+}
+
+// GIF87a and GIF89a can both have multiple images. Walk block lengths
+// without expanding any LZW data. A comma inside a palette, extension or
+// compressed sub-block is not an image descriptor.
+fn single_frame_gif(mut input: impl Read) -> std::io::Result<bool> {
+    let mut scratch = [0u8; 768];
+    let palette = |flags: u8| {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            6usize << (flags & 7)
+        }
+    };
+    input.read_exact(&mut scratch[..13])?;
+    let global = palette(scratch[10]);
+    input.read_exact(&mut scratch[..global])?;
+    let mut seen = false;
+    loop {
+        input.read_exact(&mut scratch[..1])?;
+        match scratch[0] {
+            0x3b => return Ok(seen),
+            0x2c if !seen => {
+                seen = true;
+                input.read_exact(&mut scratch[..9])?;
+                let local = palette(scratch[8]);
+                input.read_exact(&mut scratch[..local])?;
+                input.read_exact(&mut scratch[..1])?; // LZW minimum code size
+            }
+            0x21 => {
+                input.read_exact(&mut scratch[..1])?;
+                if scratch[0] == 0x01 {
+                    // Plain text is a separate graphic rendering block.
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+        loop {
+            input.read_exact(&mut scratch[..1])?;
+            let length = usize::from(scratch[0]);
+            if length == 0 {
+                break;
+            }
+            input.read_exact(&mut scratch[..length])?;
+        }
+    }
 }
 
 fn is_animated_isobmff(file: &mut (impl Read + Seek)) -> bool {
