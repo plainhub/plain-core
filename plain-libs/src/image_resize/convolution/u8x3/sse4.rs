@@ -51,10 +51,9 @@ fn horiz_convolution_p<const PRECISION: i32>(
 #[target_feature(enable = "sse4.1")]
 unsafe fn horiz_convolution_four_rows<const PRECISION: i32>(
     src_rows: [&[U8x3]; 4],
-    dst_rows: [&mut [U8x3]; 4],
+    mut dst_rows: [&mut [U8x3]; 4],
     normalizer: &Normalizer16,
 ) {
-    let zero = _mm_setzero_si128();
     let initial = _mm_set1_epi32(1 << (PRECISION - 1));
     let src_width = src_rows[0].len();
 
@@ -159,12 +158,20 @@ unsafe fn horiz_convolution_four_rows<const PRECISION: i32>(
         sss_a[2] = _mm_srai_epi32::<PRECISION>(sss_a[2]);
         sss_a[3] = _mm_srai_epi32::<PRECISION>(sss_a[3]);
 
-        for i in 0..4 {
-            let sss = _mm_packs_epi32(sss_a[i], zero);
-            let pixel: u32 = i32::cast_unsigned(_mm_cvtsi128_si32(_mm_packus_epi16(sss, zero)));
-            let bytes = pixel.to_le_bytes();
-            let dst_pixel = &mut dst_rows[i][dst_x];
-            dst_pixel.0 = [bytes[0], bytes[1], bytes[2]];
+        // Saturate four RGB results together. Each fourth byte is padding
+        // in the register only. Never overwrite the next pixel in a row.
+        let low = _mm_packs_epi32(sss_a[0], sss_a[1]);
+        let high = _mm_packs_epi32(sss_a[2], sss_a[3]);
+        let pixels = _mm_packus_epi16(low, high);
+        let lanes = [
+            _mm_cvtsi128_si32(pixels),
+            _mm_extract_epi32::<1>(pixels),
+            _mm_extract_epi32::<2>(pixels),
+            _mm_extract_epi32::<3>(pixels),
+        ];
+        for (row, pixel) in dst_rows.iter_mut().zip(lanes) {
+            let [r, g, b, _] = pixel.to_le_bytes();
+            row[dst_x].0 = [r, g, b];
         }
     }
 }

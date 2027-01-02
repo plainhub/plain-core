@@ -73,7 +73,13 @@ impl Upsampler {
             |(part, band)| {
                 #[cfg(test)]
                 tests::ROW_BUFFER_SETS.set(tests::ROW_BUFFER_SETS.get() + 1);
-                self.rows(component_data, output_width, part * rows, band, color_convert);
+                self.rows(
+                    component_data,
+                    output_width,
+                    part * rows,
+                    band,
+                    color_convert,
+                );
             },
         );
     }
@@ -223,6 +229,38 @@ impl Upsample for UpsamplerH1V2 {
         }
     }
 }
+// Interpolate eight adjacent chroma pairs. Keep the full vertical sum
+// through the horizontal pass so the rounding step is identical.
+#[cfg(target_arch = "x86_64")]
+fn interpolate_pairs(near: &[u8], far: &[u8], dst: &mut [u8]) -> usize {
+    use std::arch::x86_64::*;
+    let groups = dst.len() / 16;
+    assert!(near.len() > groups * 8 && far.len() > groups * 8);
+    // SAFETY: SSE2 is guaranteed on x86-64. The final 8-byte input load
+    // ends at index groups * 8. Each output chunk holds exactly 16 bytes.
+    unsafe {
+        let weighted = |a, b| _mm_add_epi16(_mm_add_epi16(a, b), _mm_slli_epi16::<1>(a));
+        let vertical = |i| {
+            let load = |row: &[u8]| {
+                _mm_unpacklo_epi8(
+                    _mm_loadl_epi64(row.as_ptr().add(i).cast()),
+                    _mm_setzero_si128(),
+                )
+            };
+            weighted(load(near), load(far))
+        };
+        let average = |a, b| _mm_srli_epi16::<4>(_mm_add_epi16(weighted(a, b), _mm_set1_epi16(8)));
+        for (i, out) in dst.chunks_exact_mut(16).enumerate() {
+            let a = vertical(i * 8);
+            let b = vertical(i * 8 + 1);
+            let pairs = _mm_packus_epi16(average(a, b), average(b, a));
+            let interleaved = _mm_unpacklo_epi8(pairs, _mm_srli_si128::<8>(pairs));
+            _mm_storeu_si128(out.as_mut_ptr().cast(), interleaved);
+        }
+    }
+    groups * 8
+}
+
 impl Upsample for UpsamplerH2V2 {
     fn upsample_row(
         &self,
@@ -253,7 +291,17 @@ impl Upsample for UpsamplerH2V2 {
         let last = input_width * 2 - 1;
         output[0] = ((vertical(0) + 2) >> 2) as u8;
         output[last] = ((vertical(input_width - 1) + 2) >> 2) as u8;
-        for (i, pair) in output[1..last].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        #[cfg(target_arch = "x86_64")]
+        let start = interpolate_pairs(near, far, &mut output[1..last]);
+        #[cfg(not(target_arch = "x86_64"))]
+        let start = 0;
+        for (i, pair) in output[1..last]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .enumerate()
+            .skip(start)
+        {
             let left = vertical(i);
             let right = vertical(i + 1);
             pair[0] = ((3 * left + right + 8) >> 4) as u8;

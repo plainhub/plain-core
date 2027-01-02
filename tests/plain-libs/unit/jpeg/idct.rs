@@ -44,3 +44,27 @@ fn constant_reduced_idct_matches_full_stride_including_padding() {
         }
     }
 }
+
+#[test]
+fn reduced_transform_matches_scalar_for_normal_and_extreme_products() {
+    let mut state = 1u32;
+    let mut next = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 16) as u16
+    };
+    for i in 0..4096 {
+        let q = std::array::from_fn(|_| if i % 2 == 0 { next() } else { 1 + next() % 16 });
+        let c: [i16; 16] = std::array::from_fn(|_| {
+            if i % 2 == 0 {
+                next() as i16
+            } else {
+                (next() % 50) as i16 - 25
+            }
+        });
+        let mut expected = [17; 28];
+        let mut actual = expected;
+        super::idct4_scalar::<4>(&c, &q, 7, &mut expected);
+        super::dequantize_and_idct_block_4x4::<4>(&c, &q, 7, &mut actual);
+        assert_eq!(actual, expected);
+    }
+}
