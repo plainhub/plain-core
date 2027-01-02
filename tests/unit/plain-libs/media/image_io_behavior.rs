@@ -118,11 +118,11 @@ fn dimension_queries_preserve_limits_and_reject_damaged_headers() {
 #[test]
 fn thumbnails_preserve_sizing_alpha_and_output_format() {
     let directory = plain_libs::temporary::tempdir().unwrap();
-    for (format, extension) in [
-        (ImageFormat::Png, "png"),
-        (ImageFormat::Jpeg, "jpg"),
-        (ImageFormat::Gif, "gif"),
-        (ImageFormat::WebP, "webp"),
+    for (format, extension, output) in [
+        (ImageFormat::Png, "png", ImageFormat::Png),
+        (ImageFormat::Jpeg, "jpg", ImageFormat::Jpeg),
+        (ImageFormat::Gif, "gif", ImageFormat::Png),
+        (ImageFormat::WebP, "webp", ImageFormat::Jpeg),
     ] {
         let input = fixture(format, 8, 4);
         let path = directory.path().join(format!("image.{extension}"));
@@ -140,15 +140,17 @@ fn thumbnails_preserve_sizing_alpha_and_output_format() {
             assert_eq!((image.width(), image.height()), expected);
             assert_eq!(
                 plain_libs::image::guess_format(&bytes).unwrap(),
-                if format == ImageFormat::Png {
-                    ImageFormat::Png
-                } else {
-                    ImageFormat::Jpeg
-                }
+                output,
+                "{extension} at {width}x{height}"
             );
-            if format == ImageFormat::Png && expected == (8, 4) {
+            if output == ImageFormat::Png && expected == (8, 4) {
+                let pixels = image.to_rgba8();
+                if format == ImageFormat::Gif {
+                    assert!(pixels.pixels().any(|pixel| pixel[3] == 0));
+                    assert!(pixels.pixels().any(|pixel| pixel[3] == 255));
+                }
                 assert_eq!(
-                    image.to_rgba8(),
+                    pixels,
                     plain_libs::image::load_from_memory(&input)
                         .unwrap()
                         .to_rgba8()
