@@ -119,10 +119,10 @@ enum Preview {
     Other,
 }
 
-fn has_image_brand(path: &str) -> std::io::Result<bool> {
+fn has_image_brand(file: &mut std::fs::File) -> std::io::Result<bool> {
     use std::io::Read;
     let mut header = [0; 12];
-    std::fs::File::open(path)?.read_exact(&mut header)?;
+    file.read_exact(&mut header)?;
     Ok(&header[4..8] == b"ftyp"
         && matches!(&header[8..], b"heic" | b"heix" | b"hevc" | b"hevx" | b"avif"))
 }
@@ -293,16 +293,16 @@ async fn read_content(
         if metadata.is_dir() {
             return Ok(Preview::Directory);
         }
-        if full_video
-            && metadata.is_file()
-            && (metadata.len() < 12 || !has_image_brand(&inspect_path)?)
-        {
-            let reader = if stream_video && matches!(mime, "video/mp4" | "video/quicktime" | "video/3gpp") {
-                plain_libs::media::isobmff::VideoPreview::open(inspect_path.as_ref())
-            } else {
-                None
-            };
-            return Ok(Preview::Video(reader));
+        if full_video && metadata.is_file() {
+            let mut file = std::fs::File::open(&inspect_path)?;
+            if metadata.len() < 12 || !has_image_brand(&mut file)? {
+                let reader = if stream_video && matches!(mime, "video/mp4" | "video/quicktime" | "video/3gpp") {
+                    plain_libs::media::isobmff::VideoPreview::from_file(file)
+                } else {
+                    None
+                };
+                return Ok(Preview::Video(reader));
+            }
         }
         if mime == "image/x-icon"
             || (preview && options.size.is_none() && mime == "image/gif")

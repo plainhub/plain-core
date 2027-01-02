@@ -145,8 +145,14 @@ pub struct VideoPreview {
 }
 
 impl VideoPreview {
-    pub fn open(path: &std::path::Path) -> Option<Self> {
-        let mut file = std::fs::File::open(path).ok()?;
+    #[cfg(test)]
+    pub(super) fn open(path: &std::path::Path) -> Option<Self> {
+        Self::from_file(std::fs::File::open(path).ok()?)
+    }
+
+    // Use the same descriptor that was inspected for the container brand.
+    // Layout parsing seeks from the beginning regardless of its current position.
+    pub fn from_file(mut file: std::fs::File) -> Option<Self> {
         let length = file.metadata().ok()?.len();
         let layout = layout(&mut file, length)?;
         let mut movie = payload(&mut file, layout.movie.start, layout.movie.end)?;
@@ -214,8 +220,17 @@ impl Read for VideoPreview {
                 } else {
                     (self.resume + (pos - end), self.length)
                 };
-                self.file.seek(SeekFrom::Start(offset))?;
-                Read::by_ref(&mut self.file).take(limit - pos).read(dst)?
+                let len = (limit - pos).min(dst.len() as u64) as usize;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::FileExt;
+                    self.file.read_at(&mut dst[..len], offset)?
+                }
+                #[cfg(not(unix))]
+                {
+                    self.file.seek(SeekFrom::Start(offset))?;
+                    self.file.read(&mut dst[..len])?
+                }
             };
             if count == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());

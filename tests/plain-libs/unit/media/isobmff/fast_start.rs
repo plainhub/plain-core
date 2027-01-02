@@ -97,3 +97,21 @@ fn seekable_preview_matches_remux_across_every_boundary() {
     front.read_to_end(&mut bytes).unwrap();
     assert_eq!(bytes, expected);
 }
+
+#[test]
+fn preview_from_brand_probe_reuses_open_file_and_handles_discontinuous_ranges() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("probe.mov");
+    std::fs::write(&path, MOV).unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    file.read_exact(&mut [0; 12]).unwrap();
+    let mut preview = VideoPreview::from_file(file).unwrap();
+    let mut expected = Vec::new();
+    assert!(apply(&mut Cursor::new(MOV), &mut expected, &false.into()).unwrap());
+    for start in [MOV.len() - 32, 0, 7, MOV.len() / 2, 0] {
+        preview.seek(SeekFrom::Start(start as u64)).unwrap();
+        let mut block = [0; 32];
+        preview.read_exact(&mut block).unwrap();
+        assert_eq!(block, expected[start..start + 32]);
+    }
+}
