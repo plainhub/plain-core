@@ -39,11 +39,8 @@ pub(crate) async fn snapshot(state: &ServerState) -> Result<HttpServer> {
             .prefs
             .get::<String>(plain_rs::features::prefs::pref_keys::MDNS_HOSTNAME)?
             .ok_or_else(|| plain_graphql::Error::new("mDNS hostname is unavailable"))?,
-        addresses: plain_rs::infrastructure::platform::network::host::lan_ipv4_addresses_with_tailscale(
+        addresses: plain_rs::infrastructure::platform::network::host::lan_ipv4_addresses(
             &state.host,
-            state
-                .prefs
-                .get_or(plain_rs::features::prefs::pref_keys::TAILSCALE_ENABLED, false),
         )
         .await?,
         online_clients: state

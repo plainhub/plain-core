@@ -71,16 +71,14 @@ async fn android_https_accepts_aware_ipv6_and_keeps_ipv4_clients_on_the_same_por
         .timeout(Duration::from_secs(2))
         .build()
         .unwrap();
-    for (scheme, port) in [("http", server.http_port), ("https", server.https_port)] {
-        for (host, ip) in [("[::1]", "::1"), ("127.0.0.1", "127.0.0.1")] {
-            let response = client
-                .get(format!("{scheme}://{host}:{port}/health"))
-                .send()
-                .await
-                .unwrap_or_else(|error| panic!("{scheme} on {host}: {error}"));
-            assert_eq!(response.status(), 200);
-            assert_eq!(response.text().await.unwrap(), ip);
-        }
+    for (host, ip) in [("[::1]", "::1"), ("127.0.0.1", "127.0.0.1")] {
+        let response = client
+            .get(format!("https://{host}:{}/health", server.https_port))
+            .send()
+            .await
+            .unwrap_or_else(|error| panic!("HTTPS on {host}: {error}"));
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.text().await.unwrap(), ip);
     }
     server.shutdown().await;
 }

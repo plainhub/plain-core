@@ -291,21 +291,10 @@ pub(super) async fn run(
         PairingFailure::Canceled
     );
     let current = crate::infrastructure::db::chat_store::peers::get(&state.db, &remote_id)?;
-    let identity_ok = match (&saved, &current) {
-        (Some(saved), Some(current)) => saved.public_key == current.public_key,
-        (None, None) => true,
-        // When pairing by explicit host:port, the peer ID wasn't known upfront.
-        // Allow updating an already-paired peer only if its signing key matches.
-        (None, Some(current)) if target.target.device_id.is_empty() => {
-            !current.public_key.is_empty() && same_public_key(&current.public_key, &public_key)
-        }
-        _ => false,
-    };
-    ensure!(identity_ok, PairingFailure::PeerIdentityChanged);
-    let expected_key = saved
-        .as_ref()
-        .or_else(|| current.as_ref().filter(|_| target.target.device_id.is_empty()))
-        .map(|peer| peer.public_key.as_str());
+    ensure!(
+        current.as_ref().map(|p| &p.public_key) == saved.as_ref().map(|p| &p.public_key),
+        PairingFailure::PeerIdentityChanged
+    );
 
     let device_type = text(&metadata, "deviceType")?
         .parse()
@@ -332,7 +321,7 @@ pub(super) async fn run(
             public_key,
             encryption_public_key: text(&response, "encryptionPublicKey")?.into(),
         },
-        expected_key,
+        saved.as_ref().map(|peer| peer.public_key.as_str()),
         Some(&token),
     )?;
     crate::features::services::discovery::pairing_runtime::success(

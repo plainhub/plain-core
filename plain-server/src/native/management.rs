@@ -53,15 +53,8 @@ impl NativeManagement {
 
     pub async fn lan_ipv4_addresses(&self) -> Result<Vec<String>, String> {
         self.state.native_client_id()?;
-        let include_tailscale = self
-            .state
-            .prefs
-            .get_or(plain_rs::features::prefs::pref_keys::TAILSCALE_ENABLED, false);
-        plain_rs::infrastructure::platform::network::host::lan_ipv4_addresses_with_tailscale(
-            &self.state.host,
-            include_tailscale,
-        )
-        .await
+        plain_rs::infrastructure::platform::network::host::lan_ipv4_addresses(&self.state.host)
+            .await
     }
 
     pub fn complete_onboarding(&self) -> Result<bool, String> {

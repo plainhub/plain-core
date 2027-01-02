@@ -1,4 +1,4 @@
-use super::{HttpListeners, Listener, listener_binder, tls_config};
+use super::{HttpListeners, Listener, bind, https_binder, tls_config};
 use crate::server::{PublicServer, ServerState};
 use plain_libs::axum::Extension;
 use plain_rs::infrastructure::tls_identity::ServerCertificate;
@@ -112,17 +112,13 @@ impl ServerState {
         self.native_client_id()?;
         let (http, https, cert, key) = self.http_configuration().await?;
         let live = self.public_ports().await;
-        let http = Listener::requested(
-            requested_http,
-            http,
-            live.map(|p| p.0),
-            listener_binder(cfg!(target_os = "android")),
-        )?;
+        let http =
+            Listener::requested(requested_http, http, live.map(|p| p.0), bind::bind_listener)?;
         let https = Listener::requested(
             requested_https,
             https,
             live.map(|p| p.1),
-            listener_binder(cfg!(target_os = "android")),
+            https_binder(cfg!(target_os = "android")),
         )?;
         let previous = {
             let mut server = self.public_server.lock().await.take();

@@ -4,7 +4,7 @@ use crate::infrastructure::platform::network::lan::NetworkType;
 use crate::infrastructure::platform::network::lan::apply_interface_facts;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::infrastructure::platform::network::lan::classify_network;
-use crate::infrastructure::platform::network::lan::select_lan_ipv4_addresses_with_tailscale;
+use crate::infrastructure::platform::network::lan::select_lan_ipv4_addresses;
 
 pub async fn ipv4(host: &Host) -> Result<String, String> {
     let value = lan_ipv4(host).await?;
@@ -19,13 +19,6 @@ pub async fn ipv4(host: &Host) -> Result<String, String> {
 }
 
 pub async fn lan_ipv4_addresses(host: &Host) -> Result<Vec<String>, String> {
-    lan_ipv4_addresses_with_tailscale(host, false).await
-}
-
-pub async fn lan_ipv4_addresses_with_tailscale(
-    host: &Host,
-    include_tailscale: bool,
-) -> Result<Vec<String>, String> {
     let interfaces = tokio::task::spawn_blocking(|| {
         let interfaces =
             plain_libs::platform::network::interfaces().map_err(|error| error.to_string())?;
@@ -44,10 +37,7 @@ pub async fn lan_ipv4_addresses_with_tailscale(
     };
     #[cfg(not(target_os = "android"))]
     let _ = host;
-    Ok(select_lan_ipv4_addresses_with_tailscale(
-        &interfaces,
-        include_tailscale,
-    ))
+    Ok(select_lan_ipv4_addresses(&interfaces))
 }
 
 pub async fn lan_ipv4(host: &Host) -> Result<String, String> {

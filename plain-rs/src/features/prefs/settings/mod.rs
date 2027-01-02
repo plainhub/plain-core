@@ -57,10 +57,6 @@ pub fn snapshot(prefs: &Prefs) -> Result<Settings> {
         settings.allow_any_host =
             plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode)?;
     }
-    if let Some(value) = entries.get(keys::TAILSCALE_ENABLED) {
-        settings.tailscale_enabled =
-            plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode)?;
-    }
     if let Some(value) = entries.get(keys::DEVICE_NAME) {
         settings.device_name = plain_libs::serde_json::from_value(value.clone()).map_err(PrefsError::Decode)?;
     }
@@ -259,13 +255,6 @@ pub fn patch(prefs: &Prefs, patch: SettingsPatch) -> plain_libs::anyhow::Result<
             let value = plain_libs::serde_json::to_value(value).map_err(PrefsError::Encode)?;
             if entries.get(keys::ALLOW_ANY_HOST) != Some(&value) {
                 entries.insert(keys::ALLOW_ANY_HOST.into(), value);
-                changed = true;
-            }
-        }
-        if let Some(value) = patch.tailscale_enabled {
-            let value = plain_libs::serde_json::to_value(value).map_err(PrefsError::Encode)?;
-            if entries.get(keys::TAILSCALE_ENABLED) != Some(&value) {
-                entries.insert(keys::TAILSCALE_ENABLED.into(), value);
                 changed = true;
             }
         }

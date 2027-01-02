@@ -18,15 +18,6 @@ pub fn update_name(
     )
 }
 
-pub fn update_address(db: &Db, id: &str, ip: &str, port: u16) -> Result<bool> {
-    Ok(db.with_conn(|c| {
-        c.execute(
-            "UPDATE peers SET ip=?2, port=?3, updated_at=?4 WHERE id=?1 AND status='PAIRED'",
-            params![id, ip, port, crate::infrastructure::db::now_iso()],
-        )
-    })? == 1)
-}
-
 pub fn get(db: &Db, id: &str) -> Result<Option<DPeer>> {
     Ok(db.with_reader(|c| {
         c.query_row(
@@ -120,17 +111,8 @@ pub fn discovered(
         if peer.status != crate::features::chat::enums::PeerStatus::Paired {
             return Ok(None);
         }
-        // Keep a manually pinned Tailscale address when LAN mDNS sees the same peer.
-        let keep_tailscale_address =
-            crate::infrastructure::platform::network::lan::is_tailscale_host(&peer.ip)
-                && !crate::infrastructure::platform::network::lan::is_tailscale_host(ip);
-        let (next_ip, next_port) = if keep_tailscale_address {
-            (peer.ip.as_str(), peer.port.unwrap_or(port))
-        } else {
-            (ip, port)
-        };
-        if peer.ip == next_ip
-            && peer.port == Some(next_port)
+        if peer.ip == ip
+            && peer.port == Some(port)
             && peer.name == name
             && peer.device_type == device_type
         {
@@ -140,8 +122,8 @@ pub fn discovered(
             "UPDATE peers SET ip=?2,port=?3,name=?4,device_type=?5,updated_at=?6 WHERE id=?1",
             params![
                 id,
-                next_ip,
-                next_port,
+                ip,
+                port,
                 name,
                 device_type,
                 crate::infrastructure::db::now_iso()

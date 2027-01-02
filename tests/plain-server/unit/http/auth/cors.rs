@@ -302,23 +302,3 @@ async fn https_hosts_follow_the_active_leaf_without_granting_cross_origin_access
     }
     core.stop_core().await;
 }
-
-#[tokio::test]
-async fn tailscale_magicdns_hosts_require_explicit_opt_in() {
-    let directory = plain_libs::temporary::tempdir().unwrap();
-    let core = crate::server::ContentServer::open(directory.path()).unwrap();
-    let state = core.runtime_state();
-    for (enabled, expected) in [(false, false), (true, true)] {
-        state
-            .prefs
-            .set(plain_rs::features::prefs::pref_keys::TAILSCALE_ENABLED, enabled)
-            .unwrap();
-        assert_eq!(host_allowed(&state, "tablet.tail1234.ts.net:8443", None), expected);
-        assert_eq!(host_allowed(&state, "TABLET.TAIL1234.TS.NET", None), expected);
-        // Bare suffix and lookalike domains must never be accepted.
-        assert!(!host_allowed(&state, "ts.net", None));
-        assert!(!host_allowed(&state, "evil-ts.net", None));
-        assert!(!host_allowed(&state, "tablet.ts.net.evil.test", None));
-    }
-    core.stop_core().await;
-}

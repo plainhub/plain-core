@@ -30,24 +30,3 @@ fn active_pairing_capacity_preserves_existing_peers() {
     assert!(attempts.begin("peer-0", Mode::Manage).is_ok());
     assert_eq!(attempts.mode("peer-0"), Some(Mode::Manage));
 }
-
-#[test]
-fn normalize_address_validates_hosts_and_ports() {
-    assert_eq!(
-        normalize_address(" 100.64.0.10 ", 8443).unwrap(),
-        ("100.64.0.10".into(), 8443)
-    );
-    assert_eq!(
-        normalize_address("phone.tail1234.ts.net", 8080).unwrap(),
-        ("phone.tail1234.ts.net".into(), 8080)
-    );
-    assert_eq!(
-        normalize_address("[fd7a:115c:a1e0::1]", 8443).unwrap(),
-        ("fd7a:115c:a1e0::1".into(), 8443)
-    );
-    assert!(normalize_address("", 8443).is_err());
-    assert!(normalize_address("100.64.0.10", 0).is_err());
-    assert!(normalize_address("100.64.0.10", 70000).is_err());
-    assert!(normalize_address("bad host/path", 8443).is_err());
-    assert_eq!(address_attempt_key("100.64.0.10", 8443), "address:100.64.0.10:8443");
-}

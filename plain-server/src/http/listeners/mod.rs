@@ -40,28 +40,12 @@ impl Listener {
     }
 }
 
-fn listener_binder(dual_stack: bool) -> fn(u16) -> std::io::Result<std::net::TcpListener> {
+fn https_binder(dual_stack: bool) -> fn(u16) -> std::io::Result<std::net::TcpListener> {
     if dual_stack {
         https::bind_dual_stack
     } else {
         bind::bind_listener
     }
-}
-
-/// Preserve IPv4 identity for loopback checks and access policy on dual-stack HTTP sockets.
-async fn canonicalize_connect_info(
-    mut request: plain_libs::axum::extract::Request,
-    next: plain_libs::axum::middleware::Next,
-) -> plain_libs::axum::response::Response {
-    if let Some(plain_libs::axum::extract::ConnectInfo(address)) = request
-        .extensions_mut()
-        .get_mut::<plain_libs::axum::extract::ConnectInfo<SocketAddr>>()
-        && let SocketAddr::V6(source) = *address
-        && let Some(ipv4) = source.ip().to_ipv4_mapped()
-    {
-        *address = SocketAddr::from((ipv4, source.port()));
-    }
-    next.run(request).await
 }
 
 /// The supplied router must serve `GET /health` with status 200 for both listeners.
@@ -113,15 +97,13 @@ impl HttpListeners {
     ) -> Result<Self, String> {
         let http = match http {
             Listener::Bound(socket) => socket,
-            Listener::Automatic(port) => {
-                bind::bind_with_fallback(port, &bind::HTTP_PORTS, listener_binder(dual_stack))
-                    .map_err(|e| format!("HTTP bind failed: {e}"))?
-            }
+            Listener::Automatic(port) => bind::bind_listener_fallback(port, &bind::HTTP_PORTS)
+                .map_err(|e| format!("HTTP bind failed: {e}"))?,
         };
         let https = match https {
             Listener::Bound(socket) => socket,
             Listener::Automatic(port) => {
-                bind::bind_with_fallback(port, &bind::HTTPS_PORTS, listener_binder(dual_stack))
+                bind::bind_with_fallback(port, &bind::HTTPS_PORTS, https_binder(dual_stack))
                     .map_err(|e| format!("HTTPS bind failed: {e}"))?
             }
         };
@@ -134,7 +116,6 @@ impl HttpListeners {
         let app = router
             .clone()
             .layer(Extension(ConnectionScheme("http")))
-            .layer(plain_libs::axum::middleware::from_fn(canonicalize_connect_info))
             .into_make_service_with_connect_info::<SocketAddr>();
         let (failure_sender, failure) = watch::channel(None);
         let http_failure = failure_sender.clone();

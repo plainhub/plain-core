@@ -58,32 +58,3 @@ fn unpair_record(state: &ServerState, id: &str) -> plain_libs::anyhow::Result<bo
     }
     Ok(changed_peer)
 }
-
-pub(crate) async fn update_address(
-    state: &ServerState,
-    id: &str,
-    host: &str,
-    port: i32,
-) -> plain_libs::anyhow::Result<bool> {
-    let (host, port) =
-        plain_rs::features::services::discovery::pairing_attempts::normalize_address(host, port)?;
-    let state = state.clone();
-    let id = id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let _commit = state.pairing_runtime.commit.lock().unwrap();
-        let updated = plain_rs::infrastructure::db::chat_store::peers::update_address(
-            &state.db, &id, &host, port,
-        )?;
-        if updated {
-            changed(&state, &id);
-            let _ = state.events.send(
-                plain_rs::infrastructure::events::WsEvent::broadcast(
-                    plain_rs::features::chat::events::WS_PEER_UPDATED,
-                    plain_libs::serde_json::json!({"id": id}).to_string(),
-                ),
-            );
-        }
-        Ok(updated)
-    })
-    .await?
-}
