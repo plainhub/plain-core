@@ -147,3 +147,10 @@ impl VideoTrack {
 #[cfg(test)]
 #[path = "../../../../tests/plain-libs/unit/media/isobmff/samples.rs"]
 mod tests;
+
+pub(super) fn visit_chunks(
+    table: &[u8],
+    visit: impl FnMut(std::ops::Range<u64>) -> Option<()>,
+) -> Option<()> {
+    tables::Classic::read(table)?.visit_chunks(visit)
+}

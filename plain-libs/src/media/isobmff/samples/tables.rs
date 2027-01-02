@@ -140,6 +140,25 @@ impl Classic {
         })
     }
 
+    // Visit whole chunks without expanding uniform sample sizes.
+    pub(super) fn visit_chunks(
+        &self,
+        mut visit: impl FnMut(std::ops::Range<u64>) -> Option<()>,
+    ) -> Option<()> {
+        let mut sample = 0;
+        let mut run = 0;
+        for (index, &start) in self.chunks.iter().enumerate() {
+            if run + 1 < self.runs.len() && self.runs[run + 1].first_chunk as usize == index + 1 {
+                run += 1;
+            }
+            let count = self.runs[run].samples_per_chunk;
+            let end = start.checked_add(self.sizes.sum(sample, count)?)?;
+            visit(start..end)?;
+            sample += count;
+        }
+        Some(())
+    }
+
     pub fn visit_ranges(
         &self,
         description: u32,

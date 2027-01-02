@@ -54,11 +54,17 @@ pub(super) fn shift_chunks(
     delta: u64,
     media: std::ops::RangeInclusive<u64>,
 ) -> Option<()> {
+    map_chunks(movie, |offset| {
+        media.contains(&offset).then_some(())?;
+        offset.checked_add(delta)
+    })
+}
+
+pub(super) fn map_chunks(movie: &mut [u8], map: impl Fn(u64) -> Option<u64>) -> Option<()> {
     fn visit(
         mut boxes: &mut [u8],
         levels: &[&[u8; 4]],
-        delta: u64,
-        media: &std::ops::RangeInclusive<u64>,
+        map: &impl Fn(u64) -> Option<u64>,
     ) -> Option<()> {
         while !boxes.is_empty() {
             let length = super::u32_at(boxes, 0)? as usize;
@@ -67,7 +73,7 @@ pub(super) fn shift_chunks(
             let kind = &head[4..];
             if let Some((level, children)) = levels.split_first() {
                 if kind == *level {
-                    visit(body, children, delta, media)?;
+                    visit(body, children, map)?;
                 }
             } else if kind == b"stco" || kind == b"co64" {
                 let width = if kind == b"stco" { 4 } else { 8 };
@@ -83,10 +89,7 @@ pub(super) fn shift_chunks(
                     } else {
                         super::u64_at(slot, 0)?
                     };
-                    if !media.contains(&offset) {
-                        return None;
-                    }
-                    let shifted = offset.checked_add(delta)?;
+                    let shifted = map(offset)?;
                     if width == 4 {
                         slot.copy_from_slice(&u32::try_from(shifted).ok()?.to_be_bytes());
                     } else {
@@ -98,7 +101,7 @@ pub(super) fn shift_chunks(
         }
         Some(())
     }
-    visit(movie, &[b"trak", b"mdia", b"minf", b"stbl"], delta, &media)
+    visit(movie, &[b"trak", b"mdia", b"minf", b"stbl"], &map)
 }
 
 pub(super) fn sample_descriptions(data: &[u8]) -> Option<Vec<super::Atom<'_>>> {

@@ -284,7 +284,18 @@ fn is_connection_error(e: &io::Error) -> bool {
 }
 async fn tcp_accept(listener: &TcpListener) -> Option<(TcpStream, SocketAddr)> {
     match listener.accept().await {
-        Ok(conn) => Some(conn),
+        Ok(conn) => {
+            // Android can queue several MiB on Wi-Fi even after the browser
+            // cancels a range. Keep the unsent tail small for the next request.
+            #[cfg(target_os = "android")]
+            if !conn.1.ip().to_canonical().is_loopback() {
+                let socket = socket2::SockRef::from(&conn.0);
+                let _ = socket.set_tcp_notsent_lowat(16 * 1024);
+                // Leave room for Wi-Fi aggregation and in-flight packets.
+                let _ = socket.set_send_buffer_size(192 * 1024);
+            }
+            Some(conn)
+        }
         Err(e) => {
             if is_connection_error(&e) {
                 return None;

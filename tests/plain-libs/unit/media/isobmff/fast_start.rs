@@ -116,16 +116,17 @@ fn preview_from_brand_probe_reuses_open_file_and_handles_discontinuous_ranges() 
     }
 }
 
+fn atom(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    [
+        ((data.len() + 8) as u32).to_be_bytes().as_slice(),
+        kind,
+        data,
+    ]
+    .concat()
+}
+
 #[test]
 fn android_timed_metadata_moves_with_its_local_media_only() {
-    fn atom(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
-        [
-            ((data.len() + 8) as u32).to_be_bytes().as_slice(),
-            kind,
-            data,
-        ]
-        .concat()
-    }
     let media = atom(b"mdat", b"unchanged");
     let entry = atom(b"mett", b"application/meta\0application/meta\0");
     let count = 1u64.to_be_bytes().to_vec();
@@ -163,5 +164,90 @@ fn android_timed_metadata_moves_with_its_local_media_only() {
         invalid[pos] ^= 1;
         std::fs::write(&path, invalid).unwrap();
         assert!(VideoPreview::open(&path).is_none(), "{tag:?}");
+    }
+}
+
+#[test]
+fn preview_moves_late_audio_before_video_and_preserves_every_seek_boundary() {
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+    fn track(id: u32, handler: &[u8; 4], codec: &[u8; 4], offset: u32, size: u32) -> Vec<u8> {
+        let mut entry = [0; 8];
+        entry[7] = 1;
+        let stbl = atom(
+            b"stbl",
+            &[
+                atom(b"stsd", &[words(&[0, 1]), atom(codec, &entry)].concat()),
+                atom(b"stsc", &words(&[0, 1, 1, 1, 1])),
+                atom(b"stts", &words(&[0, 1, 1, 1])),
+                atom(b"stsz", &words(&[0, size, 1])),
+                atom(b"stco", &words(&[0, 1, offset])),
+            ]
+            .concat(),
+        );
+        let dref = atom(
+            b"dref",
+            &[words(&[0, 1]), atom(b"url ", &words(&[1]))].concat(),
+        );
+        let minf = atom(b"minf", &[atom(b"dinf", &dref), stbl].concat());
+        let hdlr = atom(b"hdlr", &[&[0; 8][..], handler].concat());
+        atom(
+            b"trak",
+            &[
+                atom(b"tkhd", &words(&[0, 0, 0, id])),
+                atom(b"mdia", &[hdlr, minf].concat()),
+            ]
+            .concat(),
+        )
+    }
+    let video: Vec<u8> = (0..300_000).map(|n| (n % 251) as u8).collect();
+    let audio = b"audio";
+    let data = atom(b"mdat", &[video.as_slice(), audio, b"tail"].concat());
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("audio.mp4");
+    for overlap in [false, true] {
+        let index = |v, a| {
+            atom(
+                b"moov",
+                &[
+                    track(
+                        1,
+                        b"vide",
+                        b"hvc1",
+                        v,
+                        video.len() as u32 + u32::from(overlap),
+                    ),
+                    track(2, b"soun", b"mp4a", a, audio.len() as u32),
+                ]
+                .concat(),
+            )
+        };
+        let movie = index(8, 300008);
+        let input = [data.clone(), movie.clone()].concat();
+        std::fs::write(&path, &input).unwrap();
+        let mut preview = VideoPreview::open(&path).unwrap();
+        let base = movie.len() as u32 + 8;
+        let expected = if overlap {
+            [index(base, base + 300000), data.clone()].concat()
+        } else {
+            [
+                index(base + 5, base),
+                atom(b"mdat", &[audio.as_slice(), &video, b"tail"].concat()),
+            ]
+            .concat()
+        };
+        for pos in [base + 300004, base - 2, base + 4, 0, base, base + 300005] {
+            preview.seek(SeekFrom::Start(pos as u64)).unwrap();
+            let mut bytes = [0; 16];
+            let count = preview.read(&mut bytes).unwrap();
+            assert_eq!(&bytes[..count], &expected[pos as usize..][..count]);
+        }
+        preview.rewind().unwrap();
+        let mut bytes = Vec::new();
+        preview.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes.len(), input.len());
+        assert!(bytes == expected);
+        assert_eq!(std::fs::read(&path).unwrap(), input);
     }
 }

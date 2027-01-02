@@ -144,7 +144,10 @@ fn plan(reader: &mut (impl Read + Seek), length: u64) -> Option<(Range<u64>, Vec
     Some((layout.insert..layout.movie.start, movie))
 }
 
+mod audio_lead;
+
 pub struct VideoPreview {
+    lead: Option<audio_lead::Lead>,
     file: std::fs::File,
     length: u64,
     position: u64,
@@ -169,6 +172,7 @@ impl VideoPreview {
         if child(body, b"mvex").is_some() {
             return None;
         }
+        let mut lead = None;
         let mut insert = layout.movie.start;
         let mut resume = layout.movie.end;
         // Retire metadata in place to keep every existing offset valid.
@@ -176,6 +180,11 @@ impl VideoPreview {
         if dropped.is_empty() {
             if layout.movie.end == length {
                 relocate(&mut movie, &layout)?;
+                let delta = movie.len() as u64;
+                lead = audio_lead::Lead::plan(&movie[layout.header..], &layout.media, delta);
+                if let Some(lead) = &lead {
+                    rewrite::map_chunks(&mut movie[layout.header..], |offset| Some(lead.output(offset)))?;
+                }
                 insert = layout.insert;
                 resume = insert;
             } else {
@@ -186,6 +195,7 @@ impl VideoPreview {
             }
         }
         Some(Self {
+            lead,
             file,
             length,
             position: 0,
@@ -228,6 +238,10 @@ impl Read for VideoPreview {
                     (pos, self.insert)
                 } else {
                     (self.resume + (pos - end), self.length)
+                };
+                let (offset, limit) = match &self.lead {
+                    Some(lead) => lead.source(pos, offset, limit),
+                    None => (offset, limit),
                 };
                 let len = (limit - pos).min(dst.len() as u64) as usize;
                 #[cfg(unix)]
