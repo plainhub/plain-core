@@ -117,6 +117,62 @@ pub async fn cancel(state: &CoreRuntime, peer_id: &str) -> Result<bool> {
     Ok(true)
 }
 
+pub fn normalize_address(host: &str, port: i32) -> Result<(String, u16)> {
+    let host = host.trim().trim_start_matches('[').trim_end_matches(']');
+    let port = u16::try_from(port).map_err(|_| plain_libs::anyhow::anyhow!("Invalid port"))?;
+    ensure!(
+        !host.is_empty()
+            && port != 0
+            && crate::infrastructure::transport::lan::valid_host(host),
+        "Invalid peer address"
+    );
+    Ok((host.to_owned(), port))
+}
+
+pub fn address_attempt_key(host: &str, port: u16) -> String {
+    format!("address:{host}:{port}")
+}
+
+pub async fn start_by_address(
+    state: &CoreRuntime,
+    host: String,
+    port: i32,
+    password: Option<String>,
+    scope: Option<crate::infrastructure::host::request_scope::NativeRequestScope>,
+) -> Result<bool> {
+    let (host, port) = normalize_address(&host, port)?;
+    ensure!(
+        password.as_ref().is_none_or(|p| p.len() <= 4096),
+        "Password exceeds limit"
+    );
+    let authority = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.clone()
+    };
+    let url = http_client::Url::parse(&format!("https://{authority}:{port}"))?;
+    let peer_key = address_attempt_key(&host, port);
+    let target = Resolved {
+        target: crate::features::peers::pairing::sessions::Target {
+            device_id: String::new(),
+            device_name: format!("{authority}:{port}"),
+            device_public_key: String::new(),
+            device_ip: host.clone(),
+            device_port: port,
+        },
+        ips: vec![host],
+        methods: vec![DiscoveryMethod::Lan],
+        device_type: crate::features::chat::enums::DeviceType::Unknown,
+        url: Some(url),
+    };
+    let canceled = {
+        let _commit = state.pairing_runtime.commit.lock().unwrap();
+        state.pairing_runtime.attempts.begin(&peer_key, Mode::Manage)?
+    };
+    spawn_attempt(state.clone(), peer_key, Mode::Manage, Some(target), None, password, scope, canceled);
+    Ok(true)
+}
+
 pub async fn start(
     state: &CoreRuntime,
     peer_id: String,
@@ -150,17 +206,40 @@ pub async fn start(
     } else {
         None
     };
-    let mut canceled = {
+    let canceled = {
         let _commit = state.pairing_runtime.commit.lock().unwrap();
         state.pairing.cancel(&peer_id, None);
         state.pairing_runtime.attempts.begin(&peer_id, mode)?
     };
-    let state = state.clone();
+    spawn_attempt(
+        state.clone(),
+        peer_id,
+        mode,
+        target,
+        qr.map(|code| (nearby, code)),
+        password,
+        scope,
+        canceled,
+    );
+    Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_attempt(
+    state: CoreRuntime,
+    peer_id: String,
+    mode: Mode,
+    target: Option<Resolved>,
+    qr: Option<(Option<Device>, crate::features::discovery::nearby_devices::ScannedQr)>,
+    password: Option<String>,
+    scope: Option<crate::infrastructure::host::request_scope::NativeRequestScope>,
+    mut canceled: watch::Receiver<bool>,
+) {
     tokio::spawn(async move {
         let mut stop = state.stop.clone();
         let mut events = state.events.subscribe();
         let work = async {
-            if let Some(qr) = qr {
+            if let Some((nearby, qr)) = qr {
                 return super::pairing_qr::respond(&state, &peer_id, nearby.as_ref(), &qr).await;
             }
             let target = target.unwrap();
@@ -226,7 +305,6 @@ pub async fn start(
             pairing_runtime::report_failure(&state, &peer_id, "", &error);
         }
     });
-    Ok(true)
 }
 
 pub(super) struct Resolved {

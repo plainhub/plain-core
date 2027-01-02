@@ -80,6 +80,40 @@ fn lan_selection_retains_sample_order_between_equal_priority_interfaces() {
 }
 
 #[test]
+fn tailscale_opt_in_includes_cgnat_tunnels_after_lan_and_excludes_other_vpns() {
+    let wireless = interface(InterfaceType::Wireless80211, &["192.168.1.20/24"]);
+    let mut tailscale = interface(InterfaceType::Tunnel, &["100.101.102.103/32"]);
+    tailscale.name = "tun0".into();
+    let mut flagged_vpn = interface(InterfaceType::Unknown, &["100.64.0.1/32"]);
+    flagged_vpn.tunnel = true;
+    let mut other_vpn = interface(InterfaceType::Tunnel, &["10.8.0.2/24"]);
+    other_vpn.name = "tun1".into();
+    let mut public_vpn = interface(InterfaceType::Tunnel, &["198.51.100.44/32"]);
+    public_vpn.name = "wg0".into();
+    let all = vec![other_vpn, public_vpn, tailscale, flagged_vpn, wireless];
+
+    assert_eq!(
+        select_lan_ipv4_addresses_with_tailscale(&all, false),
+        ["192.168.1.20"]
+    );
+    assert_eq!(
+        select_lan_ipv4_addresses_with_tailscale(&all, true),
+        ["192.168.1.20", "100.101.102.103", "100.64.0.1"]
+    );
+    assert!(is_tailscale_ipv4("100.64.0.1".parse().unwrap()));
+    assert!(is_tailscale_ipv4("100.127.255.254".parse().unwrap()));
+    assert!(!is_tailscale_ipv4("100.63.255.255".parse().unwrap()));
+    assert!(!is_tailscale_ipv4("100.128.0.1".parse().unwrap()));
+    assert!(is_tailscale_host("100.69.69.9"));
+    assert!(is_tailscale_host("[fd7a:115c:a1e0::4b34:e419]"));
+    assert!(is_tailscale_host("fold5.tail1234.ts.net"));
+    assert!(is_tailscale_host("FOLD5.TAIL1234.TS.NET."));
+    assert!(!is_tailscale_host("10.0.0.218"));
+    assert!(!is_tailscale_host("ts.net"));
+    assert!(!is_tailscale_host("evil-ts.net"));
+}
+
+#[test]
 fn network_sample_deduplicates_addresses_without_including_tunnels() {
     let wireless = interface(
         InterfaceType::Wireless80211,

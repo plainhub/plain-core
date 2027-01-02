@@ -93,7 +93,13 @@ fn host_allowed(state: &ServerState, authority: &str, certificate: Option<&Serve
     if host == "localhost" || host.ends_with(".localhost") || host == USB_HOST || host == AWARE_PEER_HOST {
         return true;
     }
-    if host.ends_with(".local") || state.allowed_hosts.contains(&host) {
+    if host.ends_with(".local")
+        || (host.ends_with(".ts.net")
+            && state
+                .prefs
+                .get_or(plain_rs::features::prefs::pref_keys::TAILSCALE_ENABLED, false))
+        || state.allowed_hosts.contains(&host)
+    {
         return true;
     }
     if let Ok(Some(configured)) = state

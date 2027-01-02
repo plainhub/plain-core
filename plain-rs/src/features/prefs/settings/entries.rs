@@ -45,6 +45,7 @@ settings_keys! {
     DLNA => dlna,
     DEVELOPER_MODE => developer_mode,
     ALLOW_ANY_HOST => allow_any_host,
+    TAILSCALE_ENABLED => tailscale_enabled,
     DEVICE_NAME => device_name,
     HTTPS => https,
     LAST_ROOT_TAB => last_root_tab,

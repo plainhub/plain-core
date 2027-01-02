@@ -58,6 +58,13 @@ pub struct PairPeerInput {
     pub password: Option<String>,
 }
 
+#[derive(InputObject, Clone)]
+pub struct PairAddressInput {
+    pub host: String,
+    pub port: i32,
+    pub password: Option<String>,
+}
+
 #[cfg(all(test, feature = "http_transport"))]
 #[path = "../../../../../tests/plain-server/unit/graphql/resolvers/peers/public.rs"]
 mod tests;
