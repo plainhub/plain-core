@@ -16,6 +16,7 @@ use std::{
 
 pub(crate) enum Source {
     Path(PathBuf),
+    Video(plain_libs::media::isobmff::VideoPreview),
     Temporary(Temporary),
     Archive(TaskArchive),
     Native(NativeResourceFile),
@@ -27,6 +28,10 @@ impl Source {
         let mime = mime.to_owned();
         tokio::task::spawn_blocking(move || {
             let (file, guard): (_, Option<Box<dyn Send>>) = match self {
+                Self::Video(reader) => {
+                    let size = reader.length();
+                    return range_response(reader, 0, size, None, &mime, range);
+                }
                 Self::Native(input) => {
                     let Ok(size) = u64::try_from(input.length) else {
                         return StatusCode::BAD_GATEWAY.into_response();

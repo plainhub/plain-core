@@ -79,34 +79,152 @@ pub(super) fn local_tracks(movie: &[u8]) -> Option<()> {
     Some(())
 }
 
-fn plan(reader: &mut (impl Read + Seek), length: u64) -> Option<(Range<u64>, Vec<u8>)> {
+// A single flat movie can be served as a prefix, an in-memory index and a
+// contiguous source extent. Fragment references need the full remuxer.
+struct Layout {
+    insert: u64,
+    media: Range<u64>,
+    movie: Range<u64>,
+    header: usize,
+}
+
+fn layout(reader: &mut (impl Read + Seek), length: u64) -> Option<Layout> {
     let mut offset = 0;
     let mut media = None;
+    let mut movie = None;
     while offset < length {
         let (kind, start, end) = header(reader, offset, length)?;
         match &kind {
             b"ftyp" | b"wide" | b"free" | b"skip" => {}
             b"mdat" if media.is_none() => media = Some((offset, start..end)),
-            b"moov" if end == length => {
-                let (insert, extent) = media?;
-                let mut movie = payload(reader, offset, end)?;
-                let header = usize::try_from(start - offset).ok()?;
-                if u32_at(&movie, 0)? == 0 {
-                    return None;
-                }
-                local_tracks(&movie[header..])?;
-                super::rewrite::shift_chunks(
-                    &mut movie[header..],
-                    end - offset,
-                    extent.start..=extent.end.checked_sub(1)?,
-                )?;
-                return Some((insert..offset, movie));
-            }
+            b"moov" if movie.is_none() => movie = Some((offset..end, (start - offset) as usize)),
             _ => return None,
         }
         offset = end;
     }
-    None
+    let (movie, header) = movie?;
+    let (insert, media) = media?;
+    Some(Layout {
+        insert,
+        media,
+        movie,
+        header,
+    })
+}
+
+fn relocate(movie: &mut [u8], layout: &Layout) -> Option<()> {
+    if u32_at(movie, 0)? == 0 {
+        return None;
+    }
+    local_tracks(&movie[layout.header..])?;
+    let delta = movie.len() as u64;
+    rewrite::shift_chunks(
+        &mut movie[layout.header..],
+        delta,
+        layout.media.start..=layout.media.end.checked_sub(1)?,
+    )
+}
+
+fn plan(reader: &mut (impl Read + Seek), length: u64) -> Option<(Range<u64>, Vec<u8>)> {
+    let layout = layout(reader, length)?;
+    if layout.movie.end != length {
+        return None;
+    }
+    let mut movie = payload(reader, layout.movie.start, length)?;
+    relocate(&mut movie, &layout)?;
+    Some((layout.insert..layout.movie.start, movie))
+}
+
+pub struct VideoPreview {
+    file: std::fs::File,
+    length: u64,
+    position: u64,
+    insert: u64,
+    movie: Vec<u8>,
+    resume: u64,
+}
+
+impl VideoPreview {
+    pub fn open(path: &std::path::Path) -> Option<Self> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let length = file.metadata().ok()?.len();
+        let layout = layout(&mut file, length)?;
+        let mut movie = payload(&mut file, layout.movie.start, layout.movie.end)?;
+        let body = &mut movie[layout.header..];
+        if child(body, b"mvex").is_some() {
+            return None;
+        }
+        let mut insert = layout.movie.start;
+        let mut resume = layout.movie.end;
+        // Retire metadata in place to keep every existing offset valid.
+        let dropped = super::metadata_tracks::metadata_tracks(body).ok()?;
+        if dropped.is_empty() {
+            if layout.movie.end == length {
+                relocate(&mut movie, &layout)?;
+                insert = layout.insert;
+                resume = insert;
+            } else {
+                // No overlay is necessary for an already streamable movie.
+                movie = Vec::new();
+                insert = 0;
+                resume = 0;
+            }
+        }
+        Some(Self {
+            file,
+            length,
+            position: 0,
+            insert,
+            movie,
+            resume,
+        })
+    }
+
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+}
+
+impl Seek for VideoPreview {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        self.position = match from {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::Current(n) => self.position.checked_add_signed(n),
+            SeekFrom::End(n) => self.length.checked_add_signed(n),
+        }
+        .ok_or(io::ErrorKind::InvalidInput)?;
+        Ok(self.position)
+    }
+}
+
+impl Read for VideoPreview {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let mut written = 0;
+        let end = self.insert + self.movie.len() as u64;
+        // Fill across boundaries so the first HTTP chunk includes the index
+        // and the beginning of the media, even with a very short ftyp.
+        while written < buffer.len() && self.position < self.length {
+            let pos = self.position;
+            let dst = &mut buffer[written..];
+            let count = if pos >= self.insert && pos < end {
+                (&self.movie[(pos - self.insert) as usize..]).read(dst)?
+            } else {
+                let (offset, limit) = if pos < self.insert {
+                    (pos, self.insert)
+                } else {
+                    (self.resume + (pos - end), self.length)
+                };
+                self.file.seek(SeekFrom::Start(offset))?;
+                Read::by_ref(&mut self.file).take(limit - pos).read(dst)?
+            };
+            if count == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            self.position += count as u64;
+            written += count;
+        }
+        Ok(written)
+    }
 }
 
 pub(super) fn apply(

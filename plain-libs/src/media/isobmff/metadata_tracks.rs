@@ -37,7 +37,7 @@ fn retire(bytes: &mut [u8], span: &Span) {
     bytes[span.data..span.end].fill(0);
 }
 
-fn metadata_tracks(movie: &mut [u8]) -> io::Result<HashSet<u32>> {
+pub(super) fn metadata_tracks(movie: &mut [u8]) -> io::Result<HashSet<u32>> {
     let mut dropped = HashSet::new();
     let mut ids = HashSet::new();
     let mut offset = 0;

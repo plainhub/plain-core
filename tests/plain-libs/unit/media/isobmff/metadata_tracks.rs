@@ -73,6 +73,13 @@ fn metadata_removal_keeps_media_bytes_chunk_offsets_and_file_layout_identical() 
     for boxes in [vec![movie.clone(), media.clone()], vec![media, movie]] {
         let source = boxes.concat();
         let output = transform(&source);
+        let dir = crate::temporary::tempdir().unwrap();
+        let path = dir.path().join("metadata.mov");
+        std::fs::write(&path, &source).unwrap();
+        let mut preview = super::super::VideoPreview::open(&path).unwrap();
+        let mut streamed = Vec::new();
+        preview.read_to_end(&mut streamed).unwrap();
+        assert_eq!(streamed, output);
         assert_eq!(source.len(), output.len());
         for span in spans(&source).unwrap() {
             if &span.kind == b"moov" {

@@ -59,3 +59,41 @@ fn external_data_or_invalid_chunk_offsets_do_not_publish_a_partial_movie() {
         assert!(output.is_empty());
     }
 }
+
+#[test]
+fn seekable_preview_matches_remux_across_every_boundary() {
+    let dir = crate::temporary::tempdir().unwrap();
+    let path = dir.path().join("clip.mov");
+    std::fs::write(&path, MOV).unwrap();
+    let mut expected = Vec::new();
+    assert!(apply(&mut Cursor::new(MOV), &mut expected, &false.into()).unwrap());
+    let mut reader = VideoPreview::open(&path).unwrap();
+    assert_eq!(reader.length(), MOV.len() as u64);
+    let mut buffer = [0; 127];
+    for start in (0..MOV.len()).step_by(53).rev() {
+        reader.seek(SeekFrom::Start(start as u64)).unwrap();
+        let count = reader.read(&mut buffer).unwrap();
+        assert_eq!(
+            &buffer[..count],
+            &expected[start..(start + buffer.len()).min(MOV.len())]
+        );
+    }
+    assert_eq!(
+        reader.seek(SeekFrom::End(-1)).unwrap(),
+        MOV.len() as u64 - 1
+    );
+    assert_eq!(reader.read(&mut buffer).unwrap(), 1);
+    assert_eq!(reader.read(&mut buffer).unwrap(), 0);
+    assert!(
+        reader
+            .seek(SeekFrom::Current(-(MOV.len() as i64) - 1))
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), MOV);
+
+    std::fs::write(&path, &expected).unwrap();
+    let mut front = VideoPreview::open(&path).unwrap();
+    let mut bytes = Vec::new();
+    front.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, expected);
+}

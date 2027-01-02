@@ -65,6 +65,11 @@ pub struct Options {
 }
 
 pub enum Content {
+    Video {
+        reader: plain_libs::media::isobmff::VideoPreview,
+        mime: &'static str,
+        name: String,
+    },
     File {
         path: PathBuf,
         mime: String,
@@ -110,7 +115,7 @@ pub fn thumbnail_mime(bytes: &[u8]) -> &'static str {
 enum Preview {
     Directory,
     Original,
-    Video,
+    Video(Option<plain_libs::media::isobmff::VideoPreview>),
     Other,
 }
 
@@ -126,6 +131,23 @@ pub async fn read(
     state: &CoreRuntime,
     file: links::File,
     options: Options,
+) -> plain_libs::anyhow::Result<Content> {
+    read_content(state, file, options, false).await
+}
+
+pub async fn read_http(
+    state: &CoreRuntime,
+    file: links::File,
+    options: Options,
+) -> plain_libs::anyhow::Result<Content> {
+    read_content(state, file, options, true).await
+}
+
+async fn read_content(
+    state: &CoreRuntime,
+    file: links::File,
+    options: Options,
+    stream_video: bool,
 ) -> plain_libs::anyhow::Result<Content> {
     let download = options.action == Action::Download;
     let preview = options.action == Action::Preview;
@@ -275,7 +297,12 @@ pub async fn read(
             && metadata.is_file()
             && (metadata.len() < 12 || !has_image_brand(&inspect_path)?)
         {
-            return Ok(Preview::Video);
+            let reader = if stream_video && matches!(mime, "video/mp4" | "video/quicktime" | "video/3gpp") {
+                plain_libs::media::isobmff::VideoPreview::open(inspect_path.as_ref())
+            } else {
+                None
+            };
+            return Ok(Preview::Video(reader));
         }
         if mime == "image/x-icon"
             || (preview
@@ -379,6 +406,13 @@ pub async fn read(
                         },
                     );
                 }
+            }
+            if let Preview::Video(Some(reader)) = kind {
+                return Ok(Content::Video {
+                    reader,
+                    mime,
+                    name: filename.to_owned(),
+                });
             }
             if let Some(path) = state
                 .browser
