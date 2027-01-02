@@ -32,6 +32,7 @@ pub fn build_response_if_match(
     let mut want_srv = false;
     let mut want_txt = false;
     let mut want_a = false;
+    let mut want_nsec = false;
     for q in &questions {
         if q.qclass != DNS_CLASS_IN {
             continue;
@@ -47,6 +48,9 @@ pub fn build_response_if_match(
             want_txt = true;
         } else if q.qtype == TYPE_A && matches_hostname {
             want_a = true;
+        } else if q.qtype == packet_codec::TYPE_AAAA && matches_hostname {
+            // An empty list delegates the alias to the system responder.
+            want_nsec = packet_codec::ipv4_only(&service.ips);
         } else if q.qtype == TYPE_ANY && (matches_type || matches_instance || matches_hostname) {
             // RFC 6762 §6: only answer ANY with records whose name matches
             // the question — otherwise we'd pollute other mDNS stacks'
@@ -57,7 +61,7 @@ pub fn build_response_if_match(
             want_a = want_a || matches_hostname;
         }
     }
-    if !want_ptr && !want_srv && !want_txt && !want_a {
+    if !want_ptr && !want_srv && !want_txt && !want_a && !want_nsec {
         return None;
     }
 
@@ -73,7 +77,10 @@ pub fn build_response_if_match(
         answers.extend_from_slice(&txt_record(service, TTL_SECONDS));
     }
     if want_a {
-        answers.extend_from_slice(&a_records(service));
+        packet_codec::write_a_records(&mut answers, &service.target_hostname, &service.ips);
+    }
+    if want_nsec {
+        packet_codec::write_ipv4_only_nsec(&mut answers, &service.target_hostname);
     }
     // RFC 6763 §12: a PTR answer carries SRV/TXT/A in the additional section
     // so a single PTR query resolves the full service — the port is learned
@@ -89,11 +96,11 @@ pub fn build_response_if_match(
             additional_count += 1;
         }
         if !want_a {
-            additional.extend_from_slice(&a_records(service));
+            packet_codec::write_a_records(&mut additional, &service.target_hostname, &service.ips);
             additional_count += service.ips.len();
         }
     } else if (want_srv || want_txt) && !want_a {
-        additional.extend_from_slice(&a_records(service));
+        packet_codec::write_a_records(&mut additional, &service.target_hostname, &service.ips);
         additional_count += service.ips.len();
     }
     if answers.is_empty() {
@@ -104,6 +111,7 @@ pub fn build_response_if_match(
     let answer_count = (want_ptr as usize)
         + (want_srv as usize)
         + (want_txt as usize)
+        + (want_nsec as usize)
         + if want_a { service.ips.len() } else { 0 };
 
     let mut out = Vec::new();
@@ -178,22 +186,6 @@ pub fn build_goodbye(service: &MdnsServiceInfo) -> Vec<u8> {
     out.extend_from_slice(&ptr_record(service, 0));
     out.extend_from_slice(&srv_record(service, 0));
     out.extend_from_slice(&txt_record(service, 0));
-    out
-}
-
-fn a_records(service: &MdnsServiceInfo) -> Vec<u8> {
-    let name_bytes = packet_codec::encode_name(&service.target_hostname);
-    let mut out = Vec::new();
-    for ip in &service.ips {
-        packet_codec::write_record(
-            &mut out,
-            &name_bytes,
-            TYPE_A,
-            DNS_CACHE_FLUSH_CLASS_IN,
-            TTL_SECONDS,
-            &packet_codec::ip_to_bytes(ip),
-        );
-    }
     out
 }
 

@@ -15,6 +15,7 @@ pub const TYPE_AAAA: u16 = 0x001C;
 pub const TYPE_PTR: u16 = 0x000C;
 pub const TYPE_TXT: u16 = 0x0010;
 pub const TYPE_SRV: u16 = 0x0021;
+const TYPE_NSEC: u16 = 47;
 pub const TYPE_ANY: u16 = 0x00FF;
 pub const DNS_RESPONSE_FLAGS: u16 = 0x8400;
 pub const DNS_CACHE_FLUSH_CLASS_IN: u16 = 0x8001;
@@ -42,6 +43,13 @@ impl MdnsResponse {
     }
 }
 
+pub(super) fn ipv4_only(ips: &[String]) -> bool {
+    !ips.is_empty()
+        && ips
+            .iter()
+            .all(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok())
+}
+
 pub fn build_response_if_match(
     query: &[u8],
     hostname: &str,
@@ -56,7 +64,8 @@ pub fn build_response_if_match(
         .filter(|q| {
             q.name.eq_ignore_ascii_case(hostname)
                 && q.qclass == DNS_CLASS_IN
-                && (q.qtype == TYPE_A || q.qtype == TYPE_ANY)
+                && (matches!(q.qtype, TYPE_A | TYPE_ANY)
+                    || (q.qtype == TYPE_AAAA && ipv4_only(ips)))
         })
         .cloned()
         .collect();
@@ -64,23 +73,51 @@ pub fn build_response_if_match(
         return None;
     }
 
-    let name_bytes = encode_name(hostname);
+    let want_a = matched_questions.iter().any(|q| q.qtype != TYPE_AAAA);
+    let want_nsec = matched_questions.iter().any(|q| q.qtype == TYPE_AAAA);
     let mut out = Vec::new();
-    write_header(&mut out, ips.len(), 0);
+    let count = if want_a { ips.len() } else { 0 };
+    write_header(&mut out, count + usize::from(want_nsec), 0);
+    if want_a {
+        write_a_records(&mut out, hostname, ips);
+    }
+    if want_nsec {
+        write_ipv4_only_nsec(&mut out, hostname);
+    }
+    Some(MdnsResponse {
+        bytes: out,
+        matched_questions,
+    })
+}
+
+pub(super) fn write_a_records(out: &mut Vec<u8>, hostname: &str, ips: &[String]) {
+    let name = encode_name(hostname);
     for ip in ips {
         write_record(
-            &mut out,
-            &name_bytes,
+            out,
+            &name,
             TYPE_A,
             DNS_CACHE_FLUSH_CLASS_IN,
             TTL_SECONDS,
             &ip_to_bytes(ip),
         );
     }
-    Some(MdnsResponse {
-        bytes: out,
-        matched_questions,
-    })
+}
+
+/// RFC 6762 §6.1. Only for an IPv4-only alias owned by this responder.
+/// The next name is the owner. Window zero has one byte with just type A set.
+pub(super) fn write_ipv4_only_nsec(out: &mut Vec<u8>, hostname: &str) {
+    let name = encode_name(hostname);
+    let mut data = name.clone();
+    data.extend_from_slice(&[0, 1, 0x40]);
+    write_record(
+        out,
+        &name,
+        TYPE_NSEC,
+        DNS_CACHE_FLUSH_CLASS_IN,
+        TTL_SECONDS,
+        &data,
+    );
 }
 
 // ---- Query builders ---------------------------------------------------------

@@ -103,3 +103,30 @@ fn parse_response_tolerates_question_section() {
         "Pixel 7._plainapp._tcp.local"
     );
 }
+
+#[test]
+fn ipv4_alias_answers_aaaa_with_a_only_nsec() {
+    let host = "alias.local";
+    let query = build_query("ALIAS.local", TYPE_AAAA, true);
+    let ips = ["192.0.2.7".to_string()];
+    assert!(build_response_if_match(&query, host, &[]).is_none());
+    assert!(build_response_if_match(&query, "other.local", &ips).is_none());
+    let dual = [ips[0].clone(), "2001:db8::1".to_string()];
+    assert!(build_response_if_match(&query, host, &dual).is_none());
+    let resp = build_response_if_match(&query, host, &ips).unwrap();
+    assert!(resp.unicast_response_requested());
+    let parsed = parse_response(&resp.bytes).unwrap();
+    assert_eq!(parsed.answers.len(), 1);
+    let nsec = &parsed.answers[0];
+    assert_eq!(nsec.name, host);
+    assert_eq!(nsec.record_type, 47);
+    assert_eq!(nsec.ttl, TTL_SECONDS);
+    assert_eq!(
+        &resp.bytes[nsec.rdata_start - 8..nsec.rdata_start - 6],
+        &[0x80, 1]
+    );
+    assert_eq!(
+        &resp.bytes[nsec.rdata_start..],
+        b"\x05alias\x05local\0\0\x01\x40"
+    );
+}

@@ -105,3 +105,32 @@ fn dotted_instance_is_one_label_in_announcements_and_goodbyes() {
         assert_eq!(bytes.windows(encoded.len()).filter(|w| w == encoded).count(), 3);
     }
 }
+
+#[test]
+fn published_alias_answers_separate_and_combined_address_questions() {
+    let info = service(8443);
+    let query = |kind| packet_codec::build_query(&info.target_hostname, kind, false);
+    let a = query(TYPE_A);
+    let v6 = query(packet_codec::TYPE_AAAA);
+    let mut both = a.clone();
+    both[5] = 2;
+    both.extend_from_slice(&v6[12..]);
+    for (packet, expected) in [(a, vec![TYPE_A]), (v6, vec![47]), (both, vec![TYPE_A, 47])] {
+        let response = build_response_if_match(&packet, &info).unwrap();
+        let parsed = packet_codec::parse_response(&response.bytes).unwrap();
+        assert_eq!(
+            parsed
+                .answers
+                .iter()
+                .map(|r| r.record_type)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for r in parsed.answers {
+            assert_eq!(r.name, info.target_hostname);
+            if r.record_type == TYPE_A {
+                assert_eq!(r.ip().unwrap(), info.ips[0]);
+            }
+        }
+    }
+}
