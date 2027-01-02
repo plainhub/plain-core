@@ -2356,3 +2356,41 @@ async fn benchmark_video_preview_ranges() {
     }
     core.stop_core().await;
 }
+
+#[tokio::test]
+async fn flat_video_ranges_skip_whole_file_conversion() {
+    use std::io::{Seek, SeekFrom, Write};
+    let (_root, core, state, _) = test_state();
+    let dir = plain_libs::temporary::tempdir().unwrap();
+    let source = include_bytes!("../../../../plain-rs/testdata/tail-index.mov");
+    let index = source.windows(4).position(|v| v == b"moov").unwrap() - 4;
+    let media = source.windows(4).position(|v| v == b"mdat").unwrap() - 4;
+    let padding = 256 * 1024 * 1024_u32;
+    for ext in ["mov", "mp4", "3gp"] {
+        let path = dir.path().join(format!("large.{ext}"));
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(&source[..index]).unwrap();
+        file.write_all(&padding.to_be_bytes()).unwrap();
+        file.write_all(b"free").unwrap();
+        file.seek(SeekFrom::Current(i64::from(padding) - 8)).unwrap();
+        file.write_all(&source[index..]).unwrap();
+        drop(file);
+        let id = file_id(&state, path.to_str().unwrap());
+        let request = format!("id={id}&action=PREVIEW");
+        let start = std::time::Instant::now();
+        let response = call_fs(&state, &request, &[range_header("bytes=0-65535")]).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        let bytes = body_bytes(response).await;
+        eprintln!("{ext} first 64 KiB in {:?}", start.elapsed());
+        assert_eq!(bytes.len(), 65536);
+        assert_eq!(&bytes[media + 4..media + 8], b"moov");
+        let moved = media + source.len() - index;
+        assert_eq!(&bytes[moved..source.len()], &source[media..index]);
+        let tail = call_fs(&state, &request, &[range_header("bytes=-16")]).await;
+        assert_eq!(body_bytes(tail).await, [0; 16]);
+        let download = format!("id={id}&action=DOWNLOAD");
+        let tail = call_fs(&state, &download, &[range_header("bytes=-16")]).await;
+        assert_eq!(body_bytes(tail).await, source[source.len() - 16..]);
+    }
+    core.stop_core().await;
+}

@@ -413,4 +413,5 @@ mod rewrite;
 pub use hevc_normalize::canonicalize_hev1;
 
 mod fast_start;
+pub use fast_start::VideoPreview;
 pub use rewrite::PreviewRewrite;

@@ -137,8 +137,13 @@ async fn serve(state: ServerState, parameters: Parameters, mut headers: HeaderMa
                 return Ok(response);
             }
         };
-        let content = content::read(&state, file, options).await?;
+        let content = content::read_http(&state, file, options).await?;
         let response = match content {
+            Content::Video { reader, mime, name } => secure(
+                Source::Video(reader).respond(mime, &headers).await,
+                Some(&name),
+                false,
+            ),
             Content::File {
                 path,
                 mime,
