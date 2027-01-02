@@ -299,3 +299,50 @@ fn chat_cost_window_seeks_to_the_anchor_at_any_depth() {
     let (small, large) = (read(128), read(2048));
     assert!(large < small * 2, "{small} -> {large}");
 }
+
+#[test]
+fn discovered_preserves_tailscale_address_over_lan_mdns() {
+    let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+    let mut peer = DPeer::new("fold5", "Fold 5", "100.69.69.9", Some(8443), DeviceType::Phone);
+    peer.status = PeerStatus::Paired;
+    peers::save(&db, std::slice::from_ref(&peer), SaveMode::Insert).unwrap();
+
+    // A LAN mDNS advertisement must not clobber the pinned Tailscale address/port,
+    // while still updating display metadata.
+    let updated = peers::discovered(&db, "fold5", "10.0.0.218", 8543, "Fold 5 Renamed", DeviceType::Tablet)
+        .unwrap()
+        .expect("name/device_type change should persist");
+    assert_eq!(updated.ip, "100.69.69.9");
+    assert_eq!(updated.port, Some(8443));
+    assert_eq!(updated.name, "Fold 5 Renamed");
+    assert_eq!(updated.device_type, DeviceType::Tablet);
+
+    // Repeating the same LAN mDNS packet should be a no-op.
+    assert!(
+        peers::discovered(&db, "fold5", "10.0.0.218", 8543, "Fold 5 Renamed", DeviceType::Tablet)
+            .unwrap()
+            .is_none()
+    );
+
+    // A newer Tailscale address should still update normally.
+    let rotated = peers::discovered(&db, "fold5", "100.69.69.10", 8443, "Fold 5 Renamed", DeviceType::Tablet)
+        .unwrap()
+        .expect("tailscale address update should persist");
+    assert_eq!(rotated.ip, "100.69.69.10");
+
+    // Regular LAN peers continue to follow mDNS updates.
+    assert!(peers::update_address(&db, "fold5", "10.0.0.218", 8443).unwrap());
+    let lan = peers::discovered(&db, "fold5", "10.0.0.219", 8443, "Fold 5 Renamed", DeviceType::Tablet)
+        .unwrap()
+        .expect("LAN peer should follow DHCP change");
+    assert_eq!(lan.ip, "10.0.0.219");
+
+    // MagicDNS hostnames are also preserved against LAN mDNS.
+    assert!(peers::update_address(&db, "fold5", "fold5.tail1234.ts.net", 8443).unwrap());
+    assert!(
+        peers::discovered(&db, "fold5", "10.0.0.220", 8443, "Fold 5 Renamed", DeviceType::Tablet)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(peers::get(&db, "fold5").unwrap().unwrap().ip, "fold5.tail1234.ts.net");
+}

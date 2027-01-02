@@ -35,6 +35,26 @@ pub fn is_tailscale_ipv4(ip: std::net::Ipv4Addr) -> bool {
     a == 100 && (64..=127).contains(&b)
 }
 
+/// Whether `host` is a Tailscale IPv4 (`100.64.0.0/10`), IPv6 (`fd7a:115c:a1e0::/48`),
+/// or MagicDNS (`*.ts.net`) hostname.
+pub fn is_tailscale_host(host: &str) -> bool {
+    let host = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.');
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip.to_canonical() {
+            std::net::IpAddr::V4(v4) => is_tailscale_ipv4(v4),
+            std::net::IpAddr::V6(v6) => {
+                let segs = v6.segments();
+                segs[0] == 0xfd7a && segs[1] == 0x115c && segs[2] == 0xa1e0
+            }
+        };
+    }
+    host.to_ascii_lowercase().ends_with(".ts.net")
+}
+
 pub fn select_lan_ipv4_addresses(interfaces: &[Interface]) -> Vec<String> {
     select_lan_ipv4_addresses_with_tailscale(interfaces, false)
 }

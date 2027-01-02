@@ -104,6 +104,13 @@ fn tailscale_opt_in_includes_cgnat_tunnels_after_lan_and_excludes_other_vpns() {
     assert!(is_tailscale_ipv4("100.127.255.254".parse().unwrap()));
     assert!(!is_tailscale_ipv4("100.63.255.255".parse().unwrap()));
     assert!(!is_tailscale_ipv4("100.128.0.1".parse().unwrap()));
+    assert!(is_tailscale_host("100.69.69.9"));
+    assert!(is_tailscale_host("[fd7a:115c:a1e0::4b34:e419]"));
+    assert!(is_tailscale_host("fold5.tail1234.ts.net"));
+    assert!(is_tailscale_host("FOLD5.TAIL1234.TS.NET."));
+    assert!(!is_tailscale_host("10.0.0.218"));
+    assert!(!is_tailscale_host("ts.net"));
+    assert!(!is_tailscale_host("evil-ts.net"));
 }
 
 #[test]
