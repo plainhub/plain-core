@@ -43,13 +43,6 @@ impl MdnsResponse {
     }
 }
 
-pub(super) fn ipv4_only(ips: &[String]) -> bool {
-    !ips.is_empty()
-        && ips
-            .iter()
-            .all(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok())
-}
-
 pub fn build_response_if_match(
     query: &[u8],
     hostname: &str,
@@ -71,48 +64,98 @@ pub fn build_response_for_questions(
         .filter(|q| {
             q.name.eq_ignore_ascii_case(hostname)
                 && q.qclass == DNS_CLASS_IN
-                && (matches!(q.qtype, TYPE_A | TYPE_ANY)
-                    || (q.qtype == TYPE_AAAA && ipv4_only(ips)))
+                && matches!(q.qtype, TYPE_A | TYPE_AAAA | TYPE_ANY)
         })
         .collect();
     if matched_questions.is_empty() {
         return None;
     }
 
-    let want_a = matched_questions.iter().any(|q| q.qtype != TYPE_AAAA);
-    let want_nsec = matched_questions.iter().any(|q| q.qtype == TYPE_AAAA);
     let mut out = Vec::new();
-    let count = if want_a { ips.len() } else { 0 };
-    write_header(&mut out, count + usize::from(want_nsec), 0);
-    if want_a {
-        write_a_records(&mut out, hostname, ips);
+    write_header(&mut out, 0, 0);
+    let (count, _) = write_address_records(&mut out, hostname, ips, &matched_questions, None);
+    if count == 0 {
+        return None;
     }
-    if want_nsec {
-        write_ipv4_only_nsec(&mut out, hostname);
-    }
+    out[6..8].copy_from_slice(&(count as u16).to_be_bytes());
     Some(MdnsResponse {
         bytes: out,
         matched_questions,
     })
 }
 
-pub(super) fn write_a_records(out: &mut Vec<u8>, hostname: &str, ips: &[String]) {
-    let name = encode_name(hostname);
-    for ip in ips {
-        write_record(
-            out,
-            &name,
-            TYPE_A,
-            DNS_CACHE_FLUSH_CLASS_IN,
-            TTL_SECONDS,
-            &ip_to_bytes(ip),
-        );
+/// Both hostname and DNS-SD replies use the same per-link address set.
+/// Only an explicit AAAA question warrants an IPv4-only negative answer.
+pub(super) fn write_address_records(
+    out: &mut Vec<u8>,
+    hostname: &str,
+    ips: &[String],
+    questions: &[MdnsQuestion],
+    mut additional: Option<&mut Vec<u8>>,
+) -> (usize, usize) {
+    use std::net::IpAddr;
+    let mut a = false;
+    let mut aaaa = false;
+    let mut any = false;
+    for q in questions {
+        if q.qclass == DNS_CLASS_IN && q.name.eq_ignore_ascii_case(hostname) {
+            match q.qtype {
+                TYPE_A => a = true,
+                TYPE_AAAA => aaaa = true,
+                TYPE_ANY => any = true,
+                _ => {}
+            }
+        }
     }
+    let name = encode_name(hostname);
+    let mut count = 0;
+    let mut extra_count = 0;
+    let mut ipv4_only = !ips.is_empty();
+    for ip in ips {
+        let Ok(address) = ip.parse::<IpAddr>() else {
+            ipv4_only = false;
+            continue;
+        };
+        let requested = any || if address.is_ipv4() { a } else { aaaa };
+        ipv4_only &= address.is_ipv4();
+        let dst = if requested {
+            count += 1;
+            &mut *out
+        } else if let Some(extra) = additional.as_deref_mut() {
+            extra_count += 1;
+            extra
+        } else {
+            continue;
+        };
+        match address {
+            IpAddr::V4(ip) => write_record(
+                dst,
+                &name,
+                TYPE_A,
+                DNS_CACHE_FLUSH_CLASS_IN,
+                TTL_SECONDS,
+                &ip.octets(),
+            ),
+            IpAddr::V6(ip) => write_record(
+                dst,
+                &name,
+                TYPE_AAAA,
+                DNS_CACHE_FLUSH_CLASS_IN,
+                TTL_SECONDS,
+                &ip.octets(),
+            ),
+        }
+    }
+    if aaaa && ipv4_only {
+        write_ipv4_only_nsec(out, hostname);
+        count += 1;
+    }
+    (count, extra_count)
 }
 
 /// RFC 6762 §6.1. Only for an IPv4-only alias owned by this responder.
 /// The next name is the owner. Window zero has one byte with just type A set.
-pub(super) fn write_ipv4_only_nsec(out: &mut Vec<u8>, hostname: &str) {
+fn write_ipv4_only_nsec(out: &mut Vec<u8>, hostname: &str) {
     let name = encode_name(hostname);
     let mut data = name.clone();
     data.extend_from_slice(&[0, 1, 0x40]);

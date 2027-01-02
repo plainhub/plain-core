@@ -112,7 +112,10 @@ fn ipv4_alias_answers_aaaa_with_a_only_nsec() {
     assert!(build_response_if_match(&query, host, &[]).is_none());
     assert!(build_response_if_match(&query, "other.local", &ips).is_none());
     let dual = [ips[0].clone(), "2001:db8::1".to_string()];
-    assert!(build_response_if_match(&query, host, &dual).is_none());
+    let positive = build_response_if_match(&query, host, &dual).unwrap();
+    let answers = parse_response(&positive.bytes).unwrap().answers;
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].ipv6().as_deref(), Some("2001:db8::1"));
     let resp = build_response_if_match(&query, host, &ips).unwrap();
     assert!(resp.unicast_response_requested());
     let parsed = parse_response(&resp.bytes).unwrap();

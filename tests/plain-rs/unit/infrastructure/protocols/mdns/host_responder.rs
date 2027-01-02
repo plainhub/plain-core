@@ -106,23 +106,46 @@ fn directed_queries_scope_only_link_local_ipv6() {
 }
 
 #[test]
-fn ipv6_on_the_reply_interface_suppresses_only_negative_address_answers() {
-    let alias = "alias.local";
-    let v6 = packet_codec::build_query(alias, packet_codec::TYPE_AAAA, false);
-    let mut both = v6.clone();
+fn replies_use_only_addresses_scoped_to_the_selected_link() {
+    let address = |name: &str, ip: &str, index| Ifv6 {
+        name: name.into(),
+        multicast: true,
+        ip: ip.parse().unwrap(),
+        index,
+    };
+    let query = packet_codec::build_query("alias.local", packet_codec::TYPE_AAAA, true);
+    let mut questions = packet_codec::read_questions(&query).unwrap();
+    let addresses = [
+        address("vpn", "fe80::2", 4),
+        address("lan", "fe80::1", 3),
+        address("lan", "fe80::1", 3),
+        address("lan", "2001:db8::1", 3),
+        address("lan", "::", 3),
+        address("lan", "::1", 3),
+        address("lan", "ff02::fb", 3),
+    ];
+    let ips = interface_addresses("192.0.2.1".into(), "lan", &addresses, &mut questions);
+    assert_eq!(ips, ["192.0.2.1", "fe80::1", "2001:db8::1"]);
+    assert_eq!(questions.len(), 1);
+    let ips = interface_addresses("192.0.2.1".into(), "other", &addresses, &mut questions);
+    assert_eq!(ips, ["192.0.2.1"]);
+    assert_eq!(questions.len(), 1);
+}
+
+#[test]
+fn unknown_scope_never_denies_ipv6_or_drops_ipv4() {
+    let mut both = packet_codec::build_query("alias.local", packet_codec::TYPE_AAAA, false);
     both[5] = 2;
     both.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1]);
-    for ip in ["fe80::1", "2001:db8::1"] {
-        let addresses = [Ifv6 {
-            name: "lan".into(),
-            multicast: true,
-            ip: ip.parse().unwrap(),
-            index: 2,
-        }];
-        assert!(interface_questions(&v6, "lan", &addresses).is_none());
-        let kept = interface_questions(&both, "lan", &addresses).unwrap();
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].qtype, TYPE_A);
-        assert_eq!(interface_questions(&both, "other", &addresses).unwrap().len(), 2);
-    }
+    let mut questions = packet_codec::read_questions(&both).unwrap();
+    let addr = Ifv6 {
+        name: "lan".into(),
+        multicast: true,
+        ip: "fe80::1".parse().unwrap(),
+        index: 0,
+    };
+    let ips = interface_addresses("192.0.2.1".into(), "lan", &[addr], &mut questions);
+    assert_eq!(ips, ["192.0.2.1"]);
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].qtype, TYPE_A);
 }

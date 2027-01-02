@@ -879,7 +879,7 @@ impl Worker {
                         continue;
                     };
                     let Some(response) =
-                        build_response(&packet, &[local_ip], &response_iface.name, &v6)
+                        build_response(&packet, local_ip, &response_iface.name, &v6)
                     else {
                         continue;
                     };
@@ -932,17 +932,21 @@ impl Worker {
 }
 
 /// Answers a query with the PlainApp service records when one is published,
-/// otherwise falls back to the A-record hostname responder.
+/// otherwise falls back to the hostname responder.
 fn build_response(
     query: &[u8],
-    ips: &[String],
+    local_ip: String,
     interface: &str,
     v6: &[plain_libs::utils::ifaddr::Ifv6],
 ) -> Option<MdnsResponse> {
-    let matched_questions = interface_questions(query, interface, v6)?;
+    let mut matched_questions = packet_codec::read_questions(query)?;
+    let ips = interface_addresses(local_ip, interface, v6, &mut matched_questions);
+    if matched_questions.is_empty() {
+        return None;
+    }
     let service = INNER.service_info.read().unwrap().clone();
     if let Some(mut service) = service {
-        set_service_addresses(&mut service, ips);
+        set_service_addresses(&mut service, &ips);
         let service_response =
             service_response_builder::build_response_for_questions(&matched_questions, &service)?;
         return Some(MdnsResponse {
@@ -954,21 +958,49 @@ fn build_response(
         return None;
     }
     let hostname = INNER.hostname.read().unwrap().clone();
-    packet_codec::build_response_for_questions(matched_questions, &hostname, ips)
+    packet_codec::build_response_for_questions(matched_questions, &hostname, &ips)
 }
 
-// RFC 6762 §6.2: the IPv4 socket alone cannot establish absence of AAAA.
-// Use the same snapshot as subnet selection, including link-local IPv6.
-fn interface_questions(
-    query: &[u8],
+// Use the complete snapshot from subnet selection. A link-local address is
+// scoped by the outgoing link, never by appending a zone to the AAAA RDATA.
+fn interface_addresses(
+    local_ip: String,
     interface: &str,
     v6: &[plain_libs::utils::ifaddr::Ifv6],
-) -> Option<Vec<packet_codec::MdnsQuestion>> {
-    let mut questions = packet_codec::read_questions(query)?;
-    if interface.is_empty() || v6.iter().any(|addr| addr.name == interface) {
+    questions: &mut Vec<packet_codec::MdnsQuestion>,
+) -> Vec<String> {
+    let mut ips = vec![local_ip];
+    if !questions
+        .iter()
+        .any(|q| matches!(q.qtype, packet_codec::TYPE_AAAA | packet_codec::TYPE_ANY))
+    {
+        return ips;
+    }
+    let mut unknown_scope = interface.is_empty();
+    for addr in v6 {
+        let ip = addr.ip;
+        if addr.name != interface
+            || ip.is_unspecified()
+            || ip.is_loopback()
+            || ip.is_multicast()
+            || ip.to_ipv4_mapped().is_some()
+        {
+            continue;
+        }
+        if interface.is_empty() || (ip.is_unicast_link_local() && addr.index == 0) {
+            unknown_scope = true;
+            continue;
+        }
+        let address = ip.to_string();
+        if !ips.contains(&address) {
+            ips.push(address);
+        }
+    }
+    // Without a scope we cannot assert that this alias lacks IPv6.
+    if unknown_scope && ips.len() == 1 {
         questions.retain(|q| q.qtype != packet_codec::TYPE_AAAA);
     }
-    (!questions.is_empty()).then_some(questions)
+    ips
 }
 
 fn custom_responder_owns_hostname() -> bool {

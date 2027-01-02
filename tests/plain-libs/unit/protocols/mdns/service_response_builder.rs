@@ -134,3 +134,73 @@ fn published_alias_answers_separate_and_combined_address_questions() {
         }
     }
 }
+
+#[test]
+fn both_responders_answer_only_the_owned_alias_and_requested_families() {
+    use packet_codec::{TYPE_AAAA, build_query, parse_response};
+    for addresses in [
+        vec![],
+        vec!["fe80::23"],
+        vec!["2001:db8::23"],
+        vec!["fe80::23", "2001:db8::23"],
+    ] {
+        let mut info = service(8443);
+        info.ips.extend(addresses.iter().map(|ip| ip.to_string()));
+        let host = &info.target_hostname;
+        let a = build_query(host, TYPE_A, false);
+        let aaaa = build_query(host, TYPE_AAAA, true);
+        let mut both = a.clone();
+        both[5] = 2;
+        both.extend_from_slice(&[0xc0, 12, 0, 28, 0, 1]);
+        let unrelated = build_query("other.local", TYPE_AAAA, false);
+        assert!(build_response_if_match(&unrelated, &info).is_none());
+        assert!(packet_codec::build_response_if_match(&unrelated, host, &info.ips).is_none());
+        for (query, include_a, include_v6, explicit_aaaa) in [
+            (a, true, false, false),
+            (aaaa, false, true, true),
+            (both, true, true, true),
+            (build_query(host, TYPE_ANY, false), true, true, false),
+        ] {
+            let published = build_response_if_match(&query, &info).unwrap();
+            let fallback = packet_codec::build_response_if_match(&query, host, &info.ips).unwrap();
+            assert_eq!(published.bytes, fallback.bytes);
+            let parsed = parse_response(&published.bytes).unwrap();
+            let mut records = parsed.answers.iter();
+            if include_a {
+                assert_eq!(records.next().unwrap().ip().unwrap(), info.ips[0]);
+            }
+            if include_v6 {
+                for ip in &addresses {
+                    let record = records.next().unwrap();
+                    assert_eq!(record.record_type, TYPE_AAAA);
+                    assert_eq!(record.rdata_length, 16);
+                    assert_eq!(record.ipv6().as_deref(), Some(*ip));
+                }
+                if addresses.is_empty() && explicit_aaaa {
+                    assert_eq!(records.next().unwrap().record_type, 47);
+                }
+            }
+            assert!(records.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn service_discovery_counts_address_families_once_in_each_section() {
+    let mut info = service(8443);
+    info.ips.push("fe80::23".into());
+    let mut query = packet_codec::build_ptr_query(SERVICE_TYPE);
+    query[5] = 2;
+    query.extend_from_slice(
+        &packet_codec::build_query(&info.target_hostname, packet_codec::TYPE_AAAA, false)[12..],
+    );
+    let response = build_response_if_match(&query, &info).unwrap();
+    let parsed = packet_codec::parse_response(&response.bytes).unwrap();
+    assert_eq!(parsed.answers.len(), 2);
+    assert_eq!(parsed.answers[1].ipv6().as_deref(), Some("fe80::23"));
+    assert_eq!(parsed.additional.len(), 3);
+    assert_eq!(
+        parsed.additional[2].ip().as_deref(),
+        Some(info.ips[0].as_str())
+    );
+}

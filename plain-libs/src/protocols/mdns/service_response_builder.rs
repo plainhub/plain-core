@@ -37,8 +37,7 @@ pub fn build_response_for_questions(
     let mut want_ptr = false;
     let mut want_srv = false;
     let mut want_txt = false;
-    let mut want_a = false;
-    let mut want_nsec = false;
+    let mut want_address = false;
     for q in questions {
         if q.qclass != DNS_CLASS_IN {
             continue;
@@ -52,11 +51,8 @@ pub fn build_response_for_questions(
             want_srv = true;
         } else if q.qtype == TYPE_TXT && matches_instance {
             want_txt = true;
-        } else if q.qtype == TYPE_A && matches_hostname {
-            want_a = true;
-        } else if q.qtype == packet_codec::TYPE_AAAA && matches_hostname {
-            // An empty list delegates the alias to the system responder.
-            want_nsec = packet_codec::ipv4_only(&service.ips);
+        } else if matches!(q.qtype, TYPE_A | packet_codec::TYPE_AAAA) && matches_hostname {
+            want_address = true;
         } else if q.qtype == TYPE_ANY && (matches_type || matches_instance || matches_hostname) {
             // RFC 6762 §6: only answer ANY with records whose name matches
             // the question — otherwise we'd pollute other mDNS stacks'
@@ -64,10 +60,10 @@ pub fn build_response_for_questions(
             want_ptr = want_ptr || matches_type;
             want_srv = want_srv || matches_instance;
             want_txt = want_txt || matches_instance;
-            want_a = want_a || matches_hostname;
+            want_address |= matches_hostname;
         }
     }
-    if !want_ptr && !want_srv && !want_txt && !want_a && !want_nsec {
+    if !want_ptr && !want_srv && !want_txt && !want_address {
         return None;
     }
 
@@ -82,12 +78,6 @@ pub fn build_response_for_questions(
     if want_txt {
         answers.extend_from_slice(&txt_record(service, TTL_SECONDS));
     }
-    if want_a {
-        packet_codec::write_a_records(&mut answers, &service.target_hostname, &service.ips);
-    }
-    if want_nsec {
-        packet_codec::write_ipv4_only_nsec(&mut answers, &service.target_hostname);
-    }
     // RFC 6763 §12: a PTR answer carries SRV/TXT/A in the additional section
     // so a single PTR query resolves the full service — the port is learned
     // in one round trip instead of a follow-up SRV query.
@@ -101,24 +91,22 @@ pub fn build_response_for_questions(
             additional.extend_from_slice(&txt_record(service, TTL_SECONDS));
             additional_count += 1;
         }
-        if !want_a {
-            packet_codec::write_a_records(&mut additional, &service.target_hostname, &service.ips);
-            additional_count += service.ips.len();
-        }
-    } else if (want_srv || want_txt) && !want_a {
-        packet_codec::write_a_records(&mut additional, &service.target_hostname, &service.ips);
-        additional_count += service.ips.len();
     }
+    let include_extra = want_ptr || want_srv || want_txt;
+    let (address_count, extra_count) = packet_codec::write_address_records(
+        &mut answers,
+        &service.target_hostname,
+        &service.ips,
+        questions,
+        include_extra.then_some(&mut additional),
+    );
+    additional_count += extra_count;
     if answers.is_empty() {
         return None;
     }
 
-    // Each PTR/SRV/TXT is a single record; A records are one per IP.
-    let answer_count = (want_ptr as usize)
-        + (want_srv as usize)
-        + (want_txt as usize)
-        + (want_nsec as usize)
-        + if want_a { service.ips.len() } else { 0 };
+    let answer_count =
+        (want_ptr as usize) + (want_srv as usize) + (want_txt as usize) + address_count;
 
     let mut out = Vec::new();
     packet_codec::write_header(&mut out, answer_count, additional_count);
