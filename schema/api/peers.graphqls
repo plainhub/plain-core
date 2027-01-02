@@ -1,3 +1,9 @@
+input PairAddressInput {
+	host: String!
+	port: Int!
+	password: String
+}
+
 input PairPeerInput {
 	mode: PairingMode!
 	password: String
@@ -28,8 +34,10 @@ extend type Mutation {
 	cancelPairing(peerId: ID!): Boolean!
 	deletePeer(peerId: ID!): Boolean!
 	pairPeer(peerId: ID!, input: PairPeerInput!): Boolean!
+	pairPeerByAddress(input: PairAddressInput!): Boolean!
 	respondToPairing(peerId: ID!, accepted: Boolean!): Boolean!
 	unpairPeer(peerId: ID!): Boolean!
+	updatePeerAddress(peerId: ID!, host: String!, port: Int!): Boolean!
 }
 
 extend type Query {

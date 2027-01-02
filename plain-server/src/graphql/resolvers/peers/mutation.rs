@@ -1,5 +1,5 @@
 //! Public peer and pairing roots.
-use super::{PairPeerInput, PairingMode};
+use super::{PairAddressInput, PairPeerInput, PairingMode};
 use plain_graphql::{Context, Object};
 use plain_rs::features::access_error::AccessErrorCode;
 
@@ -115,5 +115,47 @@ impl PeersMutation {
         )
         .await?;
         Ok(true)
+    }
+
+    async fn pair_peer_by_address(
+        &self,
+        ctx: &Context<'_>,
+        input: PairAddressInput,
+    ) -> plain_graphql::Result<bool> {
+        if !crate::http::auth::public_gate::is_local(ctx) {
+            return Err(plain_graphql::Error::from(AccessErrorCode::NoPermission));
+        }
+        let core = ctx.data::<crate::server::ServerState>()?;
+        plain_rs::features::services::discovery::pairing_attempts::start_by_address(
+            core,
+            input.host,
+            input.port,
+            input.password,
+            ctx.data_opt::<plain_rs::infrastructure::host::request_scope::NativeRequestScope>()
+                .cloned(),
+        )
+        .await
+        .map_err(Into::into)
+    }
+
+    async fn update_peer_address(
+        &self,
+        ctx: &Context<'_>,
+        peer_id: plain_graphql::ID,
+        host: String,
+        port: i32,
+    ) -> plain_graphql::Result<bool> {
+        if !crate::http::auth::public_gate::is_local(ctx) {
+            return Err(plain_graphql::Error::from(AccessErrorCode::NoPermission));
+        }
+        let core = ctx.data::<crate::server::ServerState>()?;
+        crate::graphql::resolvers::peers::actions::update_address(
+            core,
+            peer_id.as_str(),
+            &host,
+            port,
+        )
+        .await
+        .map_err(Into::into)
     }
 }

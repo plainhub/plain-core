@@ -48,11 +48,17 @@ async fn facts(state: &CoreRuntime) -> Result<Facts> {
     let name = state.host.startup().name.clone();
     let device_type = device_type(state);
     let version = state.host.startup().app_version.clone();
+    let include_tailscale = state
+        .prefs
+        .get_or(crate::features::prefs::pref_keys::TAILSCALE_ENABLED, false);
     let (addresses, (aware_supported, aware_running)) = tokio::try_join!(
         async {
-            crate::infrastructure::platform::network::host::lan_ipv4_addresses(&state.host)
-                .await
-                .map_err(plain_libs::anyhow::Error::msg)
+            crate::infrastructure::platform::network::host::lan_ipv4_addresses_with_tailscale(
+                &state.host,
+                include_tailscale,
+            )
+            .await
+            .map_err(plain_libs::anyhow::Error::msg)
         },
         aware_flags(state),
     )?;

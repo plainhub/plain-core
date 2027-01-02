@@ -15,6 +15,7 @@ pub struct SettingsPatch {
     pub dlna: Option<bool>,
     pub developer_mode: Option<bool>,
     pub allow_any_host: Option<bool>,
+    pub tailscale_enabled: Option<bool>,
     pub device_name: Option<String>,
     pub https: Option<bool>,
     pub last_root_tab: Option<i32>,
